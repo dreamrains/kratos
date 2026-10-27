@@ -66,6 +66,21 @@ def project_plan_to_workflow_tasks(
     project_name: str = "",
     source: str = "analysis_plan",
 ) -> dict[str, Any]:
+    """Reconcile one validated plan and its task graph as one transaction."""
+    with manager.plan_transaction():
+        return _project_plan_to_workflow_tasks(
+            manager, plan, session_id=session_id, project_name=project_name, source=source,
+        )
+
+
+def _project_plan_to_workflow_tasks(
+    manager: TaskManager,
+    plan: dict[str, Any],
+    *,
+    session_id: str,
+    project_name: str,
+    source: str,
+) -> dict[str, Any]:
     if plan.get("contract_version") != STAGE3C0B_CONTRACT_VERSION:
         return {
             "created": 0,
@@ -90,13 +105,21 @@ def project_plan_to_workflow_tasks(
             "error": "invalid_method_plan_step",
         }
 
-    validation = validate_analysis_plan_contract(plan)
-    if not validation.ok:
-        return {"created": 0, "reused": 0, "task_ids": [], "error": validation.error_type}
-    plan = validation.plan
+    # A workflow projects a host-validated plan; it must not reapply an already
+    # committed requirement repair without that transaction's original state.
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.publication.contracts import ContractError
+    from copy import deepcopy
+    context = get_current_context()
+    current = getattr(getattr(context, "analysis_state", None), "analysis_plan", None)
+    if context is not None and context.session_id == session_id and current == plan and current.get("plan_sha256"):
+        plan = deepcopy(current)
+    else:
+        validation = validate_analysis_plan_contract(plan)
+        if not validation.ok:
+            return {"created": 0, "reused": 0, "task_ids": [], "error": validation.error_type}
+        plan = validation.plan
     method_plan = [step for step in plan["method_plan"] if any(d["kind"] not in OPEN_KINDS for d in step["required_deliveries"])]
-    if not method_plan:
-        return {"created":0,"reused":0,"task_ids":[],"reason":"answer_obligations_only"}
     plan_id = plan["id"]
     workflow_id = _text(plan.get("workflow_id")) or f"wf_{uuid.uuid4().hex[:8]}"
     analysis_spec_id = _text(plan.get("id"))
@@ -116,6 +139,8 @@ def project_plan_to_workflow_tasks(
             analysis_spec_id=analysis_spec_id,
         )
     ]
+    if not method_plan and not matching_active:
+        return {"created":0,"reused":0,"task_ids":[],"reason":"answer_obligations_only"}
     if matching_active:
         existing_workflow_id = _text(matching_active[0].get("workflow_id"))
         if existing_workflow_id:
@@ -221,17 +246,45 @@ def project_plan_to_workflow_tasks(
         created.append(task)
         by_step_id[step_id] = task
 
-    for task in created + reused:
-        required_steps = list(task.get("required_evidence_step_ids") or [])
-        dependency_ids = [
-            by_step_id[step_id]["id"]
-            for step_id in required_steps
-            if step_id in by_step_id
-        ]
-        if dependency_ids:
-            manager.update(task["id"], addBlockedBy=dependency_ids)
-            for dependency_id in dependency_ids:
-                manager.update(dependency_id, addBlocks=[task["id"]])
+    for task in active_tasks:
+        if (task.get("session_id") == session_id
+                and task.get("project_name", "") == project_name
+                and task.get("plan_id") == plan_record["id"]
+                and task.get("analysis_plan_id") == plan_id
+                and task.get("task_kind") == "plan_task"
+                and task.get("step_id") not in by_step_id
+                and task.get("status") in {"pending", "blocked", "in_progress"}):
+            # A removed producer is history, never another runnable candidate.
+            # Completed originals and other owners' tasks remain untouched.
+            manager.update(task["id"], status="superseded", plan_status="superseded",
+                           superseded_by=plan.get("plan_sha256") or plan_id)
+
+    current_tasks = created + reused
+    for task in current_tasks:
+        if task.get("status") == "completed":
+            # Completion belongs to current verified deliveries, not a reused
+            # step name or an old plan digest. Removed completed history is not
+            # in this current projection and is deliberately left unchanged.
+            projection = manager._task_delivery_projection(task)
+            required = task.get("required_delivery_ids", [])
+            if not required or any(d not in projection or projection[d]["gap"] is not None for d in required):
+                raise ContractError("workflow_completion_binding", "已完成步骤缺少当前计划的有效交付证明。")
+    for task in current_tasks:
+        task["blocks"], task["blockedBy"] = [], []
+    for task in current_tasks:
+        for dependency_step in task.get("required_evidence_step_ids") or []:
+            dependency = by_step_id.get(dependency_step)
+            if dependency is None:
+                raise ContractError("workflow_dependency_binding", "当前步骤依赖未投影为同计划任务。")
+            if dependency.get("status") != "completed":
+                task["blockedBy"].append(dependency["id"])
+                dependency["blocks"].append(task["id"])
+    # Replace both operational directions, not their union with an old plan.
+    # The original transaction restores all files if any part cannot be saved.
+    for task in current_tasks:
+        task["blocks"] = sorted(set(task["blocks"]))
+        task["blockedBy"] = sorted(set(task["blockedBy"]))
+        manager._save(task)
 
     started_task_id = manager.start_next_ready_stage3c0b_task(
         session_id=session_id,

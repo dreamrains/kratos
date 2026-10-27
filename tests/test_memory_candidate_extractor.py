@@ -65,6 +65,38 @@ def test_extractor_is_idempotent_after_auto_extraction(tmp_path):
     assert len(MemoryStore(root).list()) == 1
 
 
+def test_identical_candidate_extraction_preserves_private_metadata_and_database_bytes(tmp_path, monkeypatch):
+    from dataclasses import asdict
+    from data_agent.knowledge import memory
+
+    sessions = tmp_path / "sessions"
+    _write_session(sessions, "same_candidate", "请记住：GMV 口径需要排除取消订单。")
+    root = tmp_path / "knowledge"
+    clock = {"value": "2026-10-25T12:00:00"}
+    monkeypatch.setattr(memory, "_now", lambda: clock["value"])
+    EvidenceStore(root, sessions_dir=sessions).index_session("same_candidate")
+    store = MemoryStore(root)
+    extractor = MemoryCandidateExtractor(root=root, sessions_dir=sessions)
+    before = store.list(status="candidate")
+    assert len(before) == 1
+    original_bytes = store.db.path.read_bytes()
+    (tmp_path / "candidate-before.sqlite3").write_bytes(original_bytes)
+
+    clock["value"] = "2026-10-25T12:00:01"
+    result = extractor.extract_for_session("same_candidate")
+    after = store.list(status="candidate")
+    current_bytes = store.db.path.read_bytes()
+    (tmp_path / "candidate-after.sqlite3").write_bytes(current_bytes)
+    (tmp_path / "candidate-projections.json").write_text(json.dumps(
+        {"before": [asdict(item) for item in before], "after": [asdict(item) for item in after]},
+        ensure_ascii=False, indent=2), encoding="utf-8")
+
+    assert result.created == 0 and result.skipped == 1
+    assert after == before
+    assert current_bytes == original_bytes
+    assert after[0].source_evidence_ids == ["ev_same_candidate_0"]
+
+
 def test_extractor_ignores_non_user_metric_like_content(tmp_path):
     sessions_dir = tmp_path / "sessions"
     session_dir = sessions_dir / "s4"

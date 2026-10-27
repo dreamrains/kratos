@@ -23,6 +23,87 @@ _TAG_CLAIM_TYPES = {"primary": "descriptive", "alternative": "causal", "baseline
 _DECIDED_STATUSES = {"supported", "refuted", "contested"}
 
 
+def build_candidate_set(context, data, candidates, owner, source_message_ref):
+    """The original hypothesis owner assigns exact candidate identities."""
+    from data_agent.agent.publication.contracts import ContractError, digest, encode
+    if not isinstance(candidates,list) or not 1<=len(candidates)<=16:
+        raise ContractError('hypothesis_candidates','实际候选必须是1—16项列表。',recoverability='correct_proposal')
+    identity=context.workspace._publication_data_identity(data)
+    if not identity:raise ContractError('hypothesis_source','候选来源没有当前可核对象。',recoverability='correct_proposal')
+    clean=[]
+    columns=context.workspace._native_input_schema(data) or {}
+    for candidate in candidates:
+        if (not isinstance(candidate,dict) or set(candidate)-{'statement','claim_type','target_metrics','decision_rule'}
+                or not {'statement','claim_type','target_metrics'}<=set(candidate)
+                or not isinstance(candidate['statement'],str) or not candidate['statement'].strip()
+                or len(candidate['statement'])>4000 or candidate['claim_type'] not in {'descriptive','statistical','causal','predictive'}
+                or not isinstance(candidate['target_metrics'],list) or not candidate['target_metrics']
+                or any(not isinstance(m,str) or not m for m in candidate['target_metrics'])
+                or len(set(candidate['target_metrics']))!=len(candidate['target_metrics'])):
+            raise ContractError('hypothesis_candidates','候选须保留真实陈述、类型和不重复目标指标，不接受模型身份或状态。',recoverability='correct_proposal')
+        rule=candidate.get('decision_rule',{})
+        if any(m not in columns for m in candidate['target_metrics']):
+            raise ContractError('hypothesis_metric','候选指标不属于明确来源的当前字段。',recoverability='correct_proposal')
+        if not isinstance(rule,dict) or set(rule)-{'predicate'} or rule.get('predicate','') not in {'','changed'}:
+            raise ContractError('hypothesis_rule','仅使用原已支持的changed判据或明确未决规则。',recoverability='correct_proposal')
+        clean.append(dict(candidate,decision_rule={'predicate':rule.get('predicate',''),'metrics':list(candidate['target_metrics'])}))
+    hid='hypotheses_'+digest(encode([context.session_id,owner['id'],source_message_ref,data,identity,clean]))[-24:]
+    existing=next((r for r in context.analysis_state.hypothesis_sets if r['id']==hid),None)
+    if existing:
+        raw=Path(existing['artifact_path']).read_bytes()
+        if 'sha256:'+hashlib.sha256(raw).hexdigest()!=existing['sha256']:
+            raise ContractError('hypothesis_artifact','相同候选登记的原件摘要变化。')
+        return json.loads(raw)
+    owned={r['id'] for r in context.analysis_state.answer_requirements if r.get('business_requirement_id')==owner['id']}
+    old=[r for r in context.analysis_state.tool_receipts if owned.intersection(r.get('requirement_ids',[]))
+         and data in r.get('data_identities',{}) and not r.get('error')]
+    items=[dict(id=hid+'_h'+str(i),dataset=data,claim=c['statement'],claim_type=c['claim_type'],
+                decision_rule=c['decision_rule'],status='proposed',limitations=[],related_evidence_ids=[],
+                evidence_relations=[],supporting_evidence_ids=[],conflicting_evidence_ids=[],
+                evidence_requirements=[],distinguishing_test={},tags=[]) for i,c in enumerate(clean)]
+    payload={'id':hid,'dataset':data,'route':'explicit_candidates','plan_id':'',
+        'business_requirement_id':owner['id'],'source_data_identity':identity,
+        'source_message_ref':source_message_ref,'registration':'post_observation' if old else 'pre_analysis',
+        'user_input':owner['original_text'],'hypotheses':items,'status_summary':_status_summary(items)}
+    return payload
+
+
+def register_hypotheses(context, data, candidates, owner):
+    """Persist the same host-assigned candidate contract admitted before execution."""
+    from .publication.turns import current_turn_owner
+    loop,frame=current_turn_owner()
+    payload=build_candidate_set(context,data,candidates,owner,frame.request_id)
+    reference=persist_hypothesis_set(context.session_id,payload)
+    reference['business_requirement_id']=owner['id']
+    reference['source_data_identity']=payload['source_data_identity']
+    context.analysis_state.add_hypothesis_set_ref(reference)
+    return {'status':'registered','hypothesis_set':payload,'reference':reference}
+
+
+def rebind_candidate_source(context, owner, data, replacement):
+    """Carry frozen candidate statements/rules through the original source change.
+
+    This changes their source version, never their predicate or observed status.
+    Prior artifacts remain immutable; new measurements still have to run.
+    """
+    from .publication.contracts import ContractError
+    own=(get_config().sessions_resolved/context.session_id).resolve();mapping={}
+    for reference in list(context.analysis_state.hypothesis_sets):
+        if reference.get('business_requirement_id')!=owner['id'] or reference.get('dataset')!=data:continue
+        path=Path(reference['artifact_path']).resolve()
+        if not path.is_relative_to(own):raise ContractError('hypothesis_artifact','原候选不属于当前会话。')
+        raw=path.read_bytes()
+        if 'sha256:'+hashlib.sha256(raw).hexdigest()!=reference['sha256']:
+            raise ContractError('hypothesis_artifact','换源前的候选原件摘要不符。')
+        original=json.loads(raw)
+        candidates=[{'statement':h['claim'],'claim_type':h['claim_type'],
+            'target_metrics':h['decision_rule']['metrics'],'decision_rule':{'predicate':h['decision_rule']['predicate']}}
+            for h in original['hypotheses']]
+        updated=register_hypotheses(context,replacement,candidates,owner)['hypothesis_set']
+        mapping.update({old['id']:new['id'] for old,new in zip(original['hypotheses'],updated['hypotheses'])})
+    return mapping
+
+
 def build_hypothesis_set(user_input: str, entry_decision: Any, state: Any) -> dict[str, Any]:
     """Build a deterministic hypothesis set from entry routing and trust state."""
     decision = entry_decision if isinstance(entry_decision, dict) else {}
@@ -62,9 +143,11 @@ def build_hypothesis_set(user_input: str, entry_decision: Any, state: Any) -> di
 def persist_hypothesis_set(session_id: str, hypothesis_set: dict[str, Any]) -> dict[str, Any]:
     """Persist a full hypothesis set artifact and return a compact ref."""
     hypothesis_set_id = _text(hypothesis_set.get("id")) or "hypotheses_analysis"
-    path = _artifact_path(session_id, hypothesis_set_id)
+    body=json.dumps(hypothesis_set,ensure_ascii=False,indent=2).encode('utf-8')
+    path = _artifact_path(session_id, hypothesis_set_id+'_'+hashlib.sha256(body).hexdigest()[:16])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(hypothesis_set, ensure_ascii=False, indent=2), encoding="utf-8")
+    if path.exists() and path.read_bytes()!=body:raise ValueError('Immutable hypothesis original changed.')
+    if not path.exists():path.write_bytes(body)
     hypotheses = _list_items(hypothesis_set.get("hypotheses"))
     return {
         "id": hypothesis_set_id,
@@ -119,86 +202,6 @@ def _relation_proposals(record: dict[str, Any]) -> list[dict[str, Any]]:
     return proposals
 
 
-def _validate_relation(
-    entry: dict[str, Any],
-    hypothesis: dict[str, Any],
-    record: dict[str, Any],
-    verified_measurements: dict[str, dict[str, Any]],
-) -> tuple[dict[str, Any] | None, str]:
-    """Host-side gate for a model-proposed evidence relation.
-
-    The relation label is only a proposal. The host decides from the
-    hypothesis's frozen decision rule and this evidence: the metric must be
-    one of the hypothesis's target metrics, the claimed direction must match
-    the measured direction, the claim type must be decidable from this
-    evidence's method, and for a directional ("changed") predicate the label
-    must equal what the measurement implies. A rejected proposal returns
-    (None, reason) and is retained as an undetermined candidate.
-    """
-    metric = _text(entry.get("metric"))
-    observed = _text(entry.get("observed")).lower()
-    if not metric or observed not in _OBSERVED_DIRECTIONS:
-        return None, "invalid_relation_shape"
-    rule = hypothesis.get("decision_rule") if isinstance(hypothesis.get("decision_rule"), dict) else {}
-    target_metrics = {
-        _text(item) for item in (rule.get("metrics") or []) if _text(item)
-    }
-    if target_metrics and metric not in target_metrics:
-        # Another metric's movement can never decide this hypothesis.
-        return None, "metric_not_target"
-    measurements = [
-        measurement
-        for measurement in (record.get("measurements") or [])
-        if isinstance(measurement, dict) and _text(measurement.get("metric")) == metric
-    ]
-    if not measurements:
-        return None, "metric_missing_in_evidence"
-    # Model fields can disqualify a contradictory proposal, but never prove
-    # one true. Keep the old direction-conflict RED without granting support.
-    if "delta" in measurements[0] and _finite_decimal(measurements[0]["delta"]) is None:
-        return None, "direction_unknown"
-    reported_direction = _measurement_direction(measurements[0])
-    if reported_direction != "unknown" and reported_direction != observed:
-        return None, "direction_mismatch"
-    predicate = _text(rule.get("predicate"))
-    if predicate == "changed" and reported_direction != "unknown":
-        implied = "supports" if reported_direction in {"increased", "decreased"} else "refutes"
-        if str(entry.get("relation")) != implied:
-            return None, f"relation_predicate_mismatch:changed_implies_{implied}"
-    verified = verified_measurements.get(metric)
-    if not isinstance(verified, dict):
-        return None, "measurement_not_receipt_verified"
-    candidate = measurements[0]
-    reported = _finite_decimal(candidate.get("delta") if "delta" in candidate else candidate.get("value"))
-    actual = _finite_decimal(verified.get("value"))
-    if reported is None or actual is None or abs(reported - actual) > Decimal("0.00015"):
-        return None, "measurement_value_mismatch"
-    computed = verified.get("direction")
-    if candidate.get("direction") not in (None, "", computed):
-        return None, "direction_mismatch"
-    if computed == "unknown":
-        return None, "direction_unknown"
-    if computed != observed:
-        return None, "direction_mismatch"
-    claim_type = _text(hypothesis.get("claim_type")) or "descriptive"
-    if claim_type != "descriptive":
-        # A descriptive slope/difference receipt cannot validate a causal or
-        # inferential hypothesis merely because the model labels its method so.
-        return None, "inferential_relation_not_receipt_verified"
-    if predicate == "changed":
-        # A changed/trend claim: any non-flat comparable delta supports it,
-        # only a flat delta refutes it. The model's label must agree.
-        implied = "supports" if computed in {"increased", "decreased"} else "refutes"
-        if str(entry.get("relation")) != implied:
-            return None, f"relation_predicate_mismatch:changed_implies_{implied}"
-    return {
-        "evidence_id": _text(record.get("id")),
-        "relation": str(entry.get("relation")),
-        "metric": metric,
-        "observed": observed,
-        "receipt_id": verified.get("receipt_id"),
-        "basis": f"receipt-verified {metric} direction = {observed}",
-    }, ""
 
 
 def _finite_decimal(value: Any) -> Decimal | None:
@@ -376,121 +379,47 @@ def receipt_verified_descriptive_directions(
     return {key: value for key, value in verified.items() if value}
 
 
-def update_hypotheses_from_evidence(
-    hypothesis_set: dict[str, Any],
-    evidence_records: list[dict[str, Any]],
-    *,
-    verified_measurements: dict[str, dict[str, dict[str, Any]]] | None = None,
-    verified_directions: dict[str, dict[str, dict[str, Any]]] | None = None,
-) -> dict[str, Any]:
-    """Recompute hypothesis relations from the current evidence snapshot.
+def candidate_evidence_snapshot(state, candidate):
+    """Identity of current measurements offered to one semantic decision."""
+    from .publication.native import RESULT_FIELDS
+    tools = set(RESULT_FIELDS) | {'describe_dataset', 'compare_periods'}
+    business = candidate.get('business_requirement_id')
+    owners = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'
+              and (r.get('business_requirement_id') == business if business else True)}
+    dataset = candidate['dataset']
+    source = candidate.get('source_data_identity', {})
+    return [{'receipt_id': r['id'], 'detail_ref': r.get('detail_ref'),
+             'result_sha256': r.get('structured_result_sha256'), 'data_identities': r.get('data_identities', {})}
+            for r in state.tool_receipts if r.get('tool_name') in tools
+            and not r.get('exploration_only')
+            and owners.intersection(r.get('requirement_ids', []))
+            and dataset in r.get('data_identities', {})
+            and (not source or all(r['data_identities'][dataset].get(k) == source.get(k) for k in ('version_id', 'fingerprint')))]
 
-    Text overlap only marks a candidate association (``related_evidence_ids``).
-    Structured proposals require receipt verification. A descriptive changed
-    predicate with one target metric may also be decided directly from a
-    current, bound trend receipt. Neither path upgrades causal or statistical
-    claims. Relations are recomputed on every call; a prior decided relation
-    that disappears becomes ``stale`` instead of silently persisting.
+
+def update_hypotheses_from_evidence(hypothesis_set, evidence_records, *,
+        verified_measurements=None, verified_directions=None, native_directions=None):
+    """Retain evidence annotations; complete free statements require one review.
+
+    Receipt-verified measurements do not establish semantic equivalence between
+    an arbitrary statement and a changed/trend predicate. The immutable accepted
+    answer owns the reviewed relation; this candidate projection never grants it.
     """
-    updated = dict(hypothesis_set)
-    verified_measurements = verified_measurements or {}
-    verified_directions = verified_directions or {}
-    set_plan = _text(hypothesis_set.get("plan_id"))
-    set_dataset = _text(hypothesis_set.get("dataset"))
-    scoped = [
-        record
-        for record in evidence_records
-        if isinstance(record, dict)
-        and _evidence_in_scope(record, set_plan, set_dataset)
-    ]
-    hypotheses: list[dict[str, Any]] = []
-    for hypothesis in _list_items(hypothesis_set.get("hypotheses")):
-        item = dict(hypothesis)
-        if item.get("status") == "unsupported_by_data":
-            hypotheses.append(item)
-            continue
-
-        related_ids = [
-            evidence_id
-            for evidence_id in (
-                _text(record.get("id"))
-                for record in scoped
-                if _evidence_relates_to_claim(item.get("claim"), record)
-            )
-            if evidence_id
-        ]
-        relations = []
-        candidates = []
-        for record in scoped:
-            for proposal in _relation_proposals(record):
-                if _text(proposal.get("hypothesis_id")) != _text(item.get("id")):
-                    continue
-                validated, reason = _validate_relation(
-                    proposal, item, record, verified_measurements.get(_text(record.get("id")), {}),
-                )
-                if validated is not None:
-                    relations.append(validated)
-                else:
-                    # A well-formed but rejected proposal stays visible as an
-                    # undetermined candidate with its rejection reason.
-                    candidates.append({
-                        "evidence_id": _text(record.get("id")),
-                        "relation": str(proposal.get("relation") or ""),
-                        "metric": _text(proposal.get("metric")),
-                        "observed": _text(proposal.get("observed")),
-                        "reason": reason,
-                    })
-            rule = item.get("decision_rule") if isinstance(item.get("decision_rule"), dict) else {}
-            targets = rule.get("metrics")
-            if (item.get("claim_type") == "descriptive"
-                    and rule.get("predicate") == "changed"
-                    and isinstance(targets, list) and len(targets) == 1
-                    and isinstance(targets[0], str)
-                    and not any(relation.get("evidence_id") == record.get("id") for relation in relations)):
-                observed = verified_directions.get(_text(record.get("id")), {}).get(targets[0])
-                if isinstance(observed, dict) and observed.get("direction") in _OBSERVED_DIRECTIONS:
-                    direction = observed["direction"]
-                    relations.append({
-                        "evidence_id": _text(record.get("id")),
-                        "relation": "refutes" if direction == "flat" else "supports",
-                        "metric": targets[0], "observed": direction,
-                        "receipt_id": observed["receipt_id"],
-                        "basis": f"receipt-verified {targets[0]} trend direction = {direction}",
-                    })
-        supporting_ids = [relation["evidence_id"] for relation in relations if relation["relation"] == "supports"]
-        conflicting_ids = [relation["evidence_id"] for relation in relations if relation["relation"] == "refutes"]
-
-        previous_status = _text(item.get("status"))
-        item["related_evidence_ids"] = related_ids
-        item["relation_candidates"] = candidates
-        item["evidence_relations"] = relations
-        # Recomputed from scratch: ids from a previous run never survive on
-        # their own.
-        item["supporting_evidence_ids"] = supporting_ids
-        item["conflicting_evidence_ids"] = conflicting_ids
-        if supporting_ids and conflicting_ids:
-            item["status"] = "contested"
-        elif supporting_ids:
-            item["status"] = "supported"
-        elif conflicting_ids:
-            item["status"] = "refuted"
-        elif related_ids or relations or item.get("verification_level") in {"verifiable", "partially_verifiable"}:
-            item["status"] = "inconclusive"
-        else:
-            item["status"] = "proposed"
-        if (
-            previous_status in _DECIDED_STATUSES | {"stale"}
-            and not supporting_ids
-            and not conflicting_ids
-            and not related_ids
-        ):
-            # A repeated refresh must not erase a prior version-loss verdict.
-            # Fresh evidence in this plan can still recompute the relation.
-            item["status"] = "stale"
-        hypotheses.append(item)
-
-    updated["hypotheses"] = hypotheses
-    updated["status_summary"] = _status_summary(hypotheses)
+    from copy import deepcopy
+    updated = deepcopy(hypothesis_set)
+    scoped = [r for r in evidence_records if isinstance(r, dict)
+              and _evidence_in_scope(r, _text(hypothesis_set.get('plan_id')), _text(hypothesis_set.get('dataset')))]
+    for item in updated.get('hypotheses', []):
+        item['related_evidence_ids'] = [r['id'] for r in scoped if r.get('id') and any(
+            p.get('hypothesis_id') == item['id'] for p in _relation_proposals(r))]
+        item['relation_candidates'] = [dict(p, evidence_id=r['id']) for r in scoped if r.get('id')
+            for p in _relation_proposals(r) if p.get('hypothesis_id') == item['id']]
+        item['evidence_relations'] = []
+        item['supporting_evidence_ids'] = []
+        item['conflicting_evidence_ids'] = []
+        if item.get('status') not in {'stale', 'unsupported_by_data'}:
+            item['status'] = 'inconclusive' if item['related_evidence_ids'] else 'proposed'
+    updated['status_summary'] = _status_summary(updated.get('hypotheses', []))
     return updated
 
 

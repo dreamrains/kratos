@@ -22,7 +22,7 @@ from data_agent.tools.chart_contract import (
     validate_chart_request,
     validate_figure_renderability,
 )
-from data_agent.tools.registry import registry, ToolResult
+from data_agent.tools.registry import registry, ToolResult, field_uses
 
 
 def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = None):
@@ -285,14 +285,6 @@ def _unresolved_evidence_ids(evidence_ids: list[str]) -> list[str]:
     return [evidence_id for evidence_id in evidence_ids if evidence_id not in known_ids]
 
 
-def _first_present(row: dict, keys: tuple[str, ...]):
-    for key in keys:
-        value = row.get(key)
-        if value not in (None, ""):
-            return value
-    return None
-
-
 def _unbound_chart_evidence(evidence_ids, dataset, result_binding):
     """Require the chart data version to appear in each evidence's receipts."""
     from data_agent.agent.context import get_current_context
@@ -346,13 +338,20 @@ def _funnel_step_is_amount(step: str) -> bool:
     return any(term in label for term in amount_terms)
 
 
+def _funnel_row_columns(row, step_col='', count_col=''):
+    def selected(explicit, aliases):
+        return explicit if explicit else next((key for key in aliases if row.get(key) not in (None, '')), '')
+    return (selected(step_col, ('step', 'stage', 'label', 'name', '步骤', '阶段', '环节', '名称')),
+            selected(count_col, ('count', 'value', '数值', '数量', '次数', 'count_value')))
+
+
 def _normalize_funnel_rows(rows: list[dict], step_col: str = "", count_col: str = "") -> tuple[list[dict], str | None]:
     normalized: list[dict] = []
     for idx, row in enumerate(rows):
         if not isinstance(row, dict):
             return [], "funnel data_json must be a list of objects"
-        step = row.get(step_col) if step_col else _first_present(row, ("step", "stage", "label", "name", "步骤", "阶段", "环节", "名称"))
-        count = row.get(count_col) if count_col else _first_present(row, ("count", "value", "数值", "数量", "次数", "count_value"))
+        step_key, count_key = _funnel_row_columns(row, step_col, count_col)
+        step, count = row.get(step_key), row.get(count_key)
         if step in (None, "") or count in (None, ""):
             return [], f"funnel row {idx + 1} must include a step/stage label and count/value"
         numeric_count = pd.to_numeric(pd.Series([count]), errors="coerce").iloc[0]
@@ -690,8 +689,153 @@ def _validate_chart_spec(
     return metadata, None
 
 
+def _default_chart_dataset(datasets):
+    """The original visible-source default, shared by admission and execution."""
+    return 'main' if 'main' in datasets else max(datasets.items(),key=lambda item:item[1].get('rows',0))[0] if datasets else ''
+
+
+def chart_input_arguments(context,arguments):
+    resolved=dict(arguments)
+    if (resolved.get('data','')=='' and not resolved.get('result_ref') and not resolved.get('data_json')):
+        from data_agent.agent.publication.requirements import selected_business_owners,business_input_current
+        owners=selected_business_owners(context.analysis_state,context.turn_requirement_ids)
+        bound=[owner for owner in owners.values() if owner.get('source_data_identities')]
+        if bound:
+            inventory=context.workspace.list_datasets()
+            visible={name:meta for name,meta in inventory.items() if any(
+                business_input_current(context.analysis_state,owner,name,context.workspace._publication_data_identity(name))
+                for owner in bound)}
+        else:visible=context.workspace.list_datasets()
+        name=_default_chart_dataset(visible)
+        if name:resolved['data']=name
+    return resolved
+
+
+def chart_deliveries(context, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    arguments=chart_input_arguments(context,arguments)
+    name=arguments.get('data','')
+    if arguments.get('result_ref'):
+        from data_agent.tools.result_reference import load_chart_result_reference
+        try:_,_,name=load_chart_result_reference(arguments['result_ref'],dataset=name)
+        except (ValueError,KeyError,OSError) as exc:
+            raise ContractError('chart_result_source_invalid',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
+    if not name:return []
+    return [{'kind':'chart','scope':{'datasets':[name],
+        'parameters':{'chart_type':arguments['chart_type']}}}]
+
+
+def _default_chart_numeric_columns(frame, chart_type):
+    limit = {'line': 3, 'bar': 5, 'box': 5, 'scatter': 2, 'histogram': 1}[chart_type]
+    return list(frame.select_dtypes(include='number').columns[:limit])
+
+
+def _chart_input_spec(frame, arguments, data_name):
+    """The original axis/label checks, shared before any field-risk question."""
+    x = arguments.get('x_col', '')
+    labels = [c.strip() for c in arguments.get('label_columns', '').split(',') if c.strip()]
+    if labels:
+        if x or len(labels) < 2 or len(set(labels)) != len(labels) or any(c not in frame.columns for c in labels):
+            return frame, x, labels, None, _chart_error('Invalid label_columns', ['Use at least two distinct existing columns and omit x_col.'])
+        frame = frame.copy()
+        x = '组合分析单位'
+        while x in frame.columns:
+            x += '_'
+        frame[x] = frame[labels].apply(lambda row: json.dumps(
+            [None if pd.isna(value) else str(value) for value in row], ensure_ascii=False), axis=1)
+    metadata, error = _validate_chart_spec(frame, arguments['chart_type'], data_name,
+        arguments.get('title', 'Chart'), x, arguments.get('y_col', ''), arguments.get('color_col', ''),
+        arguments.get('aggregation', ''), arguments.get('scale_mode', ''))
+    return frame, x, labels, metadata, error
+
+
+def _admit_chart_input(frame, arguments, data_name):
+    prepared, x, labels, _, error = _chart_input_spec(frame, arguments, data_name)
+    if error:
+        from data_agent.agent.publication.contracts import ContractError
+        payload = json.loads(error)
+        raise ContractError(payload['error_code'], payload['error'],
+            fault_scope='call', recoverability='correct_proposal')
+    contract = validate_chart_request(prepared, arguments['chart_type'], x,
+        [column.strip() for column in arguments.get('y_col', '').split(',') if column.strip()],
+        arguments.get('color_col', ''), arguments.get('aggregation', ''), arguments.get('scale_mode', ''))
+    if not contract.valid:
+        from data_agent.agent.publication.contracts import ContractError
+        raise ContractError(contract.error_code, contract.error,
+            fault_scope='call', recoverability='correct_proposal')
+    return prepared, x, labels, contract
+
+
+def chart_input_fields(context, arguments):
+    arguments = chart_input_arguments(context, arguments)
+    name = arguments.get('data', '')
+    if arguments.get('result_ref'):
+        from data_agent.tools.result_reference import load_chart_result_reference
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.agent.publication.native import declared_input_fields, declared_unit_fields
+        from data_agent.agent.artifact_refs import normalize_declared_field_uses
+        payload, binding, name = load_chart_result_reference(arguments['result_ref'], dataset=name)
+        _admit_chart_input(pd.DataFrame(payload['chart_data']), arguments, name)
+        _, receipt, _, _ = load_receipt_result(session_id=context.session_id, receipt_id=binding['receipt_id'])
+        producer = registry.get(receipt['tool_name'])
+        if producer is None or producer.name == 'create_chart':
+            return None
+        original_arguments = receipt['arguments']
+        declarations = producer.declare(context, original_arguments) if producer.declare else []
+        fields = (producer.input_fields(context, original_arguments) if producer.input_fields is not None
+                  else declared_input_fields(declarations))
+        if fields is None:
+            return None
+        fields = normalize_declared_field_uses(fields)
+        for source, columns in declared_unit_fields(declarations).items():
+            uses = fields.setdefault(source, {})
+            for column in columns:
+                uses[column] = uses.get(column, frozenset()) | {'unknown'}
+        return fields
+    if not name or arguments.get('data_json'):
+        return {}
+    frame = context.workspace.get(name)
+    if frame is None:
+        return {}
+    prepared, actual_x, labels, contract = _admit_chart_input(frame, arguments, name)
+    kind = arguments['chart_type']
+    x = arguments.get('x_col', '')
+    y = [c.strip() for c in arguments.get('y_col', '').split(',') if c.strip()]
+    uses = field_uses(dimension=[*labels, arguments.get('color_col', '')])
+    def add(column, role):
+        if column and column in frame:
+            uses.setdefault(column, set()).add(role)
+    if x:
+        role = ('numeric_x' if kind == 'scatter' or kind == 'line' and contract.semantic_roles.get(x) == 'measure'
+                else 'numeric_value' if kind in {'histogram', 'heatmap'}
+                else 'time' if contract.semantic_roles.get(x) == 'time' else 'dimension')
+        add(x, role)
+    counted = is_chart_count_aggregation(prepared, kind, actual_x, arguments.get('aggregation', ''))
+    for column in y:
+        add(column, 'presence' if counted else 'numeric_value')
+    if kind in {'line', 'bar', 'box'} and not y:
+        for column in _default_chart_numeric_columns(frame, kind):
+            add(column, 'numeric_value')
+    elif kind == 'scatter' and not x and not y:
+        for index, column in enumerate(_default_chart_numeric_columns(frame, kind)):
+            add(column, 'numeric_x' if index == 0 else 'numeric_value')
+    elif kind == 'histogram' and not x and not y:
+        for column in _default_chart_numeric_columns(frame, kind):
+            add(column, 'numeric_value')
+    elif kind == 'funnel':
+        for row in prepared.to_dict('records'):
+            step, count = _funnel_row_columns(row, actual_x, y[0] if y else '')
+            add(step, 'dimension')
+            add(count, 'numeric_value')
+    return {name: uses}
+
+
 @registry.register(
     name="create_chart",
+    input_fields=chart_input_fields,
+    declare=chart_deliveries,
+    output_contract={'version':'native_artifact.v1','kinds':['chart'],
+        'adapter':'data_agent.agent.publication.facts.resolve_artifact'},
     description=(
         "创建可视化图表。"
         "使用场景：展示趋势（line）、对比（bar）、分布（box/histogram）、关系（scatter/heatmap）、占比（pie）、转化（funnel）。"
@@ -775,31 +919,14 @@ def create_chart(
     if df is None and not data_json:
         # 尝试从工作空间取默认数据集
         datasets = workspace.list_datasets()
-        if "main" in datasets:
-            df = workspace.get("main")
-            data_name = "main"
-        elif datasets:
-            # 选择行数最多的数据集作为最合理的默认值
-            largest = max(datasets.items(), key=lambda kv: kv[1].get("rows", 0))
-            df = workspace.get(largest[0])
-            data_name = largest[0]
+        data_name=_default_chart_dataset(datasets)
+        if data_name:df=workspace.get(data_name)
 
     if df is None:
         return "Error: 没有可用数据。请先加载数据或提供 data_json。"
 
-    labels = [c.strip() for c in label_columns.split(",") if c.strip()]
-    if labels:
-        if x_col or len(labels) < 2 or len(set(labels)) != len(labels) or any(c not in df.columns for c in labels):
-            return _chart_error("Invalid label_columns", ["Use at least two distinct existing columns and omit x_col."])
-        df = df.copy()
-        x_col = "组合分析单位"
-        while x_col in df.columns:
-            x_col += "_"
-        df[x_col] = df[labels].apply(lambda row: json.dumps(
-            [None if pd.isna(value) else str(value) for value in row], ensure_ascii=False), axis=1)
-
     try:
-        metadata, validation_error = _validate_chart_spec(df, chart_type, data_name, title, x_col, y_col, color_col, aggregation, scale_mode)
+        df, x_col, labels, metadata, validation_error = _chart_input_spec(df, locals(), data_name)
         if validation_error:
             return validation_error
         if metadata is not None:
@@ -962,7 +1089,7 @@ def create_chart(
                             )
                         })
             else:
-                numeric_cols = y_cols_for_plot or list(df.select_dtypes(include="number").columns[:3])
+                numeric_cols = y_cols_for_plot or _default_chart_numeric_columns(df, 'line')
                 plotted_numeric_columns = list(numeric_cols)
                 for col in numeric_cols:
                     fig.add_trace(go.Scatter(y=df[col], mode="lines+markers", name=col))
@@ -995,7 +1122,7 @@ def create_chart(
                 if len(y_cols) > 1:
                     fig.update_layout(yaxis_title="Normalized value (max=100)" if scale_mode == "normalize" else "Value")
             else:
-                numeric_cols = y_cols_for_plot or list(df.select_dtypes(include="number").columns[:5])
+                numeric_cols = y_cols_for_plot or _default_chart_numeric_columns(df, 'bar')
                 plotted_numeric_columns = list(numeric_cols)
                 for col in numeric_cols:
                     fig.add_trace(go.Bar(x=df.index, y=df[col], name=col))
@@ -1029,7 +1156,7 @@ def create_chart(
                             x=df[x_col], y=df[col], mode=mode, name=col,
                         ))
             else:
-                numeric_cols = df.select_dtypes(include="number").columns
+                numeric_cols = _default_chart_numeric_columns(df, 'scatter')
                 if len(numeric_cols) >= 2:
                     plotted_numeric_columns = list(numeric_cols[:2])
                     fig.add_trace(go.Scatter(x=df[numeric_cols[0]], y=df[numeric_cols[1]], mode="markers"))
@@ -1043,7 +1170,7 @@ def create_chart(
                     name=y_col,
                 ))
             else:
-                cols = y_cols_for_plot or list(df.select_dtypes(include="number").columns[:5])
+                cols = y_cols_for_plot or _default_chart_numeric_columns(df, 'box')
                 plotted_numeric_columns = list(cols)
                 for col in cols:
                     fig.add_trace(go.Box(y=df[col].dropna(), name=col))
@@ -1054,7 +1181,7 @@ def create_chart(
                 plotted_numeric_columns = [col]
                 fig.add_trace(go.Histogram(x=df[col].dropna(), name=col))
             else:
-                numeric_cols = df.select_dtypes(include="number").columns
+                numeric_cols = _default_chart_numeric_columns(df, 'histogram')
                 if len(numeric_cols):
                     col = numeric_cols[0]
                     plotted_numeric_columns = [col]

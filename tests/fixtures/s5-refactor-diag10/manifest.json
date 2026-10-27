@@ -1,0 +1,10 @@
+{
+  "origin": "diag10 immutable request content, response content and second AcceptedAnswer; not a fresh permission grant",
+  "files": {
+    "answer-two.json": "sha256:aaded39ba53556bfdc0c4ef99bb55231a7ac47a5f25ca31fd29b408568ef50b6",
+    "audit-request-05.json": "sha256:ce2c08174c2a74e528883ff29d5e6219c9b45f00969b143bc6ac9bfdfa356a38",
+    "audit-request-07.json": "sha256:02a88175fc5ade3b1d6a6b522ac5ffdc7be8aa558aa2044a91d10c1d3e85f334",
+    "audit-response-05.txt": "sha256:46e7e7a3d1bcb6d9b4efa988287c1e5db590c04d52a2ec95cdb6823a20d32eba",
+    "audit-response-07.txt": "sha256:f330d842f65221d8a263c1375fff158a9376dbc956e73c9d6ee5de5e4fae0fed"
+  }
+}

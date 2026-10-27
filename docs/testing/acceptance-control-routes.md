@@ -1,201 +1,110 @@
 # 验收控制、浏览器与真实调用操作规程
 
-本文件承接原 AGENTS.md 的详细验收操作；日常规则见[AGENTS.md](../../AGENTS.md)，阶段身份与进度只见[唯一计划](../superpowers/plans/2026-09-22-analysis-agent-trust-reset-plan.md)。原文移出前的完整字节保留于 artifacts/s5fix03/AGENTS-before.md。
+更新：2026-10-26。本文只规定运行控制与证据，不另维护阶段状态。原三主题/PRD和压缩恢复见[来源入口](../audit/2026-10-26-recovery-context.md)，产品判据见[统一验收](../superpowers/validation/2026-09-30-trusted-answer-pipeline-acceptance.md)，当前候选、顺序与退出见[唯一计划](../superpowers/plans/2026-09-22-analysis-agent-trust-reset-plan.md)。改写前窗口和授权原文见[归档](../audit/archive/2026-10-25-contract-unification-r1/manifest.json)，历史窗口不能当新批授权。
 
-## 当前规则（2026-10-20 用户补充，优先于下文历史 HTTP 条款）
+**2026-10-27最新C21—C24：持续实施，性能随行且不阻断验收/阶段。** 已批准具名可恢复本地分支/提交检查点及共同保护/预算原件/六本地链闭合后前移有界自然开发反馈；后者不签完整G4/S5，具体门见唯一计划§8。Codex可自主分工，主代理统一冻结核验；运行不改候选，真实Provider串行并守原上限/闭合/止损。外部推送与正式S5具体批仍沿原具名授权。
 
-- S4 与 S5 必须实际使用浏览器验证正常用户链。可冻结 browser_ui 或 combined_http_api_browser；HTTP 可创建会话、上传、发送原提示及核对持久化，浏览器须检查同一会话的正文、表格、公式、图表、确认、工作台、刷新、导出及必要窄屏/键盘行为。HTTP-only 仅是引擎/接口诊断，不能签 S4/S5 通过。
-- 每批执行整个冻结矩阵、全部场景和可安全继续的原轮次。普通语义、工具、呈现或本会话投影失败记录后继续其他独立场景；不能安全继续的同会话依赖轮次保留分母并标 blocked。不得第一次普通失败就整批退出，不以仅重跑失败场景代替完整对比；整批结束后再修复。
-- 仅在系统性全局问题或无法证明全局安全/身份时整批停止：Provider/记账/额度/冻结身份异常、SHA 或归属/权限异常、跨会话/跨版本串用、SSE/持久化终态矛盾或在途状态未知、整服务不可用。无法证明为局部的未知异常保守停止。普通 Browser 控制桥故障不阻塞独立离线工作；受影响视觉记 unassessed，本批不能获完整浏览器通过。
-- 下一次真实调用测试上限为 800 次物理调用，所有主调用/辅助调用/现有一次审核共享计数；此数值是新的冻结上限，不是执行授权，也不继承旧批次余量。新 .env 的模型、端点和完整非秘密参数必须重新核定。执行前仍须冻结精确候选、原输入/提示/独立 oracle、完整矩阵、组合路线、浏览器检查点、有限预算及账本路径，并取得用户对该精确清单的新授权。不重试、回退、续跑或自动加额。
-- 现行批次不得采用下文“仅 M06 补充”的历史例外。历史材料、旧授权和旧补充收据保留原身份，只读追溯，不转成当前可执行授权。
-- 详细服务、浏览器操作、安全终态、原件保全程序沿用下文。若浏览器不可用，先核服务、再修控制运行时；不得用非视觉结果或旧确认代签当前候选。
+## 1. 阶段、授权与范围
 
-## 当前组合路线检查点
+1. 以完整dirty/untracked候选继续，883297d仅对照；全部既定能力统一验收。P1有效反馈、P2合同迁移、P3生产正确性及全能力/旧责任退役退出后冻结完整G3，再G4/H。C24性能无阶段门；C23允许在§8前置保护及六本地链合格后提前有界自然诊断，不等完整G3、不签G4/S5。quick不作全局出口。
+2. G3/本地S4 Provider禁用。S4与S5必须实际浏览器；HTTP-only不能签完整阶段。优先在批前冻结HTTP＋浏览器组合路线，保同session与原矩阵。
+3. 正式S5前的G4过程真实验证沿2026-10-23常设授权使用当前编程套餐，满足上述门后自动精确冻结及零调用预检，不逐批再问。每场景最多20物理调用，主与原一次审核共享；本轮六场景最多120，串行。冻结场景、来源/目的地、模型/配置、控制路线、目录/31变量、上限和原账本，不沿用旧余额。
+4. 正式S5仍两次同候选完整自然批，每批新精确授权且上限800次；上限不是本次调用授权。现有clean committed门不因dirty候选保全被放宽；提交/推送另依用户具名授权。
+5. 达套餐限额停止，不自动购买、换账户/端点或扩大数据目的地；远端MCP默认禁用。无重试、fallback、失败会话续调或借新批名绕全局停止/同根因止损。密钥只读使用，不打印、不写日志。
+6. 先核原任务是否正确、可见、可用，再核协议；固定模型/离线数量/工具成功/accepted/completed不证明自然任务达标。自然批必须用实际原模型响应，固定语义裁决不得代签。
 
-沿既有 HTTP driver 的同一进程、同一账本使用 closed_ledger_stdin_v2：每个实际冻结确认卡在 HTTP 提交前暂停只读浏览器观察；每个场景结束再次暂停，核正文、工作台、刷新及该场景要求的导出。检查点显式回传 scenario/session_id/checkpoint，绑定本批目录内 JSON 原件 SHA；原件记录 status（passed/failed/unassessed）、具名 checks 和实际截图/DOM证据路径。确认检查为 confirmation，场景终点为 answer/workbench/refresh，要求导出时另加 exports。缺记录、未核或检查未全过均不能签浏览器通过；视觉失败本身记录后继续独立场景，不重新发送已执行提示。浏览器不代 HTTP 二次提交确认，不增加 Provider 或审核调用。
+H批在同候选G3/G4合格后另行冻结六类各1例、原输入/独立oracle/实际轮次/依赖/路线和预算；沿相同过程套餐规则，每例最多20、整批最多120、串行及新原账本。它不参与日常调参，不替代原矩阵，也不是G4失败续跑或加额窗口。失败样本保留；修复后同例仅称回归，是否重设独立样本门集中裁决，不自行换样本求通过。
 
-## 迁入的详细流程与历史规则
+2026-10-26第五项已批准：语义未定、尚无工具结果的首个待发布答案纳入现有一次审核，同时核原问题、知识/数据义务与完成条件。无上传、无工具、knowledge标签或意图枚举都不能单独证明纯咨询豁免；已有可核依据的纯咨询豁免保留，当前无此依据的新概念首答也使用这一次审核。纯知识正常完成不要求数据回执、不强建分析业务。审核不可用或未核覆盖不得标原任务answered；C12本身不新增审核层；另依C14具名批准前置动作授权，确认、时限与预算保持，各调用共享原上限。不增加分类器、显式知识模式或跨请求免审授权。
 
-以下保留迁入内容。与上述当前规则冲突时，以当前规则及用户最新明确指令为准。
+2026-10-26第六项已批准：原生产者可在原执行前guard授权范围内，给出绑定实际参数、同源/同版及真实原件的固定二元方法证明。通用字段门仅据这一有界结构解除本次固定编码数学对比对应的category_maybe提示；不按工具名、字段名或原问散文豁免，不把dimension硬改numeric，不改原风险日志或伪造resolved。证明不授予读取权限、用户语义确认、真实业务身份、因果解释或平行趋势已验证。非二元值仍由原方法拒绝，其他或未知风险仍走原卡；新请求、来源/版本/参数/权限变化重新核验，不跨调用缓存。DID原算法、效应4、95%区间[0.08,7.92]及缺格/小样本/方法边界保持，模型层、时限与预算不变。
 
-# Data Agent repository instructions
+2026-10-26第七项C14已批准：在主提议前增加一次独立、可见的动作授权，绑定本次规范原请求、来源身份和真实工具合同；主模型不能自行授权或放大。未知/非法/失配不授工具权，Provider故障和未知在途仍原失败止损，不用默认许可继续。现有后置发布审核仍一次，前置、主调用和后置共享原物理预算、实际usage、时限和止损，不加额度。此为C8无新增层规则的唯一具名例外，不恢复旧关键词/fallback/planner或第二账本；授权不代替字段确认、来源权限、专业方法或完成证明，也不能使新首答免去后置审核。
 
-## Local acceptance control routes
+2026-10-26第八项C15已批准：将原有界数学用途证明扩展到分类原标签、当前实际模型SHAP类别和敏感性唯一字面分组。原生产者核同源、同版、实际参数、原编码与执行前真实权限，仅解除对应数学用途的category_maybe；普通维度、未知用途及其他风险仍走原卡。证明不解释业务身份，不把模型提议的分组或幅度说成用户已确认，不代替C14动作许可或必要范围。原算法、标签映射、正类统计约定、模糊组拒绝、零值及未验证边界不变；SHAP须绑定原当前模型及本次真实训练回执，不借旧同摘要回执或数据标签代造模型证明。不新增模型存储、调用层、时限或预算。
 
-Choose and record the control route **before** a batch: built-in browser UI,
-existing app HTTP API, or a combined HTTP-created session plus browser visual
-inspection. A route change requires a fresh run directory and a new result
-identity; never merge sessions or call a nonvisual run a browser pass. Preserve
-the same frozen scenarios and independent oracles across routes. Ordinary
-control-tool failures must not block unrelated engine, receipt, or Provider-
-disabled work; mark the affected UI oracle `unassessed` and continue on a
-labelled route. This is an evidence-level choice, not a product upload defect.
+## 2. 批前身份、隔离和原件
 
-The P08 real-Provider HTTP matrix below remains a separate, frozen batch with
-its own authorization and Provider ledger. The local control-route flexibility
-does not authorize a real Provider call or change formal publication defaults.
+- 先用`git --no-optional-locks worktree list --porcelain`核实际cwd/分支/HEAD；所有status/diff/diff --check同样显式无可选锁。清单覆盖实际源码、测试、脚本、依赖/配置及相关未跟踪文件，HEAD不足以代表候选。
+- 冻结前保存索引原始字节、大小和SHA，核暂存条目及dirty/untracked；原始字节漂移先停查现场，不改freeze、不放宽launcher。保所有无关文件，不reset/clean、整树覆盖、批量暂存或因失败删除材料。
+- 每批全新run_dir/session/运行身份，31证据环境变量逐项重定向，清单来自`scripts/testing/run_regression.py:EVIDENCE_ENVIRONMENT_NAMES`；在首次get_config/项目导入前隔离workspace/sessions。缺一个变量不得声称隔离完整。
+- 本地有限并行仅独立进程/服务、31路径/端口/会话隔离；先证明无污染再采用小并发。真实Provider始终串行准入，不能把本地并行解释为Provider并发。
+- 冻结原文件字节/SHA、上传顺序、提示/恢复选项、真实依赖、控制路线、独立oracle、源码/环境/配置/脚本摘要与原始账本。oracle由原需求/数据/方法独立确定，不从当前产品目录或模型覆盖反向生成。
+- 运行不改候选；保存原HTTP请求/响应、SDK原参数/返回及流块、回执/原件、接受答案、浏览器/导出和故障记录。结束封存到artifacts，ZIP成员逐SHA核验，tmp不能是唯一保留位置；不覆盖旧收据、不复用失败会话。
 
-### 1. Verify the rehearsal service before touching the browser
+## 3. 本地入口、长例与运行环境
 
-- Before launching, run `git worktree list --porcelain` and verify the selected
-  worktree contains both `.venv\Scripts\python.exe` and
-  `scripts\testing\run_p7_browser_rehearsal.py`.  Check that the chosen run
-  directory does not exist and that the port is not already listening.  These
-  are launch preconditions, not reasons to invent a different entry point.
-- Use the existing Provider-disabled entry point only:
+使用既有`scripts/testing/run_regression.py`。先相关quick/共享跨接口反例，再对最终冻结候选跑完整full-offline；阶段整库不得用paths裁小。开发中不每个切片重复整库，复用原证据必须明确同一来源/输入/方法/oracle/实现的范围。原18中断/未执行节点保留，不删分母。
 
-  ```powershell
-  .venv\Scripts\python.exe scripts\testing\run_p7_browser_rehearsal.py --port <port> --run-dir tmp\<fresh-run-dir>
-  ```
+90秒只作长例观察，不是自动超时或产品SLO。本轮Windows/CPython3.14两批在`faulthandler_timeout=60`触发时原生异常退出，故当前候选验证不再启用该进程内采样；保留原异常收据，使用进程活动/原件及经核安全的外部只读观察，不把采样工具失败归产品。不能按历史硬限脚本自动中断。用户已确认先采简单统计、表达改写、多源分析端到端耗时/调用/实际token，再确认硬门槛；现有真实工具/任务/调用上限保持。
 
-- The run directory must not already exist. Prefer starting the command as a long-lived Codex exec session and retain both its exec-session ID and the listening OS PID. Poll that same exec session during the batch. A detached `Start-Process -WindowStyle Hidden` may be used only when its PID and redirected stdout/stderr are retained; do not assume it survived a turn interruption or context compaction.
-- On Windows, `CreateProcessWithLogonW failed: 1909` is a command-host launch
-  failure: the rehearsal child did not start.  Do not retry the same default
-  command channel, change ports, switch launch methods, or debug the browser.
-  First verify that no PID/listener/run directory was created, then rerun the
-  exact command once through the approved elevated exec channel and retain its
-  exec-session ID.  If an interruption occurs after a launch returned a
-  session ID, poll that session and the health endpoint before considering any
-  restart.
-- Verify `http://127.0.0.1:<port>/__p7__/health` before navigating. The response must contain `"ok": true` and `"provider_enabled": false`.
-- Recheck the health endpoint before every major matrix group and immediately after any interrupted turn. If the page says the site cannot be reached or shows `Failed to fetch`, check the retained exec session/PID, listening port, health endpoint, stdout, and stderr first. Those messages mean the frontend could not reach the local service until proven otherwise; do not troubleshoot the page, upload control, fixture, or browser security policy until the service is healthy.
-- Never enable Provider transport for this rehearsal. At the end, verify `runtime.jsonl` has zero `forbidden_provider_transport` events and report actual Provider initiated calls as 0.
+Windows受限环境异常先用不含项目/Provider/MCP的空asyncio循环核本地socketpair；若确为命令执行通道问题，保栈和环境身份后用相同命令受控对照，不改产品/跳用例掩盖。已知`CreateProcessWithLogonW failed: 1909`是子进程未启动：核无PID/监听/目录后再按可用批准通道执行同一命令一次，不能同时换端口、入口和浏览器猜原因。工具自动审批拒绝时按实际阻断反馈，不借别的路径绕过。
 
-### 2. Select an available visual control capability
+完整批前先执行上述空loop预检，不能等数小时再判断环境。2026-10-27本轮完整收集在受限通道已报告8813项/pytest0，但OS进程卡在socketpair；无项目空loop同命令受限阻塞、正常通道0.000701秒完成，正常通道同候选完整收集15.77秒正常退出。[本轮外部只读栈](../../artifacts/trusted-answer-recovery-20261026-r1/asyncio-channel09-external-stacks.json)仅含函数/文件/行号，无注入/locals；停止前核了本批PID/路径/命令，因已证系统问题人工停止两个进程，非90秒自动超时。result.json记录pytest返回，必须同时核外层实际退出码及封存；不能只看result认定进程已闭合。该环境证据不解释旧F1耗时或其他批次。
 
-- Prefer the installed Browser capability for the existing Codex in-app browser
-  tab at `http://127.0.0.1:<port>/`. After a REPL reset, reacquire that tab by
-  URL before creating another. If `cua_repl` is the available interface, its
-  first call in a fresh session is:
+## 4. Provider禁用浏览器服务预检
 
-  ```javascript
-  let tab = await cua.getTab(
-    { url: "http://127.0.0.1:<port>/" },
-    { browser: "iab" },
-  );
-  ```
+启动前核所选工作树同时有`.venv\Scripts\python.exe`和`scripts\testing\run_p7_browser_rehearsal.py`，端口空闲、run_dir不存在。使用原入口：
 
-  Check the returned browser identity and URL. Use fresh accessibility/DOM
-  state and role/name locators where available. Do not substitute an unrelated
-  Chrome/Edge profile or add Playwright CLI/Selenium.
-- If this binding is unavailable, check the installed Browser plugin/runtime
-  once. The Computer Use skill prohibits operating the Codex desktop UI, so
-  it is not a fallback for the in-app browser. Mark visual oracles `unassessed`
-  and use the existing HTTP app path for nonvisual oracles. Do not infer that
-  a nearby click succeeded from pointer position alone.
-- HTTP may create/upload/chat in a session and the browser may subsequently
-  inspect that same session's visible answer, chart, export, and refresh. Such
-  a combined run assesses those visual oracles, while the upload picker remains
-  `unassessed`. Keep session IDs and control actions in one run record.
-- For a Provider-disabled HTTP-only run, use the same healthy rehearsal
-  service and its existing `/api/upload`, `/api/chat`, SSE, session, and export
-  endpoints. A bounded run-dir script may drive those endpoints; record its
-  digest, scenario inputs, upload ticket filename/SHA, session IDs, one
-  terminal per turn, persisted state, and `provider_calls=0`. This is app-path
-  evidence, not E3 visual evidence. Do not use the frozen real-Provider P08
-  driver against the rehearsal service or call the route a browser pass.
-
-### 3. Upload and verify through the selected route
-
-For a browser-upload oracle, first use the visible upload control with the
-Browser tool's `filechooser`. Attach the rejection handler when creating the
-promise so a timeout cannot reset the browser kernel:
-
-```javascript
-const chooserPromise = tab.playwright
-  .waitForEvent("filechooser", { timeoutMs: 10000 })
-  .catch(error => ({ error: String(error) }));
-await tab.playwright
-  .locator('label:has(input[type="file"])')
-  .first()
-  .click();
-const chooser = await chooserPromise;
-if (chooser.error) throw new Error(chooser.error);
-await chooser.setFiles(paths, { timeoutMs: 10000 });
+```powershell
+.venv\Scripts\python.exe scripts\testing\run_p7_browser_rehearsal.py --port <port> --run-dir tmp\<fresh-run-dir>
 ```
 
-- Resolve fixtures to absolute paths first and attach all files for a scenario
-  together. After any upload action, fetch fresh visible state and confirm each
-  filename and the returned upload ticket before sending the prompt.
-- If the visible control click misses or the filechooser bridge fails, capture
-  fresh UI evidence once. An official Browser `setFiles` on a verified file
-  control is permitted as a **new labelled UI procedure**; verify filenames
-  and tickets afterward. Do not repeatedly click guessed coordinates or use
-  Computer Use to operate the Codex window. If Browser upload is unavailable,
-  use the existing `/api/upload` HTTP route and mark the picker oracle
-  `unassessed`; do not call the product upload broken from automation alone.
+保留Codex长执行会话ID及OS PID并持续核同一进程。若用Start-Process，须`-WindowStyle Hidden`并保存PID和重定向stdout/stderr；不能假设跨中断后服务仍活着。先核`http://127.0.0.1:<port>/__p7__/health`的`ok=true`及`provider_enabled=false`再操作浏览器；每主要组前和中断后重核健康。
 
-### 4. Stable chat and confirmation operations
+页面无法连接或`Failed to fetch`先查原执行会话/PID、端口、health和stdout/stderr，服务正常后才诊断页面/上传/控制工具。不要为修浏览器误启Provider。结束核runtime中`forbidden_provider_transport=0`及实际Provider initiated calls=0。
 
-- Fill the visible `textarea`, then click the button named `发送消息`.
-- Start a fresh scenario with the button named `新建会话`; preserve same-session chains such as B02 -> B02-NEG and IC-B03 -> IC-B04-REUSE -> IC-B04-CHANGE.
-- Select clarification options by their visible radio label and click `提交`. Use `跳过` only where the matrix explicitly requires it.
-- Observe completion through a scenario-specific final sentence, clarification card, or fail-closed notice, then confirm `run_state.json` or the existing task/session API before starting the next session. `思考中...` can disappear while a tool is still running, so its disappearance alone is not a completion signal. Visible and hidden copies of text can coexist, so do not depend on an exact-text locator that requires a single match.
+## 5. 控制路线、上传与稳定操作
 
-### 5. Execute and evaluate the matrix consistently
+### 5.1 选路和可见性
 
-- Run the whole frozen matrix in order. For ordinary scenario failures, record the session ID and evidence and continue; diagnose and repair only after the batch finishes.
-- Preserve the established multi-turn browser sequences: B04 uses its frozen initial prompt followed in the same session by `【B04】继续第2步` through `【B04】继续第13步`; B03 and CONTENT-B03 send `好的，继续。` in the same session before using the compression dialog, because a single short turn is intentionally not compressible.
-- Stop a dependent path only for session/data isolation failure, incomplete event transport, evidence-level escalation, or whole-service unavailability.
-- Do not locally rerun only a failed scenario and present it as an uninterrupted complete batch. A separately frozen and authorized supplement may cover only an unfinished scenario when the earlier scenarios have intact, independently reviewable receipts and the interruption is an explicit Provider call cap. Record the two result identities and the supplement boundary; a code or route change affecting product behavior still needs the relevant complete batch again.
-- At the end, inspect browser console warnings/errors, refresh the required sessions, verify exports and persisted state, check unique terminal events, and reconcile the runtime trace.
-- Local scripted-browser evidence is not real-Provider, staging, production, or deployment evidence. A real-Provider batch requires a newly frozen exact commit, model, endpoint, fixture/prompt/oracle digest, matrix, budget, ledger path, and new explicit user authorization.
+批前选built-in browser、现有App HTTP或HTTP＋浏览器同会话组合；改变路线须新目录/身份，不拼session或用非视觉签浏览器通过。浏览器控制故障单列unassessed，继续不依赖视觉的安全本地工作，但完整S4/S5仍未通过。
 
-### 6. Preserve evidence and repository state
+优先现有Codex in-app browser，按当前Browser工具文档获取/重取准确URL与tab，核身份，使用新鲜DOM/可访问状态及角色/名称定位。重置REPL后先重新获取原tab，不随意创建替代。不可用时核安装的Browser运行时一次；不添加Playwright CLI/Selenium或新的测试框架，不用Computer Use操作Codex桌面窗口替代IAB。
 
-- Record the service PID, port, run directory, session IDs, stdout/stderr paths, matrix results, and Provider initiated call count in the existing implementation/audit record.
-- Do not add a new browser test framework, model-review call, probe family, or duplicate ledger mechanism.
-- Preserve unrelated dirty or untracked user files. Stage only named files and never reset or bulk-stage the worktree.
+HTTP可在原App `/api/upload`、`/api/chat`、SSE、会话/导出端点创建并执行，浏览器只读核同session的真实交付。上传picker未实际操作仍unassessed；HTTP上传不证明picker通过。Provider禁用HTTP测试不得把正式P08 real driver指向rehearsal冒充自然证据。
 
-## P08 HTTP-controlled matrix when browser automation is unusable
+### 5.2 上传、发送和确认
 
-The user authorized changing the control path on 2026-09-26 after confirming
-that manual upload works while automated clicks missed the control. Do not call
-this a product upload failure. A Provider-disabled local probe of the existing
-`/api/upload` → `/api/chat` → SSE → persisted session path completed with one
-terminal event and zero Provider calls in `tmp/phase9-http-probe-20260926-r1`.
+fixtures先解析绝对路径，按场景原要求一起上传；优先可见上传控件与当前Browser文件选择能力。控制超时保一次新鲜证据，官方file input setFiles可作为具名UI步骤，不能凭坐标猜成功。每次上传后核可见文件名、真实票据/SHA，再发送原提示。控制能力失败时可用HTTP并标picker未核，不能因此判产品上传有缺陷。
 
-- Keep the existing `run_p08_real_matrix.py` isolated service and authoritative
-  `provider-calls.jsonl` ledger. The frozen contract must identify
-  `control_route=local_http_api` and include the HTTP driver's digest. Freeze a
-  new HEAD, launcher/driver/contract, model, endpoint, fixtures, all M01–M06
-  prompts/oracles, a finite call cap and ledger path. Obtain explicit authorization
-  for that exact batch; the earlier browser-protocol r2 freeze is invalid for
-  this route. No real call may precede that authorization.
-- Use only `scripts/testing/run_p08_http_matrix.py` against the existing local
-  app endpoints. The driver posts frozen files to `/api/upload`, checks returned
-  filename and SHA256, passes those tickets to `/api/chat`, consumes SSE, checks
-  the single terminal against durable run state, and records session IDs. M04
-  uploads v1 and v2 in the frozen order within one session. M06 resumes only
-  the frozen business option. Do not silently retry a partial batch.
-- Run the whole matrix in order. Continue ordinary scenario failures; stop for
-  event/session isolation, Provider/accounting, or whole-service failures. Keep
-  the Provider ledger separate from HTTP control evidence. At the end reconcile
-  started/dispatched/failed counts, persisted sessions, exports and actual
-  Provider calls.
-- This route tests real model behavior through the normal app/AgentLoop/tools,
-  upload ticket binding, SSE and persistence. It does **not** test whether an
-  automated or human click opens the upload picker, visual claim rendering, or
-  a browser refresh. Mark those UI oracles `unassessed`; do not report full
-  browser E4 or Phase 5–8 exit from this batch alone. The user-confirmed manual
-  upload is context, not an auditable matrix receipt.
+发送使用真实textarea和“发送消息”；新独立场景用“新建会话”，同会话链不得重建。确认按冻结原选项选中并“提交”，仅原场景要求时“跳过”；无关确认不可为了继续而代答。观察真实确认卡、最终答复或fail-closed，再核run_state/原API唯一终态；“思考中”消失不单独代表工具已退出。
 
-### Call-cap supplement after an otherwise intact matrix
+保留原B04首问及同会话“【B04】继续第2步”至“第13步”；原B03/CONTENT-B03先同会话“好的，继续。”后压缩，单短轮不伪造可压缩。实际M01—M06、三确认与多轮顺序按当批原合同，不从此操作摘要生成新提示。
 
-If a frozen matrix reaches its explicit Provider call cap during its final
-scenario, keep the original freeze, ledger, sessions and failure record
-immutable. A user-authorized supplement may run only that unfinished scenario
-through the same app path, with its own fresh directory, freeze, finite cap,
-ledger and exact authorization. Freeze the prior freeze, ledger and HTTP result
-digests and the scenario scope; verify that the old ledger ended at the cap and
-the failed session has no resumable confirmation. Keep the original scenario
-fixtures, prompts and oracles. An already failed turn starts in a fresh isolated
-session; never mutate its old run state or restart an old ledger counter.
+### 5.3 组合路线检查点
 
-Report a composite assessment as two labelled result identities. Previously
-completed scenarios may retain their receipts, but the supplement cannot turn
-the original atomic batch into a pass or assess its visual oracles. If product
-code, model, endpoint, fixture, prompt, oracle or control route changes, do not
-splice results; run the relevant complete matrix on one new identity. Diagnose
-any ordinary semantic failures separately from this cost-saving supplement.
+沿原HTTP driver同进程/同账本使用`closed_ledger_stdin_v2`：冻结确认卡提交前暂停只读浏览器观察；每场景终点核answer/workbench/refresh，要求导出时加exports。浏览器不二次提交HTTP已执行动作，不增加模型/审核调用。
+
+每收据绑定scenario/session_id/checkpoint、本批证据JSON SHA、status（passed/failed/unassessed）、具名checks和实际截图/DOM/文件路径。checks是对象，如`{"confirmation":"passed"}`或`{"answer":"passed","workbench":"passed","refresh":"passed","exports":"passed"}`，evidence同层列表；形状错误、缺检查或未核不能签passed。旧错误收据只读回放诊断，不能事后改签。
+
+## 6. 矩阵执行、流闭合与停止
+
+普通产品失败先保存原请求/可见结果/会话与原件，再继续整个矩阵其他安全独立场景。driver只按预冻真实依赖传播blocked；任意partial不必然阻塞全部后续，执行继续也不抹掉失败。同会话依赖无法继续者具名blocked，不删分母；失败会话不续调、不局部重跑拼完整通过。
+
+| 情形 | 必需动作 |
+| --- | --- |
+| 正常业务/合同/内容失败且会话安全闭合 | 保失败及独立事实；停止真正依赖路径，继续安全独立场景，批后集中诊断 |
+| 已知SDK失败 | 先核调用记账、读取退出、会话隔离、唯一持久终态及原件；满足原闭合条件才停止该会话、继续安全独立场景 |
+| 已知流失败 | 核消费读取退出、底层流关闭、已收原块/SHA/块数、response_complete=false、归属及唯一终态，不能只因异常已捕获就认闭合；闭合后失败会话不续调 |
+| 未知在途/未证闭合、缺账、身份/权限/源SHA/隔离、鉴权/配置/限流、套餐上限、整服务故障 | 整批停止、保存现场、核原账本，不重试/换账户端点/绕过 |
+| 同类Provider错误连续两次 | 整批停止，即便分别可闭合也不自动第三次 |
+| 同根因两轮修复＋独立诊断仍失败 | 停自动第三轮，保历史轮次，集中裁决；不改批名或根因名清零 |
+
+原唯一Provider账本保存失败/主动关闭流已收块及SHA、received_chunks、response_complete与有界SDK状态；正常流明确complete=true。不得记异常原文/headers/密钥。保存不完整原件不证明传输退出、计费可核或回答可用；缺原件/未知块数的历史失败保缺口，不补造。
+
+部分/中断批永不成为完整自然通过。旧“最终M06达到调用上限后补跑”的历史特例不作为当前路线；旧补充身份保留，不把两批拼成原批通过。当前六场景按同候选统一执行，预算耗尽据实记状态，不能新增批绕重试/停止规则。
+
+## 7. 正式真实批预检与核定
+
+使用现有`scripts/testing/run_p08_real_matrix.py`、`run_p08_http_matrix.py`、`p08_real_matrix_contract.json`及原Provider账本；模型/端点/推理配置/依赖/launcher/driver/合同、原13CSV/20提示/3确认、oracle/路线及上限逐项冻结。过程和正式批有不同准入及授权，不能互借freeze或余额。
+
+正式S5先通过现有零调用预检，保留clean committed门及原索引；本轮尚无提交授权时按计划具名阻断，不改校验器。待具体批包可审且全部门满足，再请求当批精确授权，不提前Provider调用。两次正式批串行、各自完整并独立授权，上限各800；源码/模型/配置/输入/oracle改变重新累计。
+
+真实模型通过原App/AgentLoop/工具、上传票据、SSE和保存链；浏览器核同session的正文/图/确认/工作台/刷新/导出，HTTP本身不证明视觉或picker。主/审核调用、started/dispatched/failed/closed、已收块、终态、费用usage可得性逐项对账；未知不能补0或拿本地token估算替代actual usage。
+
+## 8. 收口、归档与交接
+
+结束核浏览器console、所需刷新、精确原答案/图/导出及实际下载打开、唯一终态和runtime/账本；核源码/索引原字节/.env不变。封存原件、清单、脚本摘要、服务/端口/进程/会话及状态，明确测试层级和未核内容；关闭本批专属服务/驱动/监听/临时页面，不影响其他用户会话。
+
+历史通过、accepted或工具成功不升级当前证据。只把本批实际状态更新到唯一计划，详细过程留audit；HTTP、浏览器、真实Provider、部署分别标识。性能依C24随行，不延长出口；当前必需正确性缺陷不豁免。具名本地检查点依C23授权及保全范围实施；外部推送/合并/删除工作树和正式S5批仍依各自精确授权。

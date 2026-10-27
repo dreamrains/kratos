@@ -1,3 +1,4 @@
+from tests.test_trusted_publication_pipeline import accept_all
 """Cross-turn reuse binds an exact accepted answer and current original receipts."""
 import pandas as pd
 import pytest
@@ -32,10 +33,10 @@ def test_current_exact_source_binding_selects_only_prior_verified_receipt(engine
     original=_accepted(loop)
     prior_ids={t["ref"] for t in original["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     # A newly calculated result does not become part of that original answer.
-    execute(loop,"run_python",{"code":"result = {'sum': float(get_dataset('orders')['amount'].sum())}"})
+    execute(loop,"run_python",{"code":"result = {'sum': float(get_dataset('orders')['amount'].sum())}",'inputs':['orders'],'outputs':[{'key':'sum','kind':'measurement'}]})
     current,requirement=_reuse(loop,original["answer_id"])
     assert set(requirement["claim_ids"])==prior_ids
-    answer=PublicationService(current).publish(draft(current)).as_dict()
+    answer=PublicationService(current,auditor=accept_all).publish(draft(current)).as_dict()
     assert next(r for r in answer["requirement_outcomes"] if r["requirement_id"]==requirement["id"])["status"]=="answered"
     assert {p["receipt_id"] for c in current.as_dict()["claims"] for p in c["basis_refs"]}=={p["receipt_id"] for c in original["source_snapshot"]["claims"] for p in c["basis_refs"]}
 
@@ -52,12 +53,12 @@ def test_prior_result_rejects_stale_or_ambiguous_source_and_unrendered_claim(eng
         reference=loop.messages[-1]["answer_ref"]
         (cfg.sessions_resolved/loop.session_id/reference["path"]).write_text("tampered",encoding="utf-8")
     else:
-        execute(loop,"run_python",{"code":"result = {'mean': float(get_dataset('orders')['amount'].mean())}"})
+        execute(loop,"run_python",{"code":"result = {'mean': float(get_dataset('orders')['amount'].mean())}",'inputs':['orders'],'outputs':[{'key':'mean','kind':'measurement'}]})
     current,requirement=_reuse(loop,answer_id)
     if fault=="new_unrendered_result":
         assert set(requirement["claim_ids"])=={t["ref"] for t in original["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
         assert all(c["target"]["tool"]=="describe_dataset" for c in current.as_dict()["claims"])
     else:
         assert requirement["claim_ids"]==[] and requirement["gap"]["status"]=="evidence_insufficient"
-        answer=PublicationService(current).publish(draft(current)).as_dict()
+        answer=PublicationService(current,auditor=accept_all).publish(draft(current)).as_dict()
         assert next(r for r in answer["requirement_outcomes"] if r["requirement_id"]==requirement["id"])["status"]!="answered"

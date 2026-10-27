@@ -2,7 +2,49 @@
 from copy import deepcopy
 import pandas as pd
 import numpy as np
-from .contracts import encode
+from .contracts import ContractError, digest, encode
+
+
+def _unit_declarations(state, receipt, name, versions):
+    """Read original user declarations and immutable native output contracts.
+
+    Native output contracts do not become user obligations. Their unit-column
+    bindings still belong to the executed producer and the original business.
+    """
+    active = {r['id']: r for r in state.answer_requirements
+              if r.get('lifecycle_status') == 'active' and r['id'] in receipt.get('requirement_ids', [])}
+    required = set(receipt.get('required_delivery_ids', []))
+    selected = {}
+    for req in active.values():
+        for delivery in req.get('necessary_deliveries', []):
+            selected[req['id'], delivery['id']] = (req, delivery, False)
+    for delivery in receipt.get('execution_deliveries', []):
+        req = active.get(delivery['requirement_id'])
+        if req is None:
+            continue
+        key = req['id'], delivery['id']
+        if key in selected:
+            if encode(selected[key][1]) != encode(delivery):
+                raise ContractError('source_unit_declaration', '同一单位声明的原义务与执行原件不一致。')
+        else:
+            selected[key] = (req, delivery, True)
+    return [(req, d, native) for req, d, native in selected.values()
+            if d['id'] in required and any(d['scope'].get('parameters', {}).get(k)
+                for k in ('source_unit_columns', 'formula_unit_columns'))
+            and (name in d['scope'].get('datasets', []) or any(
+                req.get('source_data_identities', {}).get(n, {}).get('version_id') in versions
+                for n in d['scope'].get('datasets', [])))]
+
+
+def source_unit_binding(state, receipt):
+    """Reuse remains bound to the original unit declarations, not only bytes."""
+    name = receipt.get('arguments', {}).get('name')
+    identity = receipt.get('data_identities', {}).get(name) or {}
+    versions = {v for v in [*identity.get('ancestor_version_ids', []), identity.get('version_id')] if v}
+    declarations = [(req['id'], delivery, native,
+                     {} if native else req.get('source_data_identities', {}))
+                    for req, delivery, native in _unit_declarations(state, receipt, name, versions)]
+    return digest(encode(declarations))
 
 
 def apply_source_units(context,receipt,result,facts):
@@ -11,20 +53,25 @@ def apply_source_units(context,receipt,result,facts):
     versions={v for v in [*(identity or {}).get('ancestor_version_ids',[]),(identity or {}).get('version_id')] if v}
     # A shared execution step does not merge independent objects' unit fields.
     # Ancestor-bound scopes remain relevant and keep the existing conservative gate.
-    declarations=[(req,d) for req in state.answer_requirements if req.get('lifecycle_status')=='active' and req['id'] in receipt.get('requirement_ids',[]) for d in req.get('necessary_deliveries',[]) if d['id'] in receipt.get('required_delivery_ids',[]) and any(d['scope'].get('parameters',{}).get(k) for k in ('source_unit_columns','formula_unit_columns'))
-        and (name in d['scope'].get('datasets',[]) or any(req.get('source_data_identities',{}).get(n,{}).get('version_id') in versions for n in d['scope'].get('datasets',[])))]
-    if not declarations:return facts
+    declarations=_unit_declarations(state, receipt, name, versions)
+    if not declarations:return facts, []
     # Keep the original execution plan as authority when a later plan replaces it.
-    plan=_source_unit_plan(context,receipt)
+    from .facts import load_execution_plan
+    plan=load_execution_plan(context,receipt)
     plan_scopes={(step['step_id'],d['id'],d['requirement_id']):d for step in plan.get('method_plan',[]) for d in step.get('required_deliveries',[])}
     valid_source=identity is not None and context.workspace._receipt_identity_matches(name,identity)
     proofs={};gaps=[]
-    for req,delivery in declarations:
+    for req,delivery,native in declarations:
         scope=delivery['scope'];params=scope['parameters'];mapping={**params.get('source_unit_columns',{}),**params.get('formula_unit_columns',{})}
+        if native:
+            from .requirements import business_receipt_current
+            owner_current = business_receipt_current(state, dict(receipt, requirement_ids=[req['id']]))
+        else:
+            owner_current = req.get('source_data_identities',{}).get(name)==identity
         for metric,column in mapping.items():
             reason=None;units=[];count=0;public_code='unit_unverified'
             if plan_scopes.get((receipt.get('step_id'),delivery['id'],req['id']))!=delivery:reason='执行前正式计划及单位声明不能核定。'
-            elif set(scope.get('datasets',[]))!={name} or req.get('source_data_identities',{}).get(name)!=identity or not valid_source:reason='源单位的当前对象、版本或原权限不能核定。'
+            elif set(scope.get('datasets',[]))!={name} or not owner_current or not valid_source:reason='源单位的当前对象、版本或原权限不能核定。'
             elif not _producer_unit_scope(receipt['tool_name'],delivery,metric,result):reason='该实际生产者的源单位范围尚未评估。'
             elif isinstance(column,dict) and result.get('parameters',{}).get('metric_formulas',{}).get(metric)!=params['comparison_formulas'][metric]:reason='实际原公式与正式交付的两端绑定不一致。'
             else:
@@ -37,7 +84,7 @@ def apply_source_units(context,receipt,result,facts):
             if previous and previous['column']!=column:
                 reason='同一度量的执行前源单位字段声明冲突。';proof['verified']=False
             proofs[metric]=proof
-            if reason:gaps.append(dict(receipt_id=rid,delivery_ids=[delivery['id']],metric=metric,code='source_unit_scope',reason=reason,
+            if reason:gaps.append(dict(receipt_id=rid,requirement_ids=[req['id']],delivery_ids=[delivery['id']],metric=metric,code='source_unit_scope',reason=reason,
                 public_context={'kind':'source_unit','code':public_code,'dataset':name,'metric':metric,'units':units}))
     failed={g['metric'] for g in gaps};kept=[]
     for claim in facts:
@@ -51,7 +98,7 @@ def apply_source_units(context,receipt,result,facts):
         if receipt['tool_name']=='analyze_time_series' and claim['basis_refs'][0]['result_path']!=['statistics']:
             kept.append(claim);continue
         # Counts and diagnostics remain independent of amount units.
-        if target.get('statistic') in {'missing_count','missing_pct','unique_values','top_values','rows'}:kept.append(claim);continue
+        if target.get('statistic') in {'missing_count','missing_pct','unique_values','top_values','rows','count'}:kept.append(claim);continue
         if matched & failed:continue
         multi=bool(product and product.get('kind')=='table' and len(metrics)>1)
         if not multi and len(matched)!=1:continue
@@ -69,36 +116,9 @@ def apply_source_units(context,receipt,result,facts):
                 target.setdefault('parameters',{})[key]=deepcopy(mapping)
                 if product:product.setdefault('parameters',{})[key]=deepcopy(mapping)
         kept.append(claim)
-    if gaps and kept:kept[0]['target']['source_unit_gaps']=gaps
-    return kept
-
-
-def _source_unit_plan(context,receipt):
-    """Read the original plan through its existing registered immutable artifact."""
-    from .facts import resolve_artifact
-    from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
-    from data_agent.session.history import list_artifacts
-    from data_agent.config import get_config
-    import json
-    def validate(plan,requirements=None):
-        if not isinstance(plan,dict):return None
-        check=validate_analysis_plan_contract(deepcopy(plan),answer_requirements=requirements,requirement_revision=plan.get('requirement_revision'))
-        return check.plan if check.ok and check.plan.get('id')==receipt.get('plan_id') and check.plan.get('plan_sha256')==receipt.get('plan_sha256') else None
-    current=context.analysis_state.analysis_plan or {}
-    if current.get('id')==receipt.get('plan_id') and current.get('plan_sha256')==receipt.get('plan_sha256'):
-        return validate(current,context.analysis_state.answer_requirements) or {}
-    own=get_config().sessions_resolved/context.session_id;prefix='sessions/'+context.session_id+'/'
-    for artifact in list_artifacts(context.session_id):
-        if not isinstance(artifact,dict):continue
-        reference=str(artifact.get('path','')).replace('\\','/')
-        if artifact.get('type')!='analysis_plan' or not reference.startswith(prefix+'analysis_flow/') or not artifact.get('sha256'):continue
-        reference=reference[len(prefix):]
-        try:
-            resolve_artifact(session_id=context.session_id,artifact_id=artifact['id'],path=reference,kind='analysis_plan',description=artifact.get('description','Original execution plan'),expected_sha256=artifact['sha256'])
-            plan=validate(json.loads((own/reference).read_bytes()))
-            if plan:return plan
-        except (ValueError,OSError,KeyError,TypeError):continue
-    return {}
+    # A missing fact must not erase its independently verified limitation.
+    # Neither the gap nor an unrelated surviving count is a user obligation.
+    return kept, gaps
 
 
 def _validate_source_unit_proof(claim,proof):

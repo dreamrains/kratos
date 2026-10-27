@@ -34,9 +34,9 @@ def _proposal(snapshot,claim,text):
 def _auditor(calls,disposition):
     def audit(candidate):
         calls.append(candidate)
-        return {"schema":"publication_audit.v2","snapshot_digest":candidate["snapshot_digest"],"draft_digest":candidate["draft_digest"],
-            "decisions":[{"part_id":p["part_id"],"disposition":disposition,"reason":"original bytes do not establish real-world provenance",
-                          "evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in candidate["parts"]]}
+        from tests.support.audit_return import bind,document
+        return bind(candidate,document(candidate,[{"part_id":p["part_id"],"disposition":disposition,"reason":"original bytes do not establish real-world provenance",
+                          "evidence_refs":p.get("support_refs") or p["requirement_ids"]+p["claim_refs"]} for p in candidate["parts"]]))
     return audit
 
 
@@ -73,7 +73,9 @@ def test_closed_class_findings_still_block_every_pass(engine):
         assert any(i["code"]=="invalid_fields" for i in answer["issues"])
         _assert_preserved(answer,snapshot)
         assert next(c for c in answer["source_snapshot"]["claims"] if c["id"]==claim["id"])["value"]==12
-    assert not calls
+    assert len(calls)==1
+    assert [p['kind'] for p in calls[0]['parts']]==['request']
+    assert all('value' not in n for n in calls[0]['answer_context']['nodes'])
 
 
 def test_appendix_renders_host_provenance_annotation(engine):
@@ -90,5 +92,6 @@ def test_appendix_without_flag_has_no_provenance_annotation(engine):
     snapshot,_=_source(engine)
     answer=PublicationService(snapshot).publish(draft(snapshot)).as_dict()
     assert ORIGIN_CLAUSE not in answer["body"] and "真实业务来源" not in answer["body"]
-    assert answer["audit_status"]=="not_applicable"
+    assert answer["audit_status"]=="unavailable"
+    assert answer['requirement_outcomes'][0]['status']!='answered'
     _assert_preserved(answer,snapshot)

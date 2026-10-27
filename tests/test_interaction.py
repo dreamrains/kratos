@@ -398,32 +398,69 @@ class TestAskUserQuestionTool:
 
 class TestCliSuspensionHandling:
     def test_cli_multi_question_suspension_prompts_sequentially(self, tmp_path, monkeypatch):
-        from data_agent.agent.loop import AgentLoop, UserConfirmationRequired, FinalResponse
+        from data_agent.agent.loop import AgentLoop, UserConfirmationRequired, FinalResponse, SuspendedForConfirmation
         from data_agent.config import get_config
         cfg=get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
         questions=[{"question":"Q1","options":[{"label":"A1"},{"label":"B1"}]},{"question":"Q2","options":[{"label":"A2"},{"label":"B2"}]}]
         loop=AgentLoop(client=None,session_id="cli_multi_question_test")
-        susp=loop._suspend_for_confirmation_request(UserConfirmationRequired(question="Q1; Q2",options=[],context=json.dumps(questions),confirmation_type="metric_scope"),turn_id="cli")
-        visible=json.loads(susp.context)
-        answers=[{"question_id":q["question_id"],"question":q["question"],"answer":value,"is_free_input":False} for q,value in zip(visible,["A1","B2"])]
-        with patch.object(loop,"_loop",return_value=FinalResponse(content="done")), patch("data_agent.tools.interaction._ask_multiple",return_value={"answers":answers,"count":2}) as multiple, patch("data_agent.tools.interaction._ask_single") as single:
-            result=loop._handle_cli_suspension(susp)
+        observed={}
+        def advance(user_input):
+            if "susp" not in observed:
+                # Enter through run_turn: the host creates this turn's budget
+                # before the original real runtime card captures its checkpoint.
+                execution=loop.context.turn_state
+                assert execution is not None
+                state=execution.checkpoint()["state"]
+                susp=loop._suspend_for_confirmation_request(UserConfirmationRequired(question="Q1; Q2",options=[],context=json.dumps(questions),confirmation_type="metric_scope"),turn_id=loop._publication_turn_id)
+                assert isinstance(susp,SuspendedForConfirmation)
+                observed.update(susp=susp,execution=execution,state=state)
+                return susp
+            assert loop.context.turn_state is observed["execution"]
+            assert loop.context.turn_state.checkpoint()["state"]==observed["state"]
+            return FinalResponse(content="done")
+        def answer_multiple(visible):
+            assert [(q["question"],[o["label"] for o in q["options"]]) for q in visible]==[("Q1",["A1","B1"]),("Q2",["A2","B2"])]
+            observed["visible"]=visible
+            answers=[{"question_id":q["question_id"],"question":q["question"],"answer":value,"is_free_input":False} for q,value in zip(visible,["A1","B2"])]
+            return {"answers":answers,"count":2}
+        with patch.object(loop,"_loop",side_effect=advance) as execute, patch("data_agent.tools.interaction._ask_multiple",side_effect=answer_multiple) as multiple, patch("data_agent.tools.interaction._ask_single") as single:
+            result=loop.run_turn("Q1; Q2")
         assert result=="done"
-        multiple.assert_called_once_with(visible);single.assert_not_called()
+        multiple.assert_called_once_with(observed["visible"]);single.assert_not_called()
+        assert execute.call_count==2
+        susp=observed["susp"]
         record=loop._confirmation_runtime().get(loop.session_id,susp.confirmation_id)
         assert record.status.value=="resolved"
         assert [item["answer"] for item in json.loads(record.response)]==["A1","B2"]
+        assert record.continuation_context["execution"]["state"]==observed["state"]
+        assert record.continuation_context["turn_id"]==loop._publication_turn_id
 
     def test_cli_suspension_preserves_multi_select(self, tmp_path, monkeypatch):
-        from data_agent.agent.loop import AgentLoop, UserConfirmationRequired, FinalResponse
+        from data_agent.agent.loop import AgentLoop, UserConfirmationRequired, FinalResponse, SuspendedForConfirmation
         from data_agent.config import get_config
         cfg=get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
         loop=AgentLoop(client=None,session_id="cli_multi_select_test")
-        susp=loop._suspend_for_confirmation_request(UserConfirmationRequired(question="Pick many",options=[{"label":"A"},{"label":"B"}],multi_select=True,confirmation_type="metric_scope"),turn_id="cli")
-        with patch.object(loop,"_loop",return_value=FinalResponse(content="done")), patch("data_agent.tools.interaction._ask_single",return_value={"answer":"A, B"}) as single:
-            result=loop._handle_cli_suspension(susp)
+        observed={}
+        def advance(user_input):
+            if "susp" not in observed:
+                execution=loop.context.turn_state
+                assert execution is not None
+                state=execution.checkpoint()["state"]
+                susp=loop._suspend_for_confirmation_request(UserConfirmationRequired(question="Pick many",options=[{"label":"A"},{"label":"B"}],multi_select=True,confirmation_type="metric_scope"),turn_id=loop._publication_turn_id)
+                assert isinstance(susp,SuspendedForConfirmation)
+                observed.update(susp=susp,execution=execution,state=state)
+                return susp
+            assert loop.context.turn_state is observed["execution"]
+            assert loop.context.turn_state.checkpoint()["state"]==observed["state"]
+            return FinalResponse(content="done")
+        with patch.object(loop,"_loop",side_effect=advance) as execute, patch("data_agent.tools.interaction._ask_single",return_value={"answer":"A, B"}) as single:
+            result=loop.run_turn("Pick many")
         assert result=="done" and single.call_args.kwargs["multi_select"] is True
-        assert loop._confirmation_runtime().get(loop.session_id,susp.confirmation_id).response==["A","B"]
+        assert execute.call_count==2
+        record=loop._confirmation_runtime().get(loop.session_id,observed["susp"].confirmation_id)
+        assert record.response==["A","B"]
+        assert record.continuation_context["execution"]["state"]==observed["state"]
+        assert record.continuation_context["turn_id"]==loop._publication_turn_id
 
     def test_invalid_questions_json_is_rejected_before_suspension(self):
         """显式多问题输入有错时明确拒绝，不能静默改成单问题。"""

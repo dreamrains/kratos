@@ -1,3 +1,5 @@
+from tests.support.publication_runtime import audit_execution_errors
+from tests.support.publication_runtime import published_refs
 from tests.support.rendered_text import has_numeric_literal
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: sessions. Shared fixtures have one owner."""
@@ -13,8 +15,18 @@ import os
 import pandas as pd
 import pytest
 from tests.support.publication_runtime import _NativeProductModel, draft, request
+from tests.support.execution_authorization import is_authorization_request, authorization_response
 from tests.test_publication_runtime_records import _askq_events
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
+
+def _s3_original_authorization(model,messages,tools,*,permitted):
+    """A named original-input oracle on the real independent typed call."""
+    assert is_authorization_request(tools)
+    value=json.loads(messages[-1]['content'])
+    assert value['schema']=='request_execution_authorization.v1'
+    model.authorization_requests.append(deepcopy(value))
+    return authorization_response(value,permitted=permitted)
+
 
 class _S3OriginalScopeProxy:
  active=None
@@ -22,16 +34,20 @@ class _S3OriginalScopeProxy:
  def stream_chat_structured(self,*a,**kw):return self.active.stream_chat_structured(*a,**kw)
 
 
-class _S3OriginalScopeFollowup:
- def __init__(self,text,answer):self.text=text;self.answer=answer
+from tests.support.publication_runtime import NativeRewriteModel
+class _S3OriginalScopeFollowup(NativeRewriteModel):
+ def __init__(self,text,answer):
+  super().__init__();self.text=text;self.answer=answer
  def chat(self,messages,system='',**kw):
-  from data_agent.llm.client import Response
-  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-  if system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return Response(text=json.dumps({'intent_type':'result_followup','requested_outputs':[{'kind':'presentation','exact_span':self.text,'source_answer_id':self.answer}]},ensure_ascii=False))
-  v=ScriptedClient._current_host_snapshot(messages,system);return Response(text=json.dumps({'schema':'answer_bindings.v2','snapshot_digest':v['snapshot_digest'],'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'claim','ref':c} for c in r['claim_ids']]} for r in v['requirements'] if not r['withdrawn']]},ensure_ascii=False))
- def stream_chat_structured(self,*a,**kw):
-  from data_agent.llm.client import StreamTextDelta,StreamComplete
-  r=self.chat(*a,**kw);yield StreamTextDelta(r.text);yield StreamComplete(r)
+  if is_authorization_request(kw.get('tools')):
+      # The original followup explicitly asks for exact re-delivery, no compute.
+      return _s3_original_authorization(self,messages,kw['tools'],permitted=())
+  if '审核数据相关开放片段' in system:return super().chat(messages,system,**kw)
+  from data_agent.llm.client import Response,ToolCall
+  view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+  slots=[slot for slot,answer in view['answer_slots'].items() if answer==self.answer]
+  assert len(slots)==1,'Exact originally requested accepted answer must be offered.'
+  return Response(tool_calls=[ToolCall('exact_original','rewrite_answer',dict(source_answer=slots[0],audience='plain',scope='turn',content=[]))])
 
 
 def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_export(engine,monkeypatch):
@@ -49,15 +65,16 @@ def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_exp
    assert len([d for k,d in events if k=='turn_end'])==1 and answer['requirement_outcomes'][-1]['status']=='answered',answer
    if i==1:first=answer['answer_id']
   text='请只重新交付原答案'+first+'的q1四组排行，不重新计算，也不引用其他来源。';proxy.active=_S3OriginalScopeFollowup(text,first);resp=h.post('/api/chat',json={'session_id':sid,'message':text});events=[(x.split('\n',1)[0][7:],json.loads(x.split('\ndata: ',1)[1])) for x in resp.get_data(as_text=True).split('\n\n') if x.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);last=read_answer(sid,saved['messages'][-1]['answer_ref']);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));receipts=state['tool_receipts'];first_receipt=receipts[0];ctx=manager.get(sid).context
+ root=cfg.sessions_resolved/sid;saved=load_session(sid);last=read_answer(sid,saved['messages'][-1]['answer_ref']);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));receipts=state['tool_receipts'];first_receipt=next(r for r in receipts if r['tool_name']=='top_n' and r['arguments']['name']=='q1');ctx=manager.get(sid).context
  with use_agent_context(ctx):
-  direct=load_receipt_result(session_id=sid,receipt_id=first_receipt['id']);filtered=collect_products(ctx.analysis_state,sid,receipt_ids={first_receipt['id']});md=export_assistant_reply(sid,last['body'],'md')
+  direct=load_receipt_result(session_id=sid,receipt_id=first_receipt['id']);filtered=collect_products(ctx.analysis_state,sid,receipt_ids={first_receipt['id']});ambiguous=export_assistant_reply(sid,last['body'],'md');md=export_assistant_reply(sid,last['body'],'md',reply_id=saved['messages'][-1]['reply_id'])
  with app.test_client() as h:
   api_content=h.post('/api/sessions/'+sid+'/export-reply',json={'content':last['body'],'format':'md'});api_id=h.post('/api/sessions/'+sid+'/export-reply',json={'reply_id':saved['messages'][-1]['reply_id'],'format':'md'})
  import os
  O=Path(os.environ.get('DATA_AGENT_S3_ORIGINAL_SCOPE_EVIDENCE',str(cfg.sessions_resolved/'scope_evidence')));O.mkdir(parents=True,exist_ok=True)
- with (O/'before-export-assert.json').open('x',encoding='utf-8') as f:json.dump({'answer':last,'state':state,'direct':md,'api_content':{'status':api_content.status_code,'body':api_content.get_json()},'api_id':{'status':api_id.status_code,'body':api_id.get_json()},'session_dir':str(root),'turns':turns,'filtered_claims':filtered[0],'first_receipt':first_receipt,'provider_calls':0},f,ensure_ascii=False,indent=2,default=str)
- assert 'artifact_path' in md and api_content.status_code==200, 'exact accepted body rejected by direct and API content export'
+ with (O/'before-export-assert.json').open('x',encoding='utf-8') as f:json.dump({'answer':last,'state':state,'direct':md,'ambiguous':ambiguous,'api_content':{'status':api_content.status_code,'body':api_content.get_json()},'api_id':{'status':api_id.status_code,'body':api_id.get_json()},'session_dir':str(root),'turns':turns,'filtered_claims':filtered[0],'first_receipt':first_receipt,'provider_calls':0},f,ensure_ascii=False,indent=2,default=str)
+ assert ambiguous['error_type']=='ambiguous_reply' and api_content.status_code==400 and api_content.get_json()['error_type']=='ambiguous_reply'
+ assert 'artifact_path' in md and api_id.status_code==200
  mdpath=root/'reports'/md['artifact_path'].split('/')[-1]
  with (O/'actual.md').open('xb') as f:f.write(mdpath.read_bytes())
  with (O/'actual.json').open('x',encoding='utf-8') as f:json.dump({'turns':turns,'followup':{'text':text,'events':events,'refresh':refresh,'answer':last},'state':state,'first_receipt':first_receipt,'direct_result':direct[2],'filtered_claims':filtered[0],'session_dir':str(root),'md':md,'provider_calls':0},f,ensure_ascii=False,indent=2,default=str)
@@ -66,37 +83,60 @@ def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_exp
  assert all(c['basis_refs'][0]['receipt_id']==first_receipt['id'] for c in filtered[0]) and filtered[0]
  admitted={x['ref'] for x in last['render_trace'] if x['kind']=='claim' and x['disposition']=='accepted'};claims=[c for c in last['source_snapshot']['claims'] if c['id'] in admitted];assert claims and all(c['scope']['dataset']=='q1' for c in claims)
  assert '| D | 999 |' in last['body'] and not has_numeric_literal(last['body'], '1998') and all(c['value']!=4995 for c in claims)
- assert last['requirement_outcomes'][-1]['status']=='partial' and 'interpretation' in last['requirement_outcomes'][-1]['reason']
+ assert all(o['status']=='answered' for o in last['requirement_outcomes'])
  assert last['body'] in mdpath.read_text(encoding='utf-8')
  idpath=cfg.sessions_resolved.parent/api_id.get_json()['artifact_path']
  assert last['body'] in idpath.read_text(encoding='utf-8')
+
+
+def _s3_original_comparison_product(claim,dataset,path,kind,quantity=None):
+ """Locate the original native product by its actual receipt and result path."""
+ target=claim.get('target',{});product=target.get('business_product',{});basis=claim.get('basis_refs',[])
+ return (target.get('tool')=='compare_periods' and target.get('dataset')==dataset
+     and claim.get('scope',{}).get('dataset')==dataset and len(basis)==1
+     and basis[0].get('tool_name')=='compare_periods' and basis[0].get('result_path')==path
+     and product.get('kind')==kind and product.get('metrics')==['amount']
+     and product.get('parameters',{}).get('comparison_output')==('comparison' if kind=='table' else 'measurement')
+     and (quantity is None or product.get('quantity')==quantity))
+
+
+def _comparison_products(dataset):
+ return [{'kind':'claim','tool':'compare_periods','dataset':dataset,'product_kind':'table',
+          'parameters':{'comparison_output':'comparison'}}]
 
 
 def _s3_budget_evidence(cfg):
  p=Path(os.environ.get('DATA_AGENT_S3_ORIGINAL_BUDGET_EVIDENCE',str(cfg.sessions_resolved/'budget_evidence')));p.mkdir(parents=True,exist_ok=True);return p
 
 
-def _s3_budget_output(cfg,name,value):
+def _s3_budget_output(cfg,name,value,*,model=None):
+ if model is not None:
+  # Old requests are main-call input-budget observations. Preserve them and
+  # report the new front call and original once review as separate actual
+  # fixture invocations, including their combined observed physical count.
+  assert len(model.authorization_requests)==1
+  counts={'authorization':len(model.authorization_requests),'main':len(model.requests),'review':len(model.audit_requests)}
+  value=dict(value,authorization_requests=model.authorization_requests,audit_requests=model.audit_requests,
+      llm_calls_by_purpose=counts,observed_physical_llm_calls=sum(counts.values()))
  with (_s3_budget_evidence(cfg)/(name+'.json')).open('x',encoding='utf-8') as f:json.dump(value,f,ensure_ascii=False,indent=2,default=str)
 
 
 class _S3OriginalBudgetModel(_NativeProductModel):
- def __init__(self,*a,**kw):super().__init__(*a,**kw);self.requests=[]
+ def __init__(self,*a,**kw):
+  # These fixed authors request original upload statistics/ranking/details;
+  # this list comes from that input family, never products or audit outcomes.
+  kw.setdefault('authorization_permissions',('load_data','tool_search','start_analysis','describe_dataset','top_n','read_file'))
+  super().__init__(*a,**kw);self.requests=[]
  def chat(self,messages,system='',tools=None,**kw):
-  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-  if system!='你是一个JSON输出器，只返回JSON，不要其他内容。':self.observe(messages,system,tools)
-  response=super().chat(messages,system=system,tools=tools,**kw)
-  if system=='你是一个JSON输出器，只返回JSON，不要其他内容。' and getattr(self,'explain',False):
-   data=json.loads(response.text);data['requested_outputs'][0]['purposes']=['interpretation'];response.text=encode(data)
-  return response
-
+  if '<accepted_answer_contract>' in system:self.observe(messages,system,tools)
+  return super().chat(messages,system=system,tools=tools,**kw)
  def observe(self,messages,system,tools):
-  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
   from data_agent.llm.request_policy import resolve_request_budget
   from data_agent.config import get_config
   from data_agent.llm.client import _convert_tools
-  c=get_config();v=ScriptedClient._current_host_snapshot(messages,system);pol=resolve_request_budget(c.model_id,c,c.max_tokens)
-  self.requests.append({'view':v,'tools_closed':tools is None,'budget':pol.estimate([{'role':'system','content':system}]+messages,_convert_tools(tools) if tools else None)})
+  c=get_config();v=json.loads(system.split('</accepted_answer_contract>\n',1)[1]);pol=resolve_request_budget(c.model_id,c,c.max_tokens)
+  names={(t.get('function') or t)['name'] for t in tools or []}
+  self.requests.append({'view':v,'tools_closed':not names or names<={'submit_answer','rewrite_answer'},'offered_tools':sorted(names),'budget':pol.estimate([{'role':'system','content':system}]+messages,_convert_tools(tools) if tools else None)})
 
 
 @pytest.mark.parametrize('mode',['soft','hard'])
@@ -114,12 +154,12 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None
- _s3_budget_output(cfg,'normal_'+mode,{'requests':model.requests,'calls':model.calls,'events':events,'saved':saved,'answer':answer,'ticket':ticket,'raw_sha256':hashlib.sha256(raw).hexdigest(),'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0,'refresh':refresh})
+ _s3_budget_output(cfg,'normal_'+mode,{'requests':model.requests,'calls':model.calls,'events':events,'saved':saved,'answer':answer,'ticket':ticket,'raw_sha256':hashlib.sha256(raw).hexdigest(),'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0,'refresh':refresh},model=model)
  assert answer is not None,events
- assert model.calls==['describe_dataset','record_analysis_plan','top_n']
+ assert [name for name in model.calls if name!="tool_search"]==["start_analysis",'top_n']
  assert all(x['budget']['tokens']<=x['budget']['input_allowance'] for x in model.requests)
  final=model.requests[-1]['view'];assert bool(final.get('model_view_issue'))==(mode=='hard'),[(len(x['view'].get('claims',[])),x['budget']['tokens'],x['view'].get('model_view_issue')) for x in model.requests]
- claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in answer['source_snapshot']['requirements'][0]['claim_ids']];rows=next(c['value'] for c in claims if isinstance(c['value'],list));assert len(rows)==n and rows[0]['amount']==2999 and rows[-1]['amount']==0
+ claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')];rows=next(c['value'] for c in claims if isinstance(c['value'],list));assert len(rows)==n and rows[0]['amount']==2999 and rows[-1]['amount']==0
  assert '| 2999 |' in answer['body'] and '| 0 |' in answer['body']
  if mode=='soft':assert final['model_view_budget']['expanded_past_soft_target']
  else:assert answer['requirement_outcomes'][0]['status']=='partial' and '预算' in answer['requirement_outcomes'][0]['reason']
@@ -132,9 +172,17 @@ def test_s3_original_e05_reference_cross_interface(engine,route,fault):
  from data_agent.agent.publication.runtime import snapshot_for_turn,model_publication_context
  from data_agent.tools.registry import registry
  from data_agent.tools.file_ops import read_file
- loop,cfg=engine;loop.context.workspace.add('orders',pd.DataFrame({'amount':range(3000),'label':['row-'+str(i) for i in range(3000)]}));request(loop,'报告全部条数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}});rid,_=execute(loop,'top_n',{'name':'orders','n':3000});host=snapshot_for_turn(loop);before=host.as_dict();v=model_publication_context(host,loop.context.analysis_state,budget=1000000)
- assert v['deferred_details']
- d=next(x for x in v['deferred_details'] if x['receipt_id']==rid);fp=cfg.sessions_resolved/loop.session_id/d['result_ref'];raw=fp.read_bytes();digest=hashlib.sha256(raw).hexdigest();args={'path':d['result_ref'],'expected_sha256':d['file_sha256'],'offset':0}
+ from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+ from data_agent.agent.publication.runtime import publication_prompt
+ loop,cfg=engine;frame=pd.DataFrame({'amount':range(3000),'label':['row-'+str(i) for i in range(3000)]});loop.context.workspace.add('orders',frame)
+ assert loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
+ native_operation_request(loop,'报告全部条数',['interpret_dataset','start_analysis','top_n'])
+ from tests.test_native_business_contracts import seed
+ seed(loop)
+ native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
+ rid,_=native_tool_receipt(loop,'automatic','top_n',{'name':'orders','n':3000})
+ host=snapshot_for_turn(loop);before=host.as_dict();v=json.loads(publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
+ d=next(x for x in v['product_details'] if x['receipt_id']==rid);fp=cfg.sessions_resolved/loop.session_id/d['result_ref'];raw=fp.read_bytes();digest=hashlib.sha256(raw).hexdigest();args={'path':d['result_ref'],'expected_sha256':d['file_sha256'],'offset':0}
  if fault=='hash':args['expected_sha256']='0'*64
  if fault=='tail':fp.write_bytes(raw+b'changed')
  pages=[];offsets=[]
@@ -155,23 +203,39 @@ def test_s3_original_e05_reference_cross_interface(engine,route,fault):
 class _S3OriginalReferenceModel(_S3OriginalBudgetModel):
  def __init__(self,*a,fault=False,**kw):super().__init__(*a,**kw);self.read_step=0;self.pages=[];self.reference=None;self.fault=fault
  def chat(self,messages,system='',tools=None,**kw):
-  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
   from data_agent.llm.client import Response,ToolCall
-  if self.step>=3 and system!='你是一个JSON输出器，只返回JSON，不要其他内容。' and self.read_step<2:
+  main='<accepted_answer_contract>' in system
+  v=json.loads(system.split('</accepted_answer_contract>\n',1)[1]) if main else {}
+  if main and not self.actions and self.read_step<2:
    self.observe(messages,system,tools)
-   v=ScriptedClient._current_host_snapshot(messages,system)
+   offered={(t['function'] if 'function' in t else t)['name'] for t in tools or []}
+   if 'read_file' not in offered:
+    self.calls.append('tool_search')
+    return Response(tool_calls=[ToolCall('e05_search','tool_search',{'keyword':'read_file'})])
    if self.read_step==0:
-    self.reference=v['deferred_details'][-1];args={'path':self.reference['result_ref'],'expected_sha256':self.reference['file_sha256'],'offset':0}
+    self.reference=v['product_details'][-1];args={'path':self.reference['result_ref'],'expected_sha256':self.reference['file_sha256'],'offset':0}
    else:
-    tool=next(m for m in reversed(messages) if m.get('role')=='tool');page=json.loads(tool['content']);self.pages.append(page);args={'path':self.reference['result_ref'],'expected_sha256':('0'*64 if self.fault else self.reference['file_sha256']),'offset':max(0,page['total_chars']-2000)}
-   self.read_step+=1;self.calls.append('read_file');return Response(tool_calls=[ToolCall('e05_read_'+str(self.read_step),'read_file',args)])
-  if self.read_step==2 and not getattr(self,'read_done',False):
-   self.read_done=True;self.pages.append(json.JSONDecoder().raw_decode(next(m['content'] for m in reversed(messages) if m.get('role')=='tool'))[0])
-  return super().chat(messages,system=system,tools=tools,**kw)
+    page=json.JSONDecoder().raw_decode(next(m['content'] for m in reversed(messages) if m.get('role')=='tool'))[0]
+    self.pages.append(page);args={'path':self.reference['result_ref'],'expected_sha256':('0'*64 if self.fault else self.reference['file_sha256']),'offset':max(0,page['total_chars']-2000)}
+   self.read_step+=1;self.calls.append('read_file')
+   return Response(tool_calls=[ToolCall('e05_read_'+str(self.read_step),'read_file',args)])
+  if main and self.read_step==2 and not getattr(self,'read_done',False):
+   self.read_done=True
+   page=json.JSONDecoder().raw_decode(next(m['content'] for m in reversed(messages) if m.get('role')=='tool'))[0]
+   self.pages.append(page)
+   if self.fault:
+    # This execution error ends its owned turn; no accepted replacement is
+    # manufactured. The public failure itself is asserted by the test.
+    raise AssertionError('Failed original-read turn must already have stopped.')
+  response=super().chat(messages,system=system,tools=tools,**kw)
+  if main and response.tool_calls[0].name=='submit_answer':
+   response.tool_calls[0].arguments['products']=[slot for slot,p in v['product_slots'].items()
+    if p.get('target',{}).get('business_product',{}).get('parameters',{}).get('topn_output')=='n']
+  return response
 
 
 @pytest.mark.parametrize('fault',[False,True])
-def test_s3_original_e05_normal_deferred_read(engine,monkeypatch,fault):
+def test_s3_original_e05_normal_original_detail_read(engine,monkeypatch,fault):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
@@ -181,9 +245,15 @@ def test_s3_original_e05_normal_deferred_read(engine,monkeypatch,fault):
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None
- _s3_budget_output(cfg,'normal_reference_'+str(fault),{'requests':model.requests,'calls':model.calls,'pages':model.pages,'reference':model.reference,'events':events,'saved':saved,'answer':answer,'ticket':ticket,'raw_sha256':hashlib.sha256(raw).hexdigest(),'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0})
+ _s3_budget_output(cfg,'normal_reference_'+str(fault),{'requests':model.requests,'calls':model.calls,'pages':model.pages,'reference':model.reference,'events':events,'saved':saved,'answer':answer,'ticket':ticket,'raw_sha256':hashlib.sha256(raw).hexdigest(),'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0},model=model)
+ if fault:
+  assert answer is None and [d['status'] for e,d in events if e=='turn_end']==['failed'],events
+  assert 'file_changed' in audit_execution_errors(manager.get(sid).messages)
+  assert not any('file_changed' in str(d.get('execution_notice','')) for e,d in events if e=='turn_end')
+  assert [name for name in model.calls if name!="tool_search"]==["start_analysis",'top_n','read_file','read_file']
+  return
  assert answer is not None,events
- assert model.calls==['describe_dataset','record_analysis_plan','top_n','read_file','read_file'] and len(model.pages)==2,events
+ assert [name for name in model.calls if name!="tool_search"]==["start_analysis",'top_n','read_file','read_file'] and len(model.pages)==2,events
  assert '3000' in answer['body'] and 'row-0' not in answer['body']
  if fault:assert 'file_changed' in encode(model.pages[-1])
  else:assert 'row-0' in model.pages[-1]['content'] and model.pages[-1]['sha256']==model.reference['file_sha256']
@@ -193,14 +263,17 @@ def test_s3_original_e05_normal_deferred_read(engine,monkeypatch,fault):
 def test_s3_original_e09_cached_publication_refreshes_exact_evidence(engine,change):
  from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
  from data_agent.session.history import load_canonical_history
- loop,cfg=engine;request(loop,'报告当前真实行数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}});rid,_=execute(loop,'describe_dataset',{'name':'orders'});first=snapshot_for_turn(loop);before=first.as_dict();body,error=publish(loop,draft(first));assert error is None;old_service=loop._publication_service
+ from data_agent.agent.publication.contracts import PreparedDraft,ContractError
+ from data_agent.agent.publication.service import PublicationService
+ loop,cfg=engine;request(loop,'报告当前真实行数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}});rid,_=execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]});first=snapshot_for_turn(loop);before=first.as_dict();old_service=PublicationService(first);loop._publication_service=old_service;assert not getattr(loop,"_publication_audit_used",False)
  receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid);path=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];physical=path.read_bytes()
- if change=='new_receipt':execute(loop,'describe_dataset',{'name':'orders'})
+ if change=='new_receipt':execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
  elif change=='tamper':path.write_bytes(physical+b'changed')
  else:path.unlink()
  second=snapshot_for_turn(loop);assert second.digest!=first.digest and first.as_dict()==before
- rejected,reason=publish(loop,draft(first));assert rejected is None and reason
- second=snapshot_for_turn(loop)  # Format-recovery history is itself canonical input.
+ with pytest.raises(ContractError) as stale:publish(loop,PreparedDraft(draft(first),first.digest))
+ reason={"code":stale.value.code,"reason":str(stale.value)};assert stale.value.code=="request_terminal_draft"
+ second=snapshot_for_turn(loop)  # Recheck after rejected issued identity; no second review budget is granted.
  body,error=publish(loop,draft(second));assert error is None;answer=loop._accepted_answer;assert loop._publication_service is not old_service
  assert answer['source_snapshot']==second.as_dict() and answer['snapshot_digest']==second.digest
  assert commit(loop,{'role':'assistant'},body) is None
@@ -224,18 +297,22 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
    seen.append({'raw':raw,'issued_snapshot':loop._publication_runtime[1].as_dict(),'issued_digest':loop._publication_runtime[1].digest});receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='top_n');path=cfg.sessions_resolved/sid/receipt['detail_ref']['path'];seen[0]['path']=str(path);seen[0]['preimage_hex']=path.read_bytes().hex()
    if change=='tamper':path.write_bytes(path.read_bytes()+b'changed')
    else:path.unlink()
-  return original(loop,raw)
+  try:return original(loop,raw)
+  except runtime.ContractError as exc:
+   seen[0]['failure_code']=exc.code;seen[0]['failure_reason']=str(exc);raise
  monkeypatch.setattr(runtime,'publish',late)
  raw=b'group,amount\nA,1\nB,2\nC,3\nD,999\n'
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);last=saved['messages'][-1];answer=read_answer(sid,last['answer_ref']) if last.get('answer_ref') else None
- _s3_budget_output(cfg,'normal_cache_'+change,{'fault':seen,'calls':model.calls,'requests':model.requests,'events':events,'saved':saved,'refresh':refresh,'answer':answer,'provider_calls':0})
- assert answer and len(seen)==1 and model.calls==['describe_dataset','record_analysis_plan','top_n'],events
- assert answer['snapshot_digest']!=seen[0]['issued_digest']
- assert not any(c.get('target',{}).get('tool')=='top_n' for c in answer['source_snapshot']['claims'])
- assert answer['requirement_outcomes'][0]['status'] in {'not_computed','evidence_insufficient'} and '| D | 999 |' not in answer['body']
- assert answer['body']==last['content']==[v for k,v in events if k=='turn_end'][0]['reply_content']
+ _s3_budget_output(cfg,'normal_cache_'+change,{'fault':seen,'calls':model.calls,'requests':model.requests,'events':events,'saved':saved,'refresh':refresh,'answer':answer,'provider_calls':0},model=model)
+ assert answer is None and len(seen)==1 and [name for name in model.calls if name!='tool_search']==['start_analysis','top_n'],events
+ assert [d['status'] for k,d in events if k=='turn_end']==['failed']
+ assert not any(m.get('answer_ref') for m in saved['messages'])
+ assert not any('| D | 999 |' in str(d.get('text','')) for k,d in events if k=='text_delta')
+ loop=manager.get(sid)
+ assert seen[0]['failure_code']=='request_terminal_draft' and 'stale_terminal_products' in seen[0]['failure_reason']
+ assert not loop.context.analysis_state.accepted_answers
 
 
 def _s3_compact_integrity_evidence(cfg):
@@ -337,60 +414,72 @@ def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_m
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
  from data_agent.agent.publication.runtime import read_answer
- _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False);original=AgentLoop._complete_analysis_turn;sid='original_e10_tool_budget_'+behavior
+ _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False);original=AgentLoop._prepare_analysis_turn;sid='e10_'+hashlib.sha256(behavior.encode('utf-8')).hexdigest()[:8]
  def prepare(loop,*a,**kw):
   result=original(loop,*a,**kw)
   if loop.session_id==sid:loop.context.turn_state.budget.max_tool_calls=2
   return result
- monkeypatch.setattr(AgentLoop,'_complete_analysis_turn',prepare)
+ monkeypatch.setattr(AgentLoop,'_prepare_analysis_turn',prepare)
  class FinalizationModel(_S3OriginalBudgetModel):
   def chat(self,messages,system='',tools=None,**kw):
-   if self.step>=4 and system!='你是一个JSON输出器，只返回JSON，不要其他内容。' and behavior in {'tool_again','transport'}:
+   names={(t.get('function') or t)['name'] for t in tools or []}
+   if '<accepted_answer_contract>' in system and names and names<={'submit_answer','rewrite_answer'}:
     self.observe(messages,system,tools)
     if behavior=='transport':raise ConnectionError('controlled terminal transport failure')
     from data_agent.llm.client import Response,ToolCall
-    return Response(tool_calls=[ToolCall('closed_attempt','top_n',self.args)])
+    if behavior=='tool_again':return Response(tool_calls=[ToolCall('closed_attempt','top_n',self.args)])
+    from tests.support.publication_runtime import public_product_slots
+    view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+    return Response(tool_calls=[ToolCall('budget_terminal','submit_answer',{'content':[],'products':public_product_slots(view,[{'kind':'claim','tool':'describe_dataset','statistic':'rows'}])})])
    return super().chat(messages,system=system,tools=tools,**kw)
  if behavior=='savefail':
   import data_agent.session.history as store
   monkeypatch.setattr(store,'commit_accepted_answer',lambda *a,**kw:(_ for _ in ()).throw(OSError('controlled final save failure')))
- text='分析上传数据，将其命名为experiment；报告原表行数和按amount降序的全部四组记录，保留无法计算的具体缺口。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=FinalizationModel(text,'experiment','top_n',{'name':'experiment','n':4,'sort_by':'amount','ascending':False,'columns':'group,amount'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}},{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':params}}],preparatory_calls=[('describe_dataset',{'name':'experiment'})]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;raw=b'group,amount\nA,1\nB,2\nC,3\nD,999\n'
+ text='分析上传数据，将其命名为experiment；报告原表行数和按amount降序的全部四组记录，保留无法计算的具体缺口。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=FinalizationModel(text,'experiment','top_n',{'name':'experiment','n':4,'sort_by':'amount','ascending':False,'columns':'group,amount'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}},{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':params}}],preparatory_calls=[('describe_dataset',{'name':'experiment'})],expected_result_available=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;raw=b'group,amount\nA,1\nB,2\nC,3\nD,999\n'
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;response=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;state=manager.get(sid).context.analysis_state;turn=manager.get(sid).context.turn_state
- _s3_budget_output(cfg,'normal_tool_budget_'+behavior,{'events':events,'saved':saved,'refresh':refresh,'answer':answer,'receipts':state.tool_receipts,'calls':model.calls,'requests':model.requests,'executed_nonmeta_calls':turn.tool_calls,'max_tool_calls':turn.budget.max_tool_calls,'provider_calls':0})
- assert len(model.requests)==5 and model.requests[-1]['tools_closed']
+ _s3_budget_output(cfg,'normal_tool_budget_'+behavior,{'events':events,'saved':saved,'refresh':refresh,'answer':answer,'receipts':state.tool_receipts,'calls':model.calls,'requests':model.requests,'executed_nonmeta_calls':turn.tool_calls,'max_tool_calls':turn.budget.max_tool_calls,'provider_calls':0},model=model)
+ assert model.requests and model.requests[-1]['tools_closed']
+ assert model.requests[-1]['offered_tools']==['rewrite_answer','submit_answer']
  ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1
- if behavior in {'transport','savefail'}:
+ if behavior in {'transport','savefail','tool_again'}:
   assert not answer and ends[0]['status']=='failed'
   assert turn.tool_calls==2 and not any(r['tool_name']=='top_n' for r in state.tool_receipts)
   return
  assert answer and answer['requirement_outcomes'][0]['status']=='partial',events
  assert ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']==msg['content']
  assert turn.tool_calls==2 and not any(r['tool_name']=='top_n' for r in state.tool_receipts)
- assert any('budget_exceeded' in (m.get('content') or '') for m in saved['messages'] if m.get('role')=='tool')
+ assert manager.get(sid)._turn_budget_exhaustion['code']=='tool_calls'
  assert '4' in answer['body'] and '| D | 999 |' not in answer['body']
  assert len([v for k,v in events if k=='turn_end'])==1
 
 
 @pytest.mark.parametrize('route',['sync','stream'])
-@pytest.mark.parametrize('cause',['tool_calls','elapsed_time','fallback_calls','fallback_resolution','execution_guard'])
-def test_s3_original_e10_cross_executor_budget_reason_and_closure(engine,route,cause):
- from data_agent.agent.execution_control import BudgetExceeded
- from data_agent.llm.client import ToolCall,Response
+@pytest.mark.parametrize('cause',['tool_calls','elapsed_time','fallback_calls','execution_guard'])
+def test_s3_original_e10_cross_executor_budget_reason_and_closure(engine,monkeypatch,route,cause):
+ from data_agent.agent.execution_control import BudgetExceeded,TurnExecutionState
+ from data_agent.llm.client import ToolCall
+ from tests.support.publication_runtime import kernel_response
  loop,cfg=engine;loop._reset_turn_tracking();tc=ToolCall('blocked','describe_dataset',{'name':'orders'})
- class State:
-  def ensure_can_call(self,*a,**kw):raise BudgetExceeded('language-independent guard',code=cause)
- loop.context.turn_state=State()
- if route=='sync':result=loop._execute_tools_sequential([tc],'');events=[]
- else:events=list(loop._process_tool_calls(Response(tool_calls=[tc]),1));result=None
+ response=kernel_response(loop,[tc]);state=loop.context.turn_state
+ assert isinstance(state,TurnExecutionState)
+ def block(*args,**kwargs):raise BudgetExceeded('language-independent guard',code=cause)
+ monkeypatch.setattr(state,'ensure_can_call',block)
+ if route=='sync':events=loop._invoke_tool(tc,1,response.request_frame)
+ else:events=list(loop._process_tool_calls(response,1))
  closes=cause in {'tool_calls','elapsed_time','fallback_calls'}
  assert bool(loop._turn_budget_exhaustion)==closes and bool(loop._turn_finalization_mode)==closes
+ offered={t['name'] for t in loop._tools_for_current_round()}
  if closes:
-  assert result is None and loop._tools_for_current_round() is None
+  assert offered=={'submit_answer','rewrite_answer'}
   assert not any(e['type']=='error' for e in events)
- else:assert loop._tools_for_current_round()
- _s3_budget_output(cfg,'executor_'+route+'_'+cause,{'events':events,'messages':loop.messages,'budget_closed':loop._turn_budget_exhaustion,'result':getattr(result,'content',None),'tool_receipts':loop.context.analysis_state.tool_receipts,'provider_calls':0})
+ else:assert 'describe_dataset' in offered
+ messages=[m for m in loop.messages if m.get('tool_call_id')=='blocked'];assert len(messages)==1
+ issue=json.JSONDecoder().raw_decode(messages[0]['content'])[0]
+ assert issue['code']==cause and issue['phase']=='admission'
+ assert not any(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)
+ _s3_budget_output(cfg,'executor_'+route+'_'+cause,{'events':events,'messages':loop.messages,'budget_closed':loop._turn_budget_exhaustion,'tool_receipts':loop.context.analysis_state.tool_receipts,'provider_calls':0})
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -401,7 +490,7 @@ def test_distribution_business_table_actual_direct_and_registry(engine,route):
  from data_agent.agent.publication.contracts import encode
  loop,cfg=engine;loop.context.workspace.add('orders',pd.DataFrame({'amount':[1.,2.,3.,4.]}));scope={'datasets':['orders'],'metrics':['amount']};request(loop,'交付amount完整分布统计',{'kind':'table','scope':scope});args={'name':'orders','columns':'amount'}
  binding=loop._capture_tool_execution_binding('distribution_analysis',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
- result=registry.execute('distribution_analysis',args) if route=='registry' else distribution_analysis(**args);text=result.summary if hasattr(result,'summary') else result;data=result.data if hasattr(result,'data') and result.data else json.loads(text);loop._record_turn_tool_result('distribution_analysis',text,args,'display_'+route,data,execution_binding=binding);host=snapshot_for_turn(loop);body,error=publish(loop,encode({'schema':'answer_bindings.v2','snapshot_digest':host.digest,'sections':[]}));a=loop._accepted_answer;table=next(c for c in a['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['amount']);_s3_distribution_id_save("distribution_"+route,{'tool_result':data,'answer':a,'body':body,'source_table':table,'raw_structure_visible':'"quantile_interpolation"' in body and '"normality_test"' in body,'provider_calls':0,'display_implemented':True})
+ result=registry.execute('distribution_analysis',args) if route=='registry' else distribution_analysis(**args);text=result.summary if hasattr(result,'summary') else result;data=result.data if hasattr(result,'data') and result.data else json.loads(text);loop._record_turn_tool_result('distribution_analysis',text,args,'display_'+route,data,execution_binding=binding);host=snapshot_for_turn(loop);body,error=publish(loop,encode({'schema':'answer_bindings.v3','sections':[]}));a=loop._accepted_answer;table=next(c for c in a['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['amount']);_s3_distribution_id_save("distribution_"+route,{'tool_result':data,'answer':a,'body':body,'source_table':table,'raw_structure_visible':'"quantile_interpolation"' in body and '"normality_test"' in body,'provider_calls':0,'display_implemented':True})
  assert error is None and table['value']['mean']==2.5 and [table['value']['quantiles'][k] for k in ['min','25%','50%','75%','max']]==[1.,1.75,2.5,3.25,4.]
  assert '"quantile_interpolation"' not in body and '"normality_test"' not in body
  assert '总体标准差' in body and '1.75' in body and '0.9718770585603881' in body and '未拒绝正态性' in body
@@ -428,7 +517,7 @@ def test_normal_agentloop_opaque_call_id_and_summary_failure_cannot_escape(engin
    r=super().chat(*a,**kw)
    if r.has_tool_calls:r.tool_calls=[ToolCall('D:unowned',c.name,c.arguments) if c.name=='top_n' else c for c in r.tool_calls]
    return r
- n=600;text='分析上传数据，将其命名为experiment；按amount降序交付全部600条原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':n,'topn_columns':['amount','label'],'topn_output':'records'};model=Model(text,'experiment','top_n',{'name':'experiment','sort_by':'amount','ascending':False,'n':n,'columns':'amount,label'},[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['amount','label'],'parameters':params}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;raw=('amount,label\n'+''.join(str(i)+',row-'+str(i)+'\n' for i in range(n))).encode()
+ n=600;text='分析上传数据，将其命名为experiment；按amount降序交付全部600条原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':n,'topn_columns':['amount','label'],'topn_output':'records'};model=Model(text,'experiment','top_n',{'name':'experiment','sort_by':'amount','ascending':False,'n':n,'columns':'amount,label'},[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['amount','label'],'parameters':params}}],authorization_permissions=('load_data', 'tool_search', 'start_analysis', 'top_n'));manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;raw=('amount,label\n'+''.join(str(i)+',row-'+str(i)+'\n' for i in range(n))).encode()
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
  saved=load_session(sid);a=read_answer(sid,saved['messages'][-1]['answer_ref']);root=cfg.sessions_resolved/sid;_s3_distribution_id_save('opaque_normal',{'attempts':attempts,'summary_failures':failures,'events':events,'saved':saved,'answer':a,'tool_files':[str(p) for p in (root/'tool_outputs').iterdir()],'session_dir':str(root),'unowned_writes':0,'provider_calls':0})
@@ -473,19 +562,38 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
     params = {"comparison_date_col":"day", "comparison_dimensions":[], "comparison_formulas":{}, "period_a":"2026-10-01~2026-10-07", "period_b":"2026-10-08~2026-10-14", "comparison_output":"comparison"}
     specs = [{"kind":"table", "scope":{"datasets":["experiment"], "metrics":["amount"], "parameters":params}}]
     class Model(_NativeProductModel):
-        second = False
-        goal_id = ""
-        def chat(self, messages, system="", tools=None, **kw):
-            if system == "你是一个JSON输出器，只返回JSON，不要其他内容。" and self.second:
-                return Response(text=encode({"intent_type":"directed_analysis", "requested_outputs":[{"kind":"result", "exact_span":followup, "op":"reuse", "target_id":self.goal_id}]}))
-            if system != "你是一个JSON输出器，只返回JSON，不要其他内容。":
-                view = ScriptedClient._current_host_snapshot(messages, system)
-                if view.get("execution_targets"):
-                    self.goal_id = next(r["id"] for r in view["execution_targets"] if r["semantic_kind"] == "result")
-                if self.second:
-                    return Response(text=encode({"schema":"answer_bindings.v2", "snapshot_digest":view["snapshot_digest"], "sections":[{"requirement_ids":[r["id"]], "parts":[{"kind":"claim", "ref":cid} for cid in r["claim_ids"]]} for r in view["requirements"] if not r["withdrawn"]]}))
-            return super().chat(messages, system=system, tools=tools, **kw)
-    model = Model(first_text, "experiment", "compare_periods", {"name":"experiment", "date_col":"day", "metrics":"amount", "period_a":params["period_a"], "period_b":params["period_b"]}, specs)
+        second=False;continued=False
+        def chat(self,messages,system='',tools=None,**kw):
+            if is_authorization_request(tools):
+                permitted=(('tool_search','continue_analysis','compare_periods') if self.second else
+                    ('load_data','tool_search','start_analysis','ask_user_question','compare_periods'))
+                return _s3_original_authorization(self,messages,tools,permitted=permitted)
+            if '审核数据相关开放片段' not in system and self.second and not self.continued:
+                self.continued=True;self.bind_new_business=False
+                self.actions=[('continue_analysis',{}),('compare_periods',{'name':'experiment','date_col':'day','metrics':'amount','period_a':params['period_a'],'period_b':params['period_b']})]
+            response=super().chat(messages,system=system,tools=tools,**kw)
+            if '审核数据相关开放片段' not in system and response.tool_calls[0].name=='submit_answer':
+                from tests.support.publication_runtime import public_product_slots
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                slots=public_product_slots(view,_comparison_products('experiment'))
+                if self.second:slots=[slot for slot in slots if (view['product_slots'][slot]['kind'],view['product_slots'][slot]['ref']) not in self.first_public_products]
+                else:self.first_public_products={(p['kind'],p['ref']) for p in view['product_slots'].values()}
+                assert len(slots)==1
+                response.tool_calls[0].arguments['products']=slots
+            return response
+    question={'question':'请选择experiment的比较范围。','confirmation_type':'time_window','blocking_reason':'两期窗口决定比较量，原请求尚未选择。',
+        'options':[{'label':'10月1—7日对比10月8—14日','value':'last_7_vs_previous_7'},{'label':'仅按前四日与后四日比较','value':'four_days'}]}
+    model=Model(first_text,'experiment','compare_periods',{'name':'experiment','date_col':'day','metrics':'amount','period_a':params['period_a'],'period_b':params['period_b']},specs,
+        [('start_analysis',{'datasets':['experiment']}),('ask_user_question',question)],
+        necessary_scope_proposal={'choices':[
+            {'value':'last_7_vs_previous_7','label':'10月1—7日对比10月8—14日',
+             'results':[{'source_ref':'$original_message','meaning':'比较experiment的amount在所选两期的变化',
+                'scope':{'datasets':['experiment'],'metrics':['amount'],'parameters':{'period_a':params['period_a'],'period_b':params['period_b']}}}],
+             'explicit_limit_refs':['$original_message']},
+            {'value':'four_days','label':'仅按前四日与后四日比较',
+             'results':[{'source_ref':'$original_message','meaning':'比较experiment的amount在前四日与后四日的变化',
+                'scope':{'datasets':['experiment'],'metrics':['amount'],'parameters':{'period_a':'2026-10-01~2026-10-04','period_b':'2026-10-11~2026-10-14'}}}],
+             'explicit_limit_refs':['$original_message']} ]})
     factory = lambda: AgentManager(client_factory=lambda **kw:model, auxiliary_client_factory=lambda:model)
     manager = factory(); app = create_app(); app.config["agent_manager"] = manager
     sid = "auto_window_" + str(restart)
@@ -495,7 +603,7 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
         ticket = http.post("/api/upload", data={"file":(io.BytesIO(raw),"experiment.csv")}, content_type="multipart/form-data").get_json(); model.ticket=ticket
         first = events(http.post("/api/chat",json={"session_id":sid,"message":first_text,"uploads":[ticket]}))
         detail = http.get("/api/sessions/"+sid).get_json(); active = detail.get("active_confirmation")
-        assert active and active["confirmation_type"] == "time_window", {"events":first,"detail":detail}
+        assert active and active["confirmation_type"] == "scope_confirmation", {"events":first,"detail":detail}
         resumed = events(http.post("/api/chat/resume",json={"session_id":sid,"confirmation_id":active["confirmation_id"],"expected_version":active["version"],"idempotency_key":"window_once","user_response":"last_7_vs_previous_7"}))
         saved_first = load_session(sid); accepted_first = read_answer(sid,saved_first["messages"][-1]["answer_ref"])
         assert accepted_first["requirement_outcomes"][0]["status"] == "answered", resumed
@@ -508,7 +616,7 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
     saved = load_session(sid); loop = manager.get(sid)
     last = next((m for m in reversed(saved["messages"]) if m.get("answer_ref")),None)
     answer = read_answer(sid,last["answer_ref"]) if last else None
-    _s3_assert_workbench_uses_original_accepted_parts(trust, answer)
+    _s3_assert_workbench_uses_original_accepted_parts(trust, answer, (accepted_first,))
     out = Path(os.environ.get("DATA_AGENT_S3_ASK_EVIDENCE",str(cfg.sessions_resolved/"evidence")));out.mkdir(parents=True,exist_ok=True)
     (out/("normal_auto_window_"+str(restart)+".json")).write_text(json.dumps({"raw_hex":raw.hex(),"ticket":ticket,"first":first,"active":active,"resumed":resumed,"second":second,"saved":saved,"refreshed":refreshed,"trust":trust,"answer":answer,"first_answer":accepted_first,"state":loop.context.analysis_state.to_dict(),"calls":model.calls,"provider_calls":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     assert not [e for e in second if e[0] in {"suspended","error"}], second
@@ -542,20 +650,16 @@ def test_s3_normal_workbench_eight_facts_and_pending_gap_keep_one_accepted_answe
     expected={"rows":3,"unique_values":3,"min":10,"max":30,"sum":60,"mean":20,"50%":20,"std":10}
     specs=[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":q,**({"metrics":["amount"]} if q!="rows" else {})}} for q in expected]
     class Model(_NativeProductModel):
-        def chat(self,messages,system="",tools=None,**kw):
+        def chat(self,messages,system='',tools=None,**kw):
             response=super().chat(messages,system=system,tools=tools,**kw)
-            if system=="你是一个JSON输出器，只返回JSON，不要其他内容。":
-                parsed=json.loads(response.text)
-                parsed["requested_outputs"]=[{"kind":"result","exact_span":requested,"business_scope":{"datasets":["experiment"]}},{"kind":"gap","exact_span":missing}]
-                response.text=encode(parsed)
-            elif response.text and self.step>3:
-                view=ScriptedClient._current_host_snapshot(messages,system)
-                claims=[dict(zip(view["claim_fields"],row)) for row in view["claims"]]
-                selected={c["id"] for c in claims if c["delivery_kind"]=="measurement" and c["quantity"] in expected and c["declared_delivery_ids"]}
+            if '审核数据相关开放片段' not in system and response.tool_calls and response.tool_calls[0].name=='submit_answer':
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                selected=[slot for slot,p in view['product_slots'].items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('statistic') in expected]
                 assert len(selected)==8
-                response.text=encode({"schema":"answer_bindings.v2","snapshot_digest":view["snapshot_digest"],"sections":[{"requirement_ids":[r["id"]],"parts":[{"kind":"claim","ref":cid} for cid in r["claim_ids"] if cid in selected]} for r in view["requirements"] if not r["withdrawn"]]})
+                response.tool_calls[0].arguments['products']=selected
             return response
-    model=Model(content,"experiment","describe_dataset",{"name":"experiment"},specs)
+    model=Model(content,'experiment','describe_dataset',{'name':'experiment'},specs,expected_result_available=False,
+        terminal_content=[{'purpose':'limitation','text':'促销增量缺少对照，不能由这些原观测证明，仍未完成。'}],authorization_permissions=('load_data', 'tool_search', 'start_analysis', 'describe_dataset'))
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
     sid="workbench_eight";raw=b"amount\n10\n20\n30\n"
     with app.test_client() as http:
@@ -574,7 +678,7 @@ def test_s3_normal_workbench_eight_facts_and_pending_gap_keep_one_accepted_answe
     values={c["target"]["statistic"]:c["value"] for c in answer["source_snapshot"]["claims"] if c["id"] in accepted}
     assert values==expected
     assert len(wb["pending_findings"])==1
-    pending=wb["pending_findings"][0];assert pending["claim"]==missing and pending["status_label"]=="证据不足"
+    pending=wb["pending_findings"][0];assert missing in pending["claim"] and pending["status_label"]=="部分完成"
     assert pending["basis"] and not pending["basis"].startswith("ans_") and pending["gap"] and pending["next_step"]
     assert pending["id"] not in {c["id"] for c in wb["verified_conclusions"]}
     ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed"
@@ -603,37 +707,54 @@ def test_s3_normal_single_card_filters_reused_method_and_restores_one_batch_answ
     window={"question":"比较窗口采用近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}
     params={"comparison_date_col":"day","comparison_dimensions":[],"comparison_formulas":{},"period_a":"2026-10-01~2026-10-07","period_b":"2026-10-08~2026-10-14","comparison_output":"comparison"}
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"metrics":["amount"],"parameters":params}}]
-    class Model(_NativeProductModel):
-        cost_asked=False;batch_asked=False
-        def chat(self,messages,system="",tools=None,**kw):
-            if system!="你是一个JSON输出器，只返回JSON，不要其他内容。":
-                if not self.cost_asked:
-                    self.cost_asked=True;self.calls.append("ask_cost");return Response(tool_calls=[ToolCall("cost_question","ask_user_question",dict(cost,confirmation_type="metric_scope",blocking_reason="成本口径由用户决定。"))])
-                if not self.batch_asked:
-                    self.batch_asked=True;self.calls.append("ask_batch");return Response(tool_calls=[ToolCall("batch_question","ask_user_question",{"questions":json.dumps([cost,method,window],ensure_ascii=False),"confirmation_type":"metric_scope","blocking_reason":"只有比较窗口仍缺失。"})])
-            return super().chat(messages,system=system,tools=tools,**kw)
-    model=Model(content,"experiment","compare_periods",{"name":"experiment","date_col":"day","metrics":"amount","period_a":params["period_a"],"period_b":params["period_b"]},specs)
+    # Original questions remain authored in order. The unrelated cost
+    # proposal has no dependency proof and must not acquire a blocking card.
+    # Group reuse/advisory/answer-order remains the lower protocol owner's
+    # original test; this normal HTTP path has one real necessary-scope card.
+    original_questions=[cost,method,window]
+    scope_choice={'choices':[{'value':'window7','label':window['options'][0]['label'],
+        'results':[{'source_ref':'$original_message','meaning':'比较amount两个相邻七日窗口的分期原值和差值；不要求计算净收益',
+            'scope':{'datasets':['experiment'],'metrics':['amount'],'quantity':'difference',
+                'parameters':{'period_a':params['period_a'],'period_b':params['period_b']}}}],
+        'explicit_limit_refs':['$original_message']}]}
+    cost_args=dict(cost,confirmation_type='metric_scope',blocking_reason='成本口径由用户决定。')
+    batch_args={'questions':json.dumps(original_questions,ensure_ascii=False),
+        'confirmation_type':'metric_scope','blocking_reason':'只有比较窗口仍缺失。',
+        'necessary_scope':encode(scope_choice)}
+    model=_NativeProductModel(content,"experiment","compare_periods",{"name":"experiment","date_col":"day","metrics":"amount","period_a":params["period_a"],"period_b":params["period_b"]},specs,
+        [('start_analysis',{'datasets':['experiment']}),('ask_user_question',cost_args),('ask_user_question',batch_args)],
+        product_filters=_comparison_products("experiment"))
     factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     manager=factory();app=create_app();app.config["agent_manager"]=manager;sid="mixed_card_"+str(restart)
     raw=("day,amount\n"+"".join(f"2026-10-{i:02d},{10 if i<=7 else 20}\n" for i in range(1,15))).encode()
     with app.test_client() as http:
         ticket=http.post("/api/upload",data={"file":(io.BytesIO(raw),"experiment.csv")},content_type="multipart/form-data").get_json();model.ticket=ticket
         first=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]}));active=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
-        assert active["question"]==cost["question"]
-        second=_askq_events(http.post("/api/chat/resume",json={"session_id":sid,"confirmation_id":active["confirmation_id"],"expected_version":active["version"],"idempotency_key":"cost_once","user_response":"include"}))
-        detail=http.get("/api/sessions/"+sid).get_json();batch=detail["active_confirmation"];visible=json.loads(batch["context"])
-        assert len(visible)==1 and visible[0]["question"]==window["question"]
-        payload={"session_id":sid,"confirmation_id":batch["confirmation_id"],"expected_version":batch["version"],"idempotency_key":"window_once","user_response":json.dumps([{"question_id":visible[0]["question_id"],"question":window["question"],"answer":"window7","is_free_input":False}],ensure_ascii=False)}
+        batch=active
+        assert batch and batch['confirmation_type']=='scope_confirmation' and content in batch['question'],first
+        assert batch['question']!=cost['question']
+        visible=batch['options'];assert {o['value'] for o in visible}=={'window7','revise_scope'}
+        assert [q['question'] for q in original_questions]==[cost['question'],method['question'],window['question']]
+        assert any(m.get('tool_issue',{}).get('code')=='necessary_scope_required' for m in manager.get(sid).messages)
+        payload={"session_id":sid,"confirmation_id":batch["confirmation_id"],"expected_version":batch["version"],"idempotency_key":"window_once","user_response":"window7"}
         if restart:manager=factory();app.config["agent_manager"]=manager
         final=_askq_events(http.post("/api/chat/resume",json=payload));calls=list(model.calls)
         replay=_askq_events(http.post("/api/chat/resume",json=payload));refreshed=http.get("/api/sessions/"+sid).get_json();view=http.get("/api/sessions/"+sid+"/trust").get_json()
     saved=load_session(sid);loop=manager.get(sid);last=next(m for m in reversed(saved["messages"]) if m.get("answer_ref"));answer=read_answer(sid,last["answer_ref"])
-    record=loop._confirmation_runtime().get(sid,batch["confirmation_id"]);bound=json.loads(record.response)
-    assert [r["status"] for r in bound]==["reused","advisory","resolved"]
-    assert [bound[0]["answer"],bound[-1]["answer"]]==["include","window7"]
+    service=loop._confirmation_runtime();record=service.get(sid,batch["confirmation_id"])
+    assert record.source=='host_necessary_scope.v1' and record.response=='window7'
+    assert len(service._store(sid).load_records())==1
+    assert record.resolution_params['necessary_scope']['choices'][0]['results'][0]['scope']=={
+        'datasets':['experiment'],'metrics':['amount'],'quantity':'difference',
+        'parameters':{'period_a':params['period_a'],'period_b':params['period_b']}}
+    assert set(record.resolution_params['necessary_scope_binding']['objects'])=={'experiment'}
+    accepted={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+    comparisons=[c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in accepted and _s3_original_comparison_product(c,'experiment',['metrics'],'table')]
+    assert len(comparisons)==1 and comparisons[0]['amount']['exact_aggregates']=={'period_a':70.0,'period_b':140.0,'diff':70.0}
+    assert any(c['id'] in accepted and _s3_original_comparison_product(c,'experiment',['metrics','amount','exact_aggregates','diff'],'measurement','difference') and c['value']==70 for c in answer['source_snapshot']['claims'])
     assert model.calls==calls and model.calls.count("compare_periods")==1
     assert refreshed["active_confirmation"] is None and all(r["status"]=="answered" for r in answer["requirement_outcomes"])
-    for events,status in [(first,"suspended"),(second,"suspended"),(final,"completed"),(replay,"completed")]:
+    for events,status in [(first,"suspended"),(final,"completed"),(replay,"completed")]:
         ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]==status
     assert answer["body"]==last["content"]==next(d["reply_content"] for e,d in final if e=="turn_end")
     _s3_assert_workbench_uses_original_accepted_parts(view, answer)
@@ -641,11 +762,11 @@ def test_s3_normal_single_card_filters_reused_method_and_restores_one_batch_answ
     with use_agent_context(loop.context):exported=export_assistant_reply(sid,answer["body"],"md",reply_id=last["reply_id"])
     assert exported["status"]=="exported"
     (out/("normal_mixed_card_"+str(restart)+".md")).write_bytes((cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_bytes())
-    (out/("normal_mixed_card_"+str(restart)+".json")).write_text(json.dumps({"raw_hex":raw.hex(),"ticket":ticket,"first":first,"second":second,"final":final,"replay":replay,"visible":visible,"record":record.to_dict(),"answer":answer,"saved":saved,"refreshed":refreshed,"view":view,"state":loop.context.analysis_state.to_dict(),"calls":calls,"provider_calls":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
+    (out/("normal_mixed_card_"+str(restart)+".json")).write_text(json.dumps({"raw_hex":raw.hex(),"ticket":ticket,"first":first,"final":final,"replay":replay,"original_questions":original_questions,"visible":visible,"record":record.to_dict(),"answer":answer,"saved":saved,"refreshed":refreshed,"view":view,"state":loop.context.analysis_state.to_dict(),"calls":calls,"provider_calls":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
 
 
-def _s3_assert_workbench_uses_original_accepted_parts(view, answer):
-    original = {t["ref"]: t["rendered_text"] for t in answer["render_trace"]
+def _s3_assert_workbench_uses_original_accepted_parts(view, answer, prior_answers=()):
+    original = {t["ref"]: t["rendered_text"] for accepted in (*prior_answers, answer) for t in accepted["render_trace"]
                 if t["kind"] == "claim" and t["disposition"] == "accepted"}
     assert {c["id"]: c["summary"] for c in view["workbench"]["verified_conclusions"]} == original
 
@@ -672,18 +793,28 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
                 "period_b":f"2026-10-{start+7:02d}~2026-10-{start+13:02d}", "comparison_output":"comparison"}
     def specs(params):
         return [{"kind":"table", "scope":{"datasets":["experiment"],"metrics":["amount"],"parameters":params}}]
+    question={'question':'请选择experiment的比较范围。','confirmation_type':'time_window','blocking_reason':'两期范围由用户决定。',
+        'options':[{'label':'原数据的两个相邻七日窗口','value':'last_7_vs_previous_7'},{'label':'暂不确定','value':'unknown'}]}
+    def scope_choice(dataset, params, replaces=None):
+        result={'source_ref':'$original_message','meaning':'比较amount在所列两个相邻七日窗口的原值及差值；不推断因果',
+            'scope':{'datasets':[dataset],'metrics':['amount'],'quantity':'difference','parameters':{'period_a':params['period_a'],'period_b':params['period_b']}}}
+        if replaces is not None:result['replaces']=deepcopy(replaces)
+        return {'choices':[{'value':'last_7_vs_previous_7','label':params['period_a']+' 对 '+params['period_b'],
+            'results':[result],'explicit_limit_refs':['$original_message']}]}
     class Model(_NativeProductModel):
-        replacing = False
-        def chat(self, messages, system="", **kw):
-            if self.replacing and system == "你是一个JSON输出器，只返回JSON，不要其他内容。":
-                declared, _ = json.JSONDecoder().raw_decode(messages[-1]["content"].partition("canonical_requirements: ")[2])
-                prior = next(r for r in reversed(declared) if r["lifecycle_status"]=="active" and r["semantic_kind"]=="result")
-                return Response(text=encode({"intent_type":"directed_analysis", "requested_outputs":[
-                    {"kind":"result", "exact_span":replacement,"op":"replace","target_id":prior["id"],"business_scope":{"datasets":["experiment"]}}],
-                    "upload_bindings":[{"upload_id":self.ticket["upload_id"],"dataset":"experiment","relation":"replace","exact_span":replacement,"object_span":"experiment"}]}))
-            return super().chat(messages, system=system, **kw)
+        replacing=False;reconfigured=False;next_scope=None
+        def chat(self,messages,system='',**kw):
+            if is_authorization_request(kw.get('tools')):
+                permitted=(('load_data','tool_search','replace_current_analysis_source','ask_user_question','compare_periods') if self.replacing else
+                    ('load_data','tool_search','start_analysis','ask_user_question','compare_periods'))
+                return _s3_original_authorization(self,messages,kw['tools'],permitted=permitted)
+            if '审核数据相关开放片段' not in system and self.replacing and not self.reconfigured:
+                self.reconfigured=True;self.bind_new_business=False
+                self.actions=[('replace_current_analysis_source',{'data':'experiment','replacement':'experiment_v2'}),('ask_user_question',dict(question,necessary_scope=encode(self.next_scope))),('compare_periods',dict(self.args))]
+            return super().chat(messages,system=system,**kw)
     params=parameters(1)
-    model=Model(first_text,"experiment","compare_periods",{"name":"experiment","date_col":"day","metrics":"amount","period_a":params["period_a"],"period_b":params["period_b"]},specs(params))
+    model=Model(first_text,'experiment','compare_periods',{'name':'experiment','date_col':'day','metrics':'amount','period_a':params['period_a'],'period_b':params['period_b']},specs(params),
+        [('start_analysis',{'datasets':['experiment']}),('ask_user_question',dict(question,necessary_scope=encode(scope_choice('experiment',params))))],product_filters=_comparison_products('experiment'))
     factory=lambda:AgentManager(client_factory=lambda **kw:model, auxiliary_client_factory=lambda:model)
     manager=factory();app=create_app();app.config["agent_manager"]=manager
     sid=f"related_upload_{restart}_{prior_answer}"
@@ -695,16 +826,24 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
         ticket=http.post("/api/upload",data={"file":(io.BytesIO(raw),"experiment.csv")},content_type="multipart/form-data").get_json();model.ticket=ticket
         first=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":first_text,"uploads":[ticket]}))
         old=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
-        assert old and old["confirmation_type"]=="time_window",first
+        assert old and old["confirmation_type"]=="scope_confirmation" and first_text in old['question'],first
+        assert {o['value'] for o in old['options']}=={'last_7_vs_previous_7','revise_scope'}
         first_resume=[];old_answer=None;old_saved=None
         if prior_answer:
             first_resume=_askq_events(http.post("/api/chat/resume",json=resume_payload(old,"old_once")))
             old_saved=load_session(sid)["messages"][-1];old_answer=read_answer(sid,old_saved["answer_ref"])
             assert all(o["status"]=="answered" for o in old_answer["requirement_outcomes"]),first_resume
         if restart:manager=factory();app.config["agent_manager"]=manager
+        old_persisted_sha=hashlib.sha256((cfg.sessions_resolved/sid/"data"/"experiment.pkl").read_bytes()).hexdigest()
         params=parameters(15);model.replacing=True;model.content=replacement;model.step=0
-        model.specs=specs(params);model.args=dict(model.args,period_a=params["period_a"],period_b=params["period_b"])
-        new_ticket=http.post("/api/upload",data={"file":(io.BytesIO(newer),"experiment_v2.csv")},content_type="multipart/form-data").get_json();model.ticket=new_ticket
+        # The actual replace transaction rebinds the old selected source name;
+        # only a resolved original card can name an old necessary scope.
+        old_scope={'datasets':['experiment_v2'],'metrics':['amount'],'quantity':'difference',
+            'parameters':{'period_a':'2026-10-01~2026-10-07','period_b':'2026-10-08~2026-10-14'}}
+        model.next_scope=scope_choice('experiment_v2',params,
+            {'confirmation_id':old['confirmation_id'],'scope':old_scope} if prior_answer else None)
+        model.dataset="experiment_v2";model.specs=[{"kind":"table","scope":{"datasets":["experiment_v2"],"metrics":["amount"],"parameters":params}}];model.args=dict(model.args,name="experiment_v2",period_a=params["period_a"],period_b=params["period_b"]);model.product_filters=_comparison_products("experiment_v2")
+        new_ticket=http.post("/api/upload",data={"file":(io.BytesIO(newer),"experiment_v2.csv")},content_type="multipart/form-data").get_json();model.ticket=new_ticket;model.loaded=False
         changed=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":replacement,"uploads":[new_ticket]}))
         current=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
         assert current and current["confirmation_id"]!=old["confirmation_id"],changed
@@ -713,7 +852,19 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
         assert old_record.response==("last_7_vs_previous_7" if prior_answer else None)
         new_record=service.get(sid,current["confirmation_id"])
         assert new_record.data_version!=old_record.data_version
-        assert new_record.resolution_params["host_binding"]["status"]=="host_bound"
+        assert new_record.source=='host_necessary_scope.v1' and set(new_record.resolution_params['necessary_scope_binding']['objects'])=={'experiment_v2'}
+        new_result=new_record.resolution_params['necessary_scope']['choices'][0]['results'][0]
+        assert new_result['scope']=={'datasets':['experiment_v2'],'metrics':['amount'],'quantity':'difference','parameters':{'period_a':params['period_a'],'period_b':params['period_b']}}
+        assert ('replaces' in new_result)==prior_answer
+        if prior_answer:
+            assert new_result['replaces']['current_confirmation_id']==old['confirmation_id']
+            assert new_result['replaces']['scope']==old_scope
+            # The original public card renders option descriptions too; both
+            # template entrypoints display these exact host-authored bytes.
+            assert current['options']==[option.to_dict() for option in new_record.options]
+            visible_card='\n'.join([current['question'],*[option['description'] for option in current['options']]])
+            assert '替换旧必要范围' in visible_card and '2026-10-01~2026-10-07' in visible_card and '2026-10-15~2026-10-21' in visible_card
+            assert new_record.response is None, 'A newly displayed replacement proposal is still unconfirmed'
         calls_before=list(model.calls)
         stale=_askq_events(http.post("/api/chat/resume",json=resume_payload(old,"old_stale")))
         assert [d["status"] for e,d in stale if e=="turn_end"]==["failed"],stale
@@ -735,11 +886,13 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
     _s3_assert_workbench_uses_original_accepted_parts(view,answer)
     if old_answer:assert read_answer(sid,old_saved["answer_ref"])==old_answer
     accepted={t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
-    comparisons=[c["value"] for c in answer["source_snapshot"]["claims"] if c["id"] in accepted]
+    comparisons=[c["value"] for c in answer["source_snapshot"]["claims"] if c["id"] in accepted and _s3_original_comparison_product(c,'experiment_v2',['metrics'],'table')]
     assert len(comparisons)==1 and comparisons[0]["amount"]["exact_aggregates"]=={"period_a":210.0,"period_b":350.0,"diff":140.0},comparisons
+    assert any(c['id'] in accepted and c.get('target',{}).get('metric')=='amount' and _s3_original_comparison_product(c,'experiment_v2',['metrics','amount','exact_aggregates','diff'],'measurement','difference') and c['value']==140 for c in answer['source_snapshot']['claims'])
     with use_agent_context(loop.context):
-        identity=loop.context.workspace._publication_data_identity("experiment")
+        identity=loop.context.workspace._publication_data_identity("experiment_v2")
         exported=export_assistant_reply(sid,answer["body"],"md",reply_id=last["reply_id"])
+    assert hashlib.sha256((cfg.sessions_resolved/sid/"data"/"experiment.pkl").read_bytes()).hexdigest()==old_persisted_sha
     assert identity["source_origins"][0]["file_sha256"]==new_ticket["sha256"]=="sha256:"+hashlib.sha256(newer).hexdigest()
     assert exported["status"]=="exported"
     out=Path(os.environ.get("DATA_AGENT_S3_ASK_EVIDENCE",str(cfg.sessions_resolved/"evidence")));out.mkdir(parents=True,exist_ok=True)
@@ -776,20 +929,17 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     content="载入experiment.csv为experiment，按我随后选择的字段计算合计。"
     chosen=["amount","orders"] if multi else ["amount"]
     specs=[{"kind":"measurement","scope":{"datasets":["experiment"],"metrics":[column],"quantity":"sum"}} for column in chosen]
-    class Model(_NativeProductModel):
-        loaded=False;asked=False
-        def chat(self,messages,system="",**kw):
-            if system=="你是一个JSON输出器，只返回JSON，不要其他内容。":
-                return Response(text=encode({"intent_type":"directed_analysis","requested_outputs":[{"kind":"result","exact_span":content,"business_scope":{"datasets":["experiment"]}}]}))
-            if not self.loaded:
-                self.loaded=True;self.calls.append("load_data");return Response(tool_calls=[ToolCall("cli_load","load_data",{"source":"experiment.csv","name":"experiment"})])
-            if not self.asked:
-                self.asked=True;self.calls.append("ask_user_question");return Response(tool_calls=[ToolCall("cli_fields","ask_user_question",{"question":"需要哪几个字段的合计？","options":[{"label":"销售金额","value":"amount"},{"label":"订单数","value":"orders"}],"multi_select":multi,"confirmation_type":"metric_scope","blocking_reason":"所选字段决定本次合计的对象。"})])
-            if self.step==0:
-                self.step=1;self.calls.append("quick_profile")
-                return Response(tool_calls=[ToolCall("cli_schema","quick_profile",{"name":"experiment"})])
-            return super().chat(messages,system=system,**kw)
-    model=Model(content,"experiment","describe_dataset",{"name":"experiment"},specs)
+    question={'question':'需要哪几个字段的合计？','options':[{'label':'销售金额','value':'amount'},{'label':'订单数','value':'orders'}],
+        'multi_select':multi,'confirmation_type':'metric_scope','blocking_reason':'所选字段决定本次合计的对象。'}
+    model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},specs,
+        [('load_data',{'source':'experiment.csv','name':'experiment'}),('start_analysis',{'datasets':['experiment']}),
+         ('ask_user_question',question),('quick_profile',{'name':'experiment'})],
+        necessary_scope_proposal={'multi_select':multi,'choices':[
+            {'value':'amount','label':'销售金额', 'results':[{'source_ref':'$original_message','meaning':'amount列的实际合计',
+                'scope':{'datasets':['experiment'],'metrics':['amount'],'quantity':'sum'}}], 'explicit_limit_refs':[]},
+            {'value':'orders','label':'订单数', 'results':[{'source_ref':'$original_message','meaning':'orders列的实际合计',
+                'scope':{'datasets':['experiment'],'metrics':['orders'],'quantity':'sum'}}], 'explicit_limit_refs':[]}]},
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'sum','metric':column} for column in chosen])
     sid="normal_cli_"+str(multi)+"_"+ambient
     loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id=sid)
     other=AgentLoop(client=None,session_id="unrelated_ambient") if ambient=="other_session" else None
@@ -802,9 +952,9 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     answer=read_answer(sid,last["answer_ref"])
     records=loop._confirmation_runtime()._store(sid).load_records();assert len(records)==1
     record=next(iter(records.values()));assert record.response==(["amount","orders"] if multi else "amount") and record.status.value=="resolved"
-    assert record.resolution_params["host_binding"]["session_id"]==sid
+    assert record.resolution_params["necessary_scope_binding"]["session_id"]==sid
     assert reply==last["content"]==answer["body"] and all(o["status"]=="answered" for o in answer["requirement_outcomes"])
-    assert model.calls==["load_data","ask_user_question","quick_profile","record_analysis_plan","describe_dataset"]
+    assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis","ask_user_question","quick_profile","describe_dataset"]
     accepted={t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     assert sorted(c["value"] for c in answer["source_snapshot"]["claims"] if c["id"] in accepted)==([6,60] if multi else [60])
     app=create_app();app.config["agent_manager"]=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
@@ -841,38 +991,77 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
     second_text="改为只比较right的amount变化，不再处理前两项净收益；比较范围由我选择。"
     params={"comparison_date_col":"day","comparison_dimensions":[],"comparison_formulas":{},"period_a":"2026-10-01~2026-10-07","period_b":"2026-10-08~2026-10-14","comparison_output":"comparison"}
     specs=[{"kind":"table","scope":{"datasets":["right"],"metrics":["amount"],"parameters":params}}]
+    # Fixed author explicitly supplies both independent net obligations and
+    # the two real cost choices. It is not inferred from the cost question.
+    cost_proposal={'choices':[{'value':value,'label':label,
+        'results':[{'source_ref':'$original_message',
+            'meaning':name+'独立交付全表amount账面净收益；'+meaning,
+            'scope':{'datasets':[name],'metrics':['amount','coupon_cost'],'quantity':'value'}} for name in ['left','right']],
+        'explicit_limit_refs':['$original_message']} for value,label,meaning in [
+            ('include','扣除','扣除同表coupon_cost；两表不合并'),
+            ('exclude','不扣除','不扣除coupon_cost，按同表amount原值；两表不合并')]]}
+    current_proposal={'choices':[{'value':'window7','label':'10月1日至7日 对 10月8日至14日',
+        'results':[{'source_ref':'$original_message','meaning':'仅比较right的amount两个七日窗口原值与差值，不再处理前两项净收益',
+            'scope':{'datasets':['right'],'metrics':['amount'],'quantity':'difference',
+                'parameters':{'period_a':params['period_a'],'period_b':params['period_b']}}}],
+        'explicit_limit_refs':['$original_message']}]}
     class Model(_NativeProductModel):
-        phase=1;cost_asked=False;window_asked=False
+        phase=1;cost_asked=False;window_asked=False;reconfigured=False
         def chat(self,messages,system="",**kw):
-            if system=="你是一个JSON输出器，只返回JSON，不要其他内容。":
-                if self.phase==1:
-                    return Response(text=encode({"intent_type":"directed_analysis","requested_outputs":[{"kind":"result","exact_span":left_goal,"business_scope":{"datasets":["left"]}},{"kind":"result","exact_span":right_goal,"business_scope":{"datasets":["right"]}}],"upload_bindings":[{"upload_id":t["upload_id"],"dataset":name,"relation":"new","exact_span":"将其命名为"+name} for t,name in zip(self.tickets,["left","right"])]}))
-                declared,_=json.JSONDecoder().raw_decode(messages[-1]["content"].partition("canonical_requirements: ")[2]);active=[r for r in declared if r["lifecycle_status"]=="active"]
-                left=next(r for r in active if r["business_scope"]["datasets"]==["left"]);right=next(r for r in active if r["business_scope"]["datasets"]==["right"])
-                return Response(text=encode({"intent_type":"directed_analysis","requested_outputs":[{"kind":"result","exact_span":"只比较right的amount变化","op":"replace","target_id":left["id"],"business_scope":{"datasets":["right"]}},{"kind":"result","exact_span":"不再处理前两项净收益","op":"withdraw","target_id":right["id"]}]}))
+            if is_authorization_request(kw.get('tools')):
+                # Original phase1 says the common cost choice must be answered first.
+                # It receives only its pending full-scope question, no execution grant.
+                permitted=(('ask_user_question',) if self.phase==1 else
+                    ('load_data','tool_search','start_analysis','ask_user_question','compare_periods'))
+                return _s3_original_authorization(self,messages,kw['tools'],permitted=permitted)
+            if '审核数据相关开放片段' not in system:self.observe_loaded_uploads(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
             if self.phase==1 and not self.cost_asked:
                 self.cost_asked=True;self.calls.append("ask_cost")
-                return Response(tool_calls=[ToolCall("old_cost","ask_user_question",{"question":"净收益定义是否扣除券成本？","options":[{"label":"扣除","value":"include"},{"label":"不扣除","value":"exclude"}],"confirmation_type":"metric_scope","blocking_reason":"原业务定义未明确，回答只用于本次请求。"})])
-            if self.phase==2 and not self.window_asked:
-                self.window_asked=True;self.calls.append("ask_window")
-                return Response(tool_calls=[ToolCall("current_window","ask_user_question",{"question":"right的amount按哪两个统计窗口比较？","options":[{"label":"10月1日至7日 对 10月8日至14日","value":"window7"},{"label":"暂不确定","value":"unknown"}],"confirmation_type":"time_window","blocking_reason":"当前比较窗口未确定。"})])
+                source=json.loads(system.split('</accepted_answer_contract>\n',1)[1])['request_source']['message_ref']
+                original=deepcopy(cost_proposal)
+                for choice in original['choices']:
+                    for result in choice['results']:result['source_ref']=source
+                    choice['explicit_limit_refs']=[source]
+                return Response(tool_calls=[ToolCall("old_cost","ask_user_question",{"question":"净收益定义是否扣除券成本？","options":[{"label":"扣除","value":"include"},{"label":"不扣除","value":"exclude"}],"confirmation_type":"metric_scope","blocking_reason":"原业务定义未明确，回答只用于本次请求。",'necessary_scope':encode(original)})])
+            if self.phase==2 and not self.reconfigured:
+                self.reconfigured=True;self.bind_new_business=False
+                self.actions=[('start_analysis',{'datasets':['right']}),('ask_user_question',{
+                    'question':'right的amount按哪两个统计窗口比较？','options':[{'label':'10月1日至7日 对 10月8日至14日','value':'window7'},{'label':'暂不确定','value':'unknown'}],
+                    'confirmation_type':'time_window','blocking_reason':'当前比较窗口未确定。','necessary_scope':encode(current_proposal)}),('compare_periods',dict(self.args))]
             return super().chat(messages,system=system,**kw)
-    model=Model(first_text,"right","compare_periods",{"name":"right","date_col":"day","metrics":"amount","period_a":params["period_a"],"period_b":params["period_b"]},specs)
+    model=Model(first_text,"right","compare_periods",{"name":"right","date_col":"day","metrics":"amount","period_a":params["period_a"],"period_b":params["period_b"]},specs,product_filters=_comparison_products("right"))
     factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     manager=factory();app=create_app();app.config["agent_manager"]=manager;sid="unbound_new_request_"+str(restart)
     raws={name:("day,amount,coupon_cost\n"+"".join(f"2026-10-{i:02d},{(10 if i<=7 else 20) if name=='left' else (30 if i<=7 else 50)},2\n" for i in range(1,15))).encode() for name in ["left","right"]}
     with app.test_client() as http:
-        tickets=[http.post("/api/upload",data={"file":(io.BytesIO(raws[name]),name+".csv")},content_type="multipart/form-data").get_json() for name in ["left","right"]];model.tickets=tickets
+        tickets=[http.post("/api/upload",data={"file":(io.BytesIO(raws[name]),name+".csv")},content_type="multipart/form-data").get_json() for name in ["left","right"]];model.tickets=dict(zip(["left","right"],tickets))
         first=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":first_text,"uploads":tickets}));old=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
-        assert old and old["question"]=="净收益定义是否扣除券成本？"
-        original=manager.get(sid)._confirmation_runtime().get(sid,old["confirmation_id"]);assert original.resolution_params["host_binding"]["status"]=="request_only"
+        assert old and old['confirmation_type']=='scope_confirmation' and first_text in old['question'],first
+        assert {o['value'] for o in old['options']}=={'include','exclude','revise_scope'}
+        original_loop=manager.get(sid);original=original_loop._confirmation_runtime().get(sid,old['confirmation_id'])
+        assert original.source=='host_necessary_scope.v1' and original.spec_version=='necessary_scope.v2'
+        assert original.response is None and set(original.resolution_params['necessary_scope_binding']['objects'])=={'left','right'}
+        payload_scope=original.resolution_params['necessary_scope']
+        assert all([r['scope']['datasets'] for r in choice['results']]==[['left'],['right']] for choice in payload_scope['choices'])
+        assert payload_scope['business_requirement_id']==payload_scope['requirement_id']
+        assert not original_loop.context.analysis_state.active_business_requirement_id and not original_loop.context.analysis_state.analysis_plan
+        assert all(not r.get('business_requirement_id') for r in original_loop.context.analysis_state.answer_requirements if r.get('request_root'))
+        from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+        from data_agent.session.history import load_canonical_history
+        assert not any(r.get('confirmed_necessary_scope') for r in load_confirmed_scope_requirements(original_loop.context.analysis_state,load_canonical_history(sid)))
         if restart:manager=factory();app.config["agent_manager"]=manager
         model.phase=2;model.content=second_text
         second=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":second_text}));current=http.get("/api/sessions/"+sid).get_json()["active_confirmation"]
-        assert current and current["confirmation_id"]!=old["confirmation_id"] and current["question"]=="right的amount按哪两个统计窗口比较？",second
+        assert current and current['confirmation_id']!=old['confirmation_id'] and current['confirmation_type']=='scope_confirmation' and second_text in current['question'],second
+        assert {o['value'] for o in current['options']}=={'window7','revise_scope'}
         service=manager.get(sid)._confirmation_runtime();expired=service.get(sid,old["confirmation_id"])
         assert expired.status.value=="expired" and expired.response is None and expired.resolution_params==original.resolution_params
-        fresh=service.get(sid,current["confirmation_id"]);assert fresh.resolution_params["host_binding"]["status"]=="host_bound" and set(fresh.resolution_params["host_binding"]["objects"])=={"right"}
+        fresh=service.get(sid,current['confirmation_id']);assert fresh.source=='host_necessary_scope.v1' and set(fresh.resolution_params['necessary_scope_binding']['objects'])=={'right'}
+        assert fresh.response is None
+        assert not any(r.get('confirmed_necessary_scope') for r in load_confirmed_scope_requirements(manager.get(sid).context.analysis_state,load_canonical_history(sid)))
+        assert fresh.resolution_params['necessary_scope']['choices'][0]['results'][0]['scope']=={
+            'datasets':['right'],'metrics':['amount'],'quantity':'difference',
+            'parameters':{'period_a':params['period_a'],'period_b':params['period_b']}}
         before=list(model.calls)
         stale=_askq_events(http.post("/api/chat/resume",json={"session_id":sid,"confirmation_id":old["confirmation_id"],"expected_version":old["version"],"idempotency_key":"old_unbound_stale","user_response":"include"}));assert model.calls==before
         if restart:manager=factory();app.config["agent_manager"]=manager
@@ -882,12 +1071,20 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
     saved=load_session(sid);last=next((m for m in reversed(saved["messages"]) if m.get("answer_ref")),None);assert last is not None,final
     answer=read_answer(sid,last["answer_ref"]);loop=manager.get(sid)
     for events,status in [(first,"suspended"),(second,"suspended"),(stale,"failed"),(final,"completed"),(replay,"completed")]:assert [d["status"] for e,d in events if e=="turn_end"]==[status],events
-    assert model.calls==calls==["ask_cost","ask_window","describe_dataset","record_analysis_plan","compare_periods"]
+    assert model.calls==calls and [name for name in calls if name!="tool_search"]==["ask_cost","start_analysis","ask_user_question","compare_periods"]
+    assert len(model.authorization_requests)==2 and [r['current_request']['text'] for r in model.authorization_requests]==[first_text,second_text]
     assert answer["body"]==last["content"]==next(d["reply_content"] for e,d in final if e=="turn_end")
-    assert {o["requirement_id"]:o["status"] for o in answer["requirement_outcomes"]}=={r["id"]:("withdrawn" if r["withdrawn"] else "answered") for r in answer["source_snapshot"]["requirements"]}
-    assert len(answer["source_snapshot"]["requirements"])==3 and sum(r["withdrawn"] for r in answer["source_snapshot"]["requirements"])==2
-    accepted={t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"};values=[c["value"] for c in answer["source_snapshot"]["claims"] if c["id"] in accepted]
+    # The cancelled request never acquired a business owner. Keep its
+    # original root and question as history; do not invent two planner goals.
+    current_roots=[r for r in answer['source_snapshot']['requirements'] if r['text']==second_text]
+    assert len(current_roots)==1
+    outcomes={o['requirement_id']:o['status'] for o in answer['requirement_outcomes']}
+    assert outcomes[current_roots[0]['id']]=='answered'
+    old_roots=[r for r in loop.context.analysis_state.answer_requirements if r.get('original_text')==first_text]
+    assert len(old_roots)==1 and not old_roots[0].get('business_requirement_id')
+    accepted={t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"};values=[c["value"] for c in answer["source_snapshot"]["claims"] if c["id"] in accepted and _s3_original_comparison_product(c,'right',['metrics'],'table')]
     assert len(values)==1 and values[0]["amount"]["exact_aggregates"]=={"period_a":210.0,"period_b":350.0,"diff":140.0}
+    assert any(c['id'] in accepted and _s3_original_comparison_product(c,'right',['metrics','amount','exact_aggregates','diff'],'measurement','difference') and c['value']==140 for c in answer['source_snapshot']['claims'])
     assert len([m for m in refreshed["messages"] if m.get("answer_ref")==last["answer_ref"]])==1 and refreshed["active_confirmation"] is None
     _s3_assert_workbench_uses_original_accepted_parts(view,answer)
     with use_agent_context(loop.context):
@@ -901,7 +1098,8 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
 
 
 @pytest.mark.parametrize("injected", [False, True])
-def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine,injected):
+@pytest.mark.parametrize("restart", [False, True])
+def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine,injected,restart):
     import os
     from pathlib import Path
     from data_agent.web.app import create_app
@@ -918,37 +1116,57 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine
     child={"question":"所有操作都必须先选近7天或近30天窗口？", "confirmation_type":"time_window",
            "options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],
            "dataset_ref":"another_session/private","affected_operations":["*"],"blocked_surfaces":["*"]}
-    class Model(_NativeProductModel):
-        asked=False
-        def chat(self,messages,system="",**kw):
-            if system=="你是一个JSON输出器，只返回JSON，不要其他内容。":
-                return Response(text=encode({"intent_type":"directed_analysis","requested_outputs":[{"kind":"result","exact_span":content,"business_scope":scope}],"upload_bindings":[{"upload_id":self.ticket["upload_id"],"dataset":"experiment","relation":"new","exact_span":"将其命名为experiment"}]}))
-            if self.step==0:
-                self.step=1;self.calls.append("quick_profile")
-                return Response(tool_calls=[ToolCall("q12_profile","quick_profile",{"name":"experiment"})])
-            if injected and self.step==2 and not self.asked:
-                self.asked=True;self.calls.append("ask_user_question")
-                return Response(tool_calls=[ToolCall("q12_claimed_dependency","ask_user_question",{"questions":json.dumps([child],ensure_ascii=False),"confirmation_type":"metric_scope"})])
-            return super().chat(messages,system=system,**kw)
-    model=Model(content,"experiment","describe_dataset",{"name":"experiment"},specs)
+    actions=[('quick_profile',{'name':'experiment'})]
+    if injected:
+        actions.extend([('ask_user_question',{'questions':json.dumps([child],ensure_ascii=False),'confirmation_type':'metric_scope'})]*2)
+    proposal={'results':[{'source_ref':'$original_message','meaning':'仅计算experiment全表记录数，不筛选时间，不计算窗口指标',
+                         'scope':scope}], 'explicit_limit_refs':['$original_message']}
+    model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},specs,actions,
+        necessary_scope_proposal=proposal if injected else None,
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="q12_rows_"+str(injected)
     raw=b"day,amount\n2026-10-01,10\n2026-10-08,20\n2026-10-14,30\n"
     with app.test_client() as http:
         ticket=http.post("/api/upload",data={"file":(io.BytesIO(raw),"experiment.csv")},content_type="multipart/form-data").get_json();model.ticket=ticket
         events=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]}))
+        first=events;active=None
+        if injected:
+            assert [d['status'] for e,d in first if e=='turn_end']==['suspended']
+            active=http.get('/api/sessions/'+sid).get_json()['active_confirmation']
+            assert active and '完整必要范围' in active['question'] and '不按时间筛选' in active['question']
+            assert {o['value'] for o in active['options']}=={'confirm_scope','revise_scope'}
+            assert not manager.get(sid).context.analysis_state.accepted_answers
+            if restart:
+                manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+                app.config['agent_manager']=manager
+            events=_askq_events(http.post('/api/chat/resume',json={'session_id':sid,
+                'confirmation_id':active['confirmation_id'],'expected_version':active['version'],
+                'idempotency_key':'necessary_scope_once','user_response':'confirm_scope'}))
+            calls_before_replay=list(model.calls)
+            replay=_askq_events(http.post('/api/chat/resume',json={'session_id':sid,
+                'confirmation_id':active['confirmation_id'],'expected_version':active['version'],
+                'idempotency_key':'necessary_scope_once','user_response':'confirm_scope'}))
+            assert [d['status'] for e,d in replay if e=='turn_end']==['completed']
+            assert model.calls==calls_before_replay
         refreshed=http.get("/api/sessions/"+sid).get_json();view=http.get("/api/sessions/"+sid+"/trust").get_json()
     saved=load_session(sid);last=next((m for m in reversed(saved["messages"]) if m.get("answer_ref")),None);answer=read_answer(sid,last["answer_ref"]) if last else None
     loop=manager.get(sid);records=loop._confirmation_runtime()._store(sid).load_records()
-    out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"]);stem="q12_normal_rows_"+str(injected)
-    captured={"raw_hex":raw.hex(),"ticket":ticket,"input":child if injected else None,"events":events,"saved":saved,"refreshed":refreshed,"view":view,"answer":answer,"records":{k:r.to_dict() for k,r in records.items()},"state":loop.context.analysis_state.to_dict(),"calls":model.calls,"provider_calls":0}
+    out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"]);stem="q12_normal_rows_"+str(injected)+'_'+str(restart)
+    captured={"raw_hex":raw.hex(),"ticket":ticket,"input":child if injected else None,"first":first,"active":active,"events":events,"saved":saved,"refreshed":refreshed,"view":view,"answer":answer,"records":{k:r.to_dict() for k,r in records.items()},"state":loop.context.analysis_state.to_dict(),"calls":model.calls,"provider_calls":0}
     (out/(stem+".json")).write_text(json.dumps(captured,ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     assert [d["status"] for e,d in events if e=="turn_end"]==["completed"],"A model-claimed window dependency must not block the user's explicit full-table count."
     assert answer is not None and all(r["status"]=="answered" for r in answer["requirement_outcomes"])
     assert refreshed["active_confirmation"] is None
     accepted={t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     assert [c["value"] for c in answer["source_snapshot"]["claims"] if c["id"] in accepted]==[3]
-    assert model.calls==["quick_profile","record_analysis_plan"]+(["ask_user_question"] if injected else [])+["describe_dataset"]
+    assert [name for name in model.calls if name!="tool_search"]==["start_analysis","quick_profile"]+(["ask_user_question"]*2 if injected else [])+["describe_dataset"]
+    assert len(records)==int(injected)
+    if injected:
+        record=next(iter(records.values()))
+        assert record.source=='host_necessary_scope.v1' and record.response=='confirm_scope'
+        approved=next(r['necessary_scope'] for r in answer['source_snapshot']['requirements'] if r.get('necessary_scope'))
+        assert approved['confirmation_id']==record.confirmation_id and approved['results'][0]['scope']==scope
     _s3_assert_workbench_uses_original_accepted_parts(view,answer)
     with use_agent_context(loop.context):exported=export_assistant_reply(sid,answer["body"],"md",reply_id=last["reply_id"])
     assert exported["status"]=="exported"
@@ -974,10 +1192,22 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
     content="加载上传数据并将其命名为experiment，比较amount的变化；由我选择比较范围。"
     params={"comparison_date_col":"day","comparison_dimensions":[],"comparison_formulas":{},"period_a":"2026-10-01~2026-10-07","period_b":"2026-10-08~2026-10-14","comparison_output":"comparison"}
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"metrics":["amount"],"parameters":params}}]
-    model=_NativeProductModel(content,"experiment","compare_periods",{"name":"experiment","date_col":"day","metrics":"amount","period_a":params["period_a"],"period_b":params["period_b"]},specs)
+    model=_NativeProductModel(content,"experiment","compare_periods",{"name":"experiment","date_col":"day","metrics":"amount","period_a":params["period_a"],"period_b":params["period_b"]},specs,product_filters=_comparison_products("experiment"))
+    model.actions.insert(0,('ask_user_question',{'question':'请选择experiment的比较窗口。','confirmation_type':'time_window','blocking_reason':'当前原请求未指定两期范围。',
+        'options':[{'label':'近七日对比前七日','value':'last_7_vs_previous_7'},{'label':'近三十日对比前三十日','value':'last_30_vs_previous_30'}]}))
+    model.actions.insert(0,('start_analysis',{'datasets':['experiment']}));model.bind_new_business=False
+    model.necessary_scope_proposal={'choices':[
+        {'value':'last_7_vs_previous_7','label':'近七日对比前七日',
+         'results':[{'source_ref':'$original_message','meaning':'比较experiment的amount在原两期的变化',
+            'scope':{'datasets':['experiment'],'metrics':['amount'],'parameters':{'period_a':params['period_a'],'period_b':params['period_b']}}}],
+         'explicit_limit_refs':['$original_message']},
+        {'value':'last_30_vs_previous_30','label':'近三十日对比前三十日',
+         'results':[{'source_ref':'$original_message','meaning':'比较experiment的amount在所选两个三十日窗口的变化',
+            'scope':{'datasets':['experiment'],'metrics':['amount'],'parameters':{'window_days':30}}}],
+         'explicit_limit_refs':['$original_message']} ]}
     factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     manager=factory();app=create_app();app.config["agent_manager"]=manager
-    sid=f"r07_http_{mode}_{restart}";raw=("day,amount\n"+"".join(f"2026-10-{i:02d},{10 if i<=7 else 20}\n" for i in range(1,15))).encode()
+    sid='r07_'+hashlib.sha256((mode+'_'+str(restart)).encode('utf-8')).hexdigest()[:8];raw=("day,amount\n"+"".join(f"2026-10-{i:02d},{10 if i<=7 else 20}\n" for i in range(1,15))).encode()
     out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"]);stem=f"r07_normal_{mode}_{restart}";capture={"mode":mode,"restart":restart,"raw_hex":raw.hex(),"provider_calls":0}
     action_calls=[];apply=ResolutionActionRegistry.apply
     def observed_apply(self,name,context,answer,resolution_id):
@@ -994,7 +1224,7 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
         first=_askq_events(http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]}));capture["first"]=first
         active=http.get("/api/sessions/"+sid).get_json()["active_confirmation"];assert active,first
         loop=manager.get(sid);record=loop._confirmation_runtime().get(sid,active["confirmation_id"]);capture["original_record"]=record.to_dict()
-        assert record.source=="question_need_detector", "this positive control must use the actual automatic producer"
+        assert record.source=="host_necessary_scope.v1", "the public question proposes; the original request and real user choice own scope"
         events_path=cfg.sessions_resolved/sid/"confirmations/events.jsonl"
         before=events_path.read_bytes();calls_before=list(model.calls)
         if restart:manager=factory();app.config["agent_manager"]=manager
@@ -1027,7 +1257,15 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
         if mode.startswith("conflict") or mode=="legacy_collision":
             conflict_history=load_session(sid)["messages"]
             assert conflict_history[:len(original_saved["messages"])]==original_saved["messages"]
-            assert len(conflict_history)==len(original_saved["messages"])+1
+            tail=conflict_history[len(original_saved['messages']):]
+            assert len(tail)==2
+            assert tail[0]['role']=='system' and tail[0].get('execution_internal') is True
+            assert isinstance(tail[0].get('execution_error'),dict) and tail[0]['execution_error'].get('turn_id') and tail[0]['execution_error'].get('messages')
+            assert tail[1]['role']=='assistant'
+            from data_agent.session.public_messages import public_messages
+            before_public=public_messages(original_saved['messages'],sid)
+            after_public=public_messages(conflict_history,sid)
+            assert after_public[:-1]==before_public and after_public[-1]['role']=='assistant'
             assert "执行失败" in conflict_history[-1]["content"] and not conflict_history[-1].get("answer_ref")
             assert read_answer(sid,accepted["answer_ref"])==original_answer
             assert conflict_history[-1]["reply_id"]!=accepted["reply_id"], "A failed execution notice must not share the original AcceptedAnswer reply identity."
@@ -1053,6 +1291,19 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine,monke
             assert not manager.get(sid).context.analysis_state.accepted_answers
             assert manager.get(sid)._confirmation_runtime().get(sid,active["confirmation_id"]).status.value=="response_received"
             capture["recovery_scope"]="fail-closed orphan preserved; automatic completion is not assessed";save();return
+        if mode=="write_after_resolved":
+            record=manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id'])
+            assert len(fired)==1 and record.status.value=='resolved' and record.response=='last_7_vs_previous_7'
+            assert len(action_calls)==1 and model.calls==calls_before and model.calls.count('compare_periods')==0
+            assert [d['status'] for e,d in resumed if e=='turn_end']==['failed']
+            closed_events=events_path.read_bytes();continuation=encode(record.to_dict()['continuation_context'])
+            replay=_askq_events(http.post('/api/chat/resume',json=payload(active)));capture['replay']=replay
+            assert [d['status'] for e,d in replay if e=='turn_end']==['failed']
+            assert model.calls==calls_before and len(action_calls)==1 and events_path.read_bytes()==closed_events
+            assert encode(manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id']).to_dict()['continuation_context'])==continuation
+            assert not manager.get(sid).context.analysis_state.accepted_answers
+            assert not any(m.get('answer_ref') for m in load_session(sid)['messages'])
+            capture['recovery_scope']='Original action resolved once; failed continuation remains closed without another model/action call.';save();return
         assert [d["status"] for e,d in resumed if e=="turn_end"]==["completed"],resumed
         calls=list(model.calls);actions=list(action_calls);history=load_session(sid)
         replay=_askq_events(http.post("/api/chat/resume",json=payload(active)));capture["replay"]=replay
@@ -1122,23 +1373,29 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
     content = ("加载附件将其命名为experiment，仅计算全表记录数。" if case == "unrelated_rows" else
         "加载附件将其命名为experiment，比较"+metric+"在2026-10-01至2026-10-07与2026-10-08至2026-10-14的真实合计与差值。")
     tool = "describe_dataset" if case == "unrelated_rows" else "compare_periods"
-    args = {"name":"experiment"} if case == "unrelated_rows" else {"name":"experiment", "date_col":"day", "metrics":metric,
+    args = {"name":"experiment", "sum_columns":[]} if case == "unrelated_rows" else {"name":"experiment", "date_col":"day", "metrics":metric,
         "period_a":params["period_a"], "period_b":params["period_b"]}
-    class Model(_NativeProductModel):
-        def chat(self, messages, system="", **kw):
-            if system == "你是一个JSON输出器，只返回JSON，不要其他内容。":
-                return Response(text=encode({"intent_type":"directed_analysis", "requested_outputs":[{
-                    "kind":"result", "exact_span":content, "business_scope":scope}], "upload_bindings":[{
-                    "upload_id":self.ticket["upload_id"], "dataset":"experiment", "relation":"new", "exact_span":"将其命名为experiment"}]}))
-            if self.step == 0:
-                self.step = 1
-                self.calls.append("quick_profile")
-                return Response(tool_calls=[ToolCall("producer_profile", "quick_profile", {"name":"experiment"})])
-            return super().chat(messages, system=system, **kw)
-    model = Model(content, "experiment", tool, args, specs)
+    filters=([{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}]
+        if case=='unrelated_rows' else _comparison_products('experiment'))
+    class OriginalFieldModel(_NativeProductModel):
+        def review_request_obligations(self, request, part, decision):
+            if case != 'missing_original':
+                return decision
+            proofs=[product for requirement in request['requirements']
+                    if requirement['id'] in part['requirement_ids']
+                    for product in requirement.get('gap_context',{}).get('products',[])
+                    if product['scope'].get('metrics') == [metric]]
+            assert proofs and all(p['scope'].get('parameters',{}).get('period_a') == params['period_a'] for p in proofs)
+            support=[p['id'] for p in proofs]
+            return {**decision, 'disposition':'reject','evidence_refs':support,
+                'obligation_checks':[{'source':{'start':0,'end':len(part['text'])},
+                    'kind':'result','outcome':'missing','support_refs':support,
+                    'reason':'Authored original comparison oracle: unavailable source proof, no accepted result.'}]}
+    model = OriginalFieldModel(content, "experiment", tool, args, specs,
+        preparatory_calls=[('quick_profile',{'name':'experiment'})],product_filters=filters)
     manager = AgentManager(client_factory=lambda **kw:model, auxiliary_client_factory=lambda:model)
     app = create_app(); app.config["agent_manager"] = manager
-    sid = "q12_actual_producer_"+case
+    sid = 'q12_'+hashlib.sha256(case.encode('utf-8')).hexdigest()[:8]
     raw = ("day,amount,profit\n"+"".join(f"2026-10-{i:02d},{10 if i<=7 else 20},{i}\n" for i in range(1,15))).encode()
     with app.test_client() as http:
         ticket = http.post("/api/upload", data={"file":(io.BytesIO(raw), "experiment.csv")}, content_type="multipart/form-data").get_json()
@@ -1148,6 +1405,12 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
         if case == "material":
             assert [d["status"] for e,d in first if e=="turn_end"] == ["suspended"], first
             assert active and "amount" in active["question"], active
+            loop=manager.get(sid)
+            assert not any(r['tool_name']=='compare_periods' for r in loop.context.analysis_state.tool_receipts)
+            # The first compare was deferred before execution. This is the
+            # authored next model response after the real confirmation, not
+            # an injected host binding or an execution of a failed session.
+            model.actions.insert(0,('compare_periods',dict(args)))
             final = _askq_events(http.post("/api/chat/resume", json={"session_id":sid, "confirmation_id":active["confirmation_id"],
                 "expected_version":active["version"], "idempotency_key":"amount_original_once", "user_response":"amount按元，保持当前数值"}))
         else:
@@ -1174,6 +1437,8 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
         if case == "unrelated_rows": assert [c["value"] for c in claims] == [14]
         else:
             assert len(claims) == 1
+            assert len([r for r in manager.get(sid).context.analysis_state.tool_receipts
+                        if r['tool_name']=='compare_periods']) == 1
             assert claims[0]["value"][metric]["exact_aggregates"] == {
                 "period_a":28.0 if metric=="profit" else 70.0, "period_b":77.0 if metric=="profit" else 140.0, "diff":49.0 if metric=="profit" else 70.0}
     loop = manager.get(sid)
@@ -1204,9 +1469,10 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(en
     args={"name":"comparison","date_col":"day","metrics":"amount","period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"}
     question={"question":"前后窗口是否采用所列六天范围？","confirmation_type":"time_window","options":[{"label":"前期9月1—6日，后期9月7—12日","value":"split6"},{"label":"另行指定窗口","value":"custom"}]}
     mapping={"exact_span":"amount的差值","dataset":"comparison","column":"amount"}
-    ask={"questions":encode([question]),"measurement_mapping":encode(mapping)}
+    scope_proposal={'choices':[{'value':'split6','label':question['options'][0]['label'],'results':[{'source_ref':'$original_message','meaning':'按原请求比较所列两个六天窗口的amount差值','scope':{'datasets':['comparison'],'metrics':['amount'],'quantity':'difference','parameters':{'period_a':args['period_a'],'period_b':args['period_b']}}}],'explicit_limit_refs':['$original_message']}]}
+    ask={"questions":encode([question]),"measurement_mapping":encode(mapping),"necessary_scope":encode(scope_proposal)}
     scope={"datasets":["comparison"],"metrics":["amount"],"quantity":"difference"}
-    script=_NativeProductModel(content,"comparison","compare_periods",args,[{"kind":"measurement","scope":scope}],preparatory_calls=[("ask_user_question",ask)])
+    script=_NativeProductModel(content,"comparison","compare_periods",args,[{"kind":"measurement","scope":scope}],preparatory_calls=[("start_analysis",{'datasets':['comparison']}),("ask_user_question",ask)],product_filters=[{'kind':'claim','tool':'compare_periods','dataset':'comparison','metric':'amount','quantity':'difference'}])
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script);app=create_app();app.config["agent_manager"]=manager
     raw=pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*6+[20]*6}).to_csv(index=False).encode();sid="s3_normal_q12_r09_"+str(restart)
     def events(response):return [(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
@@ -1216,17 +1482,24 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(en
         first=events(http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]}));loop=manager.get(sid);service=loop._confirmation_runtime();active=service.checkpoint(sid)
         out=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE']);(out/('normal_q12_r09_first_'+str(restart)+'.json')).write_text(json.dumps({'first':first,'active':active.to_dict() if active else None,'provider_calls':0},ensure_ascii=False,indent=2),encoding='utf-8')
         assert len([d for e,d in first if e=='turn_end' and d['status']=='suspended'])==1 and active is not None
-        assert len(json.loads(active.resolution_params['context']))==1 and 'measurement_mapping' not in active.resolution_params
+        assert active.source=='host_necessary_scope.v1' and 'measurement_mapping' not in active.resolution_params
+        assert {o.value for o in active.options}=={'split6','revise_scope'}
+        from data_agent.agent.publication.turns import RequestFrame
+        frame=RequestFrame.capture(loop);source=json.loads(frame.request_source_json)['message_ref']
+        repeated=deepcopy(scope_proposal)
+        for choice in repeated['choices']:
+            choice['results'][0]['source_ref']=source;choice['explicit_limit_refs']=[source]
         barrier=Barrier(2)
         def arrive(index):
             with use_agent_context(loop.context):
                 barrier.wait(timeout=10)
-                return loop._suspend_for_confirmation_request(UserConfirmationRequired(question=question['question'],options=[],context=ask['questions'],measurement_mapping=ask['measurement_mapping']),turn_id='arrival_'+str(index))
+                return loop._suspend_for_confirmation_request(UserConfirmationRequired(question=question['question'],options=[],context=ask['questions'],measurement_mapping=ask['measurement_mapping'],necessary_scope=encode(repeated)),turn_id='arrival_'+str(index),frame=frame)
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures=[pool.submit(copy_context().run,arrive,index) for index in range(2)];same=[f.result(timeout=20) for f in futures]
         assert all(isinstance(r,SuspendedForConfirmation) and r.confirmation_id==active.confirmation_id for r in same)
         assert len(service._store(sid).load_records())==1
-        visible=json.loads(same[0].context);answer_text=encode([{'question_id':visible[0]['question_id'],'question':question['question'],'answer':'split6','is_free_input':False}])
+        assert all({option['value'] for option in r.options}=={'split6','revise_scope'} for r in same)
+        answer_text='split6' 
         if restart:
             manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script);app.config['agent_manager']=manager
         final=events(http.post('/api/chat/resume',json={'session_id':sid,'confirmation_id':active.confirmation_id,'user_response':answer_text,'expected_version':active.version,'idempotency_key':'q12_r09_once'}));refreshed=http.get('/api/sessions/'+sid).get_json()
@@ -1238,7 +1511,8 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(en
     claimed=[c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
     assert answer['requirement_outcomes'][0]['status']=='answered' and len(claimed)==1
     assert claimed[0]['label']=='amount：差值' and claimed[0]['value']==60
-    assert script.calls==['describe_dataset','record_analysis_plan','ask_user_question','compare_periods']
-    exported=export_assistant_reply(sid,body,'md',reply_id=owner['reply_id']);assert exported['status']=='exported';md=(cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8');assert body in md
+    assert [name for name in script.calls if name!="tool_search"]==['start_analysis','ask_user_question','compare_periods']
+    with use_agent_context(loop.context):exported=export_assistant_reply(sid,body,'md',reply_id=owner['reply_id'])
+    assert exported['status']=='exported';md=(cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8');assert body in md
     (out/('normal_q12_r09_'+str(restart)+'.json')).write_text(json.dumps({'raw_hex':raw.hex(),'ticket':ticket,'first':first,'final':final,'answer':answer,'saved':saved,'refreshed':refreshed,'calls':script.calls,'record':service.get(sid,active.confirmation_id).to_dict(),'provider_calls':0},ensure_ascii=False,indent=2),encoding='utf-8');(out/('normal_q12_r09_'+str(restart)+'.md')).write_text(md,encoding='utf-8')
 

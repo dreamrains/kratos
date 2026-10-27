@@ -9,16 +9,40 @@ from pathlib import PurePosixPath
 
 from data_agent.session.artifact_paths import ARTIFACT_DIRS
 
-SCHEMA = "answer_bindings.v2"
+SCHEMA = "answer_bindings.v3"
+READABLE_SCHEMAS = frozenset({SCHEMA, "answer_bindings.v2"})
 PURPOSES = frozenset({"knowledge", "interpretation", "limitation", "conditional_action"})
 GAP_STATUSES = frozenset({"not_computed", "evidence_insufficient", "needs_confirmation", "failed"})
 MAX_DRAFT_BYTES = 128_000
 
 
 class ContractError(ValueError):
-    def __init__(self, code: str, reason: str):
+    def __init__(self, code: str, reason: str, *, path=(), recoverability="stop", fault_scope="turn", phase=None):
         super().__init__(reason)
         self.code = code
+        self.path = list(path)
+        self.recoverability = recoverability
+        self.fault_scope = fault_scope
+        self.phase = phase
+
+    def as_tool_error(self, *, phase="execution"):
+        return {"error": str(self), "error_type": self.code, "code": self.code,
+                "path": self.path, "phase": self.phase or phase, "fault_scope": self.fault_scope,
+                "recoverability": self.recoverability}
+
+
+@dataclass(frozen=True)
+class PreparedDraft:
+    """Host admission result for the original local publisher; never model JSON.
+
+    Contains the real submitted parts and their local issues. Snapshot ownership
+    is checked again by the publisher, with no mutable side store or retry.
+    """
+    encoded: str
+    snapshot_digest: str
+
+    def as_dict(self):
+        return strict_loads(self.encoded)
 
 
 def encode(value: Any) -> str:
@@ -32,6 +56,11 @@ def encode(value: Any) -> str:
 
 def digest(value: str) -> str:
     return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def source_gap_id(receipt_id, scope):
+    """Identify an unavailable product proof, never a fact or an obligation."""
+    return 'gap_' + digest(encode([receipt_id, scope])).removeprefix('sha256:')[:20]
 
 
 def _pairs(pairs):
@@ -100,7 +129,7 @@ class HostSnapshot:
     @classmethod
     def freeze(cls, *, session_id, turn_id, history_revision, requirement_revision,
                mode, requirements, claims, artifacts, data_identities, plan_id="",
-               uses_result_context=False, confirmation_refs=(), effects=None):
+               uses_result_context=False, confirmation_refs=(), effects=None, hypotheses=()):
         if effects is None:effects=[]
         text(session_id, limit=128)
         text(turn_id, limit=128)
@@ -115,7 +144,64 @@ class HostSnapshot:
             if len(items) > limit:
                 raise ContractError("manifest_size", "宿主清单超过上限。")
         for req in requirements:
-            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","effect_ids","source_request","pending_deliveries","gap_context","verified_limits"})
+            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","required_business_effects","necessary_scope"})
+            if 'necessary_scope' in req:
+                from .requirements import validate_confirmed_necessary_scope
+                validate_confirmed_necessary_scope(req['necessary_scope'])
+                if not req.get('request_root') or req['necessary_scope']['requirement_id']!=req['id']:
+                    raise ContractError('necessary_scope_owner','已确认必要范围不属于本规范原请求。')
+            if 'business_request' in req:
+                transition=req['business_request']
+                fields(transition,{'action','arguments','owner_id','source_message_ref'})
+                if not isinstance(transition['arguments'],dict):
+                    raise ContractError('business_request','业务事务参数无效。')
+                for name in ('action','owner_id','source_message_ref'):text(transition[name],limit=128)
+            required_effects=req.get('required_business_effects',[])
+            if not isinstance(required_effects,list) or len(required_effects)>16:
+                raise ContractError('business_request','必要业务效果须为有界原事务清单。')
+            for transition in required_effects:
+                fields(transition,{'action','arguments','owner_id','source_message_ref'})
+                if transition['action'] not in {'replace_current_analysis_source','withdraw_current_analysis'}:
+                    raise ContractError('business_request','内部绑定不能变成用户必要操作。')
+                if transition['source_message_ref']!=req['source_turn']:
+                    raise ContractError('business_request','业务效果不属于该原请求。')
+            historical=req.get('business_answer_baselines',[])
+            if not isinstance(historical,list) or len(historical)>128:
+                raise ContractError('answer_baseline','原业务历史答案必须是有界原件清单。')
+            for baseline in ([req['answer_baseline']] if 'answer_baseline' in req else [])+historical:
+                fields(baseline, {'answer_id','session_id','turn_id','content_sha256','body','source_requirement_ids','requirements','data_identities'}, {'requirement_outcomes','published_products'})
+                if 'published_products' in baseline:
+                    products=baseline['published_products']
+                    if not isinstance(products,list):
+                        raise ContractError('answer_baseline','原已交付产品须来自同一接受对象。')
+                    for product in products:
+                        fields(product,{'kind','ref'})
+                        if product['kind'] not in {'claim','artifact','effect'}:
+                            raise ContractError('answer_baseline','原已交付产品类型无效。')
+                        refs([product['ref']])
+                if 'requirement_outcomes' in baseline:
+                    if not isinstance(baseline['requirement_outcomes'],list):raise ContractError('answer_baseline','原完成状态须来自同一接受对象。')
+                    for outcome in baseline['requirement_outcomes']:
+                        fields(outcome,{'requirement_id','source_turn','status','reason'})
+                        if outcome['status'] not in {'answered','partial','failed','not_computed','evidence_insufficient','needs_confirmation','withdrawn'}:
+                            raise ContractError('answer_baseline','原完成状态无效。')
+                if baseline['session_id'] != session_id or digest(baseline['body']) != baseline['content_sha256']:
+                    raise ContractError('answer_baseline', '原接受答案的归属或正文摘要不一致。')
+                if baseline is req.get('answer_baseline') and req.get('answer_style') and req['answer_style'].get('source_answer_id') != baseline['answer_id']:
+                    raise ContractError('answer_baseline', '改写和原接受答案身份不一致。')
+            if 'answer_style' in req:
+                style=req['answer_style']
+                fields(style,{'style','scope','source_requirement_ids'},{'source_answer_id'})
+                if (style['style'] not in {'business','analyst','manager','plain','technical'}
+                        or style['scope'] not in {'turn','session'} or not req.get('source_request')
+                        or any(req.get(k) for k in ('claim_ids','open_purposes','artifact_ids','effect_ids','answer_constraint'))):
+                    raise ContractError('style_binding','风格需求须由整篇兑现，不能兼作独立事实或内容义务。')
+                if not set(refs(style['source_requirement_ids'])).issubset({r['id'] for r in requirements}):
+                    raise ContractError('style_binding','风格的原目标关系不在当前需求范围内。')
+                if 'source_answer_id' in style:text(style['source_answer_id'],limit=128)
+            if "answer_constraint" in req and (req["answer_constraint"] is not True or not req.get("source_request")
+                    or any(req.get(k) for k in ("claim_ids","open_purposes","artifact_ids","effect_ids","context_claim_ids","gap"))):
+                raise ContractError("constraint_binding", "全篇约束须绑定完整原请求，不能兼作独立交付。")
             if "verified_limits" in req:
                 if not isinstance(req["verified_limits"],list) or len(req["verified_limits"])>128:raise ContractError("public_gap","已核范围清单无效。")
                 for item in req["verified_limits"]:
@@ -123,6 +209,13 @@ class HostSnapshot:
                         fields(item,{"kind","code","dataset","metric","units"})
                         if item["code"] not in {"unit_unverified","unit_missing","unit_mixed"}:raise ContractError("public_gap","源单位状态未知。")
                         text(item["dataset"]);text(item["metric"]);refs(item["units"])
+                    elif item.get('kind') in {'dataset_absence','dataset_presence'}:
+                        fields(item,{'kind','dataset','source_request_id','tool_call_id','tool_name','call_message_index'})
+                        for key in ('dataset','source_request_id','tool_call_id','tool_name'):text(item[key])
+                        if not req.get('request_root') or item['source_request_id'] != req['source_turn']:
+                            raise ContractError('public_gap','来源缺失未绑定本次原请求。')
+                        if type(item['call_message_index']) is not int or item['call_message_index'] < 0:
+                            raise ContractError('public_gap','来源缺失没有原调用消息位置。')
                     elif item.get("kind")=="hypothesis_pending":
                         fields(item,{"kind","hypothesis_id","dataset","claim","source_current","roles_current","candidate_action"})
                         text(item["hypothesis_id"]);text(item["dataset"])
@@ -130,10 +223,54 @@ class HostSnapshot:
                         if not item["source_current"] and item["claim"] or not item["roles_current"] and item["candidate_action"]:raise ContractError("public_gap","未核来源不能公开候选内容或建议。")
                     else:raise ContractError("public_gap","已核范围类型未知。")
             if "gap_context" in req:
-                fields(req["gap_context"],{"code","datasets"})
-                if req["gap_context"]["code"] not in {"source_version_changed","dataset_missing","source_replacement_pending","execution_failed"}:raise ContractError("public_gap","缺口上下文类型未知。")
+                fields(req["gap_context"],{"code","datasets"},{"products"})
+                if req["gap_context"]["code"] not in {"source_version_changed","dataset_missing","source_replacement_pending","execution_failed","source_trust_unavailable"}:raise ContractError("public_gap","缺口上下文类型未知。")
                 refs(req["gap_context"]["datasets"])
+                if 'products' in req['gap_context']:
+                    from .deliveries import validate_business_scope
+                    products=req['gap_context']['products']
+                    if (req['gap_context']['code']!='source_trust_unavailable' or not req.get('request_root')
+                            or not isinstance(products,list) or len(products)>2048):
+                        raise ContractError('public_gap','不可核产品上下文不属于原请求的来源证明。')
+                    identities=[]
+                    for product in products:
+                        fields(product,{'id','receipt_id','scope'})
+                        text(product['receipt_id'],limit=128)
+                        scope=validate_business_scope(product['scope'],required=True)
+                        if (product['id']!=source_gap_id(product['receipt_id'],scope)
+                                or not set(scope['datasets']).issubset(req['gap_context']['datasets'])):
+                            raise ContractError('public_gap','不可核产品与原回执或来源范围不一致。')
+                        identities.append(product['id'])
+                    if len(set(identities))!=len(identities):
+                        raise ContractError('public_gap','不可核产品证明身份重复。')
             if "source_request" in req: text(req["source_request"],limit=128_000)
+            if 'business_context' in req:
+                business=req['business_context']
+                fields(business,{'original_request','effective_changes','current_request'},{'hypothesis_sets','source_changes','prior_tasks','owner_id','source_data_identities'})
+                if 'owner_id' in business:text(business['owner_id'])
+                if 'source_data_identities' in business and not isinstance(business['source_data_identities'], dict):
+                    raise ContractError('business_context', '原业务输入来源身份必须是宿主映射。')
+                if 'prior_tasks' in business:
+                    if not isinstance(business['prior_tasks'],list) or len(business['prior_tasks'])>128:
+                        raise ContractError('business_context','原业务任务投影必须有界。')
+                    for task in business['prior_tasks']:
+                        fields(task,{'original_request','source_message_ref','source_data_identities'})
+                        text(task['original_request'],limit=128_000);text(task['source_message_ref'])
+                        if not isinstance(task['source_data_identities'],dict):
+                            raise ContractError('business_context','原业务来源身份不可核。')
+                text(business['original_request'],limit=128_000);text(business['current_request'],limit=128_000)
+                if not isinstance(business['effective_changes'],list):raise ContractError('business_context','业务变更必须保留原消息列表。')
+                for change in business['effective_changes']:text(change,limit=128_000)
+                for key in ('hypothesis_sets','source_changes'):
+                    if key in business and (not isinstance(business[key],list) or len(business[key])>128):
+                        raise ContractError('business_context','业务原件投影必须是有界清单。')
+                for ref in business.get('hypothesis_sets',[]):
+                    fields(ref,{'id','dataset','sha256','source_data_identity'})
+                    text(ref['id']);text(ref['dataset']);text(ref['sha256'])
+                    if not isinstance(ref['source_data_identity'],dict):raise ContractError('business_context','假设来源身份不可核。')
+                for change in business.get('source_changes',[]):
+                    if not isinstance(change,dict) or change.get('operation')!='replace_source':
+                        raise ContractError('business_context','当前业务来源变更原件无效。')
             if "pending_deliveries" in req:
                 pending=req["pending_deliveries"]
                 if not isinstance(pending,list) or len(pending)>128: raise ContractError("public_gap","缺口清单无效。")
@@ -151,6 +288,16 @@ class HostSnapshot:
                 refs(req["context_claim_ids"],limit=2048)
                 if not set(req["context_claim_ids"]).issubset({c["id"] for c in claims}):
                     raise ContractError("context_claim_ref", "解释证据不属于当前宿主事实清单。")
+            if 'product_claim_ids' in req:
+                refs(req['product_claim_ids'], limit=2048)
+                if not req.get('request_root') or not set(req['product_claim_ids']).issubset(req.get('context_claim_ids', [])):
+                    raise ContractError('display_product_ref', '展示产品越出原请求的当前已核事实。')
+            for kind, products in (('artifact',artifacts),('effect',effects)):
+                key='product_'+kind+'_ids'
+                if key in req:
+                    refs(req[key],limit=2048)
+                    if not req.get('request_root') or not set(req[key]).issubset({p['id'] for p in products}):
+                        raise ContractError('display_product_ref', '可用产品越出当前宿主原件清单。')
             text(req["text"])
             text(req["source_turn"], limit=128)
             for key in ("claim_ids","open_purposes","artifact_ids"):
@@ -162,17 +309,23 @@ class HostSnapshot:
                 if req["gap"]["status"] not in GAP_STATUSES:
                     raise ContractError("invalid_gap", "未知缺口状态。")
                 text(req["gap"]["reason"])
-            if not req["withdrawn"] and not (req["claim_ids"] or req["open_purposes"] or req["artifact_ids"] or req.get("effect_ids") or req["gap"]):
+            if not req["withdrawn"] and not (req.get('request_root') or req.get("answer_constraint") or req.get('answer_style') or req["claim_ids"] or req["open_purposes"] or req["artifact_ids"] or req.get("effect_ids") or req["gap"]):
                 raise ContractError("unbound_requirement", "需求必须有具体交付绑定或缺口。")
         proofs = {}
         for claim in claims:
             fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
             if "target" in claim:
-                fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","source_unit_proof","source_unit_proofs","source_unit_gaps"})
+                fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities"})
                 from .source_units import validate_source_unit_target
                 validate_source_unit_target(claim)
                 if claim["target"]["dataset"] != claim["scope"]["dataset"] or not isinstance(claim["target"]["parameters"],dict):
                     raise ContractError("invalid_target", "原生事实目标与范围不一致。")
+                if "subject_data_identities" in claim["target"]:
+                    subject = claim["target"]["subject_data_identities"]
+                    if (not isinstance(subject, dict) or set(subject) != {claim["scope"]["dataset"]}
+                            or any(not any(proof["data_identities"].get(name) == identity for proof in claim["basis_refs"])
+                                   for name, identity in subject.items())):
+                        raise ContractError("invalid_target", "测量对象必须精确绑定同一原回执中的对象身份。")
                 if "business_product" in claim["target"]:
                     product=claim["target"]["business_product"]
                     if product.get("kind") is None: fields(product,{"kind"})
@@ -196,9 +349,10 @@ class HostSnapshot:
                     display=claim["target"]["curve_display"]
                     fields(display,{"value_scale","basis","source_unit_verified"})
                     if (claim["target"]["tool"]!="curve_fitting" or display["value_scale"] not in {"fraction","percentage_points"}
-                            or display["basis"]!="plan_declaration" or type(display["source_unit_verified"]) is not bool
+                            or display["basis"] not in {"execution_parameters","plan_declaration"} or type(display["source_unit_verified"]) is not bool
+                            or display["basis"]=="execution_parameters" and claim["target"]["parameters"].get("value_scale")!=display["value_scale"]
                             or claim["target"].get("business_product",{}).get("parameters",{}).get("curve_value_scale")!=display["value_scale"]):
-                        raise ContractError("curve_display", "声明呈现必须来自同一原曲线交付，不授予源单位事实。")
+                        raise ContractError("curve_display", "声明呈现必须来自同一原曲线执行参数，不授予源单位事实。")
             if "derivation" in claim:
                 derivation = claim["derivation"]
                 if not isinstance(derivation, dict):
@@ -221,7 +375,7 @@ class HostSnapshot:
                     if not derivation["operand_paths"] or derivation["operand_paths"] != [p["result_path"] for p in claim["basis_refs"]] or claim["unit"] is not None:
                         raise ContractError("invalid_derivation","业务名称缺少完整原聚合输入或擅自授予单位。")
                 elif derivation.get("operator") == "hypothesis_relation":
-                    fields(derivation, {"operator","hypothesis_id","plan_id","evidence_ids","predicate","source_artifact"})
+                    fields(derivation, {"operator","hypothesis_id","plan_id","evidence_ids","predicate","source_artifact"},{'business_requirement_id'})
                     source=derivation["source_artifact"]
                     fields(source,{"id","session_id","path","type","description","sha256"})
                     if source["session_id"]!=session_id or source["type"]!="hypothesis_set":
@@ -282,7 +436,15 @@ class HostSnapshot:
                     raise ContractError("ambiguous_basis", "同一回执绑定了不同的原结果。")
                 proofs[rid] = signature
         for effect in effects:
-            fields(effect,{"id","session_id","action","arguments","object","before","permission_scope","receipt_id","result_sha256","data_identities"},{"details","completion_gap"})
+            fields(effect,{"id","session_id","action","arguments","object","before","permission_scope","receipt_id","result_sha256","data_identities"},{"details","completion_gap","source_writes"})
+            if 'source_writes' in effect:
+                from .native import INPUT_OPERATIONS
+                writes=effect['source_writes']
+                if (effect['action'] not in INPUT_OPERATIONS or not isinstance(writes,dict) or not 2<=len(writes)<=3
+                        or any(not isinstance(n,str) or not n or not isinstance(proof,dict)
+                               or not proof.get('version_id') or not proof.get('fingerprint') for n,proof in writes.items())
+                        or writes.get(effect['object']['name'])!=effect['object']['identity']):
+                    raise ContractError('effect_source_writes','载入效果必须绑定原始、分析及可选归档的实际身份。')
             if "details" in effect and not isinstance(effect["details"],dict):raise ContractError("effect_details","操作详情必须为对象。")
             if "completion_gap" in effect:
                 gap=effect["completion_gap"];fields(gap,{"status","reason"})
@@ -292,7 +454,7 @@ class HostSnapshot:
             if effect["session_id"]!=session_id or effect["action"] not in OPERATION_TOOLS or not effect["receipt_id"] or effect["before"].get("session_id")!=session_id:
                 raise ContractError("effect_scope","操作效果不属于当前会话和已知操作。")
             if any(data_identities.get(n)!=i for n,i in effect["data_identities"].items()):raise ContractError("effect_identity","操作对象来源身份变化。")
-            if effect["object"].get("kind") not in {"dataset","file","skill","memory"} or not effect["object"].get("name") or not isinstance(effect["arguments"],dict):raise ContractError("effect_object","操作对象结构无效。")
+            if effect["object"].get("kind") not in {"dataset","file","skill","memory","business_task","program_output"} or not effect["object"].get("name") or not isinstance(effect["arguments"],dict):raise ContractError("effect_object","操作对象结构无效。")
             if effect["object"]["kind"]=="memory":
                 identity=effect["object"].get("identity",{});fields(identity,{"sha256","status"})
                 text(identity["sha256"])
@@ -341,6 +503,17 @@ class HostSnapshot:
         payload = dict(session_id=session_id,turn_id=turn_id,history_revision=history_revision,
             requirement_revision=requirement_revision,mode=mode,requirements=requirements,claims=claims,
             artifacts=artifacts,effects=list(effects),data_identities=data_identities,plan_id=plan_id,uses_result_context=uses_result_context,confirmation_refs=list(confirmation_refs))
+        if hypotheses:
+            _unique([{'id': h['hypothesis_id']} for h in hypotheses])
+            if len(hypotheses) > 128:
+                raise ContractError('hypothesis_size', '当前候选超过快照上限。')
+            for part in hypotheses:
+                text(part['text'], limit=4000)
+                if part.get('kind') != 'hypothesis' or not set(refs(part['claim_refs'])).issubset({c['id'] for c in claims}):
+                    raise ContractError('hypothesis_binding', '候选必须引用同一快照的当前测量。')
+                if part.get('source_artifact', {}).get('session_id') != session_id:
+                    raise ContractError('hypothesis_binding', '候选原件不属于当前会话。')
+            payload['hypotheses'] = list(hypotheses)
         encoded = encode(payload)
         if len(encoded.encode("utf-8")) > 2_000_000:
             raise ContractError("snapshot_size", "宿主快照超过大小上限。")
@@ -356,11 +529,9 @@ class HostSnapshot:
 
 def parse_draft(raw, snapshot_digest):
     draft = strict_loads(raw)
-    fields(draft,{"schema","snapshot_digest","sections"})
+    fields(draft,{"schema","sections"})
     if draft["schema"] != SCHEMA:
-        raise ContractError("unsupported_schema", "只接受 answer_bindings.v2。")
-    if draft["snapshot_digest"] != snapshot_digest:
-        raise ContractError("stale_draft", "终局草案不是当前冻结快照。")
+        raise ContractError("unsupported_schema", "新会话只接受 answer_bindings.v3；历史协议仅供只读。")
     sections = draft["sections"]
     if not isinstance(sections,list) or len(sections)>64:
         raise ContractError("invalid_sections", "终局 section 超过上限或格式无效。")

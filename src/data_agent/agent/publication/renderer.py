@@ -10,7 +10,20 @@ STATUS_LABELS = {"partial":"部分完成", "not_computed":"未计算", "evidence
                  "needs_confirmation":"需要业务口径确认", "failed":"未完成"}
 
 
-def public_gap_text(requirement, status, missing_purposes, failed_open, *, reviewed_action=False):
+def verified_limit_text(item):
+    """One typed, host-verified limitation in products and final answers."""
+    if item['kind'] == 'dataset_absence':
+        return '所查询数据集 '+_cell(item['dataset'])+' 当前不存在；未产生计算结果'
+    if item['kind'] == 'dataset_presence':
+        return '所查询数据集 '+_cell(item['dataset'])+' 当前存在；存在性不代表已取得本次分析结果'
+    if item["kind"] == "source_unit":
+        label={"unit_mixed":"混合源单位，未执行换汇，金额不可相加比较","unit_missing":"有效度量观测存在缺失或非文本源单位","unit_unverified":"原源单位范围尚未核定"}[item["code"]]
+        return _cell(item["dataset"])+" / "+_cell(item["metric"])+"："+label+("（"+", ".join(_cell(u) for u in item["units"])+"）" if item["units"] else "")
+    return (("候选解释："+_cell(item["claim"]) if item["claim"] else "假设 "+_cell(item["hypothesis_id"]))+"；未决；缺少可核当前原测量关系。"+
+            ("原字段角色原件、版本或原权限尚未核定；无法列出具体区分检验。" if not item["roles_current"] else ""))
+
+
+def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
     """Project typed missing work, never turn a reject reason into public prose."""
     kinds={"measurement":"测量结果","comparison":"对照结果","table":"结果表","chart":"图表",
            "forecast":"实际预测序列","hypothesis":"假设检验","artifact":"产物","operation":"操作"}
@@ -19,25 +32,23 @@ def public_gap_text(requirement, status, missing_purposes, failed_open, *, revie
     details=[]
     context=requirement.get("gap_context",{})
     if context:
-        labels={"source_version_changed":"来源版本已变化：","dataset_missing":"当前会话缺少数据集：","source_replacement_pending":"新版来源尚未成功加载核验：","execution_failed":"本次执行未完成，诊断保留在审核记录："}
+        labels={"source_version_changed":"来源版本已变化：","dataset_missing":"当前会话缺少数据集：","source_replacement_pending":"新版来源尚未成功加载核验：","execution_failed":"本次执行未完成，诊断保留在审核记录：","source_trust_unavailable":"存在来源尚不能核验的产物："}
         details.append(labels[context["code"]]+", ".join(_cell(n) for n in context["datasets"]))
-    for item in requirement.get("verified_limits",[]):
-        if item["kind"]=="source_unit":
-            label={"unit_mixed":"混合源单位，未执行换汇，金额不可相加比较","unit_missing":"有效度量观测存在缺失或非文本源单位","unit_unverified":"原源单位范围尚未核定"}[item["code"]]
-            details.append(_cell(item["dataset"])+" / "+_cell(item["metric"])+"："+label+("（"+", ".join(_cell(u) for u in item["units"])+"）" if item["units"] else ""))
-        else:
-            details.append(("候选解释："+_cell(item["claim"]) if item["claim"] else "假设 "+_cell(item["hypothesis_id"]))+"；未决；缺少可核当前原测量关系。"+
-                ("原字段角色原件、版本或原权限尚未核定；无法列出具体区分检验。" if not item["roles_current"] else ""))
+    details.extend(verified_limit_text(item) for item in requirement.get("verified_limits",[]))
     for d in requirement.get("pending_deliveries",[]):
         scope=" / ".join([*d["datasets"],*d["metrics"],*d["hypothesis_ids"], *([quantities.get(d["quantity"],d["quantity"])] if d["quantity"] else [])])
         details.append(kinds.get(d["kind"],"必要交付")+("（"+_cell(scope)+"）" if scope else "")+"："+STATUS_LABELS[d["status"]])
     purposes={"knowledge":"知识说明未核","interpretation":"方法与结果解释未核",
               "limitation":"限制说明未核","conditional_action":"条件性建议未核"}
     details.extend(purposes[p] for p in sorted(missing_purposes))
-    if failed_open and not missing_purposes:details.append("部分开放说明未核")
+    if coverage_gaps and not missing_purposes:details.append("原请求必要交付尚未核定")
     if not details:details.append("该需求的必要交付尚未核定")
-    if not reviewed_action and "conditional_action" not in missing_purposes:details.append("下一步建议未核")
-    return requirement["text"]+"："+STATUS_LABELS[status]+"；"+"；".join(details)+"。"
+    return details
+
+
+def public_gap_text(requirement, status, missing_purposes, coverage_gaps):
+    return requirement['text']+'：'+STATUS_LABELS[status]+'；'+'；'.join(
+        _public_gap_details(requirement,status,missing_purposes,coverage_gaps))+'。'
 
 
 def _cell(value):
@@ -288,26 +299,52 @@ def _structured_tables(value, *, labels=None, fit_vectors=False):
     return "\n\n".join("第 " + str(i) + " 项\n\n" + _structured_tables(item, labels=labels, fit_vectors=fit_vectors) for i, item in enumerate(value, 1))
 
 
+def _observed_date_caption(scope):
+    """Return known scope text for the caption's single Markdown escaping pass."""
+    if (not isinstance(scope, dict) or set(scope) != {"kind", "columns", "collection_cutoff"}
+            or scope["kind"] != "observed_date_columns" or scope["collection_cutoff"] != "unknown"
+            or not isinstance(scope["columns"], dict)):
+        return None
+    parts = []
+    shown = lambda value: "未知" if value is None else str(value)
+    for name, row in scope["columns"].items():
+        if (not isinstance(name, str) or not isinstance(row, dict)
+                or set(row) != {"min", "max", "non_null_rows", "distinct_values"}
+                or any(row[k] is not None and not isinstance(row[k], str) for k in ("min", "max"))
+                or any(row[k] is not None and (type(row[k]) is not int or row[k] < 0)
+                       for k in ("non_null_rows", "distinct_values"))):
+            return None
+        parts.append("观测日期列 " + name + "：" + shown(row["min"]) + " 至 " + shown(row["max"])
+                     + "；有效日期记录：" + shown(row["non_null_rows"])
+                     + "；不重复日期数：" + shown(row["distinct_values"]))
+    return "；".join((parts or ["日期列观测范围：未提供"]) + ["采集截止：未知"])
+
+
 def _scope_caption(claim, context):
     scope = claim["scope"]
     details = [scope["dataset"], scope["population"], scope["grain"]]
     time_scope = scope["time_scope"]
     if claim.get("target", {}).get("tool") == "compare_periods":
         time_scope = _period_heading(claim, context, dates_only=True) or time_scope
-    elif claim.get("target", {}).get("tool") == "curve_fitting":
+    else:
         try:
             structured = json.loads(time_scope)
         except (ValueError, TypeError):
             structured = None
-        if isinstance(structured, dict) and set(structured) == {"parameters"}:
+        observed = _observed_date_caption(structured)
+        if observed is not None:
+            time_scope, parameters = observed, ""
+        elif isinstance(structured, dict) and structured:
             time_scope = ""
-            details.append("计算参数见下表")
-            parameters = _structured_tables(structured["parameters"])
+            details.append("计算范围与参数见下表")
+            parameters = _structured_tables(structured["parameters"], labels={**(_CURVE_LABELS if claim.get("target", {}).get("tool") == "curve_fitting" else {}),
+                "group_by": "分组字段", "agg": "聚合方法", "agg_col": "聚合字段", "agg_func": "聚合方法", "condition": "筛选条件"}) if "parameters" in structured else ""
+            other = {key: value for key, value in structured.items() if key != "parameters"}
+            if other:
+                parameters += "\n\n" + _structured_tables(other)
         else:
             parameters = ""
-    else:
-        parameters = ""
-    if claim.get("target", {}).get("tool") != "curve_fitting":
+    if claim.get("target", {}).get("tool") == "compare_periods":
         parameters = ""
     return "来源与口径：" + "；".join(_cell(v) for v in details + [time_scope] if v) + ("\n\n" + parameters if parameters else "")
 
@@ -321,7 +358,7 @@ def _curve_product_table(claim, context, *, include_context=True):
     value = claim["value"]
     title = {"points": "实际观测", "fits": "拟合模型与误差", "scenarios": "未验证参数情景（未来真实值未知）"}[path[0]]
     display = claim.get("target", {}).get("curve_display", {})
-    scale = display.get("value_scale") if display.get("basis") == "plan_declaration" else None
+    scale = display.get("value_scale") if display.get("basis") in {"execution_parameters","plan_declaration"} else None
     if path == ["points"] and scale in {"fraction", "percentage_points"}:
         value = [{**row, "y": _declared_curve_number(row["y"], scale)} for row in value]
     unit = "单位未知" if claim["unit"] is None else _cell(claim["unit"])
@@ -333,7 +370,7 @@ def _curve_product_table(claim, context, *, include_context=True):
 def _scalar_group_key(claim, requirement_ids):
     target = claim.get("target", {})
     tool = target.get("tool")
-    if tool not in {"compare_periods", "curve_fitting"} or (tool!="curve_fitting" and type(claim["value"]) not in {int, float, type(None)}):
+    if tool not in {"describe_dataset", "compare_periods", "curve_fitting"} or type(claim["value"]) not in {int, float, type(None)}:
         return None
     proofs = [{k: v for k, v in basis.items() if k != "result_path"} for basis in claim["basis_refs"]]
     if not proofs:
@@ -350,7 +387,7 @@ def claim_text(claim, *, context=()):
     source_unit=target.get("source_unit_proof",{})
     literal_unit=source_unit.get("render_as_source_label",False)
     display=target.get("curve_display",{})
-    scale=display.get("value_scale") if display.get("basis")=="plan_declaration" else None
+    scale=display.get("value_scale") if display.get("basis") in {"execution_parameters","plan_declaration"} else None
     path=claim["basis_refs"][0]["result_path"]
     if target.get("tool")=="curve_fitting" and path==["sensitivity"]:
         value=claim["value"]
@@ -366,6 +403,10 @@ def claim_text(claim, *, context=()):
             metrics=target["business_product"]["metrics"]
             details.append("逐指标源单位："+"；".join(metric+"→"+multiple[metric]["units"][0] if metric in multiple else metric+"→未知（未声明）" for metric in metrics))
         return table + "\n\n" + "；".join(_cell(v) for v in details if v)
+    if (target.get("tool") == "list_data" and claim["scope"]["dataset"] is None
+            and isinstance(claim["value"], (dict,list)) and claim["value"]):
+        return "\n\n".join([_cell(claim["label"]),_structured_tables(claim["value"]),
+            "；".join(_cell(v) for v in [claim["scope"]["population"],claim["scope"]["time_scope"]]+claim["limitations"])])
     if claim["scope"]["dataset"] is not None and isinstance(claim["value"], (dict, list)):
         proof = target.get("source_unit_proof", {})
         unit = ("核定源单位：" + _cell(proof["units"][0]) if proof else "单位未知" if claim["unit"] is None else _cell(claim["unit"]))
@@ -376,6 +417,12 @@ def claim_text(claim, *, context=()):
     file = target.get("tool") in {"read_file", "list_files"} and claim["scope"]["dataset"] is None
     scope = claim["scope"]
     time_scope = scope["time_scope"]
+    try:
+        structured = json.loads(time_scope)
+    except (ValueError, TypeError):
+        structured = None
+    if isinstance(structured, dict):
+        return claim["label"] + "：" + shown + "\n\n" + _scope_caption(claim, context) + "\n\n" + "；".join(claim["limitations"])
     if time_scope and claim.get("target", {}).get("tool") == "compare_periods":
         # Render the existing verified host window, never parse answer prose or
         # rewrite an AcceptedAnswer that was already stored.
@@ -394,7 +441,32 @@ def artifact_text(artifact):
     return "[" + label + "](" + path + ")"
 
 
+def hypothesis_text(part, decision):
+    labels = {'supported': '支持', 'refuted': '反证', 'contested': '支持与反证冲突',
+              'unresolved': '未决', 'unassessed': '关系待审核'}
+    relation = decision.get('relation', 'unassessed') if decision['disposition'] == 'accept' else 'unassessed'
+    text = '候选解释：' + _cell(part['text']) + '；' + labels[relation]
+    if relation != 'unassessed':
+        text += '（原一次语义审核结论）'
+    limits = decision.get('limitations', []) if decision['disposition'] == 'accept' else []
+    if limits: text += '；' + '；'.join(_cell(v) for v in limits)
+    return text + '。'
+
+
 def effect_text(effect):
+    if effect['action'] in {'record_data_requirement','record_analysis_spec','record_evidence_record'}:
+        label={'record_data_requirement':'数据需求记录','record_analysis_spec':'分析说明记录',
+               'record_evidence_record':'研究备注记录'}[effect['action']]
+        return '已保存'+label+'；'+effect['details']['boundary']
+    if effect['object']['kind']=='program_output':
+        return 'Python程序输出：'+encode(effect['details']['outputs'])+'；'+effect['details']['boundary']
+    if effect['object']['kind']=='business_task':
+        action=effect['action'];args=effect['arguments']
+        if action=='start_analysis':return '已登记本次原请求的独立业务；实际完成以交付结果为准。'
+        if action=='continue_analysis':return '已继续原业务分析；保留其未完成义务，实际完成以交付结果为准。'
+        if action=='withdraw_current_analysis':return '已撤回所选原业务范围；历史结果及失败原件保持可查。'
+        if action=='replace_current_analysis_source':return '当前分析已由 '+args['data']+' 改用 '+args['replacement']+'；原对象及其他分析保持。'
+        if action=='propose_hypotheses':return '实际竞争候选已登记：'+ '；'.join(c['statement']+'（待核）' for c in effect['details']['candidates'])+'；登记不表示验证成立，未决不视为反证。'
     obj=effect["object"];identity=obj["identity"]
     if effect["action"]=="export_conversation":
         if effect["arguments"].get("reply_target")=="current_answer":
@@ -496,6 +568,8 @@ class Renderer:
             if identity is not None:self._reviewed_text_spans[identity]=(start,end)
         self.trace.append(dict(part_id=part_id,kind=kind,ref=ref,requirement_ids=list(requirement_ids),
             disposition=disposition,reason=reason,start=start,end=end,rendered_text=value))
+        if kind == 'request':
+            self.trace[-1]['semantic_reviewed'] = semantic_reviewed
         if purpose is not None:
             self.trace[-1].update(purpose=purpose, claim_refs=list(claim_refs), semantic_reviewed=semantic_reviewed)
 
@@ -508,6 +582,25 @@ class Renderer:
             self.add(claim_text(claim, context=context), part_id=part_id, kind="claim", ref=ref, requirement_ids=requirement_ids)
             return
         self._pending_claims.append((claim, context, part_id, ref, list(requirement_ids)))
+
+    def add_requirement_gaps(self, gaps):
+        """One public block per canonical request; every child keeps its trace."""
+        groups={}
+        for req,status,missing,coverage,reason in gaps:
+            key=(req['source_turn'],req['source_request']) if req.get('source_request') else ('requirement',req['id'])
+            groups.setdefault(key,[]).append((req,status,missing,coverage,reason))
+        for group in groups.values():
+            first=group[0][0]
+            details=list(dict.fromkeys(detail for req,status,missing,coverage,_ in group
+                for detail in _public_gap_details(req,status,missing,coverage)))
+            labels='、'.join(dict.fromkeys(STATUS_LABELS[status] for _,status,*_ in group))
+            value=first.get('source_request',first['text'])+'：'+labels+'；'+'；'.join(details)+'。'
+            span=None
+            for req,_,_,_,reason in group:
+                self.add(value if span is None else None,part_id='gap:'+req['id'],kind='gap',ref=req['id'],
+                    requirement_ids=[req['id']],reason=reason)
+                if span is None:span={k:self.trace[-1][k] for k in ('start','end','rendered_text')}
+                else:self.trace[-1].update(span)
 
     def _flush_claims(self):
         pending = self._pending_claims
@@ -543,14 +636,18 @@ class Renderer:
         rows = []
         for claim, _, _, _, _ in pending:
             display = claim.get("target", {}).get("curve_display", {})
-            scale = display.get("value_scale") if display.get("basis") == "plan_declaration" else None
+            scale = display.get("value_scale") if display.get("basis") in {"execution_parameters","plan_declaration"} else None
             path = claim["basis_refs"][0]["result_path"]
             shown = (_declared_curve_number(claim["value"], scale) if claim["value"] is not None and
                      claim.get("target", {}).get("tool") == "curve_fitting" and len(path) == 3 and path[0] == "points" and path[-1] == "y" and scale in {"fraction", "percentage_points"}
                      else _shown_claim_value(claim, for_table=True))
             rows.append([claim["label"], shown])
-        value = "\n\n".join([_scope_caption(first, context), _table(["指标", "已核值与单位"], rows),
-                                "；".join(_cell(v) for v in dict.fromkeys(first["limitations"]))])
+        table = _table(["指标", "已核值与单位"], rows)
+        limits = list(dict.fromkeys(first["limitations"]))
+        pieces = ([table, _scope_caption(first, context), "\n".join("- " + _cell(v) for v in limits)]
+                  if first.get("target", {}).get("tool") == "describe_dataset" else
+                  [_scope_caption(first, context), table, "；".join(_cell(v) for v in limits)])
+        value = "\n\n".join(pieces)
         self._append_claim_group(value,pending)
 
     def _append_claim_group(self,value,pending):

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
+from tests.test_trusted_publication_semantics import engine
 
 # === 4.1 Session Restore: analysis_state sync ===
 
@@ -230,41 +231,62 @@ class TestParallelToolExecution:
         assert "record_evidence_record" not in ro
         assert "create_chart" not in ro
 
-    def test_parallel_execution_returns_ordered_results(self):
-        """Test that _execute_tools_parallel returns results in original order."""
-        from data_agent.agent.loop import AgentLoop
-        from data_agent.session.workspace import Workspace
-
-        ws = Workspace()
+    def test_parallel_execution_returns_ordered_results(self, engine):
+        """Original two catalog calls use the current public scheduling path."""
+        from tests.support.publication_runtime import _NativeProductModel
+        loop, _ = engine
         df1 = pd.DataFrame({"x": [1, 2, 3]})
         df2 = pd.DataFrame({"y": [4, 5, 6]})
-        ws.add("test1", df1)
-        ws.add("test2", df2)
-
-        with patch("data_agent.agent.loop.AgentLoop._ensure_mcp_initialized"):
-            loop = AgentLoop(session_id="test_parallel_001")
-            loop.context.workspace = ws
-
-        # Create mock tool calls
-        mock_tc1 = MagicMock()
-        mock_tc1.id = "call_001"
-        mock_tc1.name = "list_data"
-        mock_tc1.arguments = {}
-
-        mock_tc2 = MagicMock()
-        mock_tc2.id = "call_002"
-        mock_tc2.name = "list_data"
-        mock_tc2.arguments = {}
-
-        tool_calls = [mock_tc1, mock_tc2]
-
-        # Execute in parallel
-        results = loop._execute_tools_parallel(tool_calls)
-
-        # Should return 2 results in original order
+        loop.context.workspace.add("test1", df1)
+        loop.context.workspace.add("test2", df2)
+        class OrderedCatalog(_NativeProductModel):
+            def chat(self, *args, **kwargs):
+                response = super().chat(*args, **kwargs)
+                if response.tool_calls and all(c.name == "list_data" for c in response.tool_calls):
+                    assert len(response.tool_calls) == 2
+                    for call, original_id in zip(response.tool_calls, ["call_001", "call_002"]):
+                        call.id = original_id
+                return response
+        content = "按原调用顺序读取当前目录两次；本例只核调用顺序，不签分析任务完成。"
+        model = OrderedCatalog(content, None, None, None, [],
+            [("list_data", {}), ("list_data", {})], batch_actions=True,
+            expected_result_available=False, expected_root_kind="result",
+            terminal_content=[{"purpose":"limitation", "text":"当前只读取目录，未执行统计计算，不提供分析结论。"}])
+        loop.client = loop.auxiliary_llm_client = model
+        events = list(loop.stream_turn(content))
+        assert not [e for e in events if e["type"] in {"error", "suspended"}], events
+        results = [e for e in events if e["type"] == "tool_result" and e["name"] == "list_data"]
         assert len(results) == 2
-        assert results[0][0].id == "call_001"
-        assert results[1][0].id == "call_002"
+        assert results[0]["tool_call_id"] == "call_001"
+        assert results[1]["tool_call_id"] == "call_002"
+        raw_results = [m for m in loop.messages if m.get("role") == "tool" and m.get("name") == "list_data"]
+        assert [m["tool_call_id"] for m in raw_results] == ["call_001", "call_002"]
+        import hashlib
+        from data_agent.agent.context import use_agent_context
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.config import get_config
+        receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'list_data']
+        assert len(receipts) == 2 and {r['tool_call_id'] for r in receipts} == {'call_001', 'call_002'}
+        assert len({r['id'] for r in receipts}) == 2
+        by_call = {r['tool_call_id']: r for r in receipts}
+        own = (get_config().sessions_resolved / loop.session_id).resolve()
+        for message in raw_results:
+            original = by_call[message['tool_call_id']]
+            with use_agent_context(loop.context):
+                _, receipt, catalog, binding = load_receipt_result(session_id=loop.session_id, receipt_id=original['id'])
+            assert receipt == original and binding['catalog_binding'] == receipt['catalog_binding']
+            path = (own / receipt['detail_ref']['path']).resolve()
+            assert path.is_relative_to(own / 'tool_outputs')
+            raw = path.read_bytes()
+            assert 'sha256:' + hashlib.sha256(raw).hexdigest() == receipt['detail_ref']['sha256']
+            assert json.loads(raw) == catalog
+            public_catalog, end = json.JSONDecoder().raw_decode(message['content'])
+            assert public_catalog == catalog
+            assert message['content'][end:] == ' [detail: ' + receipt['detail_ref']['path'] + ']'
+            assert catalog["scope"] == "current_visible_datasets"
+            assert catalog["datasets"]["test1"]["column_names"] == ["x"]
+            assert catalog["datasets"]["test2"]["column_names"] == ["y"]
+            assert catalog["datasets"]["test1"]["rows"] == catalog["datasets"]["test2"]["rows"] == 3
 
     def test_sequential_execution_fallback(self):
         """Test that sequential execution works for mixed tool types."""

@@ -1,6 +1,6 @@
 {
   "schema_version": "tool_surface_manifest.v1",
-  "baseline": "2026-10-08 canonical target completion; original 76 retained",
+  "baseline": "2026-10-24 R1-R6 public surface migration; historical original manifest preserved in impl03/before",
   "tools": [
     "ab_test",
     "add_mcp_server",
@@ -16,6 +16,7 @@
     "cohort_analysis",
     "compare_periods",
     "confirm_memory",
+    "continue_analysis",
     "contribute_decomposition",
     "correlation_analysis",
     "create_chart",
@@ -51,21 +52,22 @@
     "load_skill",
     "load_sql",
     "preview_data",
+    "propose_hypotheses",
     "quick_profile",
     "read_file",
-    "record_analysis_plan",
     "record_analysis_spec",
-    "record_answer_targets",
     "record_data_requirement",
     "record_evidence_record",
     "regression_analysis",
     "reload_data",
+    "replace_current_analysis_source",
     "retrieve_knowledge_context",
     "run_python",
     "search_knowledge",
     "segmentation_analysis",
     "shap_analysis",
     "show_project_rules",
+    "start_analysis",
     "suggest_column_types",
     "synthesize_time_series",
     "task_create",
@@ -78,11 +80,14 @@
     "unload_skill",
     "update_project_rules",
     "what_if_simulation",
+    "withdraw_current_analysis",
     "write_file"
   ],
   "removed_tools": {
     "generate_report": "deprecated duplicate of chat synthesis and conversation export",
     "generate_analysis_brief": "deprecated duplicate of chat synthesis and conversation export",
-    "generate_formal_report": "deprecated duplicate of chat synthesis and conversation export"
+    "generate_formal_report": "deprecated duplicate of chat synthesis and conversation export",
+    "record_analysis_plan": "R1/R2 approved retirement: original host request/business transaction and native output declarations own this responsibility.",
+    "record_answer_targets": "R1/R2 approved retirement: original host request/business transaction and native output declarations own this responsibility."
   }
 }

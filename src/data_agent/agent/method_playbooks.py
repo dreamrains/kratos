@@ -449,7 +449,10 @@ def select_playbooks(
                 primary = llm_result["primary"]
                 llm_supporting = llm_result.get("supporting", [])
                 primary_source = "llm"
-        except Exception:
+        except Exception as exc:
+            from data_agent.llm.client import AuxiliaryRequestError
+            if isinstance(exc, AuxiliaryRequestError):
+                raise
             pass
 
     if not primary:
@@ -617,7 +620,10 @@ def _choose_primary(
             )
             if llm_result and llm_result.get("primary"):
                 return llm_result["primary"]
-        except Exception:
+        except Exception as exc:
+            from data_agent.llm.client import AuxiliaryRequestError
+            if isinstance(exc, AuxiliaryRequestError):
+                raise
             pass
 
     # Layer 4: fallback to keyword tentative or default

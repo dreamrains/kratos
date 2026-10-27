@@ -1,3 +1,4 @@
+from tests.support.plan_inputs import comparison_goal_deliveries
 """Original M01 action inputs through actual tools and one bounded review.
 
 Closed arithmetic is an original execution value. Future AND rules remain open
@@ -11,7 +12,7 @@ import pandas as pd
 import pytest
 
 from data_agent.agent.publication.contracts import encode
-from data_agent.agent.publication.native import resolve_native_claims
+from data_agent.agent.publication.native import resolve_native_products
 from data_agent.agent.publication.runtime import snapshot_for_turn
 from data_agent.agent.publication.service import PublicationService
 from tests.test_trusted_publication_semantics import engine, execute, change
@@ -31,8 +32,17 @@ def scenario(engine, *, fault=None, fragments=False):
     if fault == "zero_denominator": frame.loc[7:,"orders"] = 0
     end = "2026-09-19" if fault == "uneven" else "2026-09-20"
     loop.context.workspace.add("action_sales", frame)
-    request(loop,"比较两期原列 amount,campaign_cost,net_contribution,orders",
-            [{'kind': 'measurement', 'scope': {'datasets': ['action_sales'], 'quantity': 'sum'}}, {'kind': 'measurement', 'scope': {'datasets': ['action_sales'], 'quantity': 'difference'}}, {'kind': 'measurement', 'scope': {'datasets': ['action_sales'], 'quantity': 'relative_change'}}, {'kind': 'measurement', 'scope': {'datasets': ['action_sales'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['action_sales'], 'quantity': 'calendar_days'}}])
+    # One scalar native measurement owns one metric. Freeze all four
+    # original columns separately; no row may borrow the other three metrics.
+    goals=comparison_goal_deliveries('action_sales',['amount','campaign_cost','net_contribution','orders'],
+        '2026-09-07~2026-09-13','2026-09-14~'+end)
+    scalar_goals=[]
+    for goal in goals:
+        for metric in goal['scope'].get('metrics',[None]):
+            item=deepcopy(goal)
+            if metric is not None:item['scope']['metrics']=[metric]
+            scalar_goals.append(item)
+    request(loop,"比较两期原列 amount,campaign_cost,net_contribution,orders",scalar_goals)
     rid, comparison = execute(loop,"compare_periods",{
         "name":"action_sales","date_col":"date",
         "metrics":"amount,campaign_cost,net_contribution,orders",
@@ -41,7 +51,16 @@ def scenario(engine, *, fault=None, fragments=False):
     content = "请给出有条件行动建议。我的行动规则是：" + RULE
     request(loop, content, kind="conditional_action")
     from tests.support.plan_inputs import declare_goal_deliveries
-    declare_goal_deliveries(loop,[(loop.context.turn_requirement_ids[0],"table",{"datasets":["action_sales"]})])
+    # The action depends on the actual current window ratio. The auxiliary
+    # program below remains an I/O-backed raw result, not a required method.
+    ratio_scope={"datasets":["action_sales"],"metrics":["cost_per_order"],"parameters":{
+        "comparison_date_col":"date","comparison_dimensions":[],
+        "comparison_formulas":{"cost_per_order":{"operator":"ratio_of_sums","numerator":"campaign_cost","denominator":"orders"}},
+        "period_a":"2026-09-07~2026-09-13","period_b":"2026-09-14~"+end,"comparison_output":"comparison"}}
+    declare_goal_deliveries(loop,[(loop.context.turn_requirement_ids[0],"table",ratio_scope)])
+    execute(loop,"compare_periods",{"name":"action_sales","date_col":"date","metrics":"cost_per_order",
+        "period_a":"2026-09-07~2026-09-13","period_b":"2026-09-14~"+end,
+        "metric_formulas":{"cost_per_order":{"operator":"ratio_of_sums","numerator":"campaign_cost","denominator":"orders"}}})
     if fragments:
         from data_agent.session.history import load_canonical_history
         from data_agent.agent.publication.requirements import update_requirements
@@ -63,8 +82,8 @@ for key,start,end in [('a','2026-09-07','2026-09-13'),('b','2026-09-14',END)]:
         'cost_per_count':{'numerator':totals['campaign_cost'],'denominator':count,
                           'value':totals['campaign_cost']/count if count>0 else None}}
 """.replace("END",repr(end))
-    calculation_id, calculation = execute(loop,"run_python",{"code":code,"purpose":"original action operands; future not observed"})
-    return loop,cfg,rid,comparison,calculation_id,calculation["result_data"]
+    calculation_id, calculation = execute(loop,"run_python",{"code":code+"\nresult={'calculation':result}","inputs":["action_sales"],"outputs":[{"key":"calculation","kind":"table"}],"purpose":"original action operands; future not observed"})
+    return loop,cfg,rid,comparison,calculation_id,calculation["result_data"]["calculation"]
 
 
 def raw(snapshot, text, *, only=None):
@@ -74,17 +93,19 @@ def raw(snapshot, text, *, only=None):
         if "conditional_action" in req["open_purposes"] and (only is None or req["id"] in only):
             parts.append({"kind":"text","purpose":"conditional_action","text":text,"claim_refs":req["claim_ids"]})
         sections.append({"requirement_ids":[req["id"]],"parts":parts})
-    return encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,"sections":sections})
+    return encode({"schema":"answer_bindings.v3","sections":sections})
 
 
-def reviewer(disposition, calls):
+def reviewer(disposition, calls, *, accepted_request_ids=()):
     def audit(payload):
         calls.append(deepcopy(payload))
-        return {"schema":"publication_audit.v2","snapshot_digest":payload["snapshot_digest"],
-                "draft_digest":payload["draft_digest"],"decisions":[
-                    {"part_id":p["part_id"],"disposition":disposition,
+        from tests.support.audit_return import bind
+        return bind(payload,document(payload,[
+                    {"part_id":p["part_id"],"disposition":(
+                        "accept" if p.get("kind")=="request" and p["requirement_ids"]
+                        and set(p["requirement_ids"])<=set(accepted_request_ids) else disposition),
                      "reason":"固定条件规则审核；只验证编排，不证明自然语义质量。",
-                     "evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in payload["parts"]]}
+                     "evidence_refs":p.get("support_refs") or p["requirement_ids"]+p["claim_refs"]} for p in payload["parts"]]))
     return audit
 
 
@@ -102,26 +123,44 @@ def test_current_comparison_rechecks_row_arithmetic_and_cost_denominator(engine)
     assert all(p["net_row_arithmetic"] and p["inclusive_days"]==7 for p in values["periods"].values())
     assert values["future_window_observed"] is False
     snapshot=snapshot_for_turn(loop);host=snapshot.as_dict()
-    claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     assert len([c for c in claims if c["target"]["business_product"]["kind"]=="measurement"])==22
     assert len([c for c in claims if c["target"]["business_product"]["kind"]=="table"])==2
-    original=next(c for c in host["claims"] if c["basis_refs"][0]["receipt_id"]==calc_id and c["basis_refs"][0]["result_path"]==["result_data"])
+    original=next(c for c in host["claims"] if c["basis_refs"][0]["receipt_id"]==calc_id and c["basis_refs"][0]["result_path"]==["result_data","calculation"])
     assert original["value"]==values and original["unit"] is None
     assert original["basis_refs"][0]["data_identities"]["action_sales"]==loop.context.workspace.get_data_identity("action_sales")
     calls=[];service=PublicationService(snapshot,auditor=reviewer("accept",calls))
     answer=service.publish(raw(snapshot,RULE)).as_dict()
     assert len(calls)==1 and all(o["status"]=="answered" for o in answer["requirement_outcomes"])
     referenced={cid for part in calls[0]["parts"] for cid in part["claim_refs"]}
-    assert referenced=={original["id"]}
+    action_refs={cid for part in calls[0]["parts"] if part.get("kind")=="text" and part.get("purpose")=="conditional_action" for cid in part["claim_refs"]}
+    native_support={c["id"] for c in host["claims"] if c["id"] in action_refs
+        and all(b["tool_name"]=="compare_periods" for b in c["basis_refs"]) and not c["target"].get("completion_gap")}
+    assert action_refs and action_refs==native_support and original["id"] not in action_refs
+    assert original["id"] in referenced, "Raw execution may remain visible to the same review as context, never professional completion"
+    assert all(original["id"] not in part.get("evidence_refs",[]) for part in answer["render_trace"] if part["kind"]=="request" and part["disposition"]=="accepted")
+    assert original["target"].get("completion_gap"), "Raw program execution is not a professional-method completion proof"
+    ratio_receipts=[r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="compare_periods" and r["arguments"].get("metrics")=="cost_per_order"]
+    assert len(ratio_receipts)==1
+    ratio_result=next(c["value"] for c in host["claims"] if c["basis_refs"][0]["receipt_id"]==ratio_receipts[0]["id"] and c["basis_refs"][0]["result_path"]==["metrics"])
+    sums=ratio_result["cost_per_order"]["aggregation"]["operand_sums"]
+    assert sums=={"period_a":{"numerator":140,"denominator":70},"period_b":{"numerator":175,"denominator":77}}
+    assert ratio_result["cost_per_order"]["exact_aggregates"]["period_a"]==2
+    assert ratio_result["cost_per_order"]["exact_aggregates"]["period_b"]==pytest.approx(175/77)
     assert referenced <= {c["id"] for c in calls[0]["claims"]}
     assert {c["id"] for c in calls[0]["claims"]} <= {c["id"] for c in host["claims"]}
-    assert answer["source_snapshot"]["claims"]==host["claims"] and len(host["claims"])==25
-    assert RULE in answer["body"] and has_number(answer["body"], "denominator", 77)
-    assert has_pair(answer["body"], "future_window_observed", "false")
+    assert answer["source_snapshot"]["claims"]==host["claims"]
+    original_products=[c for c in host["claims"] if c["basis_refs"][0]["receipt_id"] in {rid,calc_id}]
+    assert len(original_products)==25
+    assert {c["basis_refs"][0]["receipt_id"] for c in host["claims"] if c not in original_products}=={ratio_receipts[0]["id"]}
+    assert RULE in answer["body"] and has_number(answer["body"], "分母合计", 77)
+    assert "campaign" in visible_text(answer["body"]) and "orders" in visible_text(answer["body"])
+    assert original["value"]["future_window_observed"] is False
+    assert "下一同口径七日窗口" in answer["body"] and "否则暂停预算并复核" in answer["body"]
     forged=json.loads(raw(snapshot,RULE));forged["sections"][1]["parts"][0]["value"]={"count":1}
     refused=service.publish(encode(forged)).as_dict()
     assert any(i["code"]=="invalid_fields" for i in refused["issues"])
-    assert original in refused["source_snapshot"]["claims"] and has_number(refused["body"], "denominator", 77)
+    assert original in refused["source_snapshot"]["claims"] and has_number(refused["body"], "分母合计", 77)
     assert has_number(refused["body"], "net_contribution：差值", 35)
 
 
@@ -137,7 +176,7 @@ def test_stale_or_inconsistent_inputs_fail_closed_and_model_prose_has_no_authori
     frame.loc[0,"amount"] += 1
     loop.context.workspace.add("action_sales",frame)
     for old in (rid,calc_id):
-        with pytest.raises(ValueError):resolve_native_claims(session_id=loop.session_id,receipt_id=old)
+        with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=old)[0]
     assert snapshot_for_turn(loop).as_dict()["claims"]==[]
     for fault in ("wrong_net","uneven","zero_denominator"):
         loop,_,_,comparison,_,values=scenario(engine,fault=fault)
@@ -158,7 +197,12 @@ def test_partial_user_span_never_turns_verified_numbers_into_action_coverage(eng
     loop,_,_,_,_,_=scenario(engine)
     snapshot=snapshot_for_turn(loop);calls=[]
     partial="净贡献不低于基准期就小试。"
-    answer=PublicationService(snapshot,auditor=reviewer("reject",calls)).publish(raw(snapshot,partial)).as_dict()
+    # The independent negative oracle rejects only the incomplete action and
+    # its coverage. The original four-column numerical request remains valid.
+    numeric=snapshot.as_dict()["requirements"][0]
+    assert numeric["text"]=="比较两期原列 amount,campaign_cost,net_contribution,orders"
+    answer=PublicationService(snapshot,auditor=reviewer("reject",calls,
+        accepted_request_ids=(numeric["id"],))).publish(raw(snapshot,partial)).as_dict()
     assert len(calls)==1 and calls[0]["requirements"][1]["text"].endswith(RULE)
     assert partial not in answer["body"] and has_number(answer["body"], "net_contribution：后期", 595)
     assert answer["requirement_outcomes"][0]["status"]=="answered"
@@ -168,10 +212,13 @@ def test_partial_user_span_never_turns_verified_numbers_into_action_coverage(eng
     assert load_canonical_history(loop.session_id).revision!=snapshot.as_dict()["history_revision"]
     # Reusing the old closed-input draft against the new snapshot cannot grant coverage.
     changed=snapshot_for_turn(loop)
-    refused=PublicationService(changed).publish(raw(snapshot,RULE)).as_dict()
-    assert any(i["code"]=="stale_draft" for i in refused["issues"])
-    assert has_number(refused["body"], "net_contribution：后期", 595)
-    assert all(o["status"]!="answered" for o in refused["requirement_outcomes"][1:])
+    from data_agent.agent.publication.contracts import PreparedDraft,ContractError
+    with pytest.raises(ContractError) as error:
+        PublicationService(changed).publish(PreparedDraft(raw(snapshot,RULE),snapshot.digest))
+    assert error.value.code=='stale_terminal_products'
+    # The immutable original facts survive a rejected whole stale response.
+    assert snapshot.as_dict()['claims']==changed.as_dict()['claims']
+    assert not loop.context.analysis_state.accepted_answers
 
 
 def test_same_turn_action_fragments_bind_as_one_ordered_current_rule(engine):
@@ -194,3 +241,5 @@ def test_same_turn_action_fragments_bind_as_one_ordered_current_rule(engine):
     refused=PublicationService(snapshot,auditor=reviewer("accept",[])).publish(encode(forged)).as_dict()
     assert any(i["code"]=="unknown_requirement_ref" for i in refused["issues"])
     assert refused["requirement_outcomes"][-1]["status"]=="failed"
+
+from tests.support.audit_return import document

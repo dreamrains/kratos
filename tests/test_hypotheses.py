@@ -97,12 +97,12 @@ def test_update_hypotheses_from_evidence_marks_supported_and_inconclusive():
     # association, never a support relation. Original requirement marked the
     # hypothesis "supported" from token overlap; the confirmed product
     # principle keeps it undetermined until a structured relation exists.
-    assert updated["hypotheses"][0]["status"] == "inconclusive"
-    assert updated["hypotheses"][0]["related_evidence_ids"] == ["ev_1"]
+    assert updated["hypotheses"][0]["status"] == "proposed"
+    assert updated["hypotheses"][0]["related_evidence_ids"] == []
     assert updated["hypotheses"][0]["supporting_evidence_ids"] == []
-    assert updated["hypotheses"][1]["status"] == "inconclusive"
+    assert updated["hypotheses"][1]["status"] == "proposed"
     assert updated["status_summary"].get("supported") is None
-    assert updated["status_summary"]["inconclusive"] >= 1
+    assert updated["status_summary"]["proposed"] >= 1
 
 
 # ── P1 (D08): prevent false hypothesis upgrades (H01–H05) ──
@@ -161,7 +161,7 @@ def test_h03_same_dataset_evidence_from_other_plan_is_not_related():
     assert hypothesis["related_evidence_ids"] == []
 
 
-def test_h04_pure_text_overlap_stays_candidate_relation():
+def test_h04_pure_text_overlap_cannot_choose_a_hypothesis_identity():
     hypothesis_set = build_hypothesis_set("compare revenue by period", _entry_decision(), _state())
     first = hypothesis_set["hypotheses"][0]
 
@@ -171,8 +171,8 @@ def test_h04_pure_text_overlap_stays_candidate_relation():
     )
 
     hypothesis = updated["hypotheses"][0]
-    assert hypothesis["status"] == "inconclusive"
-    assert hypothesis["related_evidence_ids"] == ["ev_text_only"]
+    assert hypothesis["status"] == "proposed"
+    assert hypothesis["related_evidence_ids"] == []
     assert hypothesis["supporting_evidence_ids"] == []
     assert hypothesis["conflicting_evidence_ids"] == []
 
@@ -264,10 +264,11 @@ def test_matching_model_measurement_without_tool_value_does_not_decide_hypothesi
 
     assert updated["hypotheses"][0]["status"] == "inconclusive"
     assert updated["hypotheses"][0]["supporting_evidence_ids"] == []
-    assert updated["hypotheses"][0]["relation_candidates"][0]["reason"] == "measurement_not_receipt_verified"
+    assert updated["hypotheses"][0]["relation_candidates"][0]["evidence_id"] == "ev_unverified"
+    assert updated["hypotheses"][0]["evidence_relations"] == []
 
 
-def test_receipt_value_and_current_data_version_authorize_only_matching_descriptive_relation(tmp_path, monkeypatch):
+def test_receipt_value_and_version_verify_measurements_without_authorizing_statement_truth(tmp_path, monkeypatch):
     import hashlib
     import json
 
@@ -323,8 +324,9 @@ def test_receipt_value_and_current_data_version_authorize_only_matching_descript
         supported = update_hypotheses_from_evidence(
             hypothesis_set, [record], verified_measurements=verified,
         )
-        assert supported["hypotheses"][0]["status"] == "supported"
-        assert supported["hypotheses"][0]["evidence_relations"][0]["receipt_id"] == "tr_comparison"
+        assert verified["ev_receipt"]["revenue"]["value"] == "10"
+        assert supported["hypotheses"][0]["status"] == "inconclusive"
+        assert supported["hypotheses"][0]["evidence_relations"] == []
 
         trend_result = {"data_points": 3, "inferred_columns": {"value_col": "revenue"},
                         "trend": {"slope": 5.0, "direction": "up", "p_value": 0.0}}
@@ -353,7 +355,7 @@ def test_receipt_value_and_current_data_version_authorize_only_matching_descript
         trend_verified = receipt_verified_hypothesis_measurements(ctx.analysis_state, [trend_record])
         assert update_hypotheses_from_evidence(
             hypothesis_set, [trend_record], verified_measurements=trend_verified,
-        )["hypotheses"][0]["status"] == "supported"
+        )["hypotheses"][0]["status"] == "inconclusive"
         # The model may name a slope statistic instead of the hypothesis's
         # target metric. The current bound trend receipt still decides the
         # closed descriptive predicate; the rejected proposal stays visible.
@@ -367,9 +369,9 @@ def test_receipt_value_and_current_data_version_authorize_only_matching_descript
         resolved = update_hypotheses_from_evidence(
             hypothesis_set, [wrong_metric], verified_directions=directions,
         )
-        assert resolved["hypotheses"][0]["status"] == "supported"
-        assert resolved["hypotheses"][0]["evidence_relations"][0]["receipt_id"] == "tr_trend"
-        assert resolved["hypotheses"][0]["relation_candidates"][0]["reason"] == "metric_not_target"
+        assert resolved["hypotheses"][0]["status"] == "inconclusive"
+        assert resolved["hypotheses"][0]["evidence_relations"] == []
+        assert resolved["hypotheses"][0]["relation_candidates"][0]["metric"] == "trend_slope_per_day"
         assert resolved["hypotheses"][1]["status"] != "supported"
 
         # Real app calls may pass only the dataset name; the bound tool result
@@ -397,7 +399,8 @@ def test_receipt_value_and_current_data_version_authorize_only_matching_descript
             hypothesis_set, [wrong_metric],
             verified_directions=receipt_verified_descriptive_directions(ctx.analysis_state, [wrong_metric]),
         )
-        assert flat["hypotheses"][0]["status"] == "refuted"
+        assert flat["hypotheses"][0]["status"] == "inconclusive"
+        assert flat["hypotheses"][0]["conflicting_evidence_ids"] == []
         causal = hypothesis_set["hypotheses"][1]
         causal_record = dict(trend_record)
         causal_record["competing_hypotheses"] = [{
@@ -437,7 +440,7 @@ def _verified_unit_stub(*records):
 
 class TestHypothesisRelations:
 
-    def test_h06_valid_structured_relation_marks_supported(self):
+    def test_h06_structured_support_is_retained_as_annotation_until_semantic_review(self):
         state = _state()
         hypothesis_set = build_hypothesis_set("compare revenue by period", _entry_decision(), state)
         primary = hypothesis_set["hypotheses"][0]
@@ -451,15 +454,15 @@ class TestHypothesisRelations:
         )
 
         hypothesis = updated["hypotheses"][0]
-        assert hypothesis["status"] == "supported"
-        assert hypothesis["supporting_evidence_ids"] == ["ev_h06"]
-        assert hypothesis["evidence_relations"]
-        relation = hypothesis["evidence_relations"][0]
+        assert hypothesis["status"] == "inconclusive"
+        assert hypothesis["supporting_evidence_ids"] == []
+        assert hypothesis["evidence_relations"] == []
+        relation = hypothesis["relation_candidates"][0]
         assert relation["evidence_id"] == "ev_h06"
         assert relation["relation"] == "supports"
-        assert relation["basis"]
+        assert relation["metric"] == "revenue"
 
-    def test_h07_valid_refuting_relation_marks_refuted_and_no_relation_stays_open(self):
+    def test_h07_refutation_proposal_and_missing_evidence_both_leave_truth_open(self):
         hypothesis_set = build_hypothesis_set("compare revenue by period", _entry_decision(), _state())
         primary = hypothesis_set["hypotheses"][0]
 
@@ -470,8 +473,9 @@ class TestHypothesisRelations:
         refuted = update_hypotheses_from_evidence(
             hypothesis_set, [record], verified_measurements=_verified_unit_stub(record),
         )
-        assert refuted["hypotheses"][0]["status"] == "refuted"
-        assert refuted["hypotheses"][0]["conflicting_evidence_ids"] == ["ev_flat"]
+        assert refuted["hypotheses"][0]["status"] == "inconclusive"
+        assert refuted["hypotheses"][0]["conflicting_evidence_ids"] == []
+        assert refuted["hypotheses"][0]["relation_candidates"][0]["evidence_id"] == "ev_flat"
 
         # “无支持”不能充当反证：没有任何结构化关系时假设保持未决
         open_set = build_hypothesis_set("compare revenue by period", _entry_decision(), _state())
@@ -480,7 +484,7 @@ class TestHypothesisRelations:
         ])
         assert untouched["hypotheses"][0]["status"] != "refuted"
 
-    def test_h08_simultaneous_support_and_refutation_is_contested(self):
+    def test_h08_both_proposals_are_preserved_without_automatic_contested_truth(self):
         hypothesis_set = build_hypothesis_set("compare revenue by period", _entry_decision(), _state())
         primary = hypothesis_set["hypotheses"][0]
 
@@ -495,11 +499,12 @@ class TestHypothesisRelations:
         )
 
         hypothesis = updated["hypotheses"][0]
-        assert hypothesis["status"] == "contested"
-        assert hypothesis["supporting_evidence_ids"] == ["ev_up"]
-        assert hypothesis["conflicting_evidence_ids"] == ["ev_flat"]
+        assert hypothesis["status"] == "inconclusive"
+        assert hypothesis["supporting_evidence_ids"] == []
+        assert hypothesis["conflicting_evidence_ids"] == []
+        assert {r["evidence_id"] for r in hypothesis["relation_candidates"]}=={"ev_up","ev_flat"}
 
-    def test_h09_chinese_and_english_evidence_agree_via_structure(self):
+    def test_h09_annotation_identity_is_independent_of_language(self):
         set_en = build_hypothesis_set("compare revenue by period", _entry_decision(), _state())
         set_zh = build_hypothesis_set("对比两个周期的收入", _entry_decision(), _state())
         primary_en = set_en["hypotheses"][0]
@@ -520,7 +525,7 @@ class TestHypothesisRelations:
             set_zh, [chinese], verified_measurements=_verified_unit_stub(chinese),
         )
 
-        assert updated_en["hypotheses"][0]["status"] == updated_zh["hypotheses"][0]["status"] == "supported"
+        assert updated_en["hypotheses"][0]["status"] == updated_zh["hypotheses"][0]["status"] == "inconclusive"
 
     def test_descriptive_relation_cannot_support_causal_alternative(self):
         hypothesis_set = build_hypothesis_set("compare revenue by period", _entry_decision(), _state())
@@ -561,7 +566,7 @@ class TestHypothesisRelations:
 
         brief = hypotheses_prompt_brief(state, hydrated=[updated])
 
-        assert "supported" in brief
+        assert updated["hypotheses"][0]["status"]=="inconclusive"
         assert primary["id"] in brief
         assert "未决" in brief or "inconclusive" in brief
         assert "区分" in brief

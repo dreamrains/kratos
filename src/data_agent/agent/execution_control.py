@@ -28,7 +28,6 @@ _META_TOOLS: set[str] = {
     "record_evidence_record",
     "record_analysis_spec",
     "record_data_requirement",
-    "record_analysis_plan",
     "task_create",
     "task_update",
     "task_list",
@@ -75,9 +74,53 @@ class TurnExecutionState:
     successful_calls: set[str] = field(default_factory=set)
     _last_call_key: str = ""
     tool_errors: list[dict[str, Any]] = field(default_factory=list)
-    pending_fallback_resolution: bool = False
     tool_receipt_ids: list[str] = field(default_factory=list)
     _call_order: list = field(default_factory=list)
+
+    def checkpoint(self) -> dict:
+        """Persist this same execution state in the original confirmation."""
+        from dataclasses import asdict
+        value=asdict(self)
+        value.pop('started_at')
+        value['successful_calls']=sorted(self.successful_calls)
+        return {'schema':'turn_execution_checkpoint.v1','captured_at':time.time(),
+            'elapsed_seconds':self.elapsed_seconds,'state':value}
+
+    @classmethod
+    def from_checkpoint(cls,value):
+        from copy import deepcopy
+        from dataclasses import fields
+        if (not isinstance(value,dict) or set(value)!={'schema','captured_at','elapsed_seconds','state'}
+                or value['schema']!='turn_execution_checkpoint.v1'):
+            raise ValueError('invalid_execution_checkpoint')
+        data=deepcopy(value['state'])
+        expected={f.name for f in fields(cls)}-{'started_at'}
+        if not isinstance(data,dict) or set(data)!=expected:
+            raise ValueError('invalid_execution_checkpoint_state')
+        # The confirmation store binds these original bytes. Reject corrupted
+        # types rather than silently resetting allowances or error history.
+        for key in ('llm_rounds','tool_calls','chart_calls','fallback_calls','consecutive_errors'):
+            if type(data[key]) is not int or data[key]<0:raise ValueError('invalid_execution_checkpoint_count')
+        if (not isinstance(data['budget'],dict) or set(data['budget'])!={f.name for f in fields(ToolExecutionBudget)}
+                or not isinstance(data['successful_calls'],list) or not all(isinstance(v,str) for v in data['successful_calls'])
+                or not isinstance(data['seen_calls'],dict) or not isinstance(data['repeated_errors'],dict)
+                or any(not isinstance(k,str) or type(v) is not int or v<0 for key in ('seen_calls','repeated_errors') for k,v in data[key].items())
+                or any(not isinstance(data[key],list) for key in ('tool_errors','tool_receipt_ids','_call_order'))
+                or not isinstance(data['_last_call_key'],str)):
+            raise ValueError('invalid_execution_checkpoint_state')
+        for key in ('captured_at','elapsed_seconds'):
+            if type(value[key]) not in (int,float) or not math.isfinite(value[key]) or value[key]<0:
+                raise ValueError('invalid_execution_checkpoint_time')
+        budget=data['budget']
+        if (not isinstance(budget['profile'],str) or any(type(budget[k]) is not int or budget[k]<0
+                for k in ('max_tool_calls','max_fallback_calls','max_consecutive_errors','max_repeated_tool_errors'))
+                or any(budget[k] is not None and (type(budget[k]) not in (int,float) or not math.isfinite(budget[k]) or budget[k]<0)
+                    for k in ('max_chart_calls','max_elapsed_seconds','soft_ratio','restrict_ratio'))):
+            raise ValueError('invalid_execution_checkpoint_budget')
+        data['budget']=ToolExecutionBudget(**budget)
+        data['successful_calls']=set(data['successful_calls'])
+        elapsed=value['elapsed_seconds']+max(0,time.time()-value['captured_at'])
+        return cls(**data,started_at=time.monotonic()-elapsed)
 
     @property
     def should_converge(self) -> bool:
@@ -128,13 +171,6 @@ class TurnExecutionState:
             raise BudgetExceeded("Tool call budget reached; summarize current evidence and stop calling tools.", code="tool_calls")
         if tool_name == "run_python" and self.fallback_calls >= (self.budget.max_fallback_calls or 0):
             raise BudgetExceeded("Fallback Python budget reached; use structured tools or ask for clarification.", code="fallback_calls")
-        if (self.pending_fallback_resolution
-                and tool_name not in self._fallback_resolution_tools()
-                and tool_name not in self._fallback_verification_tools()):
-            raise BudgetExceeded(
-                "Fallback Python result must be resolved into source-bound tools, evidence, limitations, task state, or user confirmation before more exploration.",
-                code="fallback_resolution"
-            )
         if self._is_low_value_duplicate(tool_name, args, source_version=source_version):
             raise BudgetExceeded(f"Low-value duplicate tool call for {tool_name}; reuse existing evidence or change the analysis angle.")
 
@@ -165,18 +201,17 @@ class TurnExecutionState:
         self.consecutive_errors = 0
         if self._last_call_key:
             self.successful_calls.add(self._last_call_key)
-        if self._call_order and self._call_order[-1] == "run_python":
-            self.pending_fallback_resolution = True
-        if self._call_order and self._call_order[-1] in self._fallback_resolution_tools():
-            self.pending_fallback_resolution = False
 
-    def record_tool_error(self, tool_name: str, args: dict[str, Any] | None, error: str) -> None:
+    def record_tool_error(self, tool_name: str, args: dict[str, Any] | None, error: dict | str) -> None:
+        from data_agent.tools.registry import ToolResult
+        issue = ToolResult.from_str(error).data if isinstance(error, str) else error
+        issue = issue if isinstance(issue, dict) else {}
         key = self._error_key(tool_name, args or {})
         self.repeated_errors[key] = self.repeated_errors.get(key, 0) + 1
         self.consecutive_errors += 1
         self.tool_errors.append({
             "tool_name": tool_name,
-            "error_category": normalize_tool_error(error),
+            "error_category": issue.get('code') or issue.get('error_type') or 'tool_error',
             "arguments_hash": self._args_hash(args or {}),
             "retry_count": self.repeated_errors[key],
         })
@@ -185,7 +220,7 @@ class TurnExecutionState:
         """Use the existing invalid-call allowance after host adjudication."""
         key = self._error_key("ask_user_question", host_scope)
         self.record_tool_error("ask_user_question", host_scope,
-                               "Host-adjudicated nonblocking method permission;no business decision.")
+                               {'code':'nonblocking_permission','fault_scope':'call','recoverability':'continue'})
         return self.repeated_errors[key] >= self.budget.max_repeated_tool_errors
 
     def prompt_hint(self) -> str:
@@ -235,49 +270,6 @@ class TurnExecutionState:
         return key
 
     @staticmethod
-    def _fallback_resolution_tools() -> set[str]:
-        return {
-            "record_evidence_record",
-            "record_analysis_spec",
-            "record_analysis_plan",
-            "record_data_requirement",
-            "task_update",
-            "ask_user_question",
-        }
-
-    @staticmethod
-    def _fallback_verification_tools() -> set[str]:
-        # These existing tools produce independently versioned calculation
-        # receipts. Allow them after exploratory Python so a same-round
-        # native computation is not blocked; they do not validate or clear
-        # the Python result itself.
-        return {"synthesize_time_series", "compare_periods", "transform_data"}
-
-    @staticmethod
     def _args_hash(args: dict[str, Any]) -> str:
         raw = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
         return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
-
-
-def normalize_tool_error(error: str) -> str:
-    text = (error or "").lower()
-    if "not found" in text or "不存在" in text or "missing" in text:
-        return "missing_column_or_data"
-    if "invalid" in text or "cannot be interpreted" in text or "typeerror" in text:
-        return "invalid_parameter"
-    if "安全" in text or "sandbox" in text or "not allowed" in text:
-        return "sandbox_violation"
-    if "too few" in text or "数据点太少" in text:
-        return "insufficient_data"
-    return "tool_error"
-
-
-def recovery_hint_for_error(tool_name: str, error: str) -> str:
-    category = normalize_tool_error(error)
-    hints = {
-        "invalid_parameter": "Parameter error. Correct the arguments before retrying; do not repeat the same call.",
-        "missing_column_or_data": "Missing data or column. Use list_data, preview_data, or describe_dataset to inspect available fields.",
-        "insufficient_data": "Data is insufficient for this method. Record the limitation and choose a simpler method.",
-        "sandbox_violation": "Sandbox blocked the code. Prefer structured tools such as describe_dataset, preview_data, transform_data, or ask the user.",
-    }
-    return hints.get(category, f"{tool_name} failed. Try a different structured tool or summarize the limitation.")

@@ -112,10 +112,16 @@ def test_ac26_dates_versions_and_quoted_corrections_are_not_new_arithmetic_claim
     snapshot=HostSnapshot.freeze(session_id="knowledge",turn_id="example",history_revision=1,requirement_revision=1,
         mode="consultation",requirements=[requirement],claims=[],artifacts=[],data_identities={})
     text="2026-09-07使用版本v2。原文‘22400人×5.1%约1.14万人’是错误说法；正确约1142人。"
-    answer=PublicationService(snapshot).publish(encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,
+    from tests.test_trusted_publication_pipeline import accept_all
+    calls=[]
+    def audit(request):
+        calls.append(request)
+        return accept_all(request)
+    answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v3",
         "sections":[{"requirement_ids":["rq_knowledge"],"parts":[{"kind":"text","purpose":"knowledge","text":text,"claim_refs":[]}]}]})).as_dict()
     assert answer["body"].startswith(text) and answer["source_snapshot"]["claims"]==[]
-    assert answer["audit_status"]=="not_applicable" and answer["issues"]==[]
+    assert answer["audit_status"]=="reviewed" and answer["issues"]==[]
+    assert len(calls)==1 and [p["kind"] for p in calls[0]["parts"]]==["text"]
 
 
 def test_ac27_cross_version_operands_and_unlabelled_scenario_fail(engine):
@@ -147,12 +153,16 @@ def test_ac29_multiple_issue_classes_are_returned_together(engine):
     request(loop,"计算记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
     snapshot=snapshot_for_turn(loop);rid=snapshot.as_dict()["requirements"][0]["id"]
-    answer=PublicationService(snapshot).publish(encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,
+    answer=PublicationService(snapshot).publish(encode({"schema":"answer_bindings.v3",
         "sections":[{"requirement_ids":["foreign_requirement"],"parts":[]},
                     {"requirement_ids":[rid],"parts":[{"kind":"claim","ref":"foreign_claim"}]}]})).as_dict()
     assert {i["code"] for i in answer["issues"]}=={"unknown_requirement_ref","unknown_claim_ref"}
     assert any(c["label"]=="记录数" and c["value"]==12 for c in answer["source_snapshot"]["claims"])
-    assert answer["requirement_outcomes"][0]["status"]=="answered"
+    assert answer["requirement_outcomes"][0]["status"]!="answered"
+    from data_agent.agent.publication.runtime import publish
+    from tests.support.publication_runtime import draft
+    _,error=publish(loop,draft(snapshot))
+    assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
 
 
 def _actual_product(engine,rate,expected_rounded,wrong_display):
@@ -166,16 +176,18 @@ def _actual_product(engine,rate,expected_rounded,wrong_display):
     loop,_=engine
     loop.context.workspace.add("population",pd.DataFrame({"population":[22400],"rate":[float(rate)]}))
     request(loop,"计算当前留存人数示例",{'kind': 'table', 'scope': {'datasets': ['population']}})
-    execute(loop,"run_python",{"code":"df=get_dataset('population')\nvalue=float(df['population'].iloc[0])*float(df['rate'].iloc[0])\nresult={'rounded_count':round(value),'raw_product':value}\nresult"})
+    execute(loop,"run_python",{"code":"df=get_dataset('population')\nvalue=float(df['population'].iloc[0])*float(df['rate'].iloc[0])\nresult={'summary':{'rounded_count':round(value),'raw_product':value}}\nresult",
+        "inputs":["population"],"outputs":[{"key":"summary","kind":"table"}]})
     snapshot=snapshot_for_turn(loop);host=snapshot.as_dict();cid=host["claims"][0]["id"];rid=host["requirements"][0]["id"]
     value=host["claims"][0]["value"]
     assert value["rounded_count"]==expected_rounded==round(Decimal(22400)*Decimal(rate))
     assert abs(Decimal(str(value["raw_product"]))-Decimal(22400)*Decimal(rate))<Decimal("0.000000001")
-    bad=encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,"sections":[{"requirement_ids":[rid],
+    bad=encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[rid],
         "parts":[{"kind":"claim","ref":cid,"value":wrong_display}]}]})
     rejected=PublicationService(snapshot).publish(bad).as_dict()
     assert rejected["issues"] and rejected["source_snapshot"]["claims"][0]["value"]==value
     assert wrong_display not in rejected["body"]
     accepted=PublicationService(snapshot).publish(draft(snapshot)).as_dict()
-    assert accepted["issues"]==[] and accepted["requirement_outcomes"][0]["status"]=="answered"
+    # Original display/rounding is checked independently of method completion.
+    assert accepted["issues"]==[] and accepted["requirement_outcomes"][0]["status"]!="answered"
     assert accepted["source_snapshot"]["claims"][0]["value"]==value

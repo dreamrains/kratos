@@ -414,7 +414,7 @@ def test_task_tool_scope_rejects_foreign_dependencies_before_any_write(task_tool
     assert "error" in json.loads(result.summary), result.summary
     assert {p.name:p.read_bytes() for p in mgr.dir.glob("*.json")} == before
 
-@pytest.mark.parametrize("fault", ["session", "project", "top_project"])
+@pytest.mark.parametrize("fault", ["session", "project", "top_project", "retired_spec"])
 def test_task_tool_scope_create_cannot_inject_foreign_owner_or_change_active_plan(task_tool_scope, fault):
     mgr, registry, own, foreign, _ = task_tool_scope
     plan = mgr.create_plan(session_id="current", project_name="P", goal="original")
@@ -422,6 +422,9 @@ def test_task_tool_scope_create_cannot_inject_foreign_owner_or_change_active_pla
     bad = {"subject":"injected"}
     bad["session_id" if fault == "session" else "project_name"] = "other" if fault == "session" else "Q"
     args = {"tasks":json.dumps([{"subject":"valid first"},bad])} if fault != "top_project" else {"subject":"bad", "project_name":"Q"}
+    if fault=="retired_spec":
+        assert "analysis_spec_json" not in registry.get("task_create").argument_schema()["properties"]
+        args={"analysis_spec_json":json.dumps({"method_plan":[{"goal":"unowned executable plan"}]})}
     result = registry.execute("task_create", args)
     assert "error" in json.loads(result.summary), result.summary
     assert {p.name:p.read_bytes() for p in mgr.dir.glob("*.json")} == before

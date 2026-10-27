@@ -1,3 +1,4 @@
+from tests.test_trusted_publication_semantics import engine
 import json
 import sys
 
@@ -45,27 +46,18 @@ def test_tool_groups_are_isolated_by_agent_context():
         assert ctx_b.active_tool_groups == {"core"}
 
 
-def test_turn_intent_planner_core_cases():
-    no_data = ""
-    loaded = "- main: 10 rows x 3 cols, columns: date, revenue, channel"
-
-    need_data = plan_turn_intent(
-        "I want to evaluate whether a savings card should keep operating. What data do I need?",
-        no_data,
-    )
-    assert need_data.intent_type == "data_requirement"
-
-    operation = plan_turn_intent("filter revenue", loaded)
-    assert operation.intent_type == "data_operation"
-
+def test_turn_intent_planner_core_cases(engine,monkeypatch):
     from data_agent.agent.intent import _REPORT_KEYWORDS
-    report = plan_turn_intent(_REPORT_KEYWORDS[0], loaded)
-    assert report.intent_type == "comprehensive_report"
-
-    vague_loaded = plan_turn_intent("review dataset structure and suggest useful analysis paths", loaded)
-    assert vague_loaded.intent_type in ("intent_negotiation", "directed_analysis", "analysis_consultation")
-    assert vague_loaded.recommended_action in ("guide_analysis", "run_analysis", "answer_directly")
-
+    from tests.support.publication_runtime import prepare_original_request
+    loop,_=engine;calls=[]
+    def forbidden(*a,**kw):calls.append(True);raise AssertionError('Retired classifier must not decide a normal request.')
+    monkeypatch.setattr('data_agent.agent.intent.plan_turn_intent',forbidden)
+    for original in ['I want to evaluate whether a savings card should keep operating. What data do I need?',
+            'filter revenue',_REPORT_KEYWORDS[0],'review dataset structure and suggest useful analysis paths']:
+        root=prepare_original_request(loop,original)
+        assert root['original_text']==original and not root.get('necessary_deliveries')
+        assert not loop.context.analysis_state.analysis_spec and not loop.context.analysis_state.analysis_plan
+    assert not calls and not loop.context.analysis_state.pending_confirmations
 
 def test_build_system_prompt_escapes_literal_json_examples():
     from data_agent.agent.prompts import build_system_prompt
@@ -83,8 +75,9 @@ def test_build_system_prompt_escapes_literal_json_examples():
             session_context=loaded,
             user_input=user_input,
         )
-        assert "Plotly JSON" in prompt
-
+        assert "load_data, create_chart" in prompt
+        assert loaded in prompt and "<untrusted_session_context>" in prompt
+        assert "{tool_list}" not in prompt and "{session_context}" not in prompt
 
 def test_report_prompt_uses_conversation_synthesis_instead_of_report_tools():
     from data_agent.agent.prompts import build_system_prompt
@@ -97,8 +90,8 @@ def test_report_prompt_uses_conversation_synthesis_instead_of_report_tools():
     )
 
     assert "record_evidence_record" in prompt
-    assert "在对话中输出综合结论" in prompt
-
+    assert "submit_answer" in prompt and "原一次审核" in prompt
+    assert "<accepted_turn>" not in prompt
 
 def test_data_command_parses_multiple_quoted_paths_and_context():
     from data_agent.agent.repl import _format_data_command_prompt, _parse_data_command_args
@@ -273,8 +266,13 @@ def test_system_prompt_does_not_load_project_knowledge(tmp_path, monkeypatch):
 
     try:
         agent = loop_module.AgentLoop(client=object(), session_id="s1", project_name="project_a")
-        agent.messages.append({"role": "user", "content": "hello"})
-        agent._build_system_prompt()
+        from tests.support.publication_runtime import prepare_original_request
+        from tests.support.execution_authorization import authorize_existing_request
+        with use_agent_context(agent.context):
+            root = prepare_original_request(agent, 'hello')
+            author = authorize_existing_request(agent, permitted=())
+            assert root['original_text'] == 'hello' and len(author.requests) == 1
+            agent._build_system_prompt()
     finally:
         config._config = old_cfg
 

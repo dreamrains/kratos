@@ -18,6 +18,59 @@ from data_agent.tools.registry import ToolResult, registry
 _DAY = re.compile(r"(\d+)")
 
 
+def curve_business_parameters(arguments):
+    parameters={'zero_values':arguments.get('zero_values','exclude')}
+    for argument,business,default in (('value_scale','curve_value_scale','unknown'),
+            ('compare_weights','curve_compare_weights',False),('weight_col','curve_weight_col',''),
+            ('mature_through_col','curve_mature_through_col',''),('scenario_points','scenario_points',None)):
+        if arguments.get(argument,default)!=default and arguments.get(argument):parameters[business]=arguments[argument]
+    return parameters
+
+
+def _curve_series_columns(series_columns):
+    return [item.strip() for item in series_columns.split(',') if item.strip()]
+
+
+def curve_input_fields(context, arguments):
+    uses = {}
+    def add(column, role):
+        if column:
+            uses.setdefault(column, set()).add(role)
+    if arguments.get('series_columns'):
+        for column in _curve_series_columns(arguments['series_columns']):
+            add(column, 'numeric_value')
+    else:
+        add(arguments.get('x_col', ''), 'numeric_x')
+        add(arguments.get('y_col', ''), 'numeric_value')
+    add(arguments.get('weight_col', ''), 'weight')
+    add(arguments.get('mature_through_col', ''), 'maturity')
+    for roles in uses.values():
+        roles.add('presence')
+    return {arguments['name']: uses}
+
+
+def curve_deliveries(context, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    schema=context.workspace._native_input_schema(arguments['name'])
+    if schema is None:raise ContractError('dataset_missing','所选数据对象不存在。')
+    wide=arguments.get('series_columns','')
+    x,y=arguments.get('x_col',''),arguments.get('y_col','')
+    if bool(wide)==bool(x or y) or not wide and not (x and y):
+        raise ContractError('invalid_parameter','Specify series_columns, or both x_col and y_col',fault_scope='call',recoverability='correct_proposal')
+    metrics=[c.strip() for c in wide.split(',')] if wide else [y]
+    columns=metrics+([x] if x else [])+[arguments[k] for k in ('weight_col','mature_through_col') if arguments.get(k)]
+    if any(not c or c not in schema for c in columns):
+        raise ContractError('column_missing','指定曲线输入列不存在。',fault_scope='call',recoverability='correct_proposal')
+    parameters=curve_business_parameters(arguments)
+    scope={'datasets':[arguments['name']],'metrics':metrics,'parameters':parameters}
+    kinds=['series','fit']+(['scenario'] if arguments.get('scenario_points') else [])
+    result=[{'kind':kind,'scope':dict(scope,quantity='value')} for kind in kinds]
+    result.append({'kind':'measurement','scope':dict(scope,quantity='count')})
+    if arguments.get('compare_weights'):
+        result.append({'kind':'table','scope':dict(scope,parameters=dict(parameters,curve_output='sensitivity'))})
+    return result
+
+
 def _fit(x: np.ndarray, y: np.ndarray, family: str):
     if np.any(x <= 0) or (family != "logarithmic" and np.any(y <= 0)):
         return None
@@ -88,7 +141,7 @@ def _aggregate_point(df, raw_values, x, *, zero_values, weight_col, mature_throu
 def _curve_points(df, *, series_columns="", x_col="", y_col="", zero_values="exclude", weight_col="", mature_through_col="", compare_weights=False):
     points: list[dict] = []
     if series_columns:
-        columns = [item.strip() for item in series_columns.split(",") if item.strip()]
+        columns = _curve_series_columns(series_columns)
         missing = sorted(set(columns) - set(df.columns))
         if missing:
             raise ValueError(f"列不存在: {missing}")
@@ -125,8 +178,10 @@ def _weight_sensitivity(points):
 
 @registry.register(
     name="curve_fitting",
+    input_fields=curve_input_fields,
     description="比较幂律、指数和对数曲线族；默认仅描述观测区间。显式 scenario_points 可计算未验证参数情景，不授予预测或因果结论。返回已计算的实际/拟合序列。绘图请把详情引用传给 create_chart.result_ref，避免重新计算或改变零值口径。",
     output_contract=MINIMAL_PRODUCT_CONTRACTS["curve_fitting"],
+    declare=curve_deliveries,
     schema_overrides={
         "name": {"description": "数据集名称"},
         "series_columns": {"description": "宽表序列列，逗号分隔；列名中的数字作为 x"},

@@ -1,0 +1,116 @@
+{
+  "requests": {
+    "4": {
+      "offered_claim_ids": [
+        "c_23eba0140c0d46ecd75c6068",
+        "c_4aeaa9f5f392f05a1d5bfa49"
+      ],
+      "context_claims": [
+        [
+          "c_23eba0140c0d46ecd75c6068",
+          "记录数",
+          12,
+          "条",
+          3,
+          0,
+          0,
+          "measurement",
+          "rows",
+          [
+            "dl_38c166717d23c232205c1732"
+          ]
+        ],
+        [
+          "c_4aeaa9f5f392f05a1d5bfa49",
+          "amount：sum",
+          120,
+          null,
+          3,
+          0,
+          1,
+          "measurement",
+          "sum",
+          [
+            "dl_c14e4922ddc44f46ee67f564"
+          ]
+        ]
+      ],
+      "claim_fields": [
+        "id",
+        "label",
+        "value",
+        "unit",
+        "scope_ref",
+        "limitations_ref",
+        "target_ref",
+        "delivery_kind",
+        "quantity",
+        "declared_delivery_ids"
+      ],
+      "content_utf8_sha256": "sha256:d1a88faffd8ec672acc42875706eb4e51e556873f0ca3d37a25207f214f3f894"
+    },
+    "5": {
+      "offered_claim_ids": [
+        "c_23eba0140c0d46ecd75c6068",
+        "c_4aeaa9f5f392f05a1d5bfa49"
+      ],
+      "context_claims": [
+        [
+          "c_23eba0140c0d46ecd75c6068",
+          "记录数",
+          12,
+          "条",
+          3,
+          0,
+          0,
+          "measurement",
+          "rows",
+          [
+            "dl_38c166717d23c232205c1732"
+          ]
+        ],
+        [
+          "c_4aeaa9f5f392f05a1d5bfa49",
+          "amount：sum",
+          120,
+          null,
+          3,
+          0,
+          1,
+          "measurement",
+          "sum",
+          [
+            "dl_c14e4922ddc44f46ee67f564"
+          ]
+        ]
+      ],
+      "claim_fields": [
+        "id",
+        "label",
+        "value",
+        "unit",
+        "scope_ref",
+        "limitations_ref",
+        "target_ref",
+        "delivery_kind",
+        "quantity",
+        "declared_delivery_ids"
+      ],
+      "content_utf8_sha256": "sha256:3b3e45581b6c88c3082baaecaea12655ac121ad8a395ecebf1f84c433fa228ba"
+    }
+  },
+  "second_json_ref": [
+    "792d119cc4"
+  ],
+  "execution_errors": [
+    {
+      "turn_id": "t_ba8dde",
+      "messages": [
+        "草案引用未在该实际请求提供的产品。"
+      ]
+    }
+  ],
+  "first_rejection": "strict whole JSON; prefix/fence/trailing prose",
+  "second_rejection": "evidence record ID was not an offered verified product ID",
+  "semantic_audit_reached": false
+}

@@ -11,7 +11,7 @@ import pandas as pd
 
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df
-from data_agent.tools.registry import registry
+from data_agent.tools.registry import registry, field_uses
 from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
 from data_agent.agent.publication.deliveries import CV_FOLDS_SCHEMA
 
@@ -21,6 +21,102 @@ _trained_models: dict = {}
 # Ephemeral estimator objects remain process-local, but their provenance is
 # explicit and checked before downstream explanations or simulations use them.
 _trained_model_metadata: dict = {}
+_SUPERVISED_METHODS = {
+    'classification': {'auto', 'logistic', 'rf'},
+    'regression_analysis': {'auto', 'gbrt', 'linear', 'rf'},
+}
+
+
+def _supervised_columns(frame, target_col, features):
+    return (list(dict.fromkeys(c.strip() for c in features.split(',') if c.strip())) if features
+            else [c for c in frame.select_dtypes(include=[np.number]).columns if c != target_col])
+
+
+def _supervised_parameter_error(method, allowed, cv_folds):
+    if method not in allowed:
+        return {'error_type': 'unsupported_model_method', 'error': '不支持的显式模型方法；不会改跑auto。'}
+    if type(cv_folds) is not int or cv_folds < 0 or cv_folds == 1:
+        return {'error_type': 'invalid_cv_folds', 'error': 'cv_folds必须为0或至少2的整数。'}
+    return None
+
+
+def _supervised_selection(frame, target_col, features):
+    if target_col not in frame.columns:
+        return None, {'error_type': 'missing_target', 'error': f"目标列 '{target_col}' 不存在"}
+    columns = _supervised_columns(frame, target_col, features)
+    if not columns or any(c not in frame.columns for c in columns):
+        return None, {'error_type': 'invalid_features', 'error': '特征列为空或不存在。'}
+    if target_col in columns:
+        return None, {'error_type': 'target_leakage', 'error': '目标列不能同时作为训练特征。'}
+    if frame.columns.duplicated().any():
+        return None, {'error_type': 'ambiguous_columns', 'error': '重名列不能确定模型输入。'}
+    return columns, None
+
+
+def model_input_fields(context, arguments, tool):
+    name = arguments['name']
+    frame = context.workspace.get(name)
+    if frame is None:
+        return {}
+    if tool == 'forecast':
+        date = arguments.get('date_col') or _infer_forecast_date_col(frame)
+        return {name: field_uses(numeric_value=[arguments['target_col']], time=[date] if date else [],
+            presence=[arguments['target_col'], date])}
+    if tool == 'attribution_analysis':
+        from data_agent.tools.factor_analysis import _attribution_columns
+        columns = _attribution_columns(frame, arguments)
+        return {name: field_uses(numeric_value=[arguments['target_col'], *columns],
+            identifier=[arguments.get('unit_col')], time=[arguments.get('time_col')],
+            presence=[arguments['target_col'], *columns])}
+    else:
+        error = _supervised_parameter_error(arguments.get('method', 'auto'), _SUPERVISED_METHODS[tool], arguments.get('cv_folds', 0))
+        columns = None
+        if error is None:
+            columns, error = _supervised_selection(frame, arguments['target_col'], arguments.get('features', ''))
+        if error is not None:
+            from data_agent.agent.publication.contracts import ContractError
+            raise ContractError(error['error_type'], error['error'], fault_scope='call', recoverability='correct_proposal')
+    uses = field_uses(numeric_value=columns + ([arguments['target_col']] if tool == 'regression_analysis' else []),
+        dimension=[arguments['target_col']] if tool == 'classification' else [],
+        presence=[arguments['target_col'], *columns])
+    if tool == 'classification':
+        from data_agent.agent.artifact_refs import coded_mathematical_dimension_uses
+        proofs = coded_mathematical_dimension_uses(context, arguments, dataset=name,
+            columns=[arguments['target_col']], partition=_classification_label_observation,
+            producer=registry.get(tool).input_fields, purpose='encoded_classification_labels')
+        for column, proof in proofs.items():
+            uses[column].remove('dimension')
+            uses[column].add(proof)
+    return {name: uses}
+
+
+def forecast_deliveries(context, arguments):
+    parameters={'forecast_periods':arguments.get('periods',7),'forecast_method':arguments.get('method','auto')}
+    if arguments.get('date_col'):parameters['forecast_date_col']=arguments['date_col']
+    return [{'kind':'forecast' if output=='forecast' else 'table',
+        'scope':{'datasets':[arguments['name']],'metrics':[arguments['target_col']],
+            'parameters':dict(parameters,forecast_output=output)}}
+        for output in ('forecast','backtest','interval','observation','date_range')]
+
+
+def supervised_deliveries(context, arguments, tool):
+    parameters={'classification_method' if tool=='classification' else 'regression_method':arguments.get('method','auto'),
+        'cv_folds':arguments.get('cv_folds',0)}
+    return [{'kind':'fit' if output=='metrics' else 'measurement',
+        'scope':{'datasets':[arguments['name']],'metrics':[arguments['target_col']],
+            **({'quantity':'count'} if output!='metrics' else {}),
+            'parameters':dict(parameters,model_output=output)}} for output in ('metrics','train_size','test_size')]
+
+
+def attribution_deliveries(context, arguments):
+    parameters={}
+    if arguments.get('unit_col'):parameters['factor_unit_col']=arguments['unit_col']
+    if arguments.get('time_col'):parameters['factor_time_col']=arguments['time_col']
+    return [{'kind':'measurement' if output=='effective_n' else 'table',
+        'scope':{'datasets':[arguments['name']],'metrics':[arguments['target_col']],
+            **({'quantity':'count'} if output=='effective_n' else {}),
+            'parameters':dict(parameters,factor_output=output)}} for output in ('estimates','bivariate_associations',
+                'observation','excluded_features','unstable_features','vif','unit_observation','time_observation','effective_n')]
 
 
 def _model_key(name: str, kind: str, target_col: str) -> str:
@@ -31,7 +127,18 @@ def _model_key(name: str, kind: str, target_col: str) -> str:
     return f"{owner}:{name}_{'cls' if kind=='classification' else 'reg'}_{target_col}"
 
 
-def _record_model(name: str, key: str, target_col: str, feature_cols: list[str], model, kind: str, label_mapping=None) -> None:
+def _training_receipt_checkpoint():
+    """Original same-session receipts before this actual training starts."""
+    from data_agent.agent.context import get_current_context
+    context=get_current_context()
+    if context is None or context.analysis_state is None:
+        return None
+    return {'session_id':context.session_id,'receipt_ids':tuple(sorted({
+        receipt['id'] for receipt in context.analysis_state.tool_receipts
+        if isinstance(receipt.get('id'),str) and receipt['id']}))}
+
+
+def _record_model(name: str, key: str, target_col: str, feature_cols: list[str], model, kind: str, label_mapping=None, *, training_result=None, training_checkpoint=None) -> None:
     _trained_models[key] = model
     _trained_model_metadata[key] = {
         "model_key": key,
@@ -40,21 +147,33 @@ def _record_model(name: str, key: str, target_col: str, feature_cols: list[str],
         "feature_cols": list(feature_cols),
         "data_identity": workspace.get_data_identity(name),
         "label_mapping": list(label_mapping or []),
+        # Origin stays with the existing ephemeral estimator cache. The later
+        # SHAP use must find and verify the actual persisted training receipt;
+        # this payload digest alone grants neither a model nor a result.
+        "_model_object": model,
+        "_training_receipt_checkpoint": (dict(training_checkpoint)
+            if isinstance(training_checkpoint,dict) else None),
+        "training_result_sha256": ("sha256:" + hashlib.sha256(json.dumps(training_result,
+            sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')).hexdigest()
+            if training_result is not None else ''),
     }
 
 
 def _supervised_data(name,target_col,features,method,allowed,cv_folds):
     """One input contract shared by the existing supervised producers."""
     def error(code,message):return None,None,json.dumps({"error":message,"error_type":code},ensure_ascii=False)
-    if method not in allowed:return error("unsupported_model_method","不支持的显式模型方法；不会改跑auto。")
-    if type(cv_folds) is not int or cv_folds<0 or cv_folds==1:return error("invalid_cv_folds","cv_folds必须为0或至少2的整数。")
+    parameter_error = _supervised_parameter_error(method, allowed, cv_folds)
+    if parameter_error:return error(parameter_error['error_type'], parameter_error['error'])
     df,err=get_df(name)
     if err:return error("missing_dataset",err)
-    if target_col not in df.columns:return error("missing_target",f"目标列 '{target_col}' 不存在")
-    columns=list(dict.fromkeys(c.strip() for c in features.split(",") if c.strip())) if features else [c for c in df.select_dtypes(include=[np.number]).columns if c!=target_col]
-    if not columns or any(c not in df.columns for c in columns):return error("invalid_features","特征列为空或不存在。")
-    if target_col in columns:return error("target_leakage","目标列不能同时作为训练特征。")
-    if df.columns.duplicated().any():return error("ambiguous_columns","重名列不能确定模型输入。")
+    return _supervised_frame(df,target_col,features,cv_folds)
+
+
+def _supervised_frame(df,target_col,features,cv_folds):
+    """Original post-read input owner shared with the label-use observation."""
+    def error(code,message):return None,None,json.dumps({"error":message,"error_type":code},ensure_ascii=False)
+    columns, selection_error = _supervised_selection(df, target_col, features)
+    if selection_error:return error(selection_error['error_type'], selection_error['error'])
     data=df[columns+[target_col]].dropna().copy()
     if len(data)<20:return error("insufficient_observations",f"Error: 有效数据({len(data)})太少，至少需要20条。")
     for column in columns:
@@ -62,6 +181,89 @@ def _supervised_data(name,target_col,features,method,allowed,cv_folds):
         if not np.isfinite(data[column].to_numpy(dtype=float)).all():return error("invalid_feature_values",f"特征{column}包含非数值或非有限值。")
     if cv_folds>len(data):return error("invalid_cv_folds","交叉验证折数不能超过有效记录数。")
     return data,columns,None
+
+
+def _classification_target(data, target_col, cv_folds):
+    """Original label encoding, minimum classes and CV per-class contract."""
+    from sklearn.preprocessing import LabelEncoder
+    try:
+        encoder=LabelEncoder();y=encoder.fit_transform(data[target_col].to_numpy())
+        labels=[v.item() if isinstance(v,np.generic) else v for v in encoder.classes_]
+        json.dumps(labels,allow_nan=False)
+    except (TypeError,ValueError) as exc:
+        return None,None,json.dumps({"error":f"分类标签类型不一致或不支持: {exc}","error_type":"invalid_class_labels"},ensure_ascii=False)
+    if len(labels)<2:return None,None,json.dumps({"error":"目标变量只有1个类别","error_type":"insufficient_classes"},ensure_ascii=False)
+    if cv_folds and min(np.bincount(y))<cv_folds:return None,None,json.dumps({"error":"每类有效观测不足以支持指定分层CV折数","error_type":"invalid_cv_folds"},ensure_ascii=False)
+    return y,labels,None
+
+
+def _classification_label_observation(frame, arguments):
+    from data_agent.agent.artifact_refs import CodedMathematicalObservation
+    from data_agent.agent.publication.contracts import ContractError
+    target=arguments['target_col'];folds=arguments.get('cv_folds',0)
+    error=_supervised_parameter_error(arguments.get('method','auto'),_SUPERVISED_METHODS['classification'],folds)
+    if error is None:
+        data,columns,raw_error=_supervised_frame(frame,target,arguments.get('features',''),folds)
+        if raw_error is None:
+            y,labels,raw_error=_classification_target(data,target,folds)
+        if raw_error is not None:error=json.loads(raw_error)
+    if error is not None:
+        raise ContractError(error['error_type'],error['error'],fault_scope='call',recoverability='correct_proposal')
+    return CodedMathematicalObservation('encoded_classification_labels',(target,),{
+        'label_mapping':[{'encoded':i,'label':label} for i,label in enumerate(labels)],
+        'positive_class':labels[1] if len(labels)==2 else None,
+        'encoded_target':y.tolist(),'feature_cols':columns,'effective_rows':len(data),
+        'meaning':'original_label_encoding_only','business_identity':'unassessed'})
+
+
+def _classification_training_origin(context, model_key, model, metadata):
+    """Link the current cached object to its real original training result."""
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.artifact_refs import _literal_binary_method_identity
+    if (context is None or context.analysis_state is None or metadata.get('kind')!='classification'
+            or metadata.get('model_key')!=model_key or metadata.get('_model_object') is not model
+            or _trained_models.get(model_key) is not model or not metadata.get('training_result_sha256')):
+        return None
+    checkpoint=metadata.get('_training_receipt_checkpoint')
+    if (not isinstance(checkpoint,dict) or checkpoint.get('session_id')!=context.session_id
+            or not isinstance(checkpoint.get('receipt_ids'),tuple)
+            or any(not isinstance(rid,str) or not rid for rid in checkpoint['receipt_ids'])):
+        return None
+    mapping=metadata.get('label_mapping',[])
+    classes=[value.item() if isinstance(value,np.generic) else value for value in getattr(model,'classes_',[])]
+    if (not mapping or [entry.get('encoded') for entry in mapping]!=list(range(len(mapping)))
+            or classes!=list(range(len(mapping)))):
+        return None
+    matches=[receipt for receipt in context.analysis_state.tool_receipts
+        if receipt.get('tool_name')=='classification'
+        and isinstance(receipt.get('id'),str) and receipt['id'] not in checkpoint['receipt_ids']
+        and receipt.get('structured_result_sha256')==metadata['training_result_sha256']]
+    if not matches:
+        return None
+    receipt=matches[-1]
+    try:
+        _,receipt,result,binding=load_receipt_result(session_id=context.session_id,receipt_id=receipt['id'])
+    except (ValueError,TypeError,KeyError,OSError,PermissionError):
+        return None
+    arguments=receipt['arguments'];name=arguments.get('name');target=metadata.get('target_col')
+    identity=context.workspace._publication_data_identity(name)
+    if (model_key!=_model_key(name,'classification',target)
+            or result.get('method_contract')!='analysis_method_result.v1'
+            or result.get('status')!='supported' or result.get('target_col')!=target
+            or arguments.get('target_col')!=target or result.get('label_mapping')!=mapping
+            or result.get('n_classes')!=len(mapping) or result.get('method')!=type(model).__name__
+            or result.get('feature_cols')!=metadata.get('feature_cols')
+            or result.get('data_identity')!=metadata.get('data_identity') or identity!=metadata.get('data_identity')
+            or binding['data_identities'].get(name)!=identity
+            or binding['result_sha256']!=metadata['training_result_sha256']):
+        return None
+    return {'model_key':model_key,'model_object_identity':id(model),'model_class':type(model).__name__,
+        'data_identity':identity,'label_mapping':mapping,'encoded_model_classes':classes,
+        'training_receipt_id':receipt['id'],'training_detail_ref':receipt['detail_ref'],
+        'training_result_sha256':binding['result_sha256'],'training_arguments':arguments,
+        'training_receipt_checkpoint':{'session_id':checkpoint['session_id'],
+                                       'receipt_ids':list(checkpoint['receipt_ids'])},
+        'origin_owner':_literal_binary_method_identity(_classification_training_origin)}
 
 
 def _model_validation(source_rows,effective_rows):
@@ -102,6 +304,8 @@ def _infer_forecast_date_col(df: pd.DataFrame) -> str:
 
 @registry.register(
     name="forecast",
+    input_fields=lambda context,arguments:model_input_fields(context,arguments,'forecast'),
+    declare=forecast_deliveries,
     output_contract=MINIMAL_PRODUCT_CONTRACTS["forecast"],
     description="时间序列预测：auto/backtest原末值/线性候选经有序留出选择，返回完整时间戳、有限筛样/重复时间求和范围与未校准残差启发带；不表示95%预测覆盖。",
     schema_overrides={
@@ -135,6 +339,8 @@ def forecast(name: str, target_col: str, date_col: str = "", periods: int = 7, m
 
 @registry.register(
     name="classification",
+    input_fields=lambda context,arguments:model_input_fields(context,arguments,'classification'),
+    declare=lambda context,arguments:supervised_deliveries(context,arguments,"classification"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["classification"],
     description="分类模型训练和评估。支持 cv_folds 交叉验证。",
     schema_overrides={
@@ -150,18 +356,12 @@ def classification(name: str, target_col: str, features: str = "", method: str =
     from sklearn.linear_model import LogisticRegression
     from sklearn.model_selection import train_test_split, cross_val_score
     from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, precision_recall_fscore_support, confusion_matrix
-    from sklearn.preprocessing import LabelEncoder
-    data,feature_cols,err=_supervised_data(name,target_col,features,method,{"auto","logistic","rf"},cv_folds)
+    training_checkpoint=_training_receipt_checkpoint()
+    data,feature_cols,err=_supervised_data(name,target_col,features,method,_SUPERVISED_METHODS['classification'],cv_folds)
     if err:return err
-    try:
-        encoder=LabelEncoder();y=encoder.fit_transform(data[target_col].to_numpy())
-        labels=[v.item() if isinstance(v,np.generic) else v for v in encoder.classes_]
-        json.dumps(labels,allow_nan=False)
-    except (TypeError,ValueError) as exc:
-        return json.dumps({"error":f"分类标签类型不一致或不支持: {exc}","error_type":"invalid_class_labels"},ensure_ascii=False)
+    y,labels,err=_classification_target(data,target_col,cv_folds)
+    if err:return err
     n_classes=len(labels)
-    if n_classes<2:return json.dumps({"error":"目标变量只有1个类别","error_type":"insufficient_classes"},ensure_ascii=False)
-    if cv_folds and min(np.bincount(y))<cv_folds:return json.dumps({"error":"每类有效观测不足以支持指定分层CV折数","error_type":"invalid_cv_folds"},ensure_ascii=False)
     X=data[feature_cols].to_numpy(dtype=float)
     X_train,X_test,y_train,y_test=train_test_split(X,y,test_size=.2,random_state=42)
     constructors={"auto":lambda:GradientBoostingClassifier(n_estimators=100,random_state=42),"logistic":lambda:LogisticRegression(max_iter=1000,random_state=42),"rf":lambda:RandomForestClassifier(n_estimators=100,random_state=42)}
@@ -194,12 +394,14 @@ def classification(name: str, target_col: str, features: str = "", method: str =
     if n_classes==2:
         result["metrics"].update(f1=round(float(f1[1]),4),precision=round(float(precision[1]),4),recall=round(float(recall[1]),4))
     if cv_folds:result["cv"]={"folds":cv_folds,"mean":round(float(scores.mean()),4),"std":round(float(scores.std()),4),"scores":scores.tolist(),"scheme":"stratified_kfold_without_shuffle","scoring":"accuracy"}
-    _record_model(name,_model_key(name,"classification",target_col),target_col,feature_cols,model,"classification",result["label_mapping"])
+    _record_model(name,_model_key(name,"classification",target_col),target_col,feature_cols,model,"classification",result["label_mapping"],training_result=result,training_checkpoint=training_checkpoint)
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
 
 
 @registry.register(
     name="regression_analysis",
+    input_fields=lambda context,arguments:model_input_fields(context,arguments,'regression_analysis'),
+    declare=lambda context,arguments:supervised_deliveries(context,arguments,"regression_analysis"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["regression_analysis"],
     description="回归分析。linear实际为ElasticNet，rf为随机森林，auto/gbrt为梯度提升。保留随机按行留出和可选CV，公开实际算法与验证限制。",
     schema_overrides={
@@ -215,7 +417,7 @@ def regression_analysis(name: str, target_col: str, features: str = "", method: 
     from sklearn.linear_model import ElasticNet
     from sklearn.model_selection import train_test_split, cross_val_score
     from sklearn.metrics import mean_absolute_error,mean_squared_error,r2_score
-    data,feature_cols,err=_supervised_data(name,target_col,features,method,{"auto","linear","rf","gbrt"},cv_folds)
+    data,feature_cols,err=_supervised_data(name,target_col,features,method,_SUPERVISED_METHODS['regression_analysis'],cv_folds)
     if err:return err
     y=pd.to_numeric(data[target_col],errors="coerce").to_numpy(dtype=float)
     if not np.isfinite(y).all():return json.dumps({"error":"目标列包含非数值或非有限值","error_type":"invalid_target_values"},ensure_ascii=False)
@@ -245,6 +447,8 @@ def regression_analysis(name: str, target_col: str, features: str = "", method: 
 
 @registry.register(
     name="attribution_analysis",
+    input_fields=lambda context,arguments:model_input_fields(context,arguments,'attribution_analysis'),
+    declare=attribution_deliveries,
     description="因素分析：原标准化 OLS＋HC3、Holm 与 VIF 的调整关联；不识别因果驱动。",
     output_contract=MINIMAL_PRODUCT_CONTRACTS["attribution_analysis"],
     schema_overrides={

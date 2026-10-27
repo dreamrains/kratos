@@ -93,7 +93,7 @@ def test_fact_resolver_to_publication_service_keeps_real_provenance(source):
         claims=[fact],artifacts=[],data_identities={"orders":ctx.workspace.get_data_identity("orders")},
         requirements=[{"id":"r1","text":"当前金额合计","source_turn":"user1","claim_ids":["total"],
                        "open_purposes":[],"artifact_ids":[],"gap":None,"withdrawn":False}])
-    raw=json.dumps({"schema":"answer_bindings.v2","snapshot_digest":snap.digest,
+    raw=json.dumps({"schema":"answer_bindings.v3",
                     "sections":[{"requirement_ids":["r1"],"parts":[{"kind":"claim","ref":"total"}]}]})
     answer=PublicationService(snap).publish(raw).as_dict()
     assert "120" in answer["body"] and "单位未知" in answer["body"]

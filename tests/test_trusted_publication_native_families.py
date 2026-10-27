@@ -1,3 +1,4 @@
+from tests.support.audit_return import response as _review_response, bind as _bind_review
 """Actual registered method families and exact demand selectors."""
 import json
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_matrix_cell
@@ -5,28 +6,30 @@ import pandas as pd
 import pytest
 from data_agent.agent.publication.contracts import encode
 from tests.test_trusted_publication_semantics import engine, execute, history, source_ref, change
+from tests.support.publication_runtime import native_operation_request, native_tool_receipt
 
 @pytest.mark.parametrize("tool,args,key",[
     ("curve_fitting",{"name":"orders","x_col":"x","y_col":"amount"},"points"),
     ("transform_data",{"name":"orders","operation":"group_aggregate","group_by":["group"],"aggregations":[{"column":"amount","functions":["sum"]}]},"measurement_records"),
-    ("run_python",{"code":"df=get_dataset('orders'); result={'sum':float(df['amount'].sum())}","purpose":"current total"},"result_data"),
+    ("run_python",{"code":"df=get_dataset('orders'); result={'sum':float(df['amount'].sum())}","purpose":"current total","inputs":["orders"],"outputs":[{"key":"sum","kind":"measurement"}]},"result_data"),
     ("analyze_time_series",{"name":"orders","date_col":"day","value_col":"amount"},"statistics"),
     ("top_n",{"name":"orders","sort_by":"amount","n":12},"records"),
     ("distribution_analysis",{"name":"orders","columns":"amount"},"amount"),
     ("forecast",{"name":"orders","target_col":"amount","date_col":"day","periods":3},"forecast"),
 ])
 def test_actual_family_keeps_original_complete_measurements(engine,tool,args,key):
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"x":range(1,31),"amount":range(1,31),"group":["A","B","C"]*10}))
     rid,result=execute(loop,tool,args)
-    claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
-    selected=next(c for c in claims if c["basis_refs"][0]["result_path"]==[key])
-    assert selected["value"]==result[key] and selected["unit"] is None
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    path=[key,"sum"] if tool=="run_python" else [key]
+    selected=next(c for c in claims if c["basis_refs"][0]["result_path"]==path)
+    assert selected["value"]==(result[key]["sum"] if tool=="run_python" else result[key]) and selected["unit"] is None
     assert selected["target"]["dataset"]=="orders"
     if tool=="top_n": assert len(selected["value"])==12
     if tool=="transform_data": assert sum(row["amount_sum"] for row in selected["value"])==465
-    if tool=="run_python": assert selected["value"]=={"sum":465}
+    if tool=="run_python": assert selected["value"]==465 and result[key]=={"sum":465}
     if tool=="curve_fitting": assert len(selected["value"])==30 and len(result["fits"])==3
     if tool=="forecast": assert result["parameters"]["backtest_scheme"]=="ordered_holdout" and len(selected["value"])==3
 
@@ -60,7 +63,7 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     loop.context.workspace.add("orders",pd.DataFrame({"users":[22400],"rate":[rate]}))
     request(loop,"Compute product of current operands",{'kind': 'table', 'scope': {'datasets': ['orders']}})
     code="df=get_dataset('orders'); result={'users':int(df['users'].iloc[0]),'rate':float(df['rate'].iloc[0]),'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}"
-    rid,result=execute(loop,"run_python",{"code":code,"purpose":"original product"})
+    rid,result=execute(loop,"run_python",{"code":code+"\nresult={'calculation':result}","purpose":"original product","inputs":["orders"],"outputs":[{"key":"calculation","kind":"table"}]})
     snapshot=snapshot_for_turn(loop)
     claim=next(c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"]==rid)
     assert claim["value"]["users"]==22400 and claim["value"]["rate"]==rate
@@ -76,12 +79,12 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
 
 
 def test_grouped_integer_sum_does_not_overflow_original_result(engine):
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"group":["all","all"],"amount":[9_000_000_000_000_000_000]*2}))
     rid,result=execute(loop,"transform_data",{"name":"orders","operation":"group_aggregate","group_by":["group"],"aggregations":[{"column":"amount","functions":["sum"]}]})
     assert result["measurement_records"][0]["amount_sum"]==18_000_000_000_000_000_000
-    claim=next(c for c in resolve_native_claims(session_id=loop.session_id,receipt_id=rid) if c["basis_refs"][0]["result_path"]==["measurement_records"])
+    claim=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["measurement_records"])
     assert claim["value"]==result["measurement_records"]
 
 
@@ -109,6 +112,10 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
     from tests.test_trusted_publication_runtime import request,draft
     from data_agent.session.history import load_session
     loop,_=engine
+    from tests.support.publication_runtime import _NativeProductModel
+    # This is a fact/source mechanism oracle, not a natural semantic test.
+    # Provide its original one-review dependency explicitly for this case.
+    loop.auxiliary_llm_client=_NativeProductModel('fixed fact verification',None,None,{},[])
     frame=pd.DataFrame({"day":list(pd.date_range("2026-09-01",periods=40))*2,"x":list(range(1,41))*2,
         "amount":[2*x+1+(i//40)*5 for i,x in enumerate(list(range(1,41))*2)],"group":["A"]*40+["B"]*40,
         "user":["u"+str(i%10) for i in range(80)],"class":[i%2 for i in range(80)],
@@ -121,6 +128,7 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
         kind="table";scope.update(metrics=["amount"],parameters={"model_kind":"regression","shap_output":"overall"})
     if kind=="measurement":scope["quantity"]="value"
     if tool=="detect_data_quality":scope.update(quantity="count",parameters={"quality_output":"total_issues"})
+    if tool=="contribute_decomposition":scope["parameters"]={"period_a":args["period_a"],"period_b":args["period_b"],"decomposition_date_col":args["date_col"],"decomposition_dimension":args["dimension"],"decomposition_aggregation":args.get("agg_func","sum")}
     declarations=([{"kind":"table","scope":{"datasets":["orders"],"parameters":{"profile_compact":False,"diagnostic_output":key}}} for key in keys]
                   if tool=="quick_profile" else {"kind":kind,"scope":scope})
     request(loop,"交付当前方法的实际结果",declarations)
@@ -185,13 +193,13 @@ def test_actual_shap_keeps_model_prerequisite_and_current_identity(engine,monkey
 
 
 def test_actual_preview_preserves_original_integer_float_and_null(engine):
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
     value=1.1234567890123457
     loop.context.workspace.add("orders",pd.DataFrame({"integer":[9_000_000_000_000_000_001],"value":[value],"missing":[None]}))
     rid,result=execute(loop,"preview_data",{"name":"orders","n":1})
     assert result["data"]==[{"integer":9_000_000_000_000_000_001,"value":value,"missing":None}]
-    claim=next(c for c in resolve_native_claims(session_id=loop.session_id,receipt_id=rid) if c["basis_refs"][0]["result_path"]==["data"])
+    claim=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["data"])
     assert claim["value"]==result["data"] and claim["unit"] is None
 
 
@@ -203,6 +211,8 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import draft
     loop,_,rid,result=_curve_actual(engine,days=365,scenarios=False)
+    from data_agent.agent.publication.turns import ensure_request_root
+    ensure_request_root(loop)
     host=snapshot_for_turn(loop)
     points=[c for c in host.as_dict()['claims'] if len(c['basis_refs'][0]['result_path'])==3 and c['basis_refs'][0]['result_path'][0]=='points']
     assert len(points)==365 and [c['value'] for c in points]==[p['y'] for p in result['points']]
@@ -215,7 +225,7 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     from data_agent.llm.request_policy import resolve_request_budget
     from data_agent.config import get_config
     cfg=get_config();policy=resolve_request_budget(cfg.model_id,cfg,cfg.max_tokens)
-    assert policy.admit([{"role":"system","content":prompt}]+loop.messages)["tokens"]<=policy.input_allowance and host.digest in prompt
+    assert policy.admit([{"role":"system","content":prompt}]+loop.messages)["tokens"]<=policy.input_allowance and 'snapshot_digest' not in json.loads(prompt.split('</accepted_answer_contract>\n',1)[1])
 
 
 def test_original_oversized_required_group_remains_complete_in_model_context(engine):
@@ -226,7 +236,9 @@ def test_original_oversized_required_group_remains_complete_in_model_context(eng
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine
     request(loop,'保留超大分组及最后必答组',{'kind': 'table', 'scope': {'datasets': ['orders']}})
-    rid,result=execute(loop,'run_python',{'code':"df=get_dataset('orders'); result={'first':int(df['amount'].sum()),'oversized_group':['detail-'+str(i)+'x'*210 for i in range(280)],'last_required_group':{'name':'final','amount':999}}",'purpose':'original bounded group output'})
+    rid,result=execute(loop,'run_python',{'code':"df=get_dataset('orders'); result={'first':int(df['amount'].sum()),'oversized_group':['detail-'+str(i)+'x'*210 for i in range(280)],'last_required_group':{'name':'final','amount':999}}; result={'report':result}",'purpose':'original bounded group output','inputs':['orders'],'outputs':[{'key':'report','kind':'table'}]})
+    from data_agent.agent.publication.turns import ensure_request_root
+    ensure_request_root(loop)
     host=snapshot_for_turn(loop);claim=host.as_dict()['claims'][0]
     assert claim['value']['first']==180 and len(claim['value']['oversized_group'])==280
     assert claim['value']['last_required_group']=={'name':'final','amount':999}
@@ -236,14 +248,18 @@ def test_original_oversized_required_group_remains_complete_in_model_context(eng
     cfg=get_config();policy=resolve_request_budget(cfg.model_id,cfg,cfg.max_tokens)
     assert policy.admit([{"role":"system","content":prompt}]+loop.messages)["tokens"]<=policy.input_allowance
     context=json.loads(prompt.split('</accepted_answer_contract>\n',1)[1])
-    assert context['snapshot_digest']==host.digest
+    assert 'snapshot_digest' not in context
+    from data_agent.agent.publication.turns import RequestFrame
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+    assert json.loads(frame.view_json)==context
     projected=dict(zip(context['claim_fields'],context['claims'][0]))
     assert projected['id']==claim['id'] and projected['value']==claim['value']
     assert context['catalog_context']['scopes'][projected['scope_ref']]==claim['scope']
     assert context['catalog_context']['limitations'][projected['limitations_ref']]==claim['limitations']
     assert 'value_refs' not in context and 'value_ref' not in context['claim_fields']
-    answer=PublicationService(host).publish(draft(host)).as_dict()
-    assert answer['source_snapshot']['claims'][0]['value']==result['result_data']
+    from tests.test_s5_retained_publication import fixed_review
+    answer=PublicationService(host,auditor=fixed_review([])).publish(draft(host)).as_dict()
+    assert answer['source_snapshot']['claims'][0]['value']==result['result_data']['report']
     assert 'last_required_group' in visible_text(answer['body']) and any(['amount','999'] in table and ['name','final'] in table for table in table_rows(answer['body']))
     assert answer['requirement_outcomes'][0]['status']=='answered'
 
@@ -271,7 +287,7 @@ def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unasse
 def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_source(engine,tmp_path):
     from data_agent.tools.data_io import load_data
     from data_agent.tools.file_ops import write_file
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.requirements import record_execution_targets
     from data_agent.session.history import load_canonical_history
     from tests.test_trusted_publication_runtime import request
@@ -296,8 +312,9 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
             {'requirement_revision':revision,'targets':[{'requirement_id':state.answer_requirements[-1]['id'],
                 'deliverables':[{'dataset':'copy','tool':'describe_dataset','metric':'amount','statistic':'sum'}]}]})
     assert encode(state.answer_requirements)==before and state.requirement_revision==revision
+    loop.prepare_for_bound_upload()  # Isolated receipt proof only; no business adoption or tool read grant.
     rid,_=execute(loop,'describe_dataset',{'name':'copy'})
-    claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     total=next(c for c in claims if c.get('target',{}).get('statistic')=='sum')
     assert total['value']==30 and any('会话生成文件' in limit for limit in total['limitations'])
     assert total['basis_refs'][0]['data_identities']['copy']['source_origins']==copied['source_origins']
@@ -307,26 +324,33 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
 
 
 def _s1_register(loop, content, specs, *, dependencies=False):
-    # Unit integration setup: original history and actual public plan tool.
+    # Unit plan/algorithm setup, not a model/public-entry acceptance fixture.
     from data_agent.session.history import save_session,load_canonical_history
     from data_agent.agent.publication.requirements import update_requirements
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
     state=loop.context.analysis_state
-    loop.messages.append({"role":"user","content":content,"request_id":"s1_original"})
-    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v2"},merge_protect=False)
+    request_id='s1_original_'+str(len(loop.messages))
+    loop.messages.append({"role":"user","content":content,"request_id":request_id})
+    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v3"},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
     datasets=sorted({n for s in specs for n in s.get("scope",{}).get("datasets",[])})
-    ids=update_requirements(state,load_canonical_history(loop.session_id),"s1_original",[{"op":"add","start":0,"end":len(content),"kind":"result","business_scope":({"datasets":datasets} if datasets else {})}],expected_revision=state.requirement_revision)
+    purposes=list(dict.fromkeys(s['kind'] for s in specs if s['kind'] in {'knowledge','interpretation','limitation','conditional_action'}))
+    ids=update_requirements(state,load_canonical_history(loop.session_id),request_id,[{"op":"add","start":0,"end":len(content),"kind":"result",**({'purposes':purposes} if purposes else {}),"business_scope":({"datasets":datasets} if datasets else {})}],expected_revision=state.requirement_revision)
     for dataset in datasets:
         _record_trust_workflow(session_id=loop.session_id,state=state,dataset=dataset,df=loop.context.workspace.get(dataset),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")
-    declarations=[dict(s,requirement_id=ids[0],label="Required product "+str(i)) for i,s in enumerate(specs)]
+    declarations=[dict(s,requirement_id=ids[0],label="Required product "+str(i)) for i,s in enumerate(specs) if s["kind"] not in {"knowledge","interpretation","limitation","conditional_action"}]
     groups=[declarations[:-1],declarations[-1:]] if dependencies else [declarations]
     steps=[{"step_id":"s1_"+str(i),"goal":"Produce declared result","expected_output":"Declared business product","evidence_requirements":["native_receipt"],"dataset_inputs":sorted({n for d in group for n in d.get("scope",{}).get("datasets",[])}),"required_deliveries":group,**({"required_evidence_step_ids":["s1_0"]} if i else {})} for i,group in enumerate(groups)]
-    result=registry.execute("record_analysis_plan",{"plan_json":{"contract_version":"stage3c0b.v2","requirement_revision":state.requirement_revision,"goal":content,"method_plan":steps,"visualization_strategy":[]}}).data
-    assert "error" not in result,result
+    # Algorithm/proof fixture already owns canonical requirements and records;
+    # use their original internal plan owner. The new public main proposal is
+    # exercised separately through actual SDK/App tests, not a revived v2 API.
+    from data_agent.tools.analysis_flow import commit_analysis_plan
+    result=commit_analysis_plan({"contract_version":"stage3c0b.v2","requirement_revision":state.requirement_revision,"goal":content,"method_plan":steps,"visualization_strategy":[]})
+    assert result['plan']['id'] and result['workflow']['task_ids'],result
     loop.context.turn_requirement_ids=ids
-    return result
+    loop._auto_save()  # Real persisted input identity before receipt sealing and dependent-step reconciliation.
+    return result['plan']
 
 
 @pytest.mark.parametrize("product",["mean","forecast"])
@@ -334,6 +358,8 @@ def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,produ
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine
+    from tests.support.publication_runtime import _NativeProductModel
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"amount":range(1,31)}))
     scope={"datasets":["orders"],"metrics":["amount"]}
     scope.update({"quantity":"mean"} if product=="mean" else {"parameters":{"forecast_periods":3}})
@@ -401,13 +427,14 @@ def test_s1_real_append_keeps_prior_receipt_and_cannot_backfill_new_product(engi
         saved=deepcopy((state.answer_requirements,state.requirement_revision,state.analysis_plan))
         task_bytes={p.name:p.read_bytes() for p in task_manager.dir.glob("*.json")}
         monkeypatch.setattr(state,"save",lambda: (_ for _ in ()).throw(OSError("append save failed")))
-        response=registry.execute("record_analysis_plan",{"plan_json":plan})
-        assert "append save failed" in response.summary
+        from data_agent.tools.analysis_flow import commit_analysis_plan
+        with pytest.raises(OSError,match='append save failed'):commit_analysis_plan(plan)
         assert (state.answer_requirements,state.requirement_revision,state.analysis_plan)==saved
         assert state.tool_receipts==before
         assert {p.name:p.read_bytes() for p in task_manager.dir.glob("*.json")}==task_bytes
         return
-    response=registry.execute("record_analysis_plan",{"plan_json":plan}).data
+    from data_agent.tools.analysis_flow import commit_analysis_plan
+    response=commit_analysis_plan(plan)
     assert "error" not in response,response
     assert state.tool_receipts==before
     additions=state.answer_requirements[0]["delivery_additions"]
@@ -442,7 +469,7 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
         execute(loop,"forecast",{"name":"orders","date_col":"day","target_col":"amount","periods":2 if fault=="parameter" else 3})
     if fault=="internal_contract":
         def broken(**kwargs): raise ContractError("result_contract_mismatch","测试原生合同故障")
-        monkeypatch.setattr("data_agent.agent.publication.runtime.resolve_native_claims",broken)
+        monkeypatch.setattr("data_agent.agent.publication.runtime.resolve_native_products",broken)
     req=snapshot_for_turn(loop).as_dict()["requirements"][0]
     if fault=="post_dispatch":
         assert req["gap"]["status"]=="not_computed" and not req["claim_ids"]
@@ -515,6 +542,8 @@ def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_a
     from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
     from data_agent.tools.registry import registry
     loop,_=engine;frame=_correlation_frame();loop.context.workspace.add("orders",frame)
+    from tests.support.publication_runtime import _NativeProductModel
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     scope={"datasets":["orders"],"metrics":["x","weak","constant"],"parameters":{"correlation_method":method}}
     plan=_s1_register(loop,"交付x、weak和constant完整相关矩阵",[{"kind":"table","scope":scope}])
     rid,result=execute(loop,"correlation_analysis",{"name":"orders","columns":"x,weak,constant","method":method})
@@ -631,6 +660,8 @@ def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case)
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;loop.context.workspace.add("orders",_did_frame(missing=(1,1) if case=="missing_cell" else None,singleton=case=="singletons"))
+    from tests.support.publication_runtime import _NativeProductModel
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     scope={"datasets":["orders"],"metrics":["outcome"],"parameters":{"causal_method":"did"}}
     specs=[{"kind":"measurement","scope":dict(scope,quantity="value",parameters={**scope["parameters"],"causal_output":"effect"})},
            {"kind":"table","scope":dict(scope,parameters={**scope["parameters"],"causal_output":"confidence_interval"})}]
@@ -644,7 +675,7 @@ def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case)
     else:assert req["gap"]["status"]=="evidence_insufficient"
     body,error=publish(loop,draft(snap));assert error is None
     status=loop._accepted_answer["requirement_outcomes"][0]["status"]
-    assert status==({"complete":"answered","singletons":"partial","missing_cell":"evidence_insufficient"}[case])
+    assert status==({"complete":"answered","singletons":"partial","missing_cell":"partial"}[case])
     if case!="complete":assert "未知" in body and "显著" not in body
     assert commit(loop,{"role":"assistant"},body) is None
     accepted=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
@@ -785,6 +816,8 @@ def test_ab_prebound_effect_and_inference_have_separate_business_deliveries(engi
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;loop.context.workspace.add("orders",_ab_frame(case))
+    from tests.support.publication_runtime import _NativeProductModel
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     params={"ab_method":"ttest"};scope={"datasets":["orders"],"metrics":["amount"]}
     specs=[{"kind":"measurement","scope":dict(scope,quantity="difference",parameters=dict(params,ab_output="difference"))},
            {"kind":"measurement","scope":dict(scope,quantity="value",parameters=dict(params,ab_output="p_value"))}]
@@ -1156,14 +1189,23 @@ def _operation_spec(tool,args,datasets=()):
 def test_operation_effect_closes_original_target_without_data_fact_claim(engine,tool,args):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
     loop,_=engine
+    from tests.support.publication_runtime import _NativeProductModel
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     datasets=["orders"] if "name" in args else []
-    _s1_register(loop,"只执行指定操作，不做统计分析",[_operation_spec(tool,args,datasets)])
-    rid,result=execute(loop,tool,args)
+    if datasets:
+        _s1_register(loop,"只执行指定操作，不做统计分析",[_operation_spec(tool,args,datasets)])
+        rid,result=execute(loop,tool,args)
+    else:
+        native_operation_request(loop,"只执行指定操作，不做统计分析",[tool])
+        rid,result=native_tool_receipt(loop,"registry",tool,args)
     host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
-    assert req["gap"] is None and len(req["effect_ids"])==1 and req["claim_ids"]==[]
+    assert req["gap"] is None and req["claim_ids"]==[]
+    assert len([e for e in host["effects"] if e["receipt_id"]==rid])==1
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
-    assert effect["id"] in req["effect_ids"] and effect["action"]==tool and effect["session_id"]==loop.session_id
-    raw=encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot_for_turn(loop).digest,"sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"effect","ref":effect["id"]}]}]})
+    assert effect["action"]==tool and effect["session_id"]==loop.session_id
+    if datasets:assert effect["id"] in req["effect_ids"]
+    else:assert req["request_root"] and req["effect_ids"]==[]
+    raw=encode({'schema': 'answer_bindings.v3', 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
     body,error=publish(loop,raw);assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert any(t["kind"]=="effect" and t["disposition"]=="accepted" for t in loop._accepted_answer["render_trace"])
@@ -1211,9 +1253,10 @@ def test_operation_skill_effect_uses_actual_configured_state_without_dataset(eng
     loader=SkillLoader(directory);loader.discover();monkeypatch.setattr(skill_tools,"_loader",lambda:loader)
     if action in {"unload_skill","disable_skill","delete_skill"}:loader.load("fixture")
     if action=="enable_skill":loader.set_enabled("fixture",False)
-    args={"name":"fixture"};_s1_register(loop,"执行指定扩展管理操作",[_operation_spec(action,args)])
-    rid,result=execute(loop,action,args);host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
-    assert not req["gap"] and not req["claim_ids"] and req["effect_ids"]
+    args={"name":"fixture"};native_operation_request(loop,"执行指定扩展管理操作",[action])
+    rid,result=native_tool_receipt(loop,"registry",action,args);host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
+    assert not req["gap"] and not req["claim_ids"] and req["request_root"]
+    assert not req["effect_ids"] and len(host["effects"])==1
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
     assert effect["object"]["identity"]==result["state"] and effect["permission_scope"]==("current_session_skills" if action in {"load_skill","unload_skill"} else "configured_global_skills")
     assert not effect["data_identities"]
@@ -1225,25 +1268,29 @@ def test_operation_file_effect_requires_actual_bytes_scope_and_dispatch(engine,f
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
     from data_agent.agent.publication.native import resolve_operation_effect
     loop,cfg=engine
+    from tests.support.publication_runtime import _NativeProductModel
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     if fault=="no_plan":
         assert json.loads(loop._current_task_scope_guard("write_file",{"path":"x.txt","content":"hello"}))["error_type"]=="operation_plan_required";return
     path="output/x.txt" if fault!="wrong_session_path" else "sessions/other/output/x.txt"
     if fault!="wrong_session_path":write_file("x.txt","before\n")
     args={"path":path,"old_text":"before","new_text":"after"}
-    _s1_register(loop,"编辑指定文件",[_operation_spec("edit_file",args)])
+    native_operation_request(loop,"编辑指定文件",["edit_file"])
     if fault=="wrong_session_path":
-        with pytest.raises(ValueError):execute(loop,"edit_file",args)
+        with pytest.raises(ValueError):native_tool_receipt(loop,"registry","edit_file",args)
         return
-    rid,result=execute(loop,"edit_file",args);file=cfg.sessions_resolved/loop.session_id/"output/x.txt"
+    rid,result=native_tool_receipt(loop,"registry","edit_file",args);file=cfg.sessions_resolved/loop.session_id/"output/x.txt"
     assert file.read_text(encoding="utf-8")=="after\n"
     if fault=="changed_file":
         file.write_text("tampered",encoding="utf-8")
         with pytest.raises(ValueError):resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
-        assert snapshot_for_turn(loop).as_dict()["requirements"][0]["gap"]
+        assert not snapshot_for_turn(loop).as_dict()["effects"]
         return
     snap=snapshot_for_turn(loop);req=snap.as_dict()["requirements"][0]
-    ref="forged_effect" if fault=="forged_ref" else req["effect_ids"][0]
-    body,error=publish(loop,encode({"schema":"answer_bindings.v2","snapshot_digest":snap.digest,"sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"effect","ref":ref}]}]}))
+    effect=next(e for e in snap.as_dict()["effects"] if e["receipt_id"]==rid)
+    parts=[dict(kind="effect",ref=effect["id"])]
+    if fault=="forged_ref":parts.append(dict(kind="effect",ref="forged_effect"))
+    body,error=publish(loop,encode({'schema': 'answer_bindings.v3', 'sections': [{'requirement_ids': [req['id']], 'parts': parts}]}))
     assert error is None and loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     if fault=="forged_ref":assert any(i["code"]=="unknown_effect_ref" for i in loop._accepted_answer["issues"])
 
@@ -1251,9 +1298,11 @@ def test_operation_file_effect_requires_actual_bytes_scope_and_dispatch(engine,f
 def test_operation_file_changed_after_publication_cannot_commit_success(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
     loop,cfg=engine;args={"path":"x.txt","content":"before"}
-    _s1_register(loop,"写入指定内容",[_operation_spec("write_file",args)])
-    execute(loop,"write_file",args);snap=snapshot_for_turn(loop)
-    body,error=publish(loop,encode({"schema":"answer_bindings.v2","snapshot_digest":snap.digest,"sections":[]}));assert error is None
+    native_operation_request(loop,"写入指定内容",["write_file"])
+    rid,_=native_tool_receipt(loop,"registry","write_file",args);snap=snapshot_for_turn(loop)
+    req=snap.as_dict()["requirements"][0];effect=next(e for e in snap.as_dict()["effects"] if e["receipt_id"]==rid)
+    body,error=publish(loop,encode({'schema': 'answer_bindings.v3', 'sections': [dict(requirement_ids=[req["id"]],parts=[dict(kind="effect",ref=effect["id"])])]}));assert error is None
+    assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     (cfg.sessions_resolved/loop.session_id/"output/x.txt").write_text("changed",encoding="utf-8")
     assert commit(loop,{"role":"assistant"},body) and not loop.context.analysis_state.accepted_answers
 
@@ -1261,7 +1310,7 @@ def test_operation_file_changed_after_publication_cannot_commit_success(engine):
 @pytest.mark.parametrize("fault",["out_of_bounds","target_not_met","wrong_goal","wrong_constraint"])
 def test_optimize_receipt_adapter_rechecks_candidate_instead_of_trusting_feasible(engine,monkeypatch,fault):
     from data_agent.tools.registry import registry,ToolResult
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"group":["A","B"],"amount":[100.,100.]}))
     tool=registry.get("what_if_simulation");original=tool.func
     def corrupted(**kw):
@@ -1273,7 +1322,7 @@ def test_optimize_receipt_adapter_rechecks_candidate_instead_of_trusting_feasibl
         return ToolResult(summary="candidate",data=result)
     monkeypatch.setattr(tool,"func",corrupted)
     rid,result=execute(loop,"what_if_simulation",{"name":"orders","mode":"optimize","target_metric":"amount","dimension":"group","goal_pct":10})
-    with pytest.raises(ValueError,match="分配|候选"):resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError,match="分配|候选"):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 def test_operation_invalid_or_nonexistent_skill_cannot_produce_success_receipt(engine,tmp_path,monkeypatch):
@@ -1289,7 +1338,8 @@ def test_operation_invalid_or_nonexistent_skill_cannot_produce_success_receipt(e
 def test_operation_effect_producers_are_serialized_write_capabilities():
     from data_agent.tools.registry import registry,get_read_only_tools
     from data_agent.agent.publication.native import OPERATION_TOOLS
-    assert not OPERATION_TOOLS & get_read_only_tools(registry)
+    overlap = OPERATION_TOOLS & get_read_only_tools(registry)
+    assert not overlap, sorted(overlap)
 
 
 def test_auto_type_conversion_effect_default_schema_roundtrip(engine):
@@ -1305,8 +1355,9 @@ def test_operation_prior_answer_keeps_effect_identity_and_invalidates_changed_fi
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
     from tests.test_trusted_publication_runtime import request
     loop,cfg=engine;args={"path":"note.txt","content":"original"}
-    _s1_register(loop,"创建指定文件",[_operation_spec("write_file",args)]);execute(loop,"write_file",args)
-    first=snapshot_for_turn(loop);body,error=publish(loop,encode({"schema":"answer_bindings.v2","snapshot_digest":first.digest,"sections":[]}));assert error is None
+    native_operation_request(loop,"创建指定文件",["write_file"]);native_tool_receipt(loop,"registry","write_file",args)
+    first=snapshot_for_turn(loop);root=first.as_dict()["requirements"][0];effect=first.as_dict()["effects"][0]
+    body,error=publish(loop,encode({'schema': 'answer_bindings.v3', 'sections': [dict(requirement_ids=[root["id"]],parts=[dict(kind="effect",ref=effect["id"])])]}));assert error is None
     assert commit(loop,{"role":"assistant"},body) is None
     answer_id=loop._accepted_answer["answer_id"];effect_id=first.as_dict()["effects"][0]["id"]
     if changed:(cfg.sessions_resolved/loop.session_id/"output/note.txt").write_text("changed",encoding="utf-8")
@@ -1322,11 +1373,11 @@ def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
     from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.service import PublicationService
     loop,_=engine;args={"path":"note.txt","content":"original"}
-    _s1_register(loop,"创建指定文件",[_operation_spec("write_file",args)]);execute(loop,"write_file",args)
-    host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["withdrawn"]=True
-    host["requirements"].append(dict(req,id="other",text="创建另一文件",effect_ids=[],withdrawn=False,gap={"status":"not_computed","reason":"无对应效果"}))
+    native_operation_request(loop,"创建指定文件",["write_file"]);native_tool_receipt(loop,"registry","write_file",args)
+    host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["effect_ids"]=[host["effects"][0]["id"]];req["withdrawn"]=True
+    host["requirements"].append(dict(req,id="other",text="创建另一文件",effect_ids=[],product_effect_ids=[],withdrawn=False,gap={"status":"not_computed","reason":"无对应效果"}))
     snap=HostSnapshot.freeze(**host)
-    answer=PublicationService(snap).publish(encode({"schema":"answer_bindings.v2","snapshot_digest":snap.digest,"sections":[{"requirement_ids":["other"],"parts":[{"kind":"effect","ref":req["effect_ids"][0]}]}]})).as_dict()
+    answer=PublicationService(snap).publish(encode({'schema': 'answer_bindings.v3', 'sections': [{'requirement_ids': ['other'], 'parts': [{'kind': 'effect', 'ref': req['effect_ids'][0]}]}]})).as_dict()
     assert any(i["code"]=="unbound_deliverable_ref" for i in answer["issues"])
     assert not any(t["kind"]=="effect" and t["disposition"]=="accepted" for t in answer["render_trace"])
 
@@ -1339,8 +1390,8 @@ def test_operation_plan_id_reuse_empty_dataset_input_keeps_existing_delivery(eng
     plan=deepcopy(loop.context.analysis_state.analysis_plan)
     plan["requirement_revision"]=loop.context.analysis_state.requirement_revision
     plan["method_plan"][0]["required_deliveries"]=[{"id":d["id"]} for d in plan["method_plan"][0]["required_deliveries"]]
-    response=registry.execute("record_analysis_plan",{"plan_json":plan})
-    result=json.loads(response.summary)
+    from data_agent.tools.analysis_flow import commit_analysis_plan
+    result=commit_analysis_plan(plan)
     assert not result.get("error"),result
     assert loop.context.analysis_state.analysis_plan["method_plan"][0]["dataset_inputs"]==[]
 
@@ -1354,9 +1405,10 @@ def test_nonoperation_delivery_id_still_requires_actual_dataset_inputs(engine):
     plan["requirement_revision"]=loop.context.analysis_state.requirement_revision
     step=plan["method_plan"][0];step["dataset_inputs"]=[]
     step["required_deliveries"]=[{"id":d["id"]} for d in step["required_deliveries"]]
-    response=registry.execute("record_analysis_plan",{"plan_json":plan})
-    result=json.loads(response.summary)
-    assert result.get("error_type")=="invalid_independent_binding",result
+    from data_agent.tools.analysis_flow import commit_analysis_plan
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError) as rejected:commit_analysis_plan(plan)
+    assert rejected.value.code=='invalid_independent_binding'
 
 
 @pytest.mark.parametrize("case",["forward","eleven","numeric","reverse","zero_reverse","zero_target","unknown_dimension","ambiguous_dimension","missing_dimension","missing_metric","infinite","bad_target"])
@@ -1413,7 +1465,7 @@ def test_sensitivity_native_rejects_tampered_scenario_contract(engine,fault,monk
         else:result["breakdown"][0]["required_change"]=0
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("case",["same_dimension_metric","integer_overflow"])
@@ -1469,7 +1521,7 @@ def test_model_scenario_tampered_identity_parameters_or_predictions_rejected(eng
         else:result["scenario_predictions"]["projected"].pop()
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("strategy",["keep","drop","fill_mean","fill_median","fill_mode","fill_constant"])
@@ -1508,7 +1560,7 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     assert req["effect_ids"] and not req["claim_ids"] and req["gap"]["status"]=="evidence_insufficient"
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
     assert effect["object"]["name"]==result["dataset"] and effect["details"]["missing_handling"]["filled"]==1
-    raw=encode({"schema":"answer_bindings.v2","snapshot_digest":snap.digest,"sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"effect","ref":effect["id"]}]}]})
+    raw=encode({'schema': 'answer_bindings.v3', 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
     body,error=publish(loop,raw);assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial"
     assert "操作部分完成" in body and result["dataset"] in body and "text" in body
@@ -1548,7 +1600,7 @@ def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine):
     args={"name":"orders","missing_strategy":"fill_mean"}
     _s1_register(loop,"均值清洗并保留新表",[_operation_spec("clean_data",args,["orders"])])
     execute(loop,"clean_data",args);snap=snapshot_for_turn(loop)
-    body,error=publish(loop,encode({"schema":"answer_bindings.v2","snapshot_digest":snap.digest,"sections":[]}));assert error is None
+    body,error=publish(loop,encode({'schema': 'answer_bindings.v3', 'sections': []}));assert error is None
     assert commit(loop,{"role":"assistant"},body) is None
     prior=loop._accepted_answer["answer_id"];eid=snap.as_dict()["effects"][0]["id"]
     request(loop,"展示并解释刚才清洗的新表",kind="presentation",source_answer_id=prior)
@@ -1613,6 +1665,8 @@ def test_cleaning_selected_scope_excludes_unrequested_missing_column(engine):
 def test_type_conversion_actual_values_and_audit_preserve_original_bad_value_policy(engine,kind,values,expected,failures,new_missing):
     from data_agent.tools.data_clean import apply_type_conversion
     loop,_=engine
+    from tests.support.publication_runtime import _NativeProductModel
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     # nullable integer keeps the valid calendar code intact for this native format.
     frame=pd.DataFrame({"value":pd.Series(values,dtype="Int64") if kind=="date_int_to_datetime" else values})
     loop.context.workspace.add("orders",frame)
@@ -1739,7 +1793,7 @@ def test_transform_merge_effect_validates_both_sources_and_exact_parameters(engi
     ("resample",{"date_col":"day","freq":"W","resample_agg":{"amount":"sum"}},["day","amount"]),
 ])
 def test_transform_remaining_modes_have_actual_operation_effect_and_original_values(engine,operation,args,expected):
-    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_claims
+    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
     loop,_=engine
     if "pivot_values" in args:loop.context.workspace.add("orders",pd.DataFrame({"amount":[1,2],"day":["D1","D2"],"other":[10,20]}))
     args=dict(args,name="orders",operation=operation)
@@ -1747,7 +1801,7 @@ def test_transform_remaining_modes_have_actual_operation_effect_and_original_val
     rid,result=execute(loop,"transform_data",args);effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
     if expected:assert result["columns"]==expected
     assert effect["object"]["name"]==result["dataset"]
-    claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     if operation=="resample":assert sum(r["amount"] for r in result["measurement_records"])==180
     if operation=="pivot":assert any(c["basis_refs"][0]["result_path"]==["measurement_records"] for c in claims)
 
@@ -1781,7 +1835,7 @@ def test_transform_facts_and_effect_use_same_closed_source_and_parameter_validat
         else:binding["data_identities"][result["dataset"]]["parent_version_ids"]=["wrong"]
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    for resolver in [native.resolve_native_claims,native.resolve_operation_effect]:
+    for resolver in [native.resolve_native_products,native.resolve_operation_effect]:
         with pytest.raises(ValueError):resolver(session_id=loop.session_id,receipt_id=rid)
 
 
@@ -1824,7 +1878,7 @@ def test_transform_resample_empty_missing_zero_and_bad_dates_are_distinct(engine
 @pytest.mark.parametrize("delivery",["operation","table"])
 def test_transform_resample_partial_effect_and_fact_keep_original_known_results(engine,delivery):
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_claims
+    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
     loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"day":["2026-10-01","2026-10-03","bad"],"amount":[1.,None,100.]}))
     args={"name":"orders","operation":"resample","date_col":"day","freq":"D","resample_agg":{"amount":"sum"}}
     specs=[_operation_spec("transform_data",args,["orders"])] if delivery=="operation" else [{"kind":"table","scope":{"datasets":["orders"]}}]
@@ -1832,7 +1886,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     rid,result=execute(loop,"transform_data",args)
     effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
     assert effect["details"]["resample_audit"]["excluded_rows"]==1 and effect["completion_gap"]["status"]=="evidence_insufficient"
-    claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     table=next(c for c in claims if c["basis_refs"][0]["result_path"]==["measurement_records"])
     assert [r["amount"] for r in table["value"]]==[1.,None,None] and table["target"]["completion_gap"]==effect["completion_gap"]
     req=snapshot_for_turn(loop).as_dict()["requirements"][0]
@@ -1853,7 +1907,7 @@ def test_transform_resample_tampered_scope_is_rejected_for_facts_and_effects(eng
         else:result["status"]="partial"
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    for resolver in [native.resolve_native_claims,native.resolve_operation_effect]:
+    for resolver in [native.resolve_native_products,native.resolve_operation_effect]:
         with pytest.raises(ValueError):resolver(session_id=loop.session_id,receipt_id=rid)
 
 
@@ -1945,18 +1999,18 @@ def test_distribution_closed_adapter_rejects_scope_or_inference_tampering(engine
         else:row["normality_test"]["conclusion"]="normality_proven"
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("values,expected",[([1.,2.,3.,4.],[1.,1.75,2.5,3.25,4.]),([7.],[7.]*5),([None,None],[None]*5)])
 def test_distribution_promised_five_number_summary_has_linear_quantiles_and_original_claims(engine,values,expected):
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":pd.Series(values,dtype=float)}))
     rid,result=execute(loop,"distribution_analysis",{"name":"orders","columns":"amount"});row=result["amount"]
     assert row["quantile_interpolation"]=="linear"
     keys=["min","25%","50%","75%","max"]
     assert [row["quantiles"][k] for k in keys]==expected
-    claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     for key,value in zip(keys,expected):
         claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["amount","quantiles",key])
         assert claim["value"]==value and claim["target"]["statistic"]==key and claim["target"]["deliverable"]
@@ -1985,8 +2039,8 @@ def test_funnel_overall_uses_full_source_and_keeps_every_group(engine,mode):
     rid,r=execute(loop,"funnel_analysis",dict(name="orders",mode=mode,dimension="dim",**args))
     assert r["overall_conversion"]==.1 and set(r["dimension_funnels"])=={"all","Y"}
     assert r["dimension_funnels"]["all"]["overall_conversion"]==1.
-    from data_agent.agent.publication.native import resolve_native_claims
-    claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    from data_agent.agent.publication.native import resolve_native_products
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     for key in ["steps","overall_conversion","dimension_funnels"]:
         assert next(c for c in claims if c["basis_refs"][0]["result_path"]==[key])["value"]==r[key]
 
@@ -2053,7 +2107,7 @@ def test_funnel_closed_adapter_rejects_original_receipt_tampering(engine,monkeyp
         else:r["temporal_order_verified"]=True
         return context,receipt,r,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 
@@ -2142,7 +2196,7 @@ def test_cohort_closed_adapter_rejects_matrix_scope_or_receipt_tampering(engine,
         else:r["parameters"]={"user_col":"wrong"}
         return context,receipt,r,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("fault",[None,"user","time","event"])
@@ -2238,7 +2292,7 @@ def test_segmentation_closed_adapter_rejects_original_profiles_scope_and_receipt
         else:r["limitations"]=[]
         return context,receipt,r,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("fault",[None,"features","count","metric","type"])
@@ -2259,13 +2313,13 @@ def test_segmentation_formal_delivery_requires_exact_features_requested_clusters
 
 def test_segmentation_storage_validation_in_synthesis_does_not_expose_frame(engine):
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"x":[1.,2.,10.,11.]}))
     rid,r=execute(loop,"segmentation_analysis",{"name":"orders","features":"x","n_clusters":2})
     boundary=WorkspaceScopeSnapshot(phase="synthesis",session_id=loop.session_id,allowed_datasets=frozenset())
     with loop.context.bind_workspace_scope(boundary):
         assert loop.context.workspace.get("orders") is None
-        claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+        claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in claims if c["basis_refs"][0]["result_path"]==["clusters"])==r["clusters"]
         assert loop.context.workspace.get("orders") is None
 
@@ -2309,7 +2363,7 @@ def test_topn_closed_adapter_rejects_ranking_receipt_tampering(engine,monkeypatc
         else:r.setdefault("parameters",{})["n"]=99
         return context,receipt,r,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("fault",[None,"sort","direction","n","columns","metric","kind"])
@@ -2424,7 +2478,7 @@ def test_contribution_closed_adapter_rejects_original_measurement_range_or_metho
         else:r["percentage_denominators"]={}
         return context,receipt,r,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("fault",[None,"dimension","aggregation","date","window","metric","kind"])
@@ -2568,7 +2622,7 @@ def test_factor_closed_adapter_rejects_forged_inference_scope_or_method(engine,m
         else:r["estimates"][0]["p_value_holm"]=1.
         return context,receipt,r,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("fault",[None,"features","unit","time","metric","kind"])
@@ -2717,7 +2771,7 @@ def test_time_series_closed_adapter_rejects_real_source_or_method_tampering(engi
         else:r["parameters"]["value_col"]="other"
         return context,receipt,r,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("fault",[None,"date","value","metric","kind"])
@@ -2841,7 +2895,7 @@ def test_forecast_closed_adapter_rejects_actual_source_and_method_tampering(engi
         if fault=="parameters":r["parameters"]["date_col"]="other"
         return context,receipt,r,binding
     monkeypatch.setattr(native,"load_receipt_result",altered)
-    with pytest.raises(ContractError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ContractError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("fault",[None,"date","method","metric","kind"])
@@ -2949,7 +3003,7 @@ def test_periods_closed_adapter_rejects_coherent_but_false_actual_values(engine,
         if fault=="parameters":r.setdefault("parameters",{})["date_col"]="other"
         return ctx,receipt,r,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("fault",[None,"date","dimensions","formula","metric","kind"])
@@ -2965,8 +3019,8 @@ def test_periods_closed_plan_preserves_exact_scope_and_real_audit_product(engine
 
 @pytest.mark.parametrize("case",["unknown","nonfinite","missing"])
 def test_periods_unknown_first_period_does_not_erase_or_downgrade_independent_known_second_period(engine,case):
-    from data_agent.agent.publication.native import resolve_native_claims
-    loop,_=engine;loop.context.workspace.add("orders",_periods_frame(case));rid,_=execute(loop,"compare_periods",_periods_args());claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    from data_agent.agent.publication.native import resolve_native_products
+    loop,_=engine;loop.context.workspace.add("orders",_periods_frame(case));rid,_=execute(loop,"compare_periods",_periods_args());claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     a=next(c for c in claims if c["basis_refs"][0]["result_path"]==["metrics","amount","exact_aggregates","period_a"])
     b=next(c for c in claims if c["basis_refs"][0]["result_path"]==["metrics","amount","exact_aggregates","period_b"])
     assert b["value"]==70. and not b["target"].get("completion_gap")
@@ -3037,7 +3091,7 @@ def test_diagnostic_closed_source_guard_rejects_forged_counts_or_method_validati
         if fault=="method":result["method_preconditions_verified"]=True
         return ctx,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError,match="实际数据"):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError,match="实际数据"):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("output",["comparison","observation"])
@@ -3106,6 +3160,6 @@ def test_funnel_auto_dispatch_keeps_each_original_numeric_method_and_current_rec
         frame=pd.DataFrame(dict(a_rate=[1.,1.],b_rate=[.2,.3]));args=dict(rate_cols='a_rate,b_rate');expected=.25
     loop.context.workspace.add('orders',frame);rid,result=execute(loop,'funnel_analysis',dict(name='orders',mode='auto',**args))
     assert result['mode']==resolved and result['parameters']['mode']==resolved and result['overall_conversion']==expected
-    from data_agent.agent.publication.native import resolve_native_claims
-    original=next(c for c in resolve_native_claims(session_id=loop.session_id,receipt_id=rid) if c['basis_refs'][0]['result_path']==['overall_conversion'])
+    from data_agent.agent.publication.native import resolve_native_products
+    original=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c['basis_refs'][0]['result_path']==['overall_conversion'])
     assert original['value']==expected and original['basis_refs'][0]['data_identities']['orders']==loop.context.workspace.get_data_identity('orders')

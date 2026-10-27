@@ -1,6 +1,5 @@
 """Presentation guidance; factual authority belongs to host deliveries and claims."""
 from dataclasses import asdict, dataclass
-from html import escape
 from typing import Any
 
 @dataclass(frozen=True)
@@ -44,17 +43,3 @@ def derive_synthesis_policy(intent=None, state=None, user_input="", data_profile
         risk_boundary="host_claims",required_moves=["core_answer"] if direct else ["core_answer","method_note","limitation","next_step"],
         suppressed_moves=[],wording_style=style,
         reason="Original requirements choose presentation; verified host deliveries choose factual coverage. Evidence labels and prose do not grant or suppress facts.")
-
-
-def build_synthesis_instruction(policy):
-    attributes=" ".join(key+'="'+escape(str(getattr(policy,key)),quote=True)+'"' for key in
-        ("answer_mode","insight_depth","business_translation","risk_boundary","wording_style"))
-    return ('<synthesis_policy '+attributes+'><required_moves>'+escape(",".join(policy.required_moves))+'</required_moves><reason>'+escape(policy.reason)+'</reason></synthesis_policy>'
-        '<answer_discipline>Follow the original business goals, expression preferences and constraints. '
-        'Use the current host catalogue and claim IDs for data facts, preserving source, unit, window and limitations. '
-        'Explain supported results professionally, including competing explanations and the evidence needed to distinguish them. '
-        'Keep requested actions conditional on their complete trigger and stop conditions. '
-        'Knowledge consultation may use illustrative examples without uploading data. '
-        'The existing single local semantic audit checks open explanations; research confidence labels do not approve facts. '
-        'Declare necessary typed deliveries before execution using record_analysis_plan; do not read raw data during synthesis. '
-        'Return answer_bindings.v2; host rendering supplies verified values and explicit gaps.</answer_discipline>')

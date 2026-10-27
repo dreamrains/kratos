@@ -13,11 +13,224 @@ from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df, safe_jsonify, resolve_date_col, parse_period_range, inclusive_date_period_mask, analyze_period_structure, compare_period_structures
 from data_agent.tools.registry import ToolResult
 from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
-from data_agent.tools.registry import registry
+from data_agent.agent.publication.deliveries import business_scope_schema
+from data_agent.tools.registry import registry, field_uses
+
+
+def eda_input_fields(context, arguments, tool):
+    name = arguments['name']
+    frame = context.workspace.get(name)
+    if frame is None:
+        return {}
+    if tool in {'distribution_analysis', 'correlation_analysis'}:
+        declarations = (distribution_deliveries(context, arguments) if tool == 'distribution_analysis'
+                        else correlation_deliveries(context, arguments))
+        uses = field_uses(numeric_value={column for declaration in declarations
+            for column in declaration['scope'].get('metrics', [])})
+    elif tool == 'analyze_time_series':
+        try: date, value, _ = _time_series_columns(frame, arguments)
+        except (ValueError, TypeError): return {}
+        uses = field_uses(time=[date], numeric_value=[value])
+    elif tool == 'compare_periods':
+        metrics, dimensions, formulas = _comparison_selection(frame.dtypes, arguments)
+        date, error = resolve_date_col(frame, arguments.get('date_col', ''))
+        if error: return {}
+        columns = {metric for metric in metrics if metric not in formulas}
+        for formula in formulas.values():
+            columns.update((formula['numerator'], formula['denominator']))
+        uses = field_uses(time=[date], dimension=dimensions, numeric_value=columns)
+    elif tool == 'segmentation_analysis':
+        uses = field_uses(numeric_value={c.strip() for c in arguments['features'].split(',') if c.strip()})
+    elif tool == 'cohort_analysis':
+        try:
+            args = _cohort_input_arguments(frame, arguments)
+        except ValueError as error:
+            from data_agent.agent.publication.contracts import ContractError
+            raise ContractError('invalid_parameter', str(error), fault_scope='call', recoverability='correct_proposal') from error
+        # event_col is retained as a declared label, not a filter or value
+        # input in the original monthly distinct-user algorithm.
+        uses = field_uses(identifier=[args['user_col']], time=[args['time_col']])
+    elif tool == 'top_n':
+        try: _, _, sort_by, selected = _top_n_columns(frame, arguments)
+        except (ValueError, TypeError): return {}
+        role = ('numeric_value' if pd.api.types.is_numeric_dtype(frame[sort_by])
+                else 'time' if pd.api.types.is_datetime64_any_dtype(frame[sort_by]) else 'dimension')
+        uses = field_uses(copy=selected, **{role: [sort_by]})
+    elif tool == 'contribute_decomposition':
+        date, error = resolve_date_col(frame, arguments.get('date_col', ''))
+        if error: return {}
+        uses = field_uses(numeric_value=[arguments['metric']], dimension=[arguments['dimension']], time=[date])
+    else:
+        assert tool == 'funnel_analysis'
+        try: args = _funnel_arguments(frame, arguments)
+        except (ValueError, TypeError): return {}
+        columns = {}
+        if args['mode'] == 'steps':
+            columns = field_uses(identifier=[args['user_col']], dimension=[args['event_col']], time=[args['time_col']])
+        elif args['mode'] == 'aggregate':
+            columns = field_uses(dimension=[args['step_col']], numeric_value=[args['count_col']])
+        else:
+            columns = field_uses(numeric_value=[c.strip() for c in args['rate_cols'].split(',') if c.strip()])
+        if args['dimension']: columns.setdefault(args['dimension'], set()).add('dimension')
+        uses = columns
+    if tool != 'top_n':
+        for roles in uses.values():
+            roles.add('presence')  # Original missing/finite-observation selection.
+    return {name: uses}
+
+
+def _numeric_schema_columns(schema):
+    return [name for name,dtype in schema.items()
+            if pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_bool_dtype(dtype)]
+
+
+def _distribution_selection(schema, columns):
+    numeric=_numeric_schema_columns(schema)
+    selected=[c.strip() for c in columns.split(',')] if columns else numeric
+    if any(not c for c in selected) or len(set(selected))!=len(selected):
+        raise ValueError('分布列必须非空且不重复')
+    invalid=[c for c in selected if c not in numeric]
+    if invalid:raise ValueError(f'分布列不存在或不是数值列: {invalid}')
+    if not selected:raise ValueError('没有可分析的数值列')
+    return selected
+
+
+def distribution_deliveries(context, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    schema=context.workspace._native_input_schema(arguments['name'])
+    if schema is None:raise ContractError('dataset_missing','所选数据对象不存在。')
+    try:columns=_distribution_selection(schema,arguments.get('columns',''))
+    except ValueError as exc:raise ContractError('invalid_parameter',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
+    units = arguments.get('source_unit_columns') or {}
+    if set(units) - set(columns):
+        raise ContractError('unit_metric_selection','单位字段须绑定本次明确选择的分布指标。',fault_scope='call',recoverability='correct_proposal')
+    outputs = [{'kind':'table','scope':{'datasets':[arguments['name']],'metrics':[column]}} for column in columns]
+    outputs.extend({'kind':'measurement','scope':{'datasets':[arguments['name']], 'metrics':[column],
+        'quantity':statistic, 'parameters':{'source_unit_columns':{column:unit}}}}
+        for column, unit in units.items() for statistic in ('mean','std','min','25%','50%','75%','max'))
+    return outputs
+
+
+def correlation_deliveries(context, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    schema=context.workspace._native_input_schema(arguments['name'])
+    if schema is None:raise ContractError('dataset_missing','所选数据对象不存在。')
+    numeric=_numeric_schema_columns(schema)
+    selected=list(dict.fromkeys(c.strip() for c in arguments.get('columns','').split(',') if c.strip())) or numeric
+    columns=[c for c in selected if c in numeric]
+    if not columns:raise ContractError('invalid_parameter','没有可分析的数值列。',fault_scope='call',recoverability='correct_proposal')
+    return [{'kind':'table','scope':{'datasets':[arguments['name']],'metrics':columns,
+        'parameters':{'correlation_method':arguments.get('method','pearson')}}}]
+
+
+def time_series_deliveries(context, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    parameters={}
+    if arguments.get('date_col'):parameters['time_series_date_col']=arguments['date_col']
+    value=arguments.get('value_col') or arguments.get('target_col')
+    if value:parameters['time_series_value_col']=value
+    units = arguments.get('source_unit_columns') or {}
+    if units and set(units) != {value}:
+        raise ContractError('unit_metric_selection','源单位须绑定本次明确选择的时序指标。',fault_scope='call',recoverability='correct_proposal')
+    return [{'kind':'measurement' if output=='data_points' else 'table',
+        'scope':{'datasets':[arguments['name']],**({'metrics':[value]} if value else {}),
+            'quantity':'count' if output=='data_points' else 'value',
+            'parameters':dict(parameters,time_series_output=output,
+                **({'source_unit_columns':units} if output=='statistics' and units else {}))}}
+        for output in ('statistics','trend','window_comparisons','change_points','autocorrelation',
+                       'seasonality','observation','data_points','date_range')]
+
+
+def _comparison_selection(schema, arguments):
+    raw=arguments.get('metrics','')
+    metrics=[c.strip() for c in raw.split(',')] if raw else _numeric_schema_columns(schema)
+    if any(not c for c in metrics) or len(set(metrics))!=len(metrics):raise ValueError('显式指标不可重复或为空。')
+    from data_agent.agent.publication.contracts import ContractError
+    formulas={} if arguments.get('metric_formulas') is None else arguments['metric_formulas']
+    if not isinstance(formulas,dict) or len(formulas)>32:raise ContractError('invalid_metric_formula','指标公式必须为最多32项的结构化对象')
+    for metric,formula in formulas.items():
+        if (not isinstance(metric,str) or not metric or len(metric)>128 or not isinstance(formula,dict)
+                or set(formula)!={'operator','numerator','denominator'} or formula['operator']!='ratio_of_sums'
+                or any(not isinstance(formula[k],str) or formula[k] not in schema or not pd.api.types.is_numeric_dtype(schema[formula[k]]) for k in ('numerator','denominator'))):
+            raise ContractError('invalid_metric_formula','指标公式必须引用真实数值分子/分母列')
+    if any(c not in schema and c not in formulas for c in metrics):raise ValueError('显式指标列不存在。')
+    if any(c not in formulas and not pd.api.types.is_numeric_dtype(schema[c]) for c in metrics):raise ValueError('显式指标须为数值列；不会拼接文本或静默转换。')
+    if not metrics:raise ValueError('没有可比较的数值列')
+    raw=arguments.get('dimensions','')
+    dimensions=[c.strip() for c in raw.split(',')] if raw else []
+    if any(not c or c not in schema for c in dimensions) or len(set(dimensions))!=len(dimensions):raise ValueError('显式维度列不存在、重复或为空。')
+    date_col=arguments.get('date_col','')
+    if date_col and date_col not in schema:raise ValueError('显式日期列不存在，不自动换列。')
+    return metrics,dimensions,formulas
+
+
+def comparison_deliveries(context, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    schema=context.workspace._native_input_schema(arguments['name'])
+    if schema is None:raise ContractError('dataset_missing','所选数据对象不存在。')
+    try:metrics,dimensions,formulas=_comparison_selection(schema,arguments)
+    except ContractError:raise
+    except ValueError as exc:raise ContractError('invalid_parameter',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
+    parameters={'period_a':arguments.get('period_a',''),'period_b':arguments.get('period_b',''),
+                'comparison_dimensions':dimensions,'comparison_formulas':formulas}
+    if arguments.get('date_col'):parameters['comparison_date_col']=arguments['date_col']
+    for key in ('source_unit_columns','formula_unit_columns'):
+        if arguments.get(key):parameters[key]=arguments[key]
+    return [{'kind':'table','scope':{'datasets':[arguments['name']],'metrics':metrics,
+                'parameters':dict(parameters,comparison_output=output)}} for output in ('comparison','observation')]
+
+
+def eda_deliveries(context, arguments, tool):
+    """Original EDA products; actual step arguments remain the method owner."""
+    parameters={}
+    counts=set();measurements={}
+    if tool=='top_n':
+        parameter='topn_output';outputs=('records','observation','n');counts={'n'}
+        parameters={'topn_n':arguments.get('n',10),'topn_ascending':arguments.get('ascending',False)}
+        if arguments.get('sort_by'):parameters['topn_sort_by']=arguments['sort_by']
+    elif tool=='segmentation_analysis':
+        parameter='segmentation_output';outputs=('clusters','observation','requested_n_clusters','n_clusters','total_samples')
+        counts=set(outputs[2:]);parameters={'segmentation_n_clusters':arguments.get('n_clusters',3)}
+    elif tool=='cohort_analysis':
+        parameter='cohort_output';outputs=('cohorts','observation')
+        parameters={f'cohort_{key}':arguments.get(key,'') for key in ('user_col','time_col','event_col')}
+    elif tool=='funnel_analysis':
+        parameter='funnel_output';outputs=('tables','overall_conversion')
+        measurements={'overall_conversion':'value'}
+        parameters={f'funnel_{key}':arguments[key] for key in ('steps','dimension','window_hours','user_col','event_col','time_col','step_col','count_col','rate_cols') if key in arguments}
+        if arguments.get('mode','auto')!='auto':parameters['funnel_mode']=arguments['mode']
+    else:
+        assert tool=='contribute_decomposition'
+        parameter='decomposition_output';outputs=('tables','total_change','total_change_pct')
+        measurements={'total_change':'difference','total_change_pct':'relative_change'}
+        parameters={'decomposition_dimension':arguments['dimension'],'decomposition_aggregation':arguments.get('agg_func','sum'),
+            'period_a':arguments.get('period_a',''),'period_b':arguments.get('period_b','')}
+        if arguments.get('date_col'):parameters['decomposition_date_col']=arguments['date_col']
+    deliveries=[{'kind':'measurement' if output in counts or output in measurements else 'table',
+        'scope':{'datasets':[arguments['name']],
+            **({'quantity':'count' if output in counts else measurements[output]} if output in counts or output in measurements else {}),
+            # A complete verified method group includes its applicable tables.
+            # JSON keys absent for this method variant are not new obligations.
+            'parameters':dict(parameters,**({parameter:output} if output!='tables' else {}))}} for output in outputs]
+    if tool=='top_n' and arguments.get('save_as'):
+        from data_agent.agent.publication.native import operation_deliveries
+        deliveries+=operation_deliveries(context,arguments,tool)
+    if tool=='contribute_decomposition' and arguments.get('source_unit_columns'):
+        from data_agent.agent.publication.contracts import ContractError
+        units=arguments['source_unit_columns']
+        if set(units)!={arguments['metric']}:
+            raise ContractError('unit_metric_selection','单位字段须绑定本次明确选择的分解指标。',fault_scope='call',recoverability='correct_proposal')
+        for delivery in deliveries:
+            if delivery['scope']['parameters'].get('decomposition_output')=='total_change':
+                delivery['scope']['metrics']=[arguments['metric']]
+                delivery['scope']['parameters']['source_unit_columns']=dict(units)
+    return deliveries
 
 
 @registry.register(
     name="analyze_time_series",
+    input_fields=lambda context,arguments:eda_input_fields(context,arguments,"analyze_time_series"),
+    declare=time_series_deliveries,
     output_contract=MINIMAL_PRODUCT_CONTRACTS["analyze_time_series"],
     description=(
         "原逐记录时间趋势、滑窗变化与自相关候选；不证明季节性或变点。"
@@ -36,9 +249,10 @@ from data_agent.tools.registry import registry
         "date_col": {"description": "日期/时间列名，留空自动推断"},
         "value_col": {"description": "数值列名，留空自动推断"},
         "target_col": {"description": "目标列名（value_col 的别名）"},
+        'source_unit_columns':business_scope_schema()['properties']['parameters']['properties']['source_unit_columns'],
     },
 )
-def analyze_time_series(name: str, date_col: str = "", value_col: str = "", target_col: str = "") -> str:
+def analyze_time_series(name: str, date_col: str = "", value_col: str = "", target_col: str = "", source_unit_columns: dict | None = None) -> str:
     df,err=get_df(name)
     if err:return err
     try:result=_time_series_result(df,{"name":name,"date_col":date_col,"value_col":value_col,"target_col":target_col})
@@ -46,7 +260,7 @@ def analyze_time_series(name: str, date_col: str = "", value_col: str = "", targ
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
 
 
-def _time_series_result(df,arguments):
+def _time_series_columns(df,arguments):
     date_col=arguments.get("date_col","");value_col=arguments.get("value_col","");target_col=arguments.get("target_col","")
     if value_col and target_col and value_col!=target_col:raise ValueError("value_col 与 target_col 冲突；请选择唯一目标列。")
     if df.columns.duplicated().any():raise ValueError("列名重复，无法唯一绑定时间序列范围。")
@@ -73,6 +287,11 @@ def _time_series_result(df,arguments):
     if not date_col:raise ValueError("无法自动推断日期列，请指定 date_col。")
     if not col:raise ValueError("无法自动推断数值列，请指定 value_col。")
     if date_col==col:raise ValueError("日期与数值角色不能绑定同一列。")
+    return date_col,col,inferred
+
+
+def _time_series_result(df,arguments):
+    date_col,col,inferred=_time_series_columns(df,arguments)
     dates=pd.to_datetime(df[date_col],errors="coerce")
     try:converted=df[col].astype(float)
     except (ValueError,TypeError,OverflowError) as exc:raise ValueError("数值列存在无法按原 float 口径转换的值，未静默排除或换列。") from exc
@@ -114,6 +333,8 @@ def _time_series_result(df,arguments):
 
 @registry.register(
     name="correlation_analysis",
+    input_fields=lambda context, arguments: eda_input_fields(context, arguments, 'correlation_analysis'),
+    declare=correlation_deliveries,
     output_contract=MINIMAL_PRODUCT_CONTRACTS["correlation_analysis"],
     description=(
         "计算数值列之间的相关系数矩阵，识别高相关性变量对。"
@@ -197,10 +418,13 @@ def correlation_analysis(name: str, columns: str = "", method: str = "pearson") 
 
 @registry.register(
     name="distribution_analysis",
+    input_fields=lambda context, arguments: eda_input_fields(context, arguments, 'distribution_analysis'),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["distribution_analysis"],
+    declare=distribution_deliveries,
+    schema_overrides={'source_unit_columns':business_scope_schema()['properties']['parameters']['properties']['source_unit_columns']},
     description="分析数值列的分布特征：偏度、峰度、正态性。完整分位数详情自动持久化。",
 )
-def distribution_analysis(name: str, columns: str = "") -> str:
+def distribution_analysis(name: str, columns: str = "", source_unit_columns: dict | None = None) -> str:
     df, err = get_df(name)
     if err:return err
     try:selected=_distribution_columns(df,columns)
@@ -234,15 +458,7 @@ def distribution_analysis(name: str, columns: str = "") -> str:
 
 
 def _distribution_columns(frame,columns):
-    numeric=list(frame.select_dtypes(include=[np.number]).columns)
-    if columns:
-        selected=[c.strip() for c in columns.split(",")]
-        if any(not c for c in selected) or len(set(selected))!=len(selected):raise ValueError("分布列必须非空且不重复")
-        invalid=[c for c in selected if c not in numeric]
-        if invalid:raise ValueError(f"分布列不存在或不是数值列: {invalid}")
-    else:selected=numeric
-    if not selected:raise ValueError("没有可分析的数值列")
-    return selected
+    return _distribution_selection(frame.dtypes,columns)
 
 
 def _distribution_quantiles(values):
@@ -262,6 +478,8 @@ def _distribution_observations(series):
 
 @registry.register(
     name="segmentation_analysis",
+    input_fields=lambda context,arguments:eda_input_fields(context,arguments,"segmentation_analysis"),
+    declare=lambda context,arguments:eda_deliveries(context,arguments,"segmentation_analysis"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["segmentation_analysis"],
     description="基于特征进行用户/数据分群（KMeans聚类）。",
     schema_overrides={
@@ -319,6 +537,8 @@ def _segmentation_result(frame,arguments):
 
 @registry.register(
     name="cohort_analysis",
+    input_fields=lambda context,arguments:eda_input_fields(context,arguments,"cohort_analysis"),
+    declare=lambda context,arguments:eda_deliveries(context,arguments,"cohort_analysis"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["cohort_analysis"],
     description=(
         "进行留存分析。user_col 必须是唯一用户ID列（如 user_id），"
@@ -336,12 +556,17 @@ def cohort_analysis(name: str, user_col: str, time_col: str, event_col: str = ""
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
 
 
-def _cohort_result(frame,arguments):
-    """Sole monthly distinct-user method and storage-owned receipt verification."""
+def _cohort_input_arguments(frame, arguments):
     args={"user_col":arguments["user_col"],"time_col":arguments["time_col"],"event_col":arguments.get("event_col","")}
     required=[args["user_col"],args["time_col"]]+([args["event_col"]] if args["event_col"] else [])
     missing=[c for c in required if c not in frame.columns]
     if missing:raise ValueError("列不存在："+", ".join(missing))
+    return args
+
+
+def _cohort_result(frame,arguments):
+    """Sole monthly distinct-user method and storage-owned receipt verification."""
+    args = _cohort_input_arguments(frame, arguments)
     user=frame[args["user_col"]];raw_time=frame[args["time_col"]]
     parsed=pd.to_datetime(raw_time,errors="coerce")
     valid=user.notna() & parsed.notna()
@@ -414,9 +639,11 @@ def _recommend_statistical_test(n_a: int, n_b: int, metric_cols: list, result: d
 
 @registry.register(
     name="compare_periods",
+    input_fields=lambda context,arguments:eda_input_fields(context,arguments,"compare_periods"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["compare_periods"],
+    declare=comparison_deliveries,
     description=(
-        "比较两个时间段的真实有限数值合计、差值和变化率；公开每期/组有效与排除范围，无有效观测为未知，文本/错列/重复选择拒绝。"
+        "两期统计对比（compare periods）：比较两个时间段的真实有限数值合计、差值和变化率；公开每期/组有效与排除范围，无有效观测为未知，文本/错列/重复选择拒绝。结果不证明活动因果效果。"
         "使用场景：环比/同比分析、活动前后效果对比、不同时期业务表现对比。"
         "不适用场景：无时间列的数据、单时间点快照。"
         "参数说明：period 格式为 'YYYY-MM-DD~YYYY-MM-DD' 或快捷词（last_month/this_month/last_week/this_week）。"
@@ -436,13 +663,16 @@ def _recommend_statistical_test(n_a: int, n_b: int, metric_cols: list, result: d
         "period_b": {"description": "时间段 B（对比期），格式同上"},
         "dimensions": {"description": "可选维度列，逗号分隔，按维度分组对比"},
         "metric_formulas": {"type":"object","description":"非可加指标须明确窗口聚合公式，例如 {cost_per_order:{operator:ratio_of_sums,numerator:campaign_cost,denominator:orders}}；不累计逐行比率。", "maxProperties":32,"additionalProperties":{"type":"object","required":["operator","numerator","denominator"],"properties":{"operator":{"type":"string","enum":["ratio_of_sums"]},"numerator":{"type":"string"},"denominator":{"type":"string"}}}},
+        **{key:business_scope_schema()['properties']['parameters']['properties'][key] for key in ('source_unit_columns','formula_unit_columns')},
     },
 )
-def compare_periods(name: str,date_col: str="",metrics: str="",period_a: str="",period_b: str="",dimensions: str="",metric_formulas: dict | None=None)->str:
+def compare_periods(name: str,date_col: str="",metrics: str="",period_a: str="",period_b: str="",dimensions: str="",metric_formulas: dict | None=None,source_unit_columns: dict | None=None,formula_unit_columns: dict | None=None)->str:
     frame,error=get_df(name)
     if error:return error
     args={"name":name,"date_col":date_col,"metrics":metrics,"period_a":period_a,"period_b":period_b,"dimensions":dimensions,"metric_formulas":metric_formulas}
+    from data_agent.agent.publication.contracts import ContractError
     try:result=_period_comparison_result(frame,args,workspace.get_metadata(name,"_column_algebra"))
+    except ContractError as exc:return json.dumps({'error':str(exc),'error_type':exc.code},ensure_ascii=False)
     except (ValueError,TypeError,OverflowError) as exc:return "Error: "+str(exc)
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
 
@@ -481,30 +711,11 @@ def _period_comparison_result(frame,arguments,algebra=None):
     )
 
     # 指标列
-    if metrics:
-        metric_cols = [c.strip() for c in metrics.split(",")]
-        if any(not c for c in metric_cols) or len(set(metric_cols))!=len(metric_cols):raise ValueError("显式指标不可重复或为空。")
-    else:
-        metric_cols = list(df.select_dtypes(include=[np.number]).columns)
-    formulas={} if metric_formulas is None else metric_formulas
-    if not isinstance(formulas,dict) or len(formulas)>32:
-        return {"error":"指标公式必须为最多32项的结构化对象","error_type":"invalid_metric_formula"}
-    for metric, formula in formulas.items():
-        if (not isinstance(metric,str) or not metric or len(metric)>128 or not isinstance(formula,dict)
-                or set(formula)!={"operator","numerator","denominator"} or formula["operator"]!="ratio_of_sums"
-                or any(not isinstance(formula[k],str) or formula[k] not in df.columns or not pd.api.types.is_numeric_dtype(df[formula[k]]) for k in ("numerator","denominator"))):
-            return {"error":"指标公式必须引用真实数值分子/分母列","error_type":"invalid_metric_formula"}
-    if any(c not in df.columns and c not in formulas for c in metric_cols):raise ValueError("显式指标列不存在。")
-    if any(c not in formulas and not pd.api.types.is_numeric_dtype(df[c]) for c in metric_cols):raise ValueError("显式指标须为数值列；不会拼接文本或静默转换。")
-    if not metric_cols:
-        raise ValueError("没有可比较的数值列")
+    metric_cols,dim_cols,formulas=_comparison_selection(frame.dtypes,arguments)
     algebra=algebra or {}
     unresolved=[c for c in metric_cols if c in algebra and algebra[c].get("operator")=="non_additive" and c not in formulas]
     if unresolved:
         return {"error":"逐行比率不能默认累加；请明确窗口聚合公式。","error_type":"non_additive_metric_requires_formula","metrics":unresolved}
-
-    dim_cols = [c.strip() for c in dimensions.split(",")] if dimensions else []
-    if any(not c or c not in df.columns for c in dim_cols) or len(set(dim_cols))!=len(dim_cols):raise ValueError("显式维度列不存在、重复或为空。")
 
     def _daily_avg_fields(va: float, vb: float):
         """计算日均值相关字段。"""
@@ -632,6 +843,8 @@ def _period_comparison_result(frame,arguments,algebra=None):
 
 @registry.register(
     name="top_n",
+    input_fields=lambda context,arguments:eda_input_fields(context,arguments,"top_n"),
+    declare=lambda context,arguments:eda_deliveries(context,arguments,"top_n"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["top_n"],
     description=(
         "获取按指定列排序的 Top N 记录。"
@@ -671,10 +884,7 @@ def top_n(
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False,default=str)
 
 
-def _top_n_selection(frame,arguments):
-    """Sole owner of the existing record sort/head and lossless finite values."""
-    import math
-    from datetime import date,datetime
+def _top_n_columns(frame,arguments):
     n=arguments.get("n",10);ascending=arguments.get("ascending",False)
     if type(n) is not int or n<=0:raise ValueError("n 必须是正整数。")
     if type(ascending) is not bool:raise ValueError("ascending 必须是布尔值。")
@@ -688,6 +898,14 @@ def _top_n_selection(frame,arguments):
     selected=[c.strip() for c in columns.split(",")] if columns else list(frame.columns)
     if not selected or any(not c or c not in frame.columns for c in selected) or len(set(selected))!=len(selected):
         raise ValueError("返回列必须存在且不能重复或为空。")
+    return n,ascending,sort_by,selected
+
+
+def _top_n_selection(frame,arguments):
+    """Sole owner of the existing record sort/head and lossless finite values."""
+    import math
+    from datetime import date,datetime
+    n,ascending,sort_by,selected=_top_n_columns(frame,arguments)
     top=frame.sort_values(by=sort_by,ascending=ascending)[selected].head(n)
     def cell(value):
         if value is None or value is pd.NA or value is pd.NaT:return None
@@ -707,6 +925,8 @@ def _top_n_selection(frame,arguments):
 
 @registry.register(
     name="contribute_decomposition",
+    input_fields=lambda context,arguments:eda_input_fields(context,arguments,"contribute_decomposition"),
+    declare=lambda context,arguments:eda_deliveries(context,arguments,"contribute_decomposition"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["contribute_decomposition"],
     description=(
         "贡献度分解：将指标的总变化拆解为各维度的贡献比例。"
@@ -723,6 +943,7 @@ def _top_n_selection(frame,arguments):
         "period_a": {"description": "基准期，格式: 'YYYY-MM-DD~YYYY-MM-DD' 或 'last_month'/'this_month'"},
         "period_b": {"description": "对比期，格式同上"},
         "agg_func": {"description": "聚合方式", "enum": ["sum", "mean"]},
+        'source_unit_columns':business_scope_schema()['properties']['parameters']['properties']['source_unit_columns'],
     },
 )
 def contribute_decomposition(
@@ -733,6 +954,7 @@ def contribute_decomposition(
     period_a: str = "",
     period_b: str = "",
     agg_func: str = "sum",
+    source_unit_columns: dict | None = None,
 ) -> str:
     df, err = get_df(name)
     if err:
@@ -942,6 +1164,8 @@ def _contribution_result(df,arguments):
 
 @registry.register(
     name="funnel_analysis",
+    input_fields=lambda context,arguments:eda_input_fields(context,arguments,"funnel_analysis"),
+    declare=lambda context,arguments:eda_deliveries(context,arguments,"funnel_analysis"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["funnel_analysis"],
     description=(
         "漏斗转化分析。支持三种数据格式：\n"
@@ -997,8 +1221,7 @@ def funnel_analysis(
         suggested_next="create_chart(funnel) 可视化已交付的漏斗步骤")
 
 
-def _funnel_result(df,arguments):
-    """Sole funnel computation, also used for storage-owned receipt verification."""
+def _funnel_arguments(df,arguments):
     args={"mode":"auto","user_col":"","event_col":"","time_col":"","steps":"","step_col":"",
           "count_col":"","rate_cols":"","dimension":"","window_hours":0}
     args.update({k:v for k,v in arguments.items() if k in args})
@@ -1017,6 +1240,13 @@ def _funnel_result(df,arguments):
                 mode="rates";args["rate_cols"]=",".join(found)
     if mode not in {"steps","aggregate","rates"}:raise ValueError("不支持的漏斗模式："+str(mode))
     args["mode"]=mode
+    return args
+
+
+def _funnel_result(df,arguments):
+    """Sole funnel computation, also used for storage-owned receipt verification."""
+    args=_funnel_arguments(df,arguments)
+    mode=args["mode"]
     def column(c):
         if c not in df.columns:raise ValueError("列不存在："+str(c))
     dimension=args["dimension"]

@@ -20,6 +20,10 @@ NON_TEST_SUPPORT_MODULES = {
     "tests/support/__init__.py",
     "tests/support/real_data_manifest.py",
     "tests/support/publication_runtime.py",  # Extracted shared models/fixtures;no tests are hidden here.
+    "tests/support/audit_return.py",  # Typed fixed review transport; no semantic oracle.
+    "tests/support/canonical_plan.py",  # Shared original internal plan fixture.
+    "tests/support/m05_transport.py",  # Fixed original six-turn transport, no test exclusion.
+    "tests/support/execution_authorization.py",  # Explicit offline permission oracle; no test functions or local grants.
     "tests/support/plan_inputs.py",  # Canonical history/goal setup shared by plan tests.
     "tests/support/rendered_text.py",  # Visible Markdown/table observer only; no test functions or exclusions.
 }

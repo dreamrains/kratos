@@ -25,7 +25,8 @@ def _names(result_json: str) -> list[str]:
 
 
 def test_multi_word_keyword_matches_underscore_identifier():
-    assert "record_analysis_plan" in _names(tool_search("analysis plan"))
+    assert "start_analysis" in _names(tool_search("start analysis"))
+    assert registry.get("record_analysis_plan") is None
 
 
 def test_evidence_relation_keyword_matches_schema_field():
@@ -70,7 +71,7 @@ from data_agent.tools.registry import registry,tool_search
 _DISCOVERY_OUT=Path('tmp/s3-tool-discovery-20261013-r1')
 _DISCOVERY_CASE_OUT=_DISCOVERY_OUT
 def _discovery_inventory():
- return [{k:getattr(t,k) for k in ['name','description','parameters']} for t in registry._tools.values()]
+ return [dict(name=t.name,description=t.description,parameters=t.parameters,public_description=t.to_llm_schema()['description']) for t in registry._tools.values()]
 def _save_discovery(name,value):
  _DISCOVERY_CASE_OUT.mkdir(parents=True,exist_ok=True)
  with (_DISCOVERY_CASE_OUT/name).open('x',encoding='utf-8') as f:json.dump(value,f,ensure_ascii=False,indent=2)
@@ -94,9 +95,12 @@ def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(
  content='分析上传数据，将其命名为experiment；先检索关键词'+keyword+'的可用工具供后续选择；本次正式结果只报告实际记录数，工具目录不当作数据事实。'
  class Observe(_NativeProductModel):
   def chat(self,*args,**kwargs):
+   from tests.support.execution_authorization import is_authorization_request
+   if is_authorization_request(kwargs.get('tools')):
+       return super().chat(*args,**kwargs)
    self.schemas_seen.append(kwargs.get('tools'))
    return super().chat(*args,**kwargs)
- script=Observe(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],[('tool_search',{'keyword':keyword})]);script.schemas_seen=[]
+ script=Observe(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],[('tool_search',{'keyword':keyword})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}]);script.schemas_seen=[]
  manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script);app=create_app();app.config['agent_manager']=manager
  data=b'amount\n10\n20\n30\n'
  with app.test_client() as http:
@@ -108,7 +112,10 @@ def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(
  export=export_assistant_reply(sid,answer['body'],'md');assert export['status']=='exported';md=cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1]
  _save_discovery('normal_'+keyword+'.json',{'result':result,'registered_tools':_discovery_inventory(),'events':events,'answer':answer,'saved':saved,'refreshed':refreshed,'calls':script.calls,'schemas_seen':script.schemas_seen,'session_dir':str(cfg.sessions_resolved/sid),'csv_text':data.decode(),'upload_ticket':ticket,'export':export,'md_path':str(md),'provider_calls':0});(_DISCOVERY_CASE_OUT/('normal_'+keyword+'.md')).write_bytes(md.read_bytes())
  ends=[d for e,d in events if e=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
- req=answer['source_snapshot']['requirements'][0];delivered=[c for c in answer['source_snapshot']['claims'] if c['id'] in req['claim_ids']];assert len(delivered)==1 and delivered[0]['value']==3 and delivered[0]['label']=='记录数'
+ req=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'));assert req['text']==content
+ shown={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+ delivered=[c for c in answer['source_snapshot']['claims'] if c['id'] in shown];assert len(delivered)==1 and delivered[0]['value']==3 and delivered[0]['label']=='记录数'
+ assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==req['id'])['status']=='answered'
  assert all(p['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for p in c['basis_refs'])
  assert saved['messages'][-1]['content']==answer['body'] and answer['body'] in md.read_text(encoding='utf-8')
  assert any(m.get('answer_ref')==saved['messages'][-1]['answer_ref'] for m in refreshed['messages'])
@@ -120,15 +127,16 @@ def test_complete_discovery_preserves_scores_order_and_summary_range(engine,monk
  _,cfg=engine;monkeypatch.setitem(globals(),'_DISCOVERY_CASE_OUT',_DISCOVERY_OUT/'evidence'/cfg.sessions_resolved.parents[1].name)
  definitions=_discovery_inventory();kw=keyword.lower().strip();tokens=[t for t in __import__('re').split(r'[\s,;/]+',kw.replace('_',' ')) if t];expected=[]
  for t in definitions:
-  text=' '.join([t['name'],t['description'],json.dumps(t['parameters'],ensure_ascii=False)]).lower().replace('_',' ');score=4 if kw in t['name'].lower() else 0
-  if tokens and all(token in text for token in tokens):score+=2*len(tokens)+int(kw in t['description'].lower())
-  if score:expected.append((t['name'],score,t['description']))
+  text=' '.join([t['name'],t['public_description'],json.dumps(t['parameters'],ensure_ascii=False)]).lower().replace('_',' ');score=4 if kw in t['name'].lower() else 0
+  hits=sum(token in text for token in tokens)
+  if hits:score+=2*hits+int(kw in t['description'].lower())
+  if score:expected.append((t['name'],score,t['public_description']))
  expected.sort(key=lambda item:-item[1])
  result=json.loads(tool_search(keyword) if route=='direct' else registry.execute('tool_search',{'keyword':keyword}).summary)
  _save_discovery('scope_'+route+'_'+keyword.replace(' ','_')+'.json',{'result':result,'registered_tools':definitions,'expected':expected,'provider_calls':0})
  assert result['matches']==result['returned']==len(expected)==len(result['tools'])
  assert [(t['name'],t['relevance']) for t in result['tools']]==[(n,s) for n,s,d in expected]
- assert [(t['description'],t['description_truncated']) for t in result['tools']]==[(d[:200],len(d)>200) for n,s,d in expected]
+ assert [(t['description'],t['description_truncated']) for t in result['tools']]==[(d,False) for n,s,d in expected]
 
 @pytest.mark.parametrize('keyword',['',' ','\t\n'])
 @pytest.mark.parametrize('route',['direct','registry'])

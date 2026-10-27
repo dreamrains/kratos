@@ -1,0 +1,218 @@
+"""Current main-client -> original plan/tool/receipt -> public M05 contracts."""
+import io
+import json
+from copy import deepcopy
+
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+
+
+def _events(response):
+    return [(block.split("\n", 1)[0][7:], json.loads(block.split("\ndata: ", 1)[1]))
+            for block in response.get_data(as_text=True).split("\n\n") if block.startswith("event:")]
+
+
+@pytest.mark.parametrize('actual_capacity', [False, True])
+@pytest.mark.parametrize('proposal_fault', [None, 'producer_scope_once'])
+def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(engine, monkeypatch, tmp_path, actual_capacity, proposal_fault):
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.m05_transport import M05Transport
+
+    _, cfg = engine
+    if actual_capacity:
+        # Replay the actual prior frozen non-secret configuration; keep the
+        # suite's synthetic tokenizer/capacity out of this check. Restore it at
+        # fixture teardown so the case cannot affect independent tests.
+        from pathlib import Path
+        frozen=json.loads(Path('tests/fixtures/s5-refactor-diag07/manifest.json').read_text('utf-8'))['original_endpoint_capacity']
+        for field in ('model_context_tokens','model_max_input_tokens','model_max_output_tokens','model_tokenizer'):
+            monkeypatch.setattr(cfg,field,frozen[field])
+    app = create_app()
+    early = []
+    def observe():
+        from contextvars import Context
+        def independent_get():
+            with app.test_client() as http:
+                view = http.get('/api/sessions/m05_current/trust').get_json()
+                early.append(view)
+        Context().run(independent_get)
+    replay = M05Transport(before_final=observe, fault=proposal_fault)
+    main = LLMClient(model_id="openai/glm-5.3" if actual_capacity else "private/m05-offline",
+        max_tokens=65536 if actual_capacity else 4096, transport=replay, request_policy=ONE_SHOT)
+    app.config['agent_manager'] = AgentManager(client_factory=lambda **_: main, auxiliary_client_factory=lambda: main.for_purpose())
+    from pathlib import Path
+    contract = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text(encoding='utf-8-sig'))
+    prompts = contract['scenario_inputs']['M05']['prompts'][:2]
+    content = 'order_id,date,channel,amount\n' + ''.join(f'O{i:02},2026-09-{i:02},all,10\n' for i in range(1, 13))
+    sid = 'm05_current'
+    with app.test_client() as http:
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(content.encode()), 'M01-sales.csv')}, content_type='multipart/form-data').get_json()
+        first = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompts[0], 'uploads': [ticket]}))
+        ends = [v for e, v in first if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', first
+        state1 = json.loads((cfg.sessions_resolved / sid / 'analysis_state.json').read_text('utf-8'))
+        saved1 = load_session(sid)
+        answer1 = read_answer(sid, next(m['answer_ref'] for m in reversed(saved1['messages']) if m.get('answer_ref')))
+        delivered = answer1['source_snapshot']['claims']
+        assert any(c['value'] == 12 and c['target'].get('statistic') == 'rows' for c in delivered)
+        assert any(c['value'] == 120 and c['target'].get('metric') == 'amount' and c['target'].get('statistic') == 'sum' for c in delivered)
+        assert all(o['status'] == 'answered' for o in answer1['requirement_outcomes'])
+        assert {p['purpose'] for p in answer1['render_trace'] if p.get('kind')=='text' and p.get('disposition')=='accepted'}=={'interpretation','limitation','conditional_action'}
+        assert early and any(g['status'] == 'ready' and '12' in g['rendered_content'] and '120' in g['rendered_content']
+                             for g in early[0]['workbench']['current_results'])
+        second = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompts[1]}))
+        ends2 = [v for e, v in second if e == 'turn_end']
+        assert len(ends2) == 1 and ends2[0]['status'] == 'completed', second
+        state2 = json.loads((cfg.sessions_resolved / sid / 'analysis_state.json').read_text('utf-8'))
+        assert [r for r in state2['tool_receipts'] if r['tool_name'] == 'describe_dataset'] == [r for r in state1['tool_receipts'] if r['tool_name'] == 'describe_dataset']
+        assert not any(r.get('source_binding', {}).get('status') == 'pending' for r in state2['answer_requirements'])
+        assert not any(e == 'tool_call' for e, _ in second)
+        saved2 = load_session(sid)
+        answer2 = read_answer(sid, next(m['answer_ref'] for m in reversed(saved2['messages']) if m.get('answer_ref')))
+        assert '业务判断' in answer2['body'] and answer2['body'] != answer1['body']
+        published = [t for t in answer2['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted']
+        assert len(published) == 2 and published[0]['start'] == published[1]['start']
+        assert answer2['body'].count('来源与口径：') == 1
+        assert '12 条' in published[0]['rendered_text'] and '120（单位未知）' in published[1]['rendered_text']
+        assert '新版来源' not in answer2['body']
+        assert all(o['status'] == 'answered' for o in answer2['requirement_outcomes'])
+        requirements=answer2['source_snapshot']['requirements']
+        result=next(r for r in requirements if not r.get('answer_style'))
+        presentation=next(r for r in requirements if r.get('answer_style'))
+        assert len(result['context_claim_ids'])>2
+        assert set(presentation['context_claim_ids'])==set(result['context_claim_ids'])
+        assert any(r.get('context_sources') for r in state2['answer_requirements'])
+        assert all(r.get('source_answer_id') == answer1['answer_id'] for r in state2['answer_requirements'] if r.get('context_sources'))
+        baseline = presentation['answer_baseline']
+        assert baseline['answer_id'] == answer1['answer_id'] and baseline['body'] == answer1['body']
+        assert replay.audit_requests[-1]['answer_context']['answer_baselines'] == [baseline]
+        assert replay.main_views[-1]['reusable_answers'] == [baseline]
+        assert '业务实体' in answer1['body'] and '原始数值求和' in answer1['body']
+        assert '业务实体' in answer2['body'] and '原始数值求和' in answer2['body']
+        assert not presentation['claim_ids']  # Context never adds mandatory business facts.
+        assert {p['purpose'] for p in answer2['render_trace'] if p.get('kind')=='text' and p.get('disposition')=='accepted'}=={'interpretation','limitation','conditional_action'}
+        assert answer1['body'] == read_answer(sid, next(m['answer_ref'] for m in saved1['messages'] if m.get('answer_ref')))['body']
+        fresh = http.get(f'/api/sessions/{sid}/trust').get_json()
+        assert fresh['workbench']['verified_total'] >= 2
+        from data_agent.agent.publication import native
+        def forbidden_reexecution(**_):
+            raise AssertionError('GET must not recompute a verified product')
+        with monkeypatch.context() as patch:
+            patch.setattr(native, 'resolve_native_products', forbidden_reexecution)
+            assert http.get(f'/api/sessions/{sid}/trust').get_json()['workbench']['verified_total'] >= 2
+        exported = http.post(f'/api/sessions/{sid}/export-reply', json={'reply_id': ends2[0]['reply_id'], 'format': 'markdown'}).get_json()
+        assert exported.get('artifact_path'), exported
+        from scripts.testing.p08_scenario_audit import _export_content_matches
+        import hashlib
+        run_dir = cfg.sessions_resolved.parent
+        raw_export = (run_dir/exported['artifact_path']).read_bytes()
+        export_rows = [{'session_id':sid,'turn':2,'terminal':'completed','terminal_payload':{'reply_id':ends2[0]['reply_id']}},
+            {'session_id':sid,'turn':2,'action':'export_reply_markdown','reply_id':ends2[0]['reply_id'],
+             'accepted_answer_ids':[answer2['answer_id']], 'response':exported,
+             'download_sha256':'sha256:'+hashlib.sha256(raw_export).hexdigest()}]
+        (run_dir/'http-matrix.jsonl').write_text('\n'.join(json.dumps(r) for r in export_rows),'utf-8')
+        assert _export_content_matches(cfg.sessions_resolved/sid, ['export_reply_markdown'], [{'turn':2,'format':'markdown'}])[0]
+        product_receipt = next(r for r in state2['tool_receipts'] if r.get('product_ref'))
+        original_path = cfg.sessions_resolved / sid / product_receipt['detail_ref']['path']
+        original_bytes = original_path.read_bytes()
+        (tmp_path / 'original-result-before-fault.bin').write_bytes(original_bytes)
+        try:
+            original_path.write_bytes(original_bytes + b' ')
+            invalid = http.get(f'/api/sessions/{sid}/trust').get_json()['workbench']
+            assert not invalid['verified_conclusions']
+            assert any(g['status'] == 'unavailable' and not g['rendered_content'] for g in invalid['current_results'])
+        finally:
+            original_path.write_bytes(original_bytes)
+    assert all(c['num_retries'] == 0 for c in replay.calls)
+    assert replay.calls[0]['role']=='authorization'
+    assert len([c for c in replay.calls if c['role']=='authorization'])==2
+    assert 'describe_dataset' in next(c for c in replay.calls if c['role']=='main')['offered_tools']
+    assert [t for c in replay.calls if c['role']=='main' for t in c['tools']] == ['start_analysis'] + ['describe_dataset'] * (2 if proposal_fault else 1) + ['submit_answer', 'rewrite_answer']
+    assert len([c for c in replay.calls if c['role'] == 'main']) == (4 if proposal_fault else 3)
+    assert len([c for c in replay.calls if c['role'] == 'audit']) == 2
+    assert [[p['kind'] for p in r['parts']].count('request') for r in replay.audit_requests] == [1, 2]
+    assert [[p['kind'] for p in r['parts']].count('text') for r in replay.audit_requests] == [3, 3]
+    assert replay.audit_requests[-1]['parts'][-1]['kind']=='style'
+
+
+@pytest.mark.parametrize('fault', ['session', 'cancel', 'source', 'extra_source', 'revision', 'owner'])
+def test_frame_rejects_wrong_owner_and_changes_before_acceptance(engine, fault):
+    from data_agent.agent.publication.turns import RequestFrame
+    from data_agent.agent.publication.contracts import ContractError
+    import pandas as pd
+    loop, _ = engine
+    loop._reset_turn_tracking()
+    loop.messages.append({'role': 'user', 'content': '计算amount总额', 'request_id': 'frame_original'})
+    loop._auto_save()
+    frame = RequestFrame.capture(loop)
+    loop._active_request_frame = frame
+    if fault == 'session': loop.session_id = 'wrong'
+    elif fault == 'cancel': loop.request_interrupt()
+    elif fault == 'source': loop.context.workspace.add('orders', pd.DataFrame({'amount': [999]}))
+    elif fault == 'extra_source': loop.context.workspace.add('other', pd.DataFrame({'amount': [999]}))
+    elif fault == 'revision': loop.context.analysis_state.requirement_revision += 1
+    else: loop._active_request_frame = deepcopy(frame)
+    with pytest.raises(ContractError): frame.validate(loop)
+
+
+def test_v2_is_read_only_and_model_sha_cannot_replace_host_frame():
+    from data_agent.agent.publication.contracts import parse_draft, ContractError
+    from data_agent.agent.publication.runtime import is_read_only_session
+    assert is_read_only_session({'publication_schema': 'answer_bindings.v2', 'messages': []})
+    assert not is_read_only_session({'publication_schema': 'answer_bindings.v3', 'messages': []})
+    with pytest.raises(ContractError): parse_draft(json.dumps({'schema': 'answer_bindings.v2', 'snapshot_digest': 'current', 'sections': []}), 'current')
+    with pytest.raises(ContractError): parse_draft(json.dumps({'schema': 'answer_bindings.v3', 'snapshot_digest': 'current', 'sections': []}), 'current')
+    assert parse_draft(json.dumps({'schema': 'answer_bindings.v3', 'sections': []}), 'host-only')['sections'] == []
+
+
+
+
+@pytest.mark.parametrize('streaming', [False, True])
+def test_sync_and_stream_use_same_main_plan_product_and_terminal_path(engine, streaming):
+    import pandas as pd
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from tests.support.m05_transport import M05Transport
+    from data_agent.tools.data_io import _record_trust_workflow
+    from data_agent.agent.publication.runtime import read_answer
+    loop, _ = engine
+    frame = pd.DataFrame({'date': pd.date_range('2026-09-01', periods=12), 'amount': [10] * 12})
+    loop.context.workspace.add('orders', frame)
+    loop.context.workspace.save_meta(loop.session_id)
+    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='orders',
+        df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+    transport = M05Transport()
+    loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=transport, request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client = loop.client.for_purpose()
+    if streaming:
+        events = list(loop.stream_turn('明确计算订单记录数与amount总额'))
+        assert not any(e['type'] == 'error' for e in events), events
+        body = ''.join(e['text'] for e in events if e['type'] == 'text_delta')
+    else:
+        body = loop.run_turn_structured('明确计算订单记录数与amount总额').content
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    assert answer['body'] == body
+    assert all(r['status'] == 'answered' for r in answer['requirement_outcomes'])
+    assert any(c['value'] == 12 and c['target'].get('statistic') == 'rows' for c in answer['source_snapshot']['claims'])
+    assert any(c['value'] == 120 and c['target'].get('statistic') == 'sum' for c in answer['source_snapshot']['claims'])
+    assert [t for c in transport.calls if c['role']=='main' for t in c['tools']] == ['start_analysis', 'describe_dataset', 'submit_answer']
+
+
+def test_topn_parameter_is_not_a_measured_record_count(engine):
+    import pandas as pd
+    from tests.test_trusted_publication_semantics import execute
+    from data_agent.agent.publication.native import resolve_native_products
+    loop, _ = engine
+    loop.context.workspace.add('orders', pd.DataFrame({'amount': [1, None, 2]}))
+    receipt, result = execute(loop, 'top_n', {'name': 'orders', 'sort_by': 'amount', 'n': 12})
+    assert len(result['records']) == 3 and result['n'] == 3 and result['parameters']['n'] == 12
+    claims = resolve_native_products(session_id=loop.session_id, receipt_id=receipt)[0]
+    returned=[c for c in claims if c['basis_refs'][0]['result_path']==['n']]
+    assert len(returned)==1 and returned[0]['value']==3 and returned[0]['unit']=='条'
+    assert not any(c['value'] == 12 and c.get('target', {}).get('statistic') in {'rows', 'count'} for c in claims)

@@ -184,6 +184,18 @@ class MemoryStore:
         item = self._get_with_connection(conn, item_id)
         if item is None or item.status not in {MemoryStatus.CANDIDATE, MemoryStatus.REJECTED}:
             return item
+        tags_json = _json_list(tags, "tags")
+        source_evidence_json = _json_list(source_evidence_ids, "source_evidence_ids")
+        expected = replace(
+            item, source_session_id=source_session_id, project_id=project_id,
+            domain=domain, tags=tags, reason=reason,
+            source_evidence_ids=source_evidence_ids, needs_review=needs_review,
+            review_note=review_note,
+        )
+        # Automatic extraction may revisit exactly the same private metadata.
+        # A repeated visit is not a memory edit or a new last-updated identity.
+        if expected == item:
+            return item
         now = _now()
         conn.execute(
             """
@@ -193,17 +205,12 @@ class MemoryStore:
                 review_note = ?, updated_at = ?
             WHERE id = ?
             """,
-            (source_session_id, project_id, domain, _json_list(tags, "tags"),
-             reason, _json_list(source_evidence_ids, "source_evidence_ids"),
+            (source_session_id, project_id, domain, tags_json,
+             reason, source_evidence_json,
              1 if needs_review else 0, review_note, now, item_id),
         )
         refreshed = self._require_with_connection(conn, item_id)
-        expected = replace(
-            item, source_session_id=source_session_id, project_id=project_id,
-            domain=domain, tags=tags, reason=reason,
-            source_evidence_ids=source_evidence_ids, needs_review=needs_review,
-            review_note=review_note, updated_at=now,
-        )
+        expected = replace(expected, updated_at=now)
         if refreshed != expected:
             raise RuntimeError(f"Refreshed memory item {item_id} did not match the requested metadata")
         return refreshed

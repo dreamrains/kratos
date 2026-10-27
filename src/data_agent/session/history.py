@@ -372,7 +372,7 @@ def load_session(session_id: str) -> Optional[dict]:
             pass
 
     snapshot = load_canonical_history(session_id)
-    messages = list(snapshot.messages) if meta.get("publication_schema") == "answer_bindings.v2" else _sanitize_messages(list(snapshot.messages))
+    messages = list(snapshot.messages) if meta.get("publication_schema") in {"answer_bindings.v2", "answer_bindings.v3"} else _sanitize_messages(list(snapshot.messages))
     result = {
         "session_id": session_id,
         "publication_schema": meta.get("publication_schema", ""),
@@ -604,7 +604,7 @@ def branch_session(parent_id: str, branch_name: str = "") -> dict:
     if parent_data is None:
         return {"success": False, "message": f"Session {parent_id} not found"}
     conv = deepcopy(parent_data["messages"])
-    current = parent_data.get("publication_schema") == "answer_bindings.v2"
+    current = parent_data.get("publication_schema") in {"answer_bindings.v2", "answer_bindings.v3"}
     archives = {}
     try:
         if current:
@@ -644,7 +644,7 @@ def branch_session(parent_id: str, branch_name: str = "") -> dict:
     extra = {"forked_from": parent_id, "branch_name": branch_name,
              "project_name": parent_data.get("project_name")}
     if current:
-        extra["publication_schema"] = "answer_bindings.v2"
+        extra["publication_schema"] = "answer_bindings.v3"
     save_session(conv, new_id, tag=branch_name or f"branch-{new_id[:6]}",
                  data_file="", extra_meta=extra, merge_protect=False)
     if parent_data.get("project_name"):

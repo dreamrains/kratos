@@ -1,3 +1,4 @@
+from tests.support.plan_inputs import comparison_goal_deliveries
 from tests.support.rendered_text import has_numeric_literal
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
 from data_agent.agent.analysis_state import AnalysisSessionState
@@ -148,7 +149,7 @@ def test_terminal_publication_rebuilds_a_ready_preview_after_late_evidence(engin
     _v2_request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     early,_=_v2_execute(loop,"describe_dataset",{"name":"orders"})
     preview=snapshot_for_turn(loop)
-    _v2_request(loop,"比较两期金额",[{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'sum'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'difference'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'relative_change'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'calendar_days'}}])
+    _v2_request(loop,"比较两期金额",comparison_goal_deliveries('orders',['amount'],'2026-09-01~2026-09-06','2026-09-07~2026-09-12'))
     late,_=_v2_execute(loop,"compare_periods",_v2_compare_args())
     loop.context.analysis_state.evidence_records.append({"id":"ev_annotation","claim":"自报高置信度","confidence":"high"})
     final=snapshot_for_turn(loop)
@@ -176,12 +177,12 @@ def test_python_business_output_outranks_replay_metadata_and_keeps_tail_lines(en
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
     loop,cfg=engine
     loop.context.workspace.add("weighted",pd.DataFrame({"rate":[.17080,.16803]}))
-    _v2_request(loop,"比较原普通与加权D1均值",{'kind': 'table', 'scope': {'datasets': ['weighted']}})
-    rid,result=_v2_execute(loop,"run_python",{"code":"df=get_dataset('weighted'); result={'ordinary':float(df['rate'].iloc[0]),'weighted':float(df['rate'].iloc[1]),'weighted_delta':float(df['rate'].iloc[0]-df['rate'].iloc[1])}; print('概览完成\\nD1普通均值=17.080%\\nD1加权均值=16.803%\\nweighted_delta=0.00277')","purpose":"actual weighted means"})
-    snapshot=snapshot_for_turn(loop);claims=snapshot.as_dict()["claims"]
-    assert len(claims)==1 and claims[0]["value"]["weighted_delta"]==pytest.approx(.00277)
-    assert claims[0]["basis_refs"][0]["result_path"]==["result_data"]
-    assert claims[0]["value"]==result["result_data"]
+    _v2_request(loop,"比较原普通与加权D1均值",[{'kind':'measurement','scope':{'datasets':['weighted'],'quantity':'value','parameters':{'python_output':key}}} for key in ['ordinary','weighted','weighted_delta']])
+    rid,result=_v2_execute(loop,"run_python",{"code":"df=get_dataset('weighted'); result={'ordinary':float(df['rate'].iloc[0]),'weighted':float(df['rate'].iloc[1]),'weighted_delta':float(df['rate'].iloc[0]-df['rate'].iloc[1])}; print('概览完成\\nD1普通均值=17.080%\\nD1加权均值=16.803%\\nweighted_delta=0.00277')","purpose":"actual weighted means",'inputs':['weighted'],'outputs':[{'key':key,'kind':'measurement'} for key in ['ordinary','weighted','weighted_delta']]})
+    snapshot=snapshot_for_turn(loop);claims=snapshot.as_dict()['claims']
+    values={c['basis_refs'][0]['result_path'][-1]:c['value'] for c in claims if c['basis_refs'][0]['receipt_id']==rid}
+    assert values==result['result_data'] and values['weighted_delta']==pytest.approx(.00277)
+    assert all(c['target']['completion_gap']['status']=='evidence_insufficient' for c in claims)
     body,error=publish(loop,_v2_draft(snapshot));assert error is None
     assert "weighted_delta" in visible_text(body) and "replay" not in visible_text(body) and "code_sha256" not in visible_text(body) and "risk_level" not in visible_text(body)
 
@@ -192,11 +193,11 @@ def test_all_group_request_uses_natural_order_and_retains_twelve_complete_groups
     loop,cfg=engine
     loop.context.workspace.add("groups",pd.DataFrame({"name":[f"segment_{i}" for i in range(12)],"revenue":[i*100 for i in range(12)],"count":[i*10 for i in range(12)]}))
     _v2_request(loop,"逐一列出全部分组",{'kind': 'table', 'scope': {'datasets': ['groups']}})
-    rid,result=_v2_execute(loop,"run_python",{"code":"df=get_dataset('groups'); result={'groups':df.to_dict('records')}","purpose":"all twelve original groups"})
+    rid,result=_v2_execute(loop,"run_python",{"code":"df=get_dataset('groups'); result={'groups':df.to_dict('records')}","purpose":"all twelve original groups",'inputs':['groups'],'outputs':[{'key':'groups','kind':'table'}]})
     snapshot=snapshot_for_turn(loop);claim=snapshot.as_dict()["claims"][0]
-    assert [r["name"] for r in claim["value"]["groups"]]==[f"segment_{i}" for i in range(12)]
-    assert claim["value"]==result["result_data"]
-    assert [(r["revenue"],r["count"]) for r in claim["value"]["groups"]]==[(i*100,i*10) for i in range(12)]
+    assert [r["name"] for r in claim["value"]]==[f"segment_{i}" for i in range(12)]
+    assert claim["value"]==result["result_data"]["groups"]
+    assert [(r["revenue"],r["count"]) for r in claim["value"]]==[(i*100,i*10) for i in range(12)]
     body,error=publish(loop,_v2_draft(snapshot));assert error is None
     assert visible_text(body).index("segment_2")<visible_text(body).index("segment_10") and "segment_11" in visible_text(body)
 
@@ -216,7 +217,7 @@ def test_explicit_arithmetic_mismatch_is_rejected_but_correct_rounding_passes(en
 def test_nonzero_mean_cannot_be_described_as_zero_cv_denominator(engine):
     for mean in (10.,0.):
         loop,_=_python_result(engine,{'amount':mean},code="df=get_dataset('original'); mean=float(df['amount'].mean()); std=float(df['amount'].std(ddof=0)); result={'mean':mean,'std':std,'cv':None if mean==0 else std/mean}")
-        host=snapshot_for_turn(loop);value=next(c['value'] for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['result_data'])
+        host=snapshot_for_turn(loop);value=next(c['value'] for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['result_data','published'])
         assert value=={'mean':mean,'std':0.,'cv':None if mean==0 else 0.}
         wrong='amount 描述统计：mean=10.0、std=0.0、min=10，变差系数 CV 无定义（分母为 0）。'
         correct='amount 描述统计：mean=0.0、std=0.0，变差系数 CV 无定义（分母为 0）。' if mean==0 else 'amount 描述统计：mean=10.0、std=0.0，变差系数 CV=0。'
@@ -234,7 +235,7 @@ def test_constant_sample_does_not_license_data_origin_or_population_claims(engin
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations')} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
 
 
 def test_plain_language_non_ledger_inference_is_rejected(engine):
@@ -245,7 +246,7 @@ def test_plain_language_non_ledger_inference_is_rejected(engine):
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations')} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
 
 
 def test_unqualified_human_rule_and_constructed_sample_claims_are_rejected(engine):
@@ -256,7 +257,7 @@ def test_unqualified_human_rule_and_constructed_sample_claims_are_rejected(engin
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations')} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
 
 
 @pytest.mark.parametrize("text", [
@@ -306,13 +307,14 @@ def test_missing_cost_cannot_be_rewritten_as_zero_by_pronoun(engine):
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations')} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
 
 
 def test_explicit_subquestion_requires_visible_result_or_specific_gap(engine):
-    loop,_=_python_result(engine,{'收入':100},content='收入')
+    from tests.test_trusted_publication_pipeline import accept_all
+    loop,_=_income_actual(engine)
     _v2_request(loop,'复购率',{'kind': 'table', 'scope': {'datasets': ['original'], 'metrics': ['复购率']}})
-    host=snapshot_for_turn(loop);answer=_host_answer(host)
+    host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
     outcomes=answer['requirement_outcomes']
     assert [r['status'] for r in outcomes]==['answered','not_computed']
     assert '100' in answer['body'] and '复购率：未计算' in answer['body']
@@ -321,9 +323,10 @@ def test_explicit_subquestion_requires_visible_result_or_specific_gap(engine):
 
 
 def test_requirement_keyword_without_result_or_gap_stays_unassessed(engine):
-    loop,_=_python_result(engine,{'收入':100},content='收入')
+    from tests.test_trusted_publication_pipeline import accept_all
+    loop,_=_income_actual(engine)
     _v2_request(loop,'复购率',{'kind': 'table', 'scope': {'datasets': ['original'], 'metrics': ['复购率']}})
-    host=snapshot_for_turn(loop);answer=_host_answer(host)
+    host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
     outcomes=answer['requirement_outcomes']
     assert [r['status'] for r in outcomes]==['answered','not_computed']
     assert '100' in answer['body'] and '复购率：未计算' in answer['body']
@@ -332,9 +335,10 @@ def test_requirement_keyword_without_result_or_gap_stays_unassessed(engine):
 
 
 def test_adjacent_requirement_number_does_not_cover_the_next_requirement(engine):
-    loop,_=_python_result(engine,{'收入':100},content='收入')
+    from tests.test_trusted_publication_pipeline import accept_all
+    loop,_=_income_actual(engine)
     _v2_request(loop,'复购率',{'kind': 'table', 'scope': {'datasets': ['original'], 'metrics': ['复购率']}})
-    host=snapshot_for_turn(loop);answer=_host_answer(host)
+    host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
     outcomes=answer['requirement_outcomes']
     assert [r['status'] for r in outcomes]==['answered','not_computed']
     assert '100' in answer['body'] and '复购率：未计算' in answer['body']
@@ -386,7 +390,7 @@ def test_streaming_finalization_persists_without_exposing_the_verified_appendix(
     assert "本轮计算收据" not in body and "answer_bindings" not in body
 
 
-def test_streaming_publication_rewrites_once_and_never_projects_rejected_narrative(engine,monkeypatch):
+def test_streaming_corrects_one_invalid_proposal_and_never_projects_rejected_narrative(engine,monkeypatch):
     from tests.test_trusted_publication_runtime import AppClient,intent_for_app
     from data_agent.session.public_messages import assistant_replies
     from data_agent.llm.client import Response
@@ -394,16 +398,21 @@ def test_streaming_publication_rewrites_once_and_never_projects_rejected_narrati
     intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'quantity': 'rows'})
     class RepairClient(AppClient):
         def chat(self,*a,**k):
-            if self.called==1:
-                self.called+=1
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(k.get('tools')):
+                return super().chat(*a,**k)
+            if self.called-len(self.native.authorization_requests)==1:
+                self.called+=1;self.invalid_proposals=getattr(self,'invalid_proposals',0)+1
                 return Response(text="这6个零值均为未观测值而非真实零，可用于LTV预测。")
             return super().chat(*a,**k)
     loop.client=RepairClient(loop,"describe_dataset",{"name":"orders"})
     events=list(loop.stream_turn(content));body="".join(e["text"] for e in events if e["type"]=="text_delta")
-    assert loop.client.called==3 and "12" in body and "这6个零值" not in body
+    assert loop.client.invalid_proposals==1 and "12" in body and "这6个零值" not in body
     assert "这6个零值" not in "\n".join(r["content"] for r in assistant_replies(loop.messages,loop.session_id))
     assert not [e for e in events if e["type"]=="error"]
 
+    assert len(loop.client.native.audit_requests)==1
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset'])==1
 
 # ── P3 (D02): claim-scoped publication checks (N01–N09, N11) ──
 
@@ -453,12 +462,14 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine):
 def test_host_keeps_current_curve_facts_when_other_receipts_fill_prompt_budget(engine):
     loop,_,rid,result=_curve_actual(engine)
     for index in range(7):
-        _v2_execute(loop,'run_python',{'code':"df=get_dataset('渠道 A'); result={'context':"+repr([f'source {index} detail {item}' for item in range(20)])+"}",'purpose':f'background {index}'})
+        _v2_execute(loop,'run_python',{'code':"df=get_dataset('渠道 A'); result={'context':"+repr([f'source {index} detail {item}' for item in range(20)])+"}",'purpose':f'background {index}','inputs':['渠道 A'],'outputs':[{'key':'context','kind':'table'}]})
+    from tests.support.publication_runtime import kernel_request_frame
+    kernel_request_frame(loop,[])
     host=snapshot_for_turn(loop);answer=_host_answer(host)
     assert any(c['basis_refs'][0]['receipt_id']==rid and c['value']==.2296 for c in host.as_dict()['claims'])
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
     prompt=publication_prompt(loop)
-    assert host.digest in prompt
+    assert host.digest not in prompt and 'product_slots' in prompt
     from data_agent.llm.request_policy import resolve_request_budget
     from data_agent.config import get_config
     policy=resolve_request_budget(get_config().model_id,get_config(),get_config().max_tokens)
@@ -473,7 +484,11 @@ def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engi
         answer=_claim_override(host,**fields)
         assert answer['issues'][0]['code']=='invalid_fields' and answer['source_snapshot']==host.as_dict()
     raw=json.loads(_v2_draft(host));raw['snapshot_digest']='sha256:stale'
-    assert _host_answer(host,raw)['issues'][0]['code']=='stale_draft'
+    assert _host_answer(host,raw)['issues'][0]['code']=='invalid_fields'
+    from data_agent.agent.publication.contracts import PreparedDraft,ContractError
+    with pytest.raises(ContractError) as refused:
+        PublicationService(host).publish(PreparedDraft(_v2_draft(host),'sha256:stale'))
+    assert refused.value.code=='stale_terminal_products'
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     receipt['arguments']['analysis_unit']='ratio'  # a self-reported argument is no durable confirmation
     assert all(c['unit'] is None for c in snapshot_for_turn(loop).as_dict()['claims'])
@@ -931,14 +946,14 @@ class TestNSeriesPublication:
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert answer['render_trace'][0]['part_id']=='s0p0' and answer['render_trace'][0]['disposition']=='reject'
+        assert next(t for t in answer['render_trace'] if t.get('part_id')=='s0p0')['disposition']=='reject'
         assert calls[0]['parts'][0]['text']=='D7 为 10%。D30 大约是 5%。'
         candidate=text
         answer,calls=_open_answer(host,candidate,'reject')
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert answer['render_trace'][0]['part_id']=='s0p0' and answer['render_trace'][0]['disposition']=='reject'
+        assert next(t for t in answer['render_trace'] if t.get('part_id')=='s0p0')['disposition']=='reject'
         assert calls[0]['parts'][0]['text']=='D7 为 10%。D30 大约是 5%。'
 
 
@@ -986,7 +1001,7 @@ def test_provenance_question_is_not_misread_as_an_asserted_origin(engine):
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations')} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
 
 
 def test_ordinary_sample_size_language_is_not_a_provenance_classification(engine):
@@ -997,7 +1012,7 @@ def test_ordinary_sample_size_language_is_not_a_provenance_classification(engine
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations')} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
 
 
 @pytest.mark.parametrize("text", [
@@ -1034,18 +1049,22 @@ def test_provenance_taxonomy_rejects_unsupported_assertions_without_phrase_enume
 class TestESeriesPacket:
 
     def test_b03_explicit_all_sources_request_retains_every_source_with_facts(self,engine):
-        loop,receipts,values=_six_actual(engine)
-        host=snapshot_for_turn(loop);answer=_host_answer(host)
+        from tests.test_trusted_publication_pipeline import accept_all
+        loop,receipts=_six_computed(engine)
+        host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
         assert {p['receipt_id'] for c in host.as_dict()['claims'] for p in c['basis_refs']}==set(receipts)
-        assert [c['value'] for c in host.as_dict()['claims']]==values
+        assert len({c['scope']['dataset'] for c in host.as_dict()['claims']})==6
+        assert {r['tool_name'] for r in loop.context.analysis_state.tool_receipts if r['id'] in receipts}=={'analyze_time_series','compare_periods','distribution_analysis','funnel_analysis','curve_fitting','correlation_analysis'}
         assert len(answer['requirement_outcomes'])==6 and all(o['status']=='answered' for o in answer['requirement_outcomes'])
         assert all(name in visible_text(answer['body']) for name in ['revenue_a','a_vs_b','long_tail','checkout','power','weak'])
 
     def test_e01_all_primary_subquestion_sources_kept(self,engine):
-        loop,receipts,values=_six_actual(engine)
-        host=snapshot_for_turn(loop);answer=_host_answer(host)
+        from tests.test_trusted_publication_pipeline import accept_all
+        loop,receipts=_six_computed(engine)
+        host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
         assert {p['receipt_id'] for c in host.as_dict()['claims'] for p in c['basis_refs']}==set(receipts)
-        assert [c['value'] for c in host.as_dict()['claims']]==values
+        assert len({c['scope']['dataset'] for c in host.as_dict()['claims']})==6
+        assert {r['tool_name'] for r in loop.context.analysis_state.tool_receipts if r['id'] in receipts}=={'analyze_time_series','compare_periods','distribution_analysis','funnel_analysis','curve_fitting','correlation_analysis'}
         assert len(answer['requirement_outcomes'])==6 and all(o['status']=='answered' for o in answer['requirement_outcomes'])
         assert all(name in visible_text(answer['body']) for name in ['revenue_a','a_vs_b','long_tail','checkout','power','weak'])
 
@@ -1079,8 +1098,10 @@ class TestESeriesPacket:
     def test_e05_budget_omissions_are_recorded_with_references(self,engine):
         loop,receipts,values=_six_actual(engine)
         for i in range(10):
-            rid,result=_v2_execute(loop,'run_python',{'code':"df=get_dataset('source_1'); result={'value':"+str(i)+"}",'purpose':f'background calc {i}'})
+            rid,result=_v2_execute(loop,'run_python',{'code':"df=get_dataset('source_1'); result={'value':"+str(i)+"}",'purpose':f'background calc {i}','inputs':['source_1'],'outputs':[{'key':'value','kind':'measurement'}]})
             receipts.append(rid)
+        from tests.support.publication_runtime import kernel_request_frame
+        kernel_request_frame(loop,[])
         host=snapshot_for_turn(loop);answer=_host_answer(host)
         assert {p['receipt_id'] for c in host.as_dict()['claims'] for p in c['basis_refs']}==set(receipts)
         assert len(host.as_dict()['claims'])==16 and answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -1103,13 +1124,14 @@ class TestESeriesPacket:
         assert changed.digest!=first.digest and len(changed.as_dict()['claims'])==5
 
     def test_e10_search_terms_do_not_become_answer_gaps(self,engine):
-        loop,_=_python_result(engine,{'trend':'rising','metric':'revenue_a'},content='分析A渠道趋势')
-        host=snapshot_for_turn(loop);answer=_host_answer(host)
+        from tests.test_trusted_publication_pipeline import accept_all
+        loop,_=_trend_actual(engine,name='original',content='分析A渠道趋势')
+        host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
         assert len(answer['requirement_outcomes'])==1 and answer['requirement_outcomes'][0]['status']=='answered'
         assert '搜索' not in answer['body'] and '异常检测' not in answer['body']
         _v2_request(loop,'漏斗',{'kind': 'table', 'scope': {'datasets': ['original']}})
         _v2_request(loop,'留存曲线',{'kind': 'series', 'scope': {'datasets': ['original']}})
-        answer=_host_answer(snapshot_for_turn(loop))
+        answer=_host_answer(snapshot_for_turn(loop),auditor=accept_all)
         assert [o['status'] for o in answer['requirement_outcomes']]==['answered','not_computed','not_computed']
 
 
@@ -1183,25 +1205,29 @@ def test_r1_missing_current_packet_never_releases_candidate(engine):
 
 
 def test_r1_exhausted_revision_retains_only_selected_current_receipt_values(engine):
-    loop,_=_python_result(engine,{'revenue':{'value':100}},content='收入')
+    from tests.test_trusted_publication_pipeline import accept_all
+    loop,_=_income_actual(engine)
     _v2_request(loop,'复购率',{'kind': 'table', 'scope': {'datasets': ['original'], 'metrics': ['复购率']}})
     host=snapshot_for_turn(loop);raw=json.loads(_v2_draft(host))
     raw['sections'][0]['parts'].append({'kind':'claim','ref':'invented-repeat-20-percent'})
-    answer=_host_answer(host,raw)
+    answer=_host_answer(host,raw,auditor=accept_all)
     assert '100' in answer['body'] and '复购率为20%' not in answer['body'] and '复购率：未计算' in answer['body']
     assert [o['status'] for o in answer['requirement_outcomes']]==['answered','not_computed']
     assert any(i['code']=='unknown_claim_ref' for i in answer['issues'])
 
 
-def test_r1_exhausted_revision_publishes_selected_receipt_without_bad_prose(engine):
+def test_invalid_internal_draft_rejects_without_rewrite_and_typed_facts_survive(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
     loop,_=engine
     _v2_request(loop,"计算金额合计",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
     _v2_execute(loop,"describe_dataset",{"name":"orders"})
     _v2_request(loop,"计算复购率",{'kind': 'table', 'scope': {'datasets': ['orders'], 'metrics': ['repurchase']}})
     raw="收入为100。复购率为20%。"
-    assert publish(loop,raw)[1]
-    body,error=publish(loop,raw);assert error is None
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError) as refused:
+        publish(loop,raw)
+    assert refused.value.code=='request_terminal_draft'
+    body,error=publish(loop,_v2_draft(snapshot_for_turn(loop)));assert error is None
     assert has_number(body, 'amount：sum', 180) and "复购率为20%" not in body and "计算复购率：未计算" in body
 
 from tests.test_trusted_publication_semantics import engine
@@ -1216,7 +1242,7 @@ def _v2_compare_args():
 
 def _v2_comparison(engine):
     loop,cfg=engine
-    _v2_request(loop,"比较两期金额",[{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'sum'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'difference'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'relative_change'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'calendar_days'}}])
+    _v2_request(loop,"比较两期金额",comparison_goal_deliveries('orders',['amount'],'2026-09-01~2026-09-06','2026-09-07~2026-09-12'))
     _v2_execute(loop,"compare_periods",_v2_compare_args())
     return loop,cfg
 
@@ -1247,19 +1273,43 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
     import pandas as pd
     loop,_=engine
     intent_for_app(monkeypatch,"result","计算当前金额",{'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'})
-    loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
+    loop.client=AppClient(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
     original_body=loop.run_turn_structured("计算当前金额").content
     original=loop.context.analysis_state.accepted_answers[-1]
-    follow=TurnIntent("result_followup","clear","data_loaded","follow_up","answer_directly",requested_outputs=[{"kind":"presentation","exact_span":text}])
-    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent",lambda *a,**k:follow)
-    class FollowClient(AppClient):
-        def chat(self,messages,system="",**kwargs):
-            if system.startswith("审核数据相关开放片段"):
-                data=json.loads(messages[0]["content"])
-                return Response(text=json.dumps({"schema":"publication_audit.v2","snapshot_digest":data["snapshot_digest"],"draft_digest":data["draft_digest"],"decisions":[{"part_id":p["part_id"],"disposition":"reject","reason":"币种未由原测量或业务决定确认","evidence_refs":p["requirement_ids"]} for p in data["parts"]]}))
-            host=snapshot_for_turn(loop);proposal=json.loads(_v2_draft(host));proposal["sections"][0]["parts"].append({"kind":"text","purpose":"interpretation","text":"订单合计180块钱。","claim_refs":host.as_dict()["requirements"][0]["claim_ids"]})
-            return Response(text=json.dumps(proposal,ensure_ascii=False))
-    loop.client=FollowClient(loop)
+    from data_agent.llm.client import ToolCall
+    from tests.support.audit_return import document
+    class FollowClient:
+        def chat(self,messages,system='',**kwargs):
+            from tests.support.execution_authorization import is_authorization_request,authorization_response
+            if is_authorization_request(kwargs.get('tools')):
+                request=json.loads(messages[-1]['content'])
+                assert request['current_request']['text']==text
+                from copy import deepcopy
+                self.authorization_requests=getattr(self,'authorization_requests',[])+[deepcopy(request)]
+                return authorization_response(request,permitted='none')
+            if '审核数据相关开放片段' in system:
+                data=json.loads(messages[-1]['content'])
+                bad={p['part_id'] for p in data['parts'] if p.get('kind')=='text' and p.get('text')=='订单合计180块钱。'}
+                rows=[]
+                for part in data['parts']:
+                    support=[r for r in part.get('support_refs',[]) if r not in bad]
+                    row={'part_id':part['part_id'],'disposition':'reject' if part['part_id'] in bad else 'accept',
+                        'reason':'Original frozen unknown-unit oracle; no currency grant.',
+                        'evidence_refs':support or part['requirement_ids']+part.get('claim_refs',[])}
+                    if part.get('request_root'):
+                        row['obligation_checks']=[{'source':{'start':0,'end':len(part['text'])},'kind':'presentation',
+                            'outcome':'satisfied' if support else 'missing','support_refs':support,
+                            'reason':'Only the retained original baseline supports the requested rewrite.'}]
+                        if not support:row['disposition']='reject'
+                    rows.append(row)
+                return Response(tool_calls=[ToolCall('unit_review','submit_review',document(data,rows))])
+            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+            slots=view.get('answer_slots',{})
+            if not slots:
+                return Response(tool_calls=[ToolCall('stale_unit_baseline','submit_answer',{'content':[{'purpose':'limitation','text':'原接受答案来源版本已变化，不能复用原事实。'}]})])
+            return Response(tool_calls=[ToolCall('exact_unit_rewrite','rewrite_answer',{'source_answer':next(k for k,v in slots.items() if v==original['answer_id']),
+                'audience':'plain','scope':'turn','content':[{'purpose':'interpretation','text':'订单合计180块钱。'}]})])
+    loop.client=FollowClient();loop.auxiliary_llm_client=loop.client
     body=loop.run_turn_structured(text).content
     assert "180块钱" not in body and has_number(body, 'amount：sum', 180)
     assert loop.context.analysis_state.answer_requirements[-1]["source_answer_id"]==original["answer_id"]
@@ -1277,7 +1327,7 @@ def _v2_full_period(engine,*,overlap=False):
     rows += [{"day":date(2026,4,22)+timedelta(days=i%15),"revenue":28 if i<23 else 40} for i in range(24)]
     frame=pd.DataFrame(rows);frame["day"]=pd.to_datetime(frame["day"])
     loop.context.workspace.add("periods",frame)
-    _v2_request(loop,"比较前后两个周期，保留合并范围",[{'kind': 'measurement', 'scope': {'datasets': ['periods'], 'quantity': 'sum'}}, {'kind': 'measurement', 'scope': {'datasets': ['periods'], 'quantity': 'difference'}}, {'kind': 'measurement', 'scope': {'datasets': ['periods'], 'quantity': 'relative_change'}}, {'kind': 'measurement', 'scope': {'datasets': ['periods'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['periods'], 'quantity': 'calendar_days'}}])
+    _v2_request(loop,"比较前后两个周期，保留合并范围",comparison_goal_deliveries('periods',['revenue'],'2026-04-07~2026-04-24' if overlap else '2026-04-07~2026-04-21','2026-04-19~2026-05-06' if overlap else '2026-04-22~2026-05-06'))
     args={"name":"periods","date_col":"day","metrics":"revenue","period_a":"2026-04-07~2026-04-21","period_b":"2026-04-22~2026-05-06"}
     if overlap: args.update(period_a="2026-04-07~2026-04-24",period_b="2026-04-19~2026-05-06")
     rid,result=_v2_execute(loop,"compare_periods",args)
@@ -1289,8 +1339,8 @@ from data_agent.agent.publication.runtime import snapshot_for_turn,publication_p
 from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 
-def _host_answer(host,payload=None):
-    return PublicationService(host).publish(encode(payload) if payload is not None else _v2_draft(host)).as_dict()
+def _host_answer(host,payload=None,*,auditor=None):
+    return PublicationService(host,auditor=auditor).publish(encode(payload) if payload is not None else _v2_draft(host)).as_dict()
 
 def _claim_override(host,**fields):
     raw=json.loads(_v2_draft(host));raw['sections'][0]['parts'][0].update(fields)
@@ -1311,7 +1361,12 @@ def _python_result(engine,data,*,content='解释原计算范围',code=None):
     loop.context.workspace.add('original',frame)
     purpose='original business output'
     _v2_request(loop,content,{'kind': 'table', 'scope': {'datasets': ['original']}})
-    _v2_execute(loop,'run_python',{'code':code or ("df=get_dataset('original'); result="+expression if nested else "df=get_dataset('original'); result=df.to_dict('records')[0]"),'purpose':purpose})
+    original_code=code or ("df=get_dataset('original'); result="+expression if nested else "df=get_dataset('original'); result=df.to_dict('records')[0]")
+    # One explicitly typed whole table retains the original values, including
+    # strings/unknown cells. It grants execution proof, not method completion.
+    _v2_execute(loop,'run_python',{'code':original_code+"\nresult={'published':result}",
+        'inputs':['original'],'outputs':[{'key':'published','kind':'table'}],'purpose':purpose})
+
     return loop,cfg
 
 def _open_answer(host,text,disposition,*,claim_refs=None):
@@ -1326,14 +1381,22 @@ def _open_answer(host,text,disposition,*,claim_refs=None):
     source.pop('schema',None)
     scoped=HostSnapshot.freeze(**source)
     refs=claim_refs if claim_refs is not None else request['claim_ids']
-    raw={'schema':'answer_bindings.v2','snapshot_digest':scoped.digest,'sections':[{'requirement_ids':[request['id']],'parts':[{'kind':'text','purpose':'interpretation','text':text,'claim_refs':refs}]}]}
+    raw={'schema':'answer_bindings.v3','sections':[{'requirement_ids':[request['id']],'parts':[{'kind':'text','purpose':'interpretation','text':text,'claim_refs':refs}]}]}
     def audit(payload):
         calls.append(payload)
-        return {'schema':'publication_audit.v2','snapshot_digest':payload['snapshot_digest'],'draft_digest':payload['draft_digest'],'decisions':[{'part_id':p['part_id'],'disposition':disposition,'reason':'原独立语义案例的冻结局部裁决','evidence_refs':p['requirement_ids']} for p in payload['parts']]}
+        from tests.support.audit_return import bind,document
+        decisions=[{'part_id':p['part_id'],'disposition':disposition,'reason':'原独立语义案例的冻结局部裁决','evidence_refs':p.get('support_refs') or p['requirement_ids']} for p in payload['parts']]
+        for part,row in zip(payload['parts'],decisions):
+            if part.get('request_root'):
+                row.update(disposition='reject',obligation_checks=[{'source':{'start':0,'end':len(part['text'])},
+                    'kind':'result','outcome':'missing','support_refs':[],
+                    'reason':'Exploratory execution alone does not validate the original business method.'}])
+        return bind(payload,document(payload,decisions))
     answer=PublicationService(scoped,auditor=audit).publish(encode(raw)).as_dict()
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
     assert len(calls)==1 and calls[0]['parts'][0]['claim_refs']==refs
-    assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations')} for c in host.as_dict()['claims'] if c['id'] in set(refs) | {cid for req in requirements if not req['withdrawn'] for cid in req['claim_ids']}]
+    expected=[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims'] if c['id'] in set(refs) | {cid for req in requirements if not req['withdrawn'] for cid in req['claim_ids']+req.get('context_claim_ids',[])}]
+    assert [{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in calls[0]['claims']]==expected
     assert answer['audit_status']=='reviewed'
     return answer,calls
 
@@ -1353,7 +1416,7 @@ def _calendar_comparison(engine,dates):
     import pandas as pd
     loop,cfg=engine;a0,a1,b0,b1=dates
     loop.context.workspace.add('calendar',pd.DataFrame({'day':pd.to_datetime([a0,b0]),'revenue':[10,11]}))
-    _v2_request(loop,'解释两期范围及10%变化',[{'kind': 'measurement', 'scope': {'datasets': ['calendar'], 'quantity': 'sum'}}, {'kind': 'measurement', 'scope': {'datasets': ['calendar'], 'quantity': 'difference'}}, {'kind': 'measurement', 'scope': {'datasets': ['calendar'], 'quantity': 'relative_change'}}, {'kind': 'measurement', 'scope': {'datasets': ['calendar'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['calendar'], 'quantity': 'calendar_days'}}],kind="result",purposes=["interpretation"])
+    _v2_request(loop,'解释两期范围及10%变化',comparison_goal_deliveries('calendar',['revenue'],a0+'~'+a1,b0+'~'+b1),kind="result",purposes=["interpretation"])
     _v2_execute(loop,'compare_periods',{'name':'calendar','date_col':'day','metrics':'revenue','period_a':a0+'~'+a1,'period_b':b0+'~'+b1})
     return loop,cfg
 
@@ -1377,7 +1440,68 @@ def _six_actual(engine):
     for i,(topic,value) in enumerate(zip(topics,values),1):
         name=f'source_{i}';loop.context.workspace.add(name,pd.DataFrame({k:[v] for k,v in value.items()}))
         _v2_request(loop,topic,{'kind': 'table', 'scope': {'datasets': [name]}})
-        rid,result=_v2_execute(loop,'run_python',{'code':f"df=get_dataset('{name}'); result=df.to_dict('records')[0]",'purpose':topic})
-        assert result['result_data']==value
+        rid,result=_v2_execute(loop,'run_python',{'code':f"df=get_dataset('{name}'); result={{'published':df.to_dict('records')[0]}}",'purpose':topic,'inputs':[name],'outputs':[{'key':'published','kind':'table'}]})
+        assert result['result_data']['published']==value
         receipts.append(rid)
     return loop,receipts,values
+
+
+def _income_actual(engine):
+    """The original 100 is actually summed; copied Python metadata is no proof."""
+    import pandas as pd
+    loop,cfg=engine;loop.context.workspace.add('original',pd.DataFrame({'收入':[100]}))
+    _v2_request(loop,'收入',{'kind':'measurement','scope':{'datasets':['original'],'metrics':['收入'],'quantity':'sum'}})
+    _,result=_v2_execute(loop,'describe_dataset',{'name':'original','sum_columns':['收入']})
+    assert result['field_statistics'][0]['stats']['sum']==100
+    return loop,cfg
+
+
+def _trend_actual(engine,*,name='revenue_a',content='A渠道趋势'):
+    import pandas as pd
+    loop,cfg=engine;frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[10]*6+[20]*6})
+    loop.context.workspace.add(name,frame)
+    _v2_request(loop,content,{'kind':'table','scope':{'datasets':[name],'metrics':['amount'],
+        'parameters':{'time_series_date_col':'day','time_series_value_col':'amount','time_series_output':'trend'}}})
+    rid,result=_v2_execute(loop,'analyze_time_series',{'name':name,'date_col':'day','value_col':'amount'})
+    assert result['data_points']==12 and frame.amount.sum()==180 and result['trend']['slope']>0
+    return loop,cfg
+
+
+def _six_computed(engine):
+    """Original six business topics need real methods, not literal dictionaries.
+
+    The old copied outputs remain in _six_actual for execution/provenance
+    negatives. These positives prove the requested six computations separately.
+    """
+    import pandas as pd
+    loop,cfg=_trend_actual(engine);receipts=[loop.context.analysis_state.tool_receipts[-1]['id']]
+    period=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[10]*6+[12]*6})
+    loop.context.workspace.add('a_vs_b',period)
+    _v2_request(loop,'B渠道对比',comparison_goal_deliveries('a_vs_b',['amount'],'2026-09-01~2026-09-06','2026-09-07~2026-09-12'))
+    rid,result=_v2_execute(loop,'compare_periods',dict(_v2_compare_args(),name='a_vs_b'))
+    assert result['metrics']['amount']['period_a']==60 and result['metrics']['amount']['period_b']==72 and result['metrics']['amount']['diff']==12
+    receipts.append(rid)
+    cases=[
+        ('long_tail','用户分布',pd.DataFrame({'amount':[2**i for i in range(9)]}),'distribution_analysis',{'columns':'amount'},
+            {'kind':'table','scope':{'datasets':['long_tail'],'metrics':['amount']}}),
+        ('checkout','漏斗',pd.DataFrame({'step':['view','buy'],'count':[100,60]}),'funnel_analysis',{'mode':'aggregate','step_col':'step','count_col':'count','steps':'view,buy'},
+            {'kind':'table','scope':{'datasets':['checkout']}}),
+        ('power','留存曲线',pd.DataFrame({'day':list(range(1,8)),'retention':[.1*(7/i)**.4 for i in range(1,8)]}),'curve_fitting',{'x_col':'day','y_col':'retention'},
+            [{'kind':k,'scope':{'datasets':['power']}} for k in ['series','fit']]),
+        ('weak','相关性',pd.DataFrame({'x':[1,2,3],'y':[1,0,1]}),'correlation_analysis',{'columns':'x,y','method':'pearson'},
+            {'kind':'table','scope':{'datasets':['weak'],'metrics':['x','y'],'parameters':{'correlation_method':'pearson'}}}),
+    ]
+    for name,content,frame,tool,args,spec in cases:
+        loop.context.workspace.add(name,frame);_v2_request(loop,content,spec)
+        rid,result=_v2_execute(loop,tool,dict(args,name=name));receipts.append(rid)
+        if name=='long_tail':
+            assert result['amount']['count']==9 and result['amount']['quantiles']['max']==256 and result['amount']['quantiles']['50%']==16
+        elif name=='checkout':
+            assert result['steps']==[{'step':'view','count':100},{'step':'buy','count':60,'step_conversion':.6}]
+            assert result['overall_conversion']==.6 and result['biggest_drop']['drop_rate']==.4
+        elif name=='power':
+            assert result['effective_n']==7 and result['points'][-1]['y']==pytest.approx(.1)
+            assert any(f['family']=='power' and f['r_squared']==pytest.approx(1) for f in result['fits'])
+        else:
+            assert result['pairwise_counts']['x']['y']==3 and result['correlation_matrix']['x']['y']==0
+    return loop,receipts

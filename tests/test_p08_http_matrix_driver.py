@@ -18,6 +18,38 @@ def _driver():
     return module
 
 
+@pytest.mark.parametrize('status,raw', [(500,b'original failure\r\n\xff'),(200,b'not JSON\r\n')])
+def test_http_status_and_json_failure_keep_original_entity_bytes(tmp_path, monkeypatch, status, raw):
+    import hashlib
+    import json
+    import requests
+    driver = _driver()
+    response = requests.Response()
+    response.status_code=status;response._content=raw
+    response.url='http://127.0.0.1:1/api/compact?unrecorded=query'
+    monkeypatch.setattr(driver.requests, 'request', lambda *args, **kwargs:response)
+    monkeypatch.setattr(driver, '_HTTP_ORIGINALS_ROOT', tmp_path)
+    with pytest.raises((requests.HTTPError,requests.exceptions.JSONDecodeError)):
+        driver._json('POST',response.url)
+    rows=[json.loads(line) for line in (tmp_path/'http-matrix.jsonl').read_text('utf-8').splitlines()]
+    assert len(rows)==1 and rows[0]['status_code']==status and rows[0]['path']=='/api/compact'
+    assert (tmp_path/rows[0]['original']).read_bytes()==raw
+    assert rows[0]['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    assert 'query' not in json.dumps(rows)
+
+
+def test_combined_route_refuses_closed_visual_input_before_upload_or_chat(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    driver = _driver()
+    monkeypatch.setattr(driver, '_preflight', lambda *args: {'operator_protocol':{'control_route':'combined_http_api_browser'}})
+    monkeypatch.setattr(driver, '_upload', lambda *args: pytest.fail('upload before PTY admission'))
+    monkeypatch.setattr(driver, '_chat', lambda *args: pytest.fail('chat before PTY admission'))
+    monkeypatch.setattr(sys, 'stdin', SimpleNamespace(isatty=lambda:False))
+    monkeypatch.setattr(sys, 'argv', ['driver','--base-url','http://local','--run-dir',str(tmp_path)])
+    with pytest.raises(RuntimeError, match='PTY stdin'):driver.main()
+
+
 class _SSE:
     headers = {"X-Data-Agent-Session-Id": "session_one"}
 
@@ -33,7 +65,7 @@ class _SSE:
     def raise_for_status(self):
         return None
 
-    def iter_lines(self, *, decode_unicode):
+    def iter_lines(self, *, decode_unicode, chunk_size=512):
         assert decode_unicode
         return iter(self.events)
 
@@ -73,6 +105,28 @@ def test_frozen_option_choice_uses_stable_value_not_mutable_prose():
     assert driver._choice({"options": good["options"] * 2}, frozen) is None
     assert driver._choice({"options": good["options"][:1]}, frozen) is None
     assert driver._choice(good, "select_value other") is None
+
+
+def test_product_observation_is_available_before_stream_terminal(monkeypatch, capsys):
+    driver = _driver()
+    class Live(_SSE):
+        def iter_lines(self, *, decode_unicode, chunk_size):
+            assert decode_unicode and chunk_size == 1
+            assert 'session_started' in capsys.readouterr().out
+            yield 'event: turn_start'
+            yield 'data: {"session_id":"session_one","turn_id":"live"}'
+            yield ''
+            yield 'event: products_changed'
+            yield 'data: {"session_id":"session_one","turn_id":"live"}'
+            yield ''
+            # This runs before the terminal bytes exist at the consumer.
+            assert 'products_changed' in capsys.readouterr().out
+            yield 'event: turn_end'
+            yield 'data: {"session_id":"session_one","turn_id":"live","status":"completed"}'
+    monkeypatch.setattr(driver.requests, 'post', lambda *a, **kw: Live([]))
+    monkeypatch.setattr(driver, '_json', lambda *a, **kw: {'status': 'completed', 'turn_id': 'live'})
+    result = driver._chat('http://127.0.0.1:1', '/api/chat', {'message': 'original'})
+    assert [r['event'] for r in result['client_observations']] == ['turn_start', 'products_changed', 'turn_end']
 
 
 def test_provider_ledger_must_close_each_physical_call(monkeypatch):
@@ -142,7 +196,7 @@ def test_publication_snapshot_reads_normal_persisted_binding_and_rejects_tamper(
     body="current original body"
     sha="sha256:"+hashlib.sha256(body.encode()).hexdigest()
     answer={"schema":"answer_bindings.v2","session_id":sid,"answer_id":"a1","body":body,
-            "content_sha256":sha,"snapshot_digest":"snap","artifact_refs":[]}
+            "content_sha256":sha,"snapshot_digest":"snap","artifact_refs":[],"source_snapshot":{"data_identities":{}}}
     path=directory/"analyses/answer.json"
     path.write_text(json.dumps(answer))
     ref={"path":"analyses/answer.json","answer_id":"a1","sha256":driver._sha(path),"content_sha256":sha,"snapshot_digest":"snap"}
@@ -246,7 +300,7 @@ def test_owned_scenario_failure_continues_but_uncertain_batch_stops(tmp_path, mo
         if sid=="s1" and failure=="projection":raise driver.ScenarioFailure("scenario_integrity_failure","owned projection")
         if sid=="s1" and failure in {"sha","sse","cross_session"}:raise RuntimeError(failure)
         if sid=="s1" and failure=="unknown":raise KeyError("unexpected")
-        return {"session":{"messages":[{"reply_id":sid+"reply","answer_id":"a"}]},"accepted_answers":{"a":{"body":sid+"body","source_snapshot":{"requirements":[{"id":"r","withdrawn":False,"gap":{"status":"failed"} if failure=="host_failure" and sid=="s1" else None}]}}}}
+        return {"session":{"messages":[{"reply_id":sid+"reply","answer_id":"a"}]},"accepted_answers":{"a":{"body":sid+"body","requirement_outcomes":[{'requirement_id':'r','status':'failed' if failure=='host_failure' and sid=='s1' else 'answered'}],"source_snapshot":{"requirements":[{"id":"r","withdrawn":False,"gap":{"status":"failed"} if failure=="host_failure" and sid=="s1" else None}]}}}}
     monkeypatch.setattr(driver,"_snapshot",snap)
     monkeypatch.setattr(driver,"_json",lambda *args,**kw:{"messages":[]})
     monkeypatch.setattr(driver,"_ledger_state",lambda *args:{"started":0,"completed":0})
@@ -255,9 +309,14 @@ def test_owned_scenario_failure_continues_but_uncertain_batch_stops(tmp_path, mo
     if local:driver.main()
     else:
         with pytest.raises((RuntimeError,KeyError)):driver.main()
-    assert [row["message"] for row in calls]==(["M01 first","M02 first","M02 dependent"] if local else ["M01 first"])
+    expected = ["M01 first","M01 dependent","M02 first","M02 dependent"] if failure=='host_failure' else ["M01 first","M02 first","M02 dependent"] if local else ["M01 first"]
+    assert [row["message"] for row in calls]==expected
     rows=[json.loads(line) for line in (tmp_path/"http-matrix.jsonl").read_text().splitlines()]
-    assert any(row.get("classification")==("scenario_failure" if local else "global_stop") for row in rows)
+    if failure == 'host_failure':
+        assert not any(row.get('classification') in {'scenario_failure','global_stop'} for row in rows)
+        assert any(row.get('action')=='turn_publication_assessment' and row['status']=='failed' for row in rows)
+    else:
+        assert any(row.get("classification")==("scenario_failure" if local else "global_stop") for row in rows)
     assert any(row.get("classification")=="blocked_not_started" for row in rows)==(not local)
 
 
@@ -282,7 +341,10 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
     from urllib.parse import urlsplit
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
-    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient, RunTrace
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from tests.support.m05_transport import M05Transport
+    from types import SimpleNamespace as NS
     driver=_driver();_,cfg=engine
     run=cfg.sessions_resolved.parent
     (run/"fixtures").mkdir()
@@ -293,17 +355,40 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
         "scenario_inputs":{name:{**copy.deepcopy(contract["scenario_inputs"][name]),"prompts":[contract["scenario_inputs"][name]["prompts"][0]],"actions":[]}
                            for name in ("M01","M05")}}
     freeze["scenario_inputs"]["M01"].update(fixtures=[],upload_stages=[])
-    trace=RunTrace(run)
-    manager=AgentManager(client_factory=lambda **kw:ScriptedClient(trace),auxiliary_client_factory=lambda:ScriptedClient(trace))
+    replay=M05Transport()
+    from tests.support.m05_transport import ExplicitAuthorizationTransport
+    from tests.support.execution_authorization import is_authorization_request
+    m01_authorization=ExplicitAuthorizationTransport(None,permitted='none')
+    def transport(**kw):
+        if is_authorization_request(kw.get('tools')):
+            request=json.loads(kw['messages'][-1]['content'])
+            if request['current_request']['text']==freeze['scenario_inputs']['M01']['prompts'][0]:
+                return m01_authorization(**kw)
+            # The M05 owner has its own exact original-input oracle; unknown inputs fail there.
+            return replay(**kw)
+        # The first session deliberately gets an owned answer whose public
+        # projection is corrupted below. The next independent session uses
+        # the actual M05 SDK/plan/tool chain rather than retired draft text.
+        user=next((m['content'] for m in reversed(kw['messages']) if m['role']=='user'),None)
+        if user==freeze['scenario_inputs']['M01']['prompts'][0]:
+            context=json.loads(kw['messages'][0]['content'].split('</accepted_answer_contract>\n',1)[1])
+            args=json.dumps({'content':[{'purpose':'knowledge','text':'当前请求尚无上传文件。'}]})
+            call=NS(index=0,id='terminal',function=NS(name='submit_answer',arguments=args))
+            return iter([NS(choices=[NS(delta=NS(content=None,tool_calls=[call]),finish_reason='tool_calls')])])
+        return replay(**kw)
+    client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
+    manager=AgentManager(client_factory=lambda **kw:client,auxiliary_client_factory=lambda:client.for_purpose())
     app=create_app();app.config["agent_manager"]=manager
     http=app.test_client()
     class Reply:
         def __init__(self,response):
             self.response=response;self.status_code=response.status_code;self.headers=response.headers
+        @property
+        def content(self):return self.response.get_data()
         def raise_for_status(self):
             assert self.status_code<400,self.response.get_data(as_text=True)
         def json(self):return self.response.get_json()
-        def iter_lines(self,decode_unicode=False):
+        def iter_lines(self,decode_unicode=False,chunk_size=512):
             value=self.response.get_data(as_text=True).splitlines()
             return iter(value if decode_unicode else [line.encode() for line in value])
         def __enter__(self):return self
@@ -375,11 +460,11 @@ def test_export_normalizes_only_line_endings_and_still_rejects_missing_content(t
 
 
 @pytest.mark.parametrize("host_gap", [None,{"status":"failed"},{"status":"evidence_insufficient"}])
-def test_completed_turn_uses_reply_identity_and_only_host_failure_stops_dependents(host_gap):
+def test_completed_turn_preserves_reply_identity_and_scores_business_failure(host_gap):
     driver=_driver()
     result={"terminal":"completed","turn_id":"sse-turn","terminal_payload":{"reply_id":"reply1","reply_content":"original"}}
-    answer={"body":"original","turn_id":"publication-turn","source_snapshot":{"requirements":[{"id":"r","withdrawn":False,"gap":host_gap}]},"requirement_outcomes":[{"status":"failed"}]}
+    answer={"body":"original","turn_id":"publication-turn","source_snapshot":{"requirements":[{"id":"r","withdrawn":False,"gap":host_gap}]},"requirement_outcomes":[{'requirement_id':'r',"status":"failed"}]}
     snapshot={"session":{"messages":[{"reply_id":"reply1","role":"assistant","tool_calls":[{"id":"tool1"}]},{"reply_id":"reply1","answer_id":"a1"}]},"accepted_answers":{"a1":answer}}
-    if host_gap and host_gap["status"]=="failed":
-        with pytest.raises(driver.ScenarioFailure,match="host execution failure"):driver._check_turn_publication(result,snapshot)
-    else:driver._check_turn_publication(result,snapshot)
+    score=driver._check_turn_publication(result,snapshot)
+    assert score['status']=='failed' and score['unfinished']==['r']
+    assert score['host_execution_failures']==(['r'] if host_gap and host_gap['status']=='failed' else [])

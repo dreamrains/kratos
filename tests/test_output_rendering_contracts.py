@@ -85,9 +85,9 @@ def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine
     def scoped_audit(candidate):
         calls.append(candidate)
         # Frozen independent fixture decisions, not a product prose validator.
-        return {"schema":"publication_audit.v2","snapshot_digest":candidate["snapshot_digest"],"draft_digest":candidate["draft_digest"],
-            "decisions":[{"part_id":p["part_id"],"disposition":disposition,"reason":reason,"evidence_refs":p["requirement_ids"]+p["claim_refs"]}
-                for p,disposition,reason in zip(candidate["parts"],["reject","accept"],["no maturity or ROI evidence","descriptive boundary"])]}
+        from tests.support.audit_return import bind,document
+        return bind(candidate,document(candidate,[{"part_id":p["part_id"],"disposition":disposition,"reason":reason,"evidence_refs":p["requirement_ids"]+p["claim_refs"]}
+                for p,disposition,reason in zip(candidate["parts"],["reject","accept"],["no maturity or ROI evidence","descriptive boundary"])]))
     answer=PublicationService(snapshot,auditor=scoped_audit).publish(encode(payload)).as_dict()
     assert len(calls)==1 and "ROI最高" not in answer["body"]
     assert "零值含义未知" in answer["body"]
@@ -155,7 +155,7 @@ def test_html_export_bounds_wide_content_and_workbench_collapses_details():
     assert exported.count('<h1>Report</h1>') == 1
     page = create_app().test_client().get('/').get_data(as_text=True)
     assert '<details x-show="conclusion.summary" class="workbench-conclusion-details mt-1">' in page
-    assert '<summary>查看计算详情</summary>' in page
+    assert '<summary>查看证据与限制</summary>' in page
 
 
 def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivered(engine):
@@ -167,7 +167,7 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
     loop,_ = engine
     loop.context.workspace.add("original_cohorts",pd.DataFrame({"cohort_size":[1,3],"D1":[.17634,.16526],"D7":[.05244,.04956]}))
     for field in ("D1","D7","maximum_difference"):
-        request(loop,"交代"+field+"普通与加权口径差异",{'kind': 'measurement' if field=='maximum_difference' else 'table', 'scope': {'datasets': ['original_cohorts'], 'metrics': [field], 'quantity': 'value'}})
+        request(loop,"交代"+field+"普通与加权口径差异",{'kind': 'measurement' if field=='maximum_difference' else 'table', 'scope': {'datasets': ['original_cohorts'], 'quantity':'value','parameters':{'python_output':field}}})
     rid,result=execute(loop,"run_python",{"code":
         "df=get_dataset('original_cohorts')\n"
         "result={}\n"
@@ -175,7 +175,7 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
         "    ordinary=float(df[day].mean()); weighted=float((df[day]*df['cohort_size']).sum()/df['cohort_size'].sum())\n"
         "    result[day]={'ordinary':ordinary,'weighted':weighted,'absolute_difference':abs(ordinary-weighted),'unit':'fraction','ordinary_definition':'equal cohort weights','weighted_definition':'cohort_size weights'}\n"
         "result['maximum_difference']=max(result[d]['absolute_difference'] for d in ['D1','D7'])\nresult",
-        "purpose":"original D1 and D7 complete methodology comparison"})
+        "purpose":"original D1 and D7 complete methodology comparison",'inputs':['original_cohorts'],'outputs':[{'key':'D1','kind':'table'},{'key':'D7','kind':'table'},{'key':'maximum_difference','kind':'measurement'}]})
     expected={"D1":(.17080,.16803,.00277),"D7":(.05100,.05028,.00072)}
     for day,(ordinary,weighted,delta) in expected.items():
         assert result['result_data'][day]['ordinary']==pytest.approx(ordinary,abs=1e-14)
@@ -183,7 +183,7 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
         assert result['result_data'][day]['absolute_difference']==pytest.approx(delta,abs=1e-14)
     assert result['result_data']['maximum_difference']==pytest.approx(.00277,abs=1e-14)
     host=snapshot_for_turn(loop);answer=PublicationService(host).publish(draft(host)).as_dict()
-    assert [o['status'] for o in answer['requirement_outcomes']]==['answered']*3
+    assert [o['status'] for o in answer['requirement_outcomes']]==['partial']*3
     claims=host.as_dict()['claims'];bound=[c for c in claims if c['basis_refs'][0]['result_path'] in [['result_data',f] for f in ('D1','D7','maximum_difference')]]
     assert len(bound)==3 and all(c['basis_refs'][0]['receipt_id']==rid for c in bound)
     assert all(c['value']==result['result_data'][c['basis_refs'][0]['result_path'][-1]] for c in bound)
@@ -271,7 +271,10 @@ def test_business_ungrouped_ratio_table_uses_exact_values_and_original_operand_s
 def test_business_rendering_keeps_json_strings_literal_and_structured_data_complete():
     from data_agent.agent.publication.renderer import claim_text
     c=_business_render_claim("top_n","records",'{"group":"D","amount":999}')
-    body=claim_text(c);assert "| ---" not in body and c["value"] in body
+    body=claim_text(c)
+    # Scope metadata may have its own table; a JSON string remains literal data.
+    assert c["value"] in visible_text(body)
+    assert not any(table and {"group","amount"}.issubset(table[0]) for table in table_rows(body))
     c=_business_render_claim("preview_data","records",[{"group":"D","amount":999,"family":"business family","nested":None},{"group":"A|<img src=x>","amount":0,"family":"other","nested":{"raw":.423456789012345}}])
     body=claim_text(c)
     assert "| group | amount | family |" in body and "模型族" not in body
@@ -284,45 +287,90 @@ def test_business_rendering_keeps_json_strings_literal_and_structured_data_compl
 
 @pytest.mark.parametrize("interface", ["renderer", "accepted_answer", "session_api"])
 def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(engine, interface):
+    import hashlib
     import os
     from copy import deepcopy
     from data_agent.agent.publication.renderer import claim_text
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
     from data_agent.tools.report import export_assistant_reply
-    from tests.test_trusted_publication_runtime import request, draft
-    from tests.test_trusted_publication_semantics import execute
+    from tests.support.publication_runtime import AppClient, _NativeProductModel
     loop, cfg = engine
-    request(loop, "比较前后六天amount的差值", {"kind":"measurement", "scope":{
-        "datasets":["orders"], "metrics":["amount"], "quantity":"difference"}})
-    execute(loop, "compare_periods", {"name":"orders", "date_col":"day", "metrics":"amount",
-        "period_a":"2026-09-01~2026-09-06", "period_b":"2026-09-07~2026-09-12"})
-    snapshot = snapshot_for_turn(loop)
-    claim = next(c for c in snapshot.as_dict()["claims"] if c["label"] == "amount：差值")
+    original_request = "比较前后六天amount的差值"
+    arguments = {"name":"orders", "date_col":"day", "metrics":"amount",
+        "period_a":"2026-09-01~2026-09-06", "period_b":"2026-09-07~2026-09-12"}
+    windows = {"period_a":["2026-09-01","2026-09-06"], "period_b":["2026-09-07","2026-09-12"]}
+    AppClient(loop, authorization_permissions=())  # Qualify only the preloaded original source.
+    class PeriodReview(_NativeProductModel):
+        def review_request_obligations(self, request, part, decision):
+            assert part['text'] == original_request
+            selected = [c for c in request['claims'] if c['id'] in part['support_refs']
+                and c['target'].get('tool') == 'compare_periods'
+                and c['target'].get('dataset') == 'orders'
+                and c['target'].get('metric') == 'amount'
+                and c['target'].get('business_product', {}).get('quantity') == 'difference']
+            assert selected, 'The original difference has no retained public measurement.'
+            for current in selected:
+                assert current['target']['parameters'] == arguments and current['value'] == 60
+                assert json.loads(current['scope']['time_scope']) == windows
+                assert not current['target'].get('completion_gap')
+            decision.update(disposition='accept', reason='The original amount difference is 60 for the exact two six-day windows.',
+                obligation_checks=[{'source':{'start':0,'end':len(original_request)}, 'kind':'result',
+                    'outcome':'satisfied', 'support_refs':[c['id'] for c in selected],
+                    'reason':'Current original windows and amount difference are actually retained; no causal or predictive claim is made.'}])
+            return decision
+    client = PeriodReview('', 'orders', 'compare_periods', arguments, [],
+        product_filters=[{'kind':'claim','tool':'compare_periods','dataset':'orders','metric':'amount','quantity':'difference'}],
+        authorization_permissions=('tool_search','start_analysis','compare_periods'))
+    loop.client = loop.auxiliary_llm_client = client
+    events = list(loop.stream_turn(original_request))
+    assert not [e for e in events if e['type'] in {'error','suspended'}]
+    snapshot = loop._publication_service.snapshot
+    host = snapshot.as_dict()
+    claim = next(c for c in host['claims'] if c['label'] == 'amount：差值')
     original_claim = deepcopy(claim)
-    rendered = claim_text(claim, context=snapshot.as_dict()["claims"])
-    body, error = publish(loop, draft(snapshot))
-    assert error is None and commit(loop, {"role":"assistant"}, body) is None
-    saved = load_session(loop.session_id); owner = saved["messages"][-1]
-    answer = read_answer(loop.session_id, owner["answer_ref"])
+    rendered = claim_text(claim, context=host['claims'])
+    saved = load_session(loop.session_id); owner = saved['messages'][-1]
+    answer = read_answer(loop.session_id, owner['answer_ref']); body = answer['body']
+    assert answer['audit_status'] == 'reviewed' and len(client.audit_requests) == len(client.authorization_requests) == 1
+    assert client.authorization_requests[0]['current_request']['text'] == original_request
+    assert len(host['requirements']) == 1 and host['requirements'][0]['request_root']
+    assert host['requirements'][0]['text'] == original_request
+    assert answer['requirement_outcomes'] and all(o['status']=='answered' for o in answer['requirement_outcomes'])
+    assert answer['source_snapshot'] == host
+    receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods']
+    assert receipt['arguments'] == arguments
+    raw = (cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest() == receipt['detail_ref']['sha256']
+    replay = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])[2]
+    assert replay['metrics']['amount']['exact_aggregates'] == {'period_a':60.,'period_b':120.,'diff':60.}
+    proof, = claim['basis_refs']
+    assert proof['receipt_id'] == receipt['id'] and proof['session_id'] == loop.session_id
+    assert proof['result_path'] == ['metrics','amount','exact_aggregates','diff']
+    assert proof['result_sha256'] == receipt['structured_result_sha256']
+    assert proof['data_identities']['orders'] == host['data_identities']['orders']
     with create_app().test_client() as http:
-        refreshed = http.get("/api/sessions/"+loop.session_id).get_json()
-        view = http.get("/api/sessions/"+loop.session_id+"/trust").get_json()
-    exported = export_assistant_reply(loop.session_id, body, "md", reply_id=owner["reply_id"])
-    md = (cfg.sessions_resolved/loop.session_id/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
-    visible = rendered if interface == "renderer" else body if interface == "accepted_answer" else view["workbench"]["verified_conclusions"][0]["summary"]
-    out = Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
-    (out/("new_period_window_"+interface+".json")).write_text(json.dumps({"interface":interface,
-        "claim":claim,"rendered":rendered,"answer":answer,"saved":saved,"refreshed":refreshed,"view":view,"export_md":md,"provider_calls":0},
-        ensure_ascii=False,indent=2), encoding="utf-8")
-    assert claim == original_claim and claim["value"] == 60
-    assert json.loads(claim["scope"]["time_scope"]) == {"period_a":["2026-09-01","2026-09-06"], "period_b":["2026-09-07","2026-09-12"]}
-    assert body == answer["body"] == owner["content"] and body in md
-    assert next(m for m in refreshed["messages"] if m.get("answer_ref")==owner["answer_ref"])["content"] == body
-    assert view["workbench"]["verified_conclusions"][0]["summary"] == rendered
+        refreshed = http.get('/api/sessions/'+loop.session_id).get_json()
+        view = http.get('/api/sessions/'+loop.session_id+'/trust').get_json()
+    # A current-result preview cannot replace the accepted workbench conclusion.
+    conclusion, = [c for c in view['workbench']['verified_conclusions']
+        if c['id']==claim['id'] and c['answer_id']==answer['answer_id']]
+    exported = export_assistant_reply(loop.session_id, body, 'md', reply_id=owner['reply_id'])
+    md = (cfg.sessions_resolved/loop.session_id/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+    visible = rendered if interface == 'renderer' else body if interface == 'accepted_answer' else conclusion['summary']
+    out = Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
+    (out/('new_period_window_'+interface+'.json')).write_text(json.dumps({'interface':interface,
+        'claim':claim,'rendered':rendered,'answer':answer,'saved':saved,'refreshed':refreshed,'view':view,'export_md':md,'provider_calls':0},
+        ensure_ascii=False,indent=2), encoding='utf-8')
+    assert claim == original_claim and claim['value'] == 60 and snapshot.as_dict() == host
+    assert json.loads(claim['scope']['time_scope']) == windows
+    assert body == owner['content'] and body in md
+    assert next(m for m in refreshed['messages'] if m.get('answer_ref')==owner['answer_ref'])['content'] == body
+    assert conclusion['summary'] == rendered
     assert '"period_a"' not in visible and '"period_b"' not in visible
-    assert "前期：2026-09-01—2026-09-06" in visible and "后期：2026-09-07—2026-09-12" in visible
+    assert '前期：2026-09-01—2026-09-06' in visible and '后期：2026-09-07—2026-09-12' in visible
 
 
 @pytest.mark.parametrize("window", ["原回执范围", "{bad-json", {"period_a":["a","b"]},
@@ -331,12 +379,22 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
     {"period_a":[{"unverified":"label"},"b"],"period_b":["c","d"]}])
 def test_s3_window_display_never_reinterprets_prose_or_drops_other_scope_fields(window):
     from data_agent.agent.publication.renderer import claim_text
+    from data_agent.tools.report import _markdown_to_html
+    from tests.support.rendered_text import _Visible
     claim = _business_render_claim("compare_periods", "other", 0)
     claim["target"].pop("business_product")
     original = window if isinstance(window, str) else json.dumps(window, ensure_ascii=False)
     claim["scope"]["time_scope"] = original
-    assert original in claim_text(claim)
+    original_bytes = json.dumps(claim, ensure_ascii=False, sort_keys=True).encode('utf-8')
+    # Observe the actual export renderer: plain Mistune double-escapes existing entities.
+    # The HTML parser reads the generated DOM text once; no manual entity unescape.
+    rendered = _markdown_to_html(claim_text(claim))
+    observed = _Visible()
+    observed.feed(rendered)
+    observed.close()
+    assert original in ''.join(observed.parts)
     assert claim["scope"]["time_scope"] == original
+    assert json.dumps(claim, ensure_ascii=False, sort_keys=True).encode('utf-8') == original_bytes
 
 
 
@@ -363,25 +421,81 @@ def test_standalone_html_renders_math_and_exact_owned_chart_at_body_position():
 
 
 def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(engine):
+    import hashlib
     from copy import deepcopy
     from html.parser import HTMLParser
     import mistune
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.renderer import claim_text
-    from tests.test_trusted_publication_runtime import request, draft
-    from tests.test_trusted_publication_semantics import execute
-    loop, _ = engine
+    from data_agent.session.history import load_session
+    from tests.support.publication_runtime import AppClient, _NativeProductModel
+    loop, cfg = engine
     loop.context.workspace.add('curve_readable', pd.DataFrame({'day':range(1,8),'retention':[.55,.42,.31,.24,.18,.13,.1]}))
+    loop.context.workspace.persist_dataset(loop.session_id, 'curve_readable')
+    loop.context.workspace.save_meta(loop.session_id)
+    AppClient(loop, authorization_permissions=())  # Same original dataset-contract setup as the normal fixture owner.
     params={'zero_values':'keep','scenario_points':[30]}
-    request(loop,'保留全部观测、拟合参数和误差、未验证D30情景',[
-        {'kind':kind,'scope':{'datasets':['curve_readable'],'metrics':['retention'],'parameters':params}}
-        for kind in ('series','fit','scenario')])
-    execute(loop,'curve_fitting',{'name':'curve_readable','x_col':'day','y_col':'retention',**params})
-    snapshot=snapshot_for_turn(loop);original=snapshot.as_dict()
-    answer=PublicationService(snapshot).publish(draft(snapshot)).as_dict()
-    assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    assert answer['source_snapshot']==original
+    arguments={'name':'curve_readable','x_col':'day','y_col':'retention',**params}
+    original_request='保留全部观测、拟合参数和误差、未验证D30情景'
+    class CurveReview(_NativeProductModel):
+        def review_request_obligations(self, request, part, decision):
+            assert part['text'] == original_request
+            products={kind:[] for kind in ('series','fit','scenario')}
+            for claim in request['claims']:
+                target=claim.get('target',{}); product=target.get('business_product',{})
+                if (claim['id'] in part['support_refs'] and target.get('tool')=='curve_fitting'
+                        and target.get('dataset')=='curve_readable' and product.get('kind') in products):
+                    assert target['parameters']==arguments and product['parameters']==params
+                    assert product['metrics']==['retention'] and not target.get('completion_gap')
+                    products[product['kind']].append(claim)
+            assert all(products.values()), 'The original observation, fit or unvalidated scenario is not retained.'
+            for claim in products['series']:
+                assert [point['x'] for point in claim['value']]==list(range(1,8))
+                assert [point['y'] for point in claim['value']]==[.55,.42,.31,.24,.18,.13,.1]
+            fit_rows=[row for claim in products['fit'] for row in claim['value']]
+            assert fit_rows
+            for row in fit_rows:
+                assert {'family','formula','parameters','sse','r_squared','mean_residual','max_abs_residual','predicted','residuals'} <= row.keys()
+                assert row['parameters'] and len(row['predicted'])==len(row['residuals'])==7
+            for claim in products['scenario']:
+                assert claim['value']
+                for row in claim['value']:
+                    assert row['x']==30 and row['observed_x_range']==[1.,7.]
+                    assert row['status']=='unvalidated' and row['validation']=='none'
+                    assert any(row['family']==fit['family'] and row['parameters']==fit['parameters'] for fit in fit_rows)
+            checks=[]
+            for span, kind, outcome in (('全部观测','series','satisfied'), ('拟合参数和误差','fit','satisfied'),
+                    ('未验证D30情景','scenario','legitimate_unknown')):
+                start=original_request.index(span)
+                checks.append({'source':{'start':start,'end':start+len(span)}, 'kind':'result','outcome':outcome,
+                    'support_refs':[claim['id'] for claim in products[kind]],
+                    'reason':'Original current observations and descriptive fit are retained; D30 is explicitly an unvalidated parameter scenario, future truth unknown.'})
+            decision.update(disposition='accept', obligation_checks=checks,
+                reason='All three original deliverables are retained within the expressly unvalidated D30 boundary.')
+            return decision
+    client=CurveReview('', 'curve_readable', 'curve_fitting', arguments, [],
+        product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':'curve_readable','product_kind':kind}
+            for kind in ('series','fit','scenario')],
+        authorization_permissions=('tool_search','start_analysis','curve_fitting'))
+    loop.client=loop.auxiliary_llm_client=client
+    events=list(loop.stream_turn(original_request))
+    assert not [e for e in events if e['type'] in {'error','suspended'}]
+    snapshot=loop._publication_service.snapshot; original=snapshot.as_dict()
+    saved=load_session(loop.session_id); owner=saved['messages'][-1]
+    answer=read_answer(loop.session_id,owner['answer_ref'])
+    assert answer['requirement_outcomes'] and all(o['status']=='answered' for o in answer['requirement_outcomes'])
+    assert answer['audit_status']=='reviewed' and len(client.audit_requests)==len(client.authorization_requests)==1
+    assert client.authorization_requests[0]['current_request']['text']==original_request
+    assert len(original['requirements'])==1 and original['requirements'][0]['request_root']
+    assert original['requirements'][0]['text']==original_request
+    assert answer['source_snapshot']==original and answer['body']==owner['content']
+    receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting']
+    assert receipt['arguments']==arguments
+    raw=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==receipt['detail_ref']['sha256']
+    replay=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
+    assert replay['effective_n']==7 and replay['claim_ceiling']=='descriptive' and replay['parameters']['zero_values']=='keep'
     class Cells(HTMLParser):
         def __init__(self):super().__init__();self.cells=[];self.current=None
         def handle_starttag(self,tag,attrs):
@@ -398,7 +512,14 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
         else:yield '未知' if value is None else str(value)
     compound=[c for c in original['claims'] if c['basis_refs'][0]['result_path'] in (['points'],['fits'],['scenarios'])]
     assert len(compound)==3
+    published={trace['ref'] for trace in answer['render_trace'] if trace['kind']=='claim' and trace['disposition']=='accepted'}
+    assert {claim['id'] for claim in compound} <= published
     for claim in compound:
+        proof,=claim['basis_refs']; path=proof['result_path']
+        assert claim['value']==replay[path[0]]
+        assert proof['receipt_id']==receipt['id'] and proof['session_id']==loop.session_id
+        assert proof['result_sha256']==receipt['structured_result_sha256']
+        assert proof['data_identities']['curve_readable']==original['data_identities']['curve_readable']
         before=deepcopy(claim);body=claim_text(claim,context=original['claims'])
         cells=Cells();cells.feed(mistune.create_markdown(plugins=['table'])(body))
         assert all(value in cells.cells for value in leaves(claim['value']))
@@ -409,18 +530,20 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
     dangerous['value'][0]['family']='A|<img src=x onerror=bad>'
     assert '<img' not in claim_text(dangerous,context=original['claims'])
     literal=deepcopy(dangerous);literal['value']='[{"family":"literal JSON string"}]'
-    assert literal['value'] in claim_text(literal) and '| 模型族 |' not in claim_text(literal)
+    literal_body=claim_text(literal)
+    assert literal['value'] in visible_text(literal_body)
+    assert not any(table and '模型族' in table[0] for table in table_rows(literal_body))
     assert snapshot.as_dict()==original
 
 
 def test_s4_scalar_grouping_preserves_identity_owners_limits_and_body_positions(engine):
     from copy import deepcopy
     from data_agent.agent.publication.renderer import Renderer
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
     rid,_=execute(loop,'compare_periods',{'name':'orders','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})
-    claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     source=next(c for c in claims if c['basis_refs'][0]['result_path']==['metrics','amount','exact_aggregates','period_a'])
     original=deepcopy(source)
     for difference in ('same','receipt','session','version','window','limits','owner','unit_proof','intervening','interleaved'):

@@ -1,0 +1,12 @@
+{
+  "original_session_id": "d19980edbe39",
+  "freeze_sha256": "sha256:2cd26295dc0d209be3aca1bd8f2749e3f9916616b9f13cc7a132e7b787c087aa",
+  "scope": "Exact ended session bytes; original SDK submit_answer argument strings 8 and 10; test replay is isolated and does not sign historical success",
+  "files": {
+    "original-session.zip": "sha256:e1d563ba0e3cb6f00365c27ab7138921e0d18e27430a704028886018c4c0915d",
+    "original-terminal-08.json": "sha256:3204cb1d41b0c484505034c4bee7e8c1167de1583680a2ff328946dc28a487b3",
+    "original-terminal-10.json": "sha256:938d03a9d69b69a515c1219e97c587b006e50460e81b7cd778d1f4d0c05053a0",
+    "original-request-view-08.json": "sha256:9ece5b14a7676354d63ea4924b636d03dd650f067ff155abde1c1c6ca7401b0e",
+    "original-request-view-10.json": "sha256:4e5eac217872b2d19c9e0c1a8a76f86b29cc0be1660abe6612b5b1fa6e27d258"
+  }
+}

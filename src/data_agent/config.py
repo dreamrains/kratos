@@ -17,6 +17,7 @@ class AgentConfig(BaseSettings):
     api_base: Optional[str] = Field(alias="API_BASE", default=None)
     api_key: Optional[str] = Field(alias="API_KEY", default=None)
     max_tokens: Optional[int] = Field(alias="MAX_TOKENS", default=None)
+    llm_timeout_seconds: float = Field(alias="LLM_TIMEOUT_SECONDS", default=120, gt=0, allow_inf_nan=False)
     quality_judge_model: Optional[str] = Field(alias="QUALITY_JUDGE_MODEL", default=None)
     # Endpoint overrides take precedence over local model metadata. Unknown
     # capacity must be configured before dispatch, never guessed from a name.

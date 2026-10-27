@@ -104,8 +104,16 @@ class TestPhase1IntentClassification:
 
     def test_vague_input_gets_non_trivial_intent(self):
         """Vague inputs like '看看数据' should not default to simple_response."""
-        intent = self.plan("帮我看下这份数据", "- main: 100 rows x 5 cols")
+        from types import SimpleNamespace
+        calls=[]
+        def classify(messages, **kwargs):
+            calls.append(messages)
+            return SimpleNamespace(text=json.dumps({'intent_type':'intent_negotiation','ambiguities':[]}))
+        client=SimpleNamespace(manages_request_timeout=True,chat=classify)
+        intent = self.plan("帮我看下这份数据", "- main: 100 rows x 5 cols", llm_client=client)
         assert intent.intent_type not in ("simple_response",)
+        assert len(calls)==1 and "帮我看下这份数据" in calls[0][-1]["content"]
+        assert "- main: 100 rows x 5 cols" in calls[0][-1]["content"]
 
     def test_intent_with_real_game_data_context(self):
         """Intent classification with real game data context."""
@@ -129,7 +137,9 @@ class TestPhase1PromptArchitecture:
             tool_list="", user_input="谢谢", proficiency="intermediate",
         )
         assert "get_analysis_summary" in prompt  # conversation has read-only tool
-        assert "Mermaid" not in prompt
+        assert '本次工具视图：。' in prompt
+        assert '未提供的能力可经tool_search查找' in prompt
+        assert '不写Mermaid数值图或猜图表路径' in prompt
 
     def test_analysis_level_has_full_content(self):
         from data_agent.agent.prompts import build_system_prompt
@@ -148,8 +158,10 @@ class TestPhase1PromptArchitecture:
             tool_list="quick_profile, ask_user_question",
             user_input="帮我看看这份数据有什么值得分析的",
         )
-        assert "分析策略表" in prompt
-        assert "Mermaid" in prompt
+        assert '理解原请求，提出必要的目标和方法选择' in prompt
+        assert '方法的适用条件和结果限制必须保留' in prompt
+        assert '本次工具视图：quick_profile, ask_user_question。' in prompt
+        assert prompt.count('你是数据分析助手，也是本轮唯一语义入口')==1
 
     def test_quick_level_compact(self):
         from data_agent.agent.prompts import build_system_prompt
@@ -164,20 +176,18 @@ class TestPhase1PromptArchitecture:
 class TestPhase1ErrorRecovery:
     """Phase 1.3: Context-aware error recovery."""
 
-    def test_missing_column_recovery_hint(self):
-        from data_agent.tools.registry import _classify_error, _build_recovery_hint
-        error = json.dumps({"error": "列 'revenue_2024' 不存在"}, ensure_ascii=False)
-        assert _classify_error(error) == "missing_column"
-        hint = _build_recovery_hint(error)
-        assert "preview_data" in hint or "describe_dataset" in hint
+    def test_located_missing_column_keeps_producer_policy(self):
+        from data_agent.tools.registry import ToolResult,registry
+        error={'error':"列 'revenue_2024' 不存在",'error_type':'missing_column','path':['columns',0],
+               'fault_scope':'call','recoverability':'continue'}
+        result=ToolResult.from_str(json.dumps(error,ensure_ascii=False))
+        assert result.data['code']=='missing_column' and result.data['path']==['columns',0]
+        assert json.loads(registry.format_result('analyze_time_series',result))==result.data
 
-    def test_type_mismatch_recovery_hint(self):
-        from data_agent.tools.registry import _classify_error, _build_recovery_hint
-        error = json.dumps({"error": "无法转换类型: column 'date' is not numeric"}, ensure_ascii=False)
-        cat = _classify_error(error)
-        # May classify as type_mismatch or other category depending on error text
-        hint = _build_recovery_hint(error)
-        assert "恢复建议" in hint or "检查" in hint
+    def test_untyped_error_text_does_not_guess_a_repair_or_relax_stop(self):
+        from data_agent.tools.registry import ToolResult
+        result=ToolResult(summary=json.dumps({'error':"无法转换类型: column 'date' is not numeric"}))
+        assert result.data['code']=='tool_execution_error' and result.data['recoverability']=='stop'
 
     def test_tool_specific_recovery_hint(self):
         from data_agent.tools.registry import registry
@@ -186,12 +196,12 @@ class TestPhase1ErrorRecovery:
         assert tool is not None
         assert tool.recovery_hint != ""
 
-    def test_format_result_appends_hint(self):
+    def test_format_result_keeps_one_error_object(self):
         from data_agent.tools.registry import registry, ToolResult
         registry._ensure_discovered()
         result = ToolResult(summary='{"error": "数据集 nonexistent 不存在"}')
         formatted = registry.format_result("list_data", result)
-        assert "恢复建议" in formatted
+        assert json.loads(formatted)==result.data and '恢复建议' not in formatted
 
     def test_real_data_wrong_column_error_recovery(self):
         """Load real data, use wrong column name, verify recovery hint."""
@@ -489,7 +499,7 @@ class TestPhase3ConfidenceCalibration:
 
     def test_high_confidence_small_sample_downgraded(self, engine):
         from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_claims
+        from data_agent.agent.publication.native import resolve_native_products
         from tests.test_trusted_publication_semantics import execute
         loop, _ = engine
         rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
@@ -500,12 +510,12 @@ class TestPhase3ConfidenceCalibration:
         annotation=loop.context.analysis_state.evidence_records[-1]
         assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
         assert not annotation["statistical_inference"]
-        facts=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
     def test_high_confidence_small_sample_descriptive_not_downgraded(self, engine):
         from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_claims
+        from data_agent.agent.publication.native import resolve_native_products
         from tests.test_trusted_publication_semantics import execute
         loop, _ = engine
         rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
@@ -516,12 +526,12 @@ class TestPhase3ConfidenceCalibration:
         annotation=loop.context.analysis_state.evidence_records[-1]
         assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
         assert not annotation["statistical_inference"]
-        facts=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
     def test_high_confidence_non_significant_downgraded(self, engine):
         from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_claims
+        from data_agent.agent.publication.native import resolve_native_products
         from tests.test_trusted_publication_semantics import execute
         loop, _ = engine
         rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
@@ -532,12 +542,12 @@ class TestPhase3ConfidenceCalibration:
         annotation=loop.context.analysis_state.evidence_records[-1]
         assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
         assert not annotation["statistical_inference"]
-        facts=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
     def test_high_confidence_no_limitations_warned(self, engine):
         from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_claims
+        from data_agent.agent.publication.native import resolve_native_products
         from tests.test_trusted_publication_semantics import execute
         loop, _ = engine
         rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
@@ -548,12 +558,12 @@ class TestPhase3ConfidenceCalibration:
         annotation=loop.context.analysis_state.evidence_records[-1]
         assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
         assert not annotation["statistical_inference"]
-        facts=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
     def test_medium_confidence_not_downgraded(self, engine):
         from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_claims
+        from data_agent.agent.publication.native import resolve_native_products
         from tests.test_trusted_publication_semantics import execute
         loop, _ = engine
         rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
@@ -564,12 +574,12 @@ class TestPhase3ConfidenceCalibration:
         annotation=loop.context.analysis_state.evidence_records[-1]
         assert annotation["confidence"]=='medium' and not annotation.get("confidence_auto_downgraded")
         assert not annotation["statistical_inference"]
-        facts=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
     def test_record_evidence_auto_downgrades(self, engine):
         from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_claims
+        from data_agent.agent.publication.native import resolve_native_products
         from tests.test_trusted_publication_semantics import execute
         loop, _ = engine
         rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
@@ -580,7 +590,7 @@ class TestPhase3ConfidenceCalibration:
         annotation=loop.context.analysis_state.evidence_records[-1]
         assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
         assert not annotation["statistical_inference"]
-        facts=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
 
@@ -610,9 +620,8 @@ class TestPhase3ConversationMode:
             reset_current_context(token)
 
     def test_conversation_prompt_mentions_summary_tool(self):
-        from data_agent.agent.prompts import build_system_prompt, AGENT_CONVERSATION
-        # The conversation template itself mentions get_analysis_summary
-        assert "get_analysis_summary" in AGENT_CONVERSATION
+        from data_agent.agent.prompts import MAIN_AGENT_ROLE
+        assert "get_analysis_summary" in MAIN_AGENT_ROLE
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -690,10 +699,9 @@ class TestPhase4MultiDataset:
                         assert found, f"Expected shared columns between banner/iap, got {all_shared}"
 
     def test_multi_dataset_strategy_in_prompt(self):
-        from data_agent.agent.prompts import AGENT_ANALYSIS
-        # The multi-dataset strategy is in AGENT_ANALYSIS template
-        assert "多数据集" in AGENT_ANALYSIS
-        assert "merge" in AGENT_ANALYSIS
+        from data_agent.agent.prompts import MAIN_AGENT_ROLE
+        assert "多数据集" in MAIN_AGENT_ROLE
+        assert "merge" in MAIN_AGENT_ROLE
 
 
 class TestPhase4Proficiency:
@@ -738,6 +746,20 @@ class TestPhase4Proficiency:
         assert "方法论" in prompt or "显著性" in prompt
 
 
+def _phase_original_read_batch(loop, calls):
+    """Exercise actual current scheduling/admission/receipts in original order."""
+    from tests.support.publication_runtime import kernel_response
+    response=kernel_response(loop,calls)
+    loop.messages.append({'role':'assistant','content':'','tool_calls':[
+        {'id':c.id,'type':'function','function':{'name':c.name,'arguments':json.dumps(c.arguments,ensure_ascii=False)}} for c in calls]})
+    events=list(loop._process_tool_calls(response,round_num=1))
+    assert not [e for e in events if e['type'] in {'error','suspended'}],events
+    results=[e for e in events if e['type']=='tool_result']
+    assert [e['tool_call_id'] for e in results]==[c.id for c in calls]
+    messages={m['tool_call_id']:m for m in loop.messages if m.get('role')=='tool'}
+    return [(c,messages[c.id]['content'],e['web']) for c,e in zip(calls,results)]
+
+
 class TestPhase4ParallelExecution:
     """Phase 4.5: Parallel execution of read-only tools."""
 
@@ -764,74 +786,111 @@ class TestPhase4ParallelExecution:
         for tool in write_expected:
             assert tool not in ro, f"{tool} should NOT be read-only"
 
-    def test_parallel_describe_and_preview(self):
-        """Run describe_dataset and preview_data in parallel on real data."""
-        from data_agent.agent.loop import AgentLoop
-        from data_agent.session.workspace import Workspace
-        from data_agent.tools.registry import registry
-
-        registry._ensure_discovered()
-        ws = _fresh_workspace()
+    def test_parallel_describe_and_preview(self, engine):
+        """Original real data/order through current batch owner, no private alias."""
+        from data_agent.llm.client import ToolCall
+        loop, _ = engine
         df = _load_excel("游戏互推.xlsx")
-        ws.add("game_cross", df)
+        loop.context.workspace.add("game_cross", df)
+        calls=[ToolCall('call_describe','describe_dataset',{'name':'game_cross'}),
+               ToolCall('call_preview','preview_data',{'name':'game_cross','n':3})]
+        results=_phase_original_read_batch(loop,calls)
+        assert len(results)==2
+        assert results[0][0].id=='call_describe' and results[1][0].id=='call_preview'
+        assert 'game_cross' in results[0][1]
+        assert len(results[1][1])>0
+        assert results[0][2]['data']['shape']['rows']==len(df)
+        assert results[1][2]['data']['rows']==min(3,len(df))
+        assert results[1][2]['data']['observation']['source_rows']==len(df)
 
-        with patch("data_agent.agent.loop.AgentLoop._ensure_mcp_initialized"):
-            loop = AgentLoop(session_id="test_parallel_real")
-            loop.context.workspace = ws
-
-        mock_tc1 = MagicMock()
-        mock_tc1.id = "call_describe"
-        mock_tc1.name = "describe_dataset"
-        mock_tc1.arguments = {"name": "game_cross"}
-
-        mock_tc2 = MagicMock()
-        mock_tc2.id = "call_preview"
-        mock_tc2.name = "preview_data"
-        mock_tc2.arguments = {"name": "game_cross", "n": 3}
-
-        results = loop._execute_tools_parallel([mock_tc1, mock_tc2])
-
-        assert len(results) == 2
-        assert results[0][0].id == "call_describe"
-        assert results[1][0].id == "call_preview"
-
-        # Verify describe result contains dataset info
-        desc_content = results[0][1]
-        assert "game_cross" in desc_content
-
-        # Verify preview result has content
-        preview_content = results[1][1]
-        assert len(preview_content) > 0
-
-    def test_parallel_with_large_dataset(self):
-        """Parallel execution with 13K+ row dataset."""
-        from data_agent.agent.loop import AgentLoop
-        from data_agent.session.workspace import Workspace
-        from data_agent.tools.registry import registry
-
-        registry._ensure_discovered()
-        ws = _fresh_workspace()
+    def test_parallel_with_large_dataset(self, engine):
+        """Original large-data calls keep order; the exact duplicate stays refused."""
+        import hashlib
+        from data_agent.llm.client import ToolCall
+        from data_agent.agent.context import use_agent_context
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.config import get_config
+        from tests.support.publication_runtime import kernel_response
+        loop, _ = engine
         df = _load_excel("省钱卡0201到0510购卡用户付费数据.xlsx")
-        ws.add("savings", df)
-
-        with patch("data_agent.agent.loop.AgentLoop._ensure_mcp_initialized"):
-            loop = AgentLoop(session_id="test_parallel_large")
-            loop.context.workspace = ws
-
-        mock_tc1 = MagicMock()
-        mock_tc1.id = "call_describe1"
-        mock_tc1.name = "describe_dataset"
-        mock_tc1.arguments = {"name": "savings"}
-
-        mock_tc2 = MagicMock()
-        mock_tc2.id = "call_describe2"
-        mock_tc2.name = "describe_dataset"
-        mock_tc2.arguments = {"name": "savings"}
-
-        results = loop._execute_tools_parallel([mock_tc1, mock_tc2])
+        loop.context.workspace.add("savings", df)
+        calls=[ToolCall('call_describe1','describe_dataset',{'name':'savings'}),
+               ToolCall('call_describe2','describe_dataset',{'name':'savings'})]
+        response = kernel_response(loop, calls)
+        loop.messages.append({'role': 'assistant', 'content': '', 'tool_calls': [
+            {'id': call.id, 'type': 'function', 'function': {'name': call.name,
+             'arguments': json.dumps(call.arguments, ensure_ascii=False)}} for call in calls]})
+        events = list(loop._process_tool_calls(response, round_num=1))
+        assert not [event for event in events if event['type'] == 'suspended'], events
+        results = [event for event in events if event['type'] == 'tool_result']
         assert len(results) == 2
-        for _, content, _structured_data, _binding in results:
-            assert "error" not in content.lower()[:30]
+        assert [event['tool_call_id'] for event in results] == ['call_describe1', 'call_describe2']
+        messages = [m for m in loop.messages if m.get('role') == 'tool' and m.get('tool_call_id') in {'call_describe1', 'call_describe2'}]
+        assert [m['tool_call_id'] for m in messages] == ['call_describe1', 'call_describe2']
+        assert 'error' not in messages[0]['content'].lower()[:30]
+        assert results[0]['web']['data']['shape']['rows'] == len(df)
+        # Failure details belong to the canonical tool message; Web exposes a safe summary.
+        original_refusal = messages[1]['content']
+        refused, decoded_end = json.JSONDecoder().raw_decode(original_refusal)
+        suffix = original_refusal[decoded_end:]
+        assert suffix.startswith(' [detail: ') and suffix.endswith(']')
+        detail_name = suffix[len(' [detail: '):-1]
+        detail_relative = Path(detail_name)
+        error_own = (get_config().sessions_resolved / loop.session_id).resolve()
+        assert not detail_relative.is_absolute() and '..' not in detail_relative.parts
+        error_detail_path = (error_own / detail_relative).resolve()
+        assert error_detail_path.is_relative_to(error_own / 'tool_outputs')
+        error_raw = error_detail_path.read_bytes()
+        assert json.loads(error_raw) == refused
+        # A failed detail has no successful receipt or frozen digest authority.
+        # Record its actual owned original bytes; never grant it fact authority.
+        error_detail_observation = {'path': detail_name,
+            'actual_sha256': 'sha256:' + hashlib.sha256(error_raw).hexdigest(),
+            'raw_result': error_raw.decode('utf-8')}
+        public_web = results[1]['web']
+        assert public_web['status'] == 'failed' and set(public_web) == {'summary', 'status'}
+        assert refused['error'] not in public_web['summary']
+        from data_agent.session.public_messages import public_messages
+        projected, = [m for m in public_messages(loop.messages, loop.session_id)
+            if m.get('role') == 'tool' and m.get('tool_call_id') == 'call_describe2']
+        assert projected['content'] == public_web['summary'] and 'tool_issue' not in projected
+        assert refused['error'] not in projected['content']
+        assert messages[1]['content'] == original_refusal
+        assert refused['code'] == refused['error_type'] == 'execution_guard' and refused['phase'] == 'admission'
+        assert 'Low-value duplicate tool call for describe_dataset' in refused['error']
+        assert messages[1]['tool_issue']['code'] == 'execution_guard'
+        assert {key: refused[key] for key in ('code', 'phase', 'fault_scope', 'recoverability', 'path')} == {
+            key: messages[1]['tool_issue'][key] for key in ('code', 'phase', 'fault_scope', 'recoverability', 'path')}
+        errors = [event for event in events if event['type'] == 'error']
+        assert len(errors) == 1 and errors[0]['code'] == 'execution_guard' and errors[0]['message'] == refused['error']
+        receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
+        assert len(receipts) == 1 and receipts[0]['tool_call_id'] == 'call_describe1'
+        assert not any(r.get('tool_call_id') == 'call_describe2' for r in loop.context.analysis_state.tool_receipts)
+        with use_agent_context(loop.context):
+            _, receipt, native, binding = load_receipt_result(session_id=loop.session_id, receipt_id=receipts[0]['id'])
+            assert binding['data_identities']['savings'] == loop.context.workspace._publication_data_identity('savings')
+        own = (get_config().sessions_resolved / loop.session_id).resolve()
+        path = (own / receipt['detail_ref']['path']).resolve()
+        assert path.is_relative_to(own / 'tool_outputs')
+        raw = path.read_bytes()
+        assert 'sha256:' + hashlib.sha256(raw).hexdigest() == receipt['detail_ref']['sha256']
+        assert json.loads(raw) == native == results[0]['web']['data']
+        assert native['dataset'] == 'savings' and native['shape'] == {'rows': len(df), 'columns': len(df.columns)}
+        assert [field['name'] for field in native['field_statistics']] == list(df.columns)
+        observation_dir = own / 'test_observations'
+        observation_dir.mkdir(exist_ok=True)
+        (observation_dir / 'parallel_describe_original.json').write_text(json.dumps({
+            'scope': 'original large-table scheduling and duplicate guard; statistical oracle remains with producer tests',
+            'ordered_call_ids': [call.id for call in calls],
+            'arguments': [call.arguments for call in calls],
+            'first_success': {'receipt_id': receipt['id'], 'detail_ref': receipt['detail_ref'],
+                'raw_result': raw.decode('utf-8'), 'native_payload': native,
+                'full_identity': binding['data_identities']['savings']},
+            'second_refusal': {'tool_call_id': 'call_describe2', 'native_error': refused,
+                'canonical_content': original_refusal, 'actual_private_detail': error_detail_observation,
+                'public_web': public_web, 'public_message': projected},
+            'successful_call_ids': [row['tool_call_id'] for row in receipts]},
+            ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -882,7 +941,10 @@ class TestCrossPhaseIntegration:
         # Tool returns error about insufficient data
         error_result = ToolResult(summary=json.dumps({"error": "数据点太少，无法进行时间序列分析"}))
         formatted = registry.format_result("analyze_time_series", error_result)
-        assert "恢复建议" in formatted
+        parsed=json.loads(formatted)
+        assert parsed['error']=='数据点太少，无法进行时间序列分析'
+        assert parsed['recoverability']=='stop' and parsed['code']=='tool_execution_error'
+        assert '恢复建议' not in formatted
 
         # Regression check
         msg = state.check_regression_triggers("analyze_time_series", error_result.to_cli())

@@ -169,51 +169,44 @@ class TestRecordAnalysisSpec:
         assert "error" in result
 
 
-class TestRecordAnalysisPlan:
-    def test_valid_plan(self):
-        from data_agent.tools.analysis_flow import record_analysis_plan
-        ctx = _add_banner_contract(_make_ctx("plan_test"))
+class TestInternalPlanTransaction:
+    def _original(self,ctx,depth=None):
+        raw=_stage3c0b_plan(depth)
+        # These are explicit original test requirements, not method products
+        # promoted to user obligations by a public model proposal.
+        for i,step in enumerate(raw['method_plan']):
+            step['required_deliveries']=[{'requirement_id':'fixture','kind':'measurement',
+                'label':'Original banner '+str(i),'scope':{'datasets':['banner'],
+                'quantity':'rows' if i==0 else 'sum',**({'metrics':['click_rate']} if i else {})}}]
+        return bind_plan_fixture(ctx.analysis_state,raw)
+
+    @pytest.mark.parametrize('depth',[None,'lightweight','standard','comprehensive'])
+    def test_original_plan_and_depth_commit_atomically_in_the_domain(self,depth):
+        from data_agent.tools.analysis_flow import commit_analysis_plan
+        from data_agent.tools.registry import registry
+        ctx=_add_banner_contract(_make_ctx('original_internal_'+str(depth)))
         with use_agent_context(ctx):
-            result = json.loads(record_analysis_plan(json.dumps(bind_plan_fixture(ctx.analysis_state, _stage3c0b_plan()))))
+            raw=self._original(ctx,depth)
+            result=commit_analysis_plan(raw)
+        assert 'record_analysis_plan' not in registry.tool_names
+        assert result['plan']['id'] and result['plan']['goal']==raw['goal']
+        assert len(result['workflow']['task_ids'])==len(raw['method_plan'])
+        assert result['workflow']['started_task_id'] in result['workflow']['task_ids']
+        assert [s['step_id'] for s in result['plan']['method_plan']]==[s['step_id'] for s in raw['method_plan']]
+        if depth is not None:assert result['plan']['depth']==depth
 
-        assert result["type"] == "analysis_plan"
-        assert result["analysis_plan_id"]
-
-    def test_valid_plan_accepts_object_input(self):
-        from data_agent.tools.analysis_flow import record_analysis_plan
-        ctx = _add_banner_contract(_make_ctx("plan_object_test"))
+    @pytest.mark.parametrize('fault',['missing_version','invalid_depth'])
+    def test_invalid_original_plan_does_not_mutate_the_domain(self,fault):
+        from copy import deepcopy
+        from data_agent.tools.analysis_flow import commit_analysis_plan
+        from data_agent.agent.publication.contracts import ContractError
+        ctx=_add_banner_contract(_make_ctx('invalid_internal_'+fault))
         with use_agent_context(ctx):
-            result = json.loads(record_analysis_plan(bind_plan_fixture(ctx.analysis_state, _stage3c0b_plan())))
-
-        assert result["type"] == "analysis_plan"
-        assert result["analysis_plan_id"]
-        assert result["workflow"]["started_task_id"] in result["workflow"]["task_ids"]
-
-    def test_missing_fields(self):
-        from data_agent.tools.analysis_flow import record_analysis_plan
-        ctx = _make_ctx()
-        with use_agent_context(ctx):
-            result = json.loads(record_analysis_plan(json.dumps({"goal": "test"})))
-        assert "error" in result
-
-    def test_invalid_depth(self):
-        from data_agent.tools.analysis_flow import record_analysis_plan
-        ctx = _add_banner_contract(_make_ctx())
-        with use_agent_context(ctx):
-            plan = bind_plan_fixture(ctx.analysis_state, _stage3c0b_plan(depth="invalid_depth"))
-            result = json.loads(record_analysis_plan(json.dumps(plan)))
-        assert "error" in result
-        assert result["error_type"]=="invalid_plan_shape"
-        assert result["details"]["fields"][0]["path"]==["depth"]
-
-    def test_valid_depth_values(self):
-        from data_agent.tools.analysis_flow import record_analysis_plan
-        for depth in ("lightweight", "standard", "comprehensive"):
-            ctx = _add_banner_contract(_make_ctx(f"depth_{depth}"))
-            with use_agent_context(ctx):
-                plan = bind_plan_fixture(ctx.analysis_state, _stage3c0b_plan(depth=depth))
-                result = json.loads(record_analysis_plan(json.dumps(plan)))
-            assert "error" not in result
+            raw={'goal':'test'} if fault=='missing_version' else self._original(ctx,'invalid_depth')
+            before=deepcopy(ctx.analysis_state.to_dict())
+            with pytest.raises((ValueError,ContractError)) as error:commit_analysis_plan(raw)
+            if fault=='invalid_depth':assert error.value.code=='invalid_plan_shape'
+            assert ctx.analysis_state.to_dict()==before
 
 
 class TestAnalysisFlowControllerLegacyCutover:

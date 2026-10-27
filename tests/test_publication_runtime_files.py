@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import published_refs
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: files. Shared fixtures have one owner."""
 from copy import deepcopy
@@ -68,7 +69,7 @@ def test_quality_closed_adapter_rejects_false_diagnostic_or_scope(engine,monkeyp
             else:diag.setdefault("iqr",{})["effective_n" if fault=="effective_n" else "bounds"]=999
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("phase", ["planning","synthesis","error"])
@@ -123,8 +124,8 @@ def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export
     assert values["column_diagnostics"][0]["iqr"]["outlier_count"]==({"clean":0,"constant":None,"empty":None,"all_missing":None,"non_finite":0,"tiny_bounds":1}[case])
     assert "诊断" in answer["body"] and "就绪" in answer["body"]
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="detect_data_quality")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and len(receipt["required_delivery_ids"])==4
-    assert model.calls==["describe_dataset","record_analysis_plan","detect_data_quality"]
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis","detect_data_quality"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
@@ -218,20 +219,27 @@ def test_normal_app_file_failure_after_formal_success_preserves_download_save_re
         old_files=[e for e in json.loads((own/"artifacts.json").read_bytes()) if e["type"]=="file"]
         loop=manager.get(sid);before={r["id"] for r in loop.context.analysis_state.tool_receipts if r["tool_name"]==tool}
         args={"path":"output/document.txt","content":"new complete payload"} if tool=="write_file" else {"path":"output/document.txt","old_text":"original","new_text":"new"}
-        model.content="按当前新要求"+("重写" if tool=="write_file" else "编辑")+"指定文件并交付本次实际效果。";model.tool=tool;model.args=args;model.specs=[_operation_spec(tool,args,[])];model.step=0;model.calls=[]
+        model=_NativeProductModel("按当前新要求"+("重写" if tool=="write_file" else "编辑")+"指定文件并交付本次实际效果。",
+            None,tool,args,[_operation_spec(tool,args,[])])
+        loop.client=loop.auxiliary_llm_client=model
+        accepted=deepcopy(loop.context.analysis_state.accepted_answers)
         with monkeypatch.context() as fault:
-            fired=_file_write_fault(fault,destination,phase);saved,answer=turn(http)
-        assert fired==[phase] and answer["requirement_outcomes"][-1]["status"]!="answered",answer
+            fired=_file_write_fault(fault,destination,phase)
+            response=http.post("/api/chat",json={"session_id":sid,"message":model.content})
+            events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
+        ends=[d for e,d in events if e=="turn_end"]
+        assert fired==[phase] and len(ends)==1 and ends[0]["status"]=="failed",events
+        assert loop.context.analysis_state.accepted_answers==accepted
         assert destination.read_bytes()==old and http.get(url).data==old
         assert [e for e in json.loads((own/"artifacts.json").read_bytes()) if e["type"]=="file"]==old_files
         assert read_answer(sid,first_saved["answer_ref"])==first
         assert {r["id"] for r in loop.context.analysis_state.tool_receipts if r["tool_name"]==tool}==before
-        assert any(m.get("answer_ref")==saved["answer_ref"] for m in http.get("/api/sessions/"+sid).get_json()["messages"])
-        exported=export_assistant_reply(sid,answer["body"],"md");assert answer["body"] in (own/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+        assert any(m.get("answer_ref")==first_saved["answer_ref"] for m in http.get("/api/sessions/"+sid).get_json()["messages"])
+        exported=export_assistant_reply(sid,first["body"],"md");assert first["body"] in (own/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     app.config["agent_manager"]=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     with app.test_client() as http:
         assert http.get(url).data==old
-        assert any(m.get("answer_ref")==saved["answer_ref"] for m in http.get("/api/sessions/"+sid).get_json()["messages"])
+        assert any(m.get("answer_ref")==first_saved["answer_ref"] for m in http.get("/api/sessions/"+sid).get_json()["messages"])
 
 
 @pytest.mark.parametrize("structured", [True,False])
@@ -324,7 +332,7 @@ def test_type_advice_closed_adapter_rejects_false_rule_scope_or_source(engine,mo
         else:result["limitations"]=[]
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("phase", ["planning","synthesis","error"])
@@ -380,8 +388,8 @@ def test_normal_app_type_advice_upload_plan_sse_save_refresh_export(engine,case,
     assert [s["suggested_type"] for s in results["suggestions"]]==([expected] if expected else [])
     assert all(c["limitations"] for c in claims)
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="suggest_column_types")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and len(receipt["required_delivery_ids"])==2
-    assert model.calls==["describe_dataset","record_analysis_plan","suggest_column_types"]
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis","suggest_column_types"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
@@ -412,9 +420,9 @@ def test_type_advice_receipt_cannot_publish_after_source_replacement(engine):
     from data_agent.agent.publication import native
     loop,_=engine;loop.context.workspace.add("advice",pd.DataFrame({"value":[0,1]}))
     rid,_=execute(loop,"suggest_column_types",{"name":"advice"})
-    assert native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    assert native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     loop.context.workspace.add("advice",pd.DataFrame({"value":[20260228,20260301]}))
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 def test_interpret_dataset_complete_metrics_and_true_count(engine):
@@ -477,7 +485,7 @@ def test_interpret_closed_adapter_rejects_tampered_heuristic_or_range(engine,mon
     from data_agent.agent.publication import native
     loop,_=engine;loop.context.workspace.add("interpret",pd.DataFrame({"event_time":["2026-10-01","2026-10-02"],"amount":[1,2]}))
     rid,_=execute(loop,"interpret_dataset",{"name":"interpret"});original=native.load_receipt_result
-    assert native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    assert native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     def changed(**kwargs):
         context,receipt,result,binding=original(**kwargs);result=deepcopy(result)
         if fault=="theme":result["theme"]="forged"
@@ -490,7 +498,7 @@ def test_interpret_closed_adapter_rejects_tampered_heuristic_or_range(engine,mon
         else:result["limitations"]=[]
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 def test_interpret_all_actual_peer_reads_bound_before_dispatch_and_peer_replacement_rejected(engine):
@@ -502,9 +510,9 @@ def test_interpret_all_actual_peer_reads_bound_before_dispatch_and_peer_replacem
     rid,_=execute(loop,"interpret_dataset",{"name":"orders"})
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     assert set(receipt["data_identities"])=={"orders","peer"}
-    assert native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    assert native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     loop.context.workspace.add("peer",pd.DataFrame({"channel":["C"],"extra":[9]}))
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("phase",["planning","synthesis","error"])
@@ -552,8 +560,8 @@ def test_normal_app_interpret_upload_plan_sse_save_refresh_export(engine,case):
     if case=="bad_date":assert results["time_range"]["range_complete"] is False
     assert results["cross_dataset_hints"]==[]
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="interpret_dataset")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and len(receipt["required_delivery_ids"])==len(keys)
-    assert model.calls==["describe_dataset","record_analysis_plan","interpret_dataset"]
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis","interpret_dataset"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
@@ -587,7 +595,7 @@ def test_interpret_unfrozen_peer_added_during_execution_cannot_publish(engine):
     loop.context.workspace.add("new_peer",pd.DataFrame({"channel":["A","B"]}))
     result=registry.execute("interpret_dataset",args)
     rid=loop._record_turn_tool_result("interpret_dataset",result.summary,args,"new_peer_test",result.data,execution_binding=binding)
-    with pytest.raises(ValueError):native.resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("case",["75percent","native_tz","identifier","keywords"])
@@ -608,15 +616,7 @@ def test_interpret_adjacent_heuristic_candidates_and_date_observations(engine,ca
     pd.testing.assert_frame_equal(loop.context.workspace.get("interpret"),frame)
 
 
-class _InterpretMultiModel(_NativeProductModel):
-    def chat(self,messages,system="",tools=None,**kw):
-        from data_agent.llm.client import Response
-        if system=="你是一个JSON输出器，只返回JSON，不要其他内容。":
-            return Response(text=encode({"intent_type":"directed_analysis","requested_outputs":[{"kind":"result","exact_span":self.content,"business_scope":{"datasets":["experiment","peer"]}}],"upload_bindings":[{"upload_id":ticket["upload_id"],"dataset":name,"relation":"new","exact_span":"将其命名为"+name} for name,ticket in zip(["experiment","peer"],self.tickets)]}))
-        response=super().chat(messages,system,tools,**kw)
-        for call in response.tool_calls or []:
-            if call.name=="record_analysis_plan":call.arguments["plan_json"]["method_plan"][0]["dataset_inputs"]=["experiment","peer"]
-        return response
+_InterpretMultiModel=_NativeProductModel
 
 
 def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_export(engine):
@@ -628,12 +628,12 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;content="解释第一份上传数据，将其命名为experiment；第二份将其命名为peer；交付这两份来源之间的候选共享列与原范围，不直接批准合并。"
     specs=[{"kind":"table","scope":{"datasets":["experiment","peer"],"parameters":{"interpret_output":"cross_dataset_hints"}}}]
-    model=_InterpretMultiModel(content,"experiment","interpret_dataset",{"name":"experiment"},specs)
+    model=_InterpretMultiModel(content,"experiment","interpret_dataset",{"name":"experiment"},specs,business_datasets=["experiment","peer"])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
     sid="s3_interpret_two_sources";raws=[b"user_id,amount\n1,3\n2,4\n",b"user_id,visits\n1,2\n2,1\n"]
     with app.test_client() as http:
         tickets=[http.post("/api/upload",data={"file":(io.BytesIO(raw),f"source{i}.csv")},content_type="multipart/form-data").get_json() for i,raw in enumerate(raws)]
-        assert all(t["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest() for t,raw in zip(tickets,raws));model.tickets=tickets
+        assert all(t["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest() for t,raw in zip(tickets,raws));model.tickets=dict(zip(["experiment","peer"],tickets))
         response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":tickets})
         events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
         ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
@@ -643,7 +643,7 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
     claim=next(c for c in answer["source_snapshot"]["claims"] if c["basis_refs"][0].get("result_path")==["cross_dataset_hints"])
     assert claim["value"]==[{"other_dataset":"peer","shared_columns":["user_id"],"rows_other":2,"overlap_pct":1.0}]
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="interpret_dataset")
-    assert set(receipt["data_identities"])=={"experiment","peer"} and receipt["step_id"]=="native_product"
+    assert set(receipt["data_identities"])=={"experiment","peer"} and receipt["step_id"].startswith("step_")
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
@@ -739,6 +739,9 @@ class _ReadPagingModel(_NativeProductModel):
         super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},specs,[("read_file",args)])
         self.reading=False;self.pages=[];self.page_args=args
     def chat(self,messages,system="",tools=None,**kw):
+        from tests.support.execution_authorization import is_authorization_request
+        if is_authorization_request(tools):
+            return super().chat(messages,system,tools,**kw)
         from data_agent.llm.client import Response,ToolCall
         if self.reading:
             last=next(m for m in reversed(messages) if m.get("role")=="tool")
@@ -777,7 +780,7 @@ def test_normal_app_read_page_upload_plan_tool_continuation_sse_save_refresh_exp
     assert all(p["returned_lines"]<=1 and p["returned_chars"]<=2000 and p["end_offset"]==p["offset"]+len(p["content"]) for p in model.pages)
     if case=="long":assert model.pages[0]["content"]=="alpha\n" and len(model.pages)==4
     loop=manager.get(sid);receipts=[r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="read_file"]
-    assert len(receipts)==len(model.pages) and all(r["plan_id"] and r["step_id"]=="native_product" and r["detail_ref"]["sha256"] for r in receipts)
+    assert len(receipts)==len(model.pages) and all(not r["plan_id"] and not r["step_id"] and r["detail_ref"]["sha256"] and r["execution_deliveries"] for r in receipts)
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
     assert answer["body"]==saved["content"]==ends[0]["reply_content"] and answer["requirement_outcomes"][-1]["status"]=="answered"
     assert any(c["label"]=="记录数" and c["value"]==3 for c in answer["source_snapshot"]["claims"])
@@ -867,7 +870,8 @@ def test_file_delivery_normal_app_plan_save_refresh_export(engine,case):
     assert answer["requirement_outcomes"][0]["status"]=="answered",answer
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["source_snapshot"]["data_identities"]=={}
-    assert model.calls==["record_analysis_plan",tool]
+    assert model.calls==["tool_search",tool]
+    assert not manager.get(sid).context.analysis_state.analysis_plan
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
@@ -875,7 +879,7 @@ def test_file_delivery_normal_app_plan_save_refresh_export(engine,case):
 
 @pytest.mark.parametrize("fault",["content","result_sha","end_offset","path","arguments","canonical_path","session","permission","source","missing_binding"])
 def test_file_delivery_rejects_tampered_receipt_range_permission_and_source(engine,fault):
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);source=root/"read.txt";source.write_text("alpha\nbeta\n",encoding="utf-8")
     request(loop,"仅交付文件原文",_file_spec(limit=1));rid,result=execute(loop,"read_file",{"path":"read.txt","limit":1})
@@ -889,7 +893,7 @@ def test_file_delivery_rejects_tampered_receipt_range_permission_and_source(engi
     elif fault=="permission":receipt["file_binding"]["permission_scope"]["project_root"]=str(root/"other")
     elif fault=="source":source.write_text("changed",encoding="utf-8")
     else:receipt.pop("file_binding")
-    with pytest.raises(ValueError):resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("kind",["measurement","chart","forecast","fit","series","scenario"])
@@ -937,7 +941,7 @@ def test_file_delivery_commit_rechecks_actual_source_after_render(engine,tool):
 
 @pytest.mark.parametrize("fault",["omit_entry","fake_entry","changed_source","cross_session"])
 def test_file_delivery_catalogue_exact_snapshot_rejects_tamper(engine,fault):
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);source=root/"read.txt";source.write_text("alpha",encoding="utf-8")
     request(loop,"列出文件",_file_spec("list_files",pattern="*.txt"));rid,result=execute(loop,"list_files",{"pattern":"*.txt"})
@@ -945,7 +949,7 @@ def test_file_delivery_catalogue_exact_snapshot_rejects_tamper(engine,fault):
     elif fault=="fake_entry":result["entries"][0]["path"]="fake.txt";_tamper(loop,cfg,rid,result)
     elif fault=="changed_source":source.unlink()
     else:loop.context.analysis_state.tool_receipts[-1]["file_binding"]["session_id"]="other-session"
-    with pytest.raises((ValueError,OSError)):resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises((ValueError,OSError)):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 def test_file_delivery_catalogue_retains_original_enumeration_time_without_ledger_feedback(engine):
@@ -980,11 +984,12 @@ class _TaskScopeModel(_NativeProductModel):
     """Task IDs come only from public results, followed by an ordinary data goal."""
     def __init__(self, case, foreign_id):
         content = "分析上传数据，将其命名为experiment；先维护本会话任务，再报告真实记录数。"
-        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}])
+        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
         self.case,self.foreign_id = case,foreign_id
         self.task_step=0;self.own_id=None;self.task_results=[];self.pending_task=None
     def chat(self,messages,system="",tools=None,**kw):
-        if system=="你是一个JSON输出器，只返回JSON，不要其他内容。":
+        from tests.support.execution_authorization import is_authorization_request
+        if is_authorization_request(tools):
             return super().chat(messages,system=system,tools=tools,**kw)
         from data_agent.llm.client import Response,ToolCall
         if self.pending_task is not None:
@@ -1007,21 +1012,25 @@ class _TaskScopeModel(_NativeProductModel):
             name="task_update"
             change={"task_id":self.own_id,"status":"completed","result_summary":"local todo only"}
             args={"updates":json.dumps([change])} if self.case=="batch" else change
-        elif self.case=="foreign" and self.task_step<=8:
+        elif self.case.startswith("foreign_") and self.task_step==4:
             name,args={
-                4:("task_get",{"task_id":self.foreign_id}),
-                5:("task_update",{"task_id":self.foreign_id,"status":"deleted"}),
-                6:("task_update",{"updates":json.dumps([{"task_id":self.own_id,"status":"failed"},{"task_id":self.foreign_id,"status":"completed"}])}),
-                7:("task_update",{"task_id":self.own_id,"addBlocks":json.dumps([self.foreign_id])}),
-                8:("task_create",{"tasks":json.dumps([{"subject":"INJECTED","session_id":"private_session"}])}),
-            }[self.task_step]
-        elif self.task_step==(9 if self.case=="foreign" else 4):name,args="task_list",{}
+                "foreign_get":("task_get",{"task_id":self.foreign_id}),
+                "foreign_update":("task_update",{"task_id":self.foreign_id,"status":"deleted"}),
+                "foreign_batch":("task_update",{"updates":json.dumps([{"task_id":self.own_id,"status":"failed"},{"task_id":self.foreign_id,"status":"completed"}])}),
+                "foreign_block":("task_update",{"task_id":self.own_id,"addBlocks":json.dumps([self.foreign_id])}),
+                "foreign_create":("task_create",{"tasks":json.dumps([{"subject":"INJECTED","session_id":"private_session"}])}),
+            }[self.case]
+        elif self.task_step==4:name,args="task_list",{}
         else:return super().chat(messages,system=system,tools=tools,**kw)
+        offered={(t['function'] if 'function' in t else t)['name'] for t in tools or []}
+        if name not in offered:
+            self.task_step-=1
+            self.calls.append("tool_search")
+            return Response(tool_calls=[ToolCall("task_discover_"+name,"tool_search",{"keyword":name})])
         self.calls.append(name);self.pending_task=name
         return Response(tool_calls=[ToolCall("task_scope_"+str(self.task_step),name,args)])
 
-
-@pytest.mark.parametrize("case",["single","batch","foreign"])
+@pytest.mark.parametrize("case",["single","batch","foreign_get","foreign_update","foreign_batch","foreign_block","foreign_create"])
 def test_task_tool_scope_normal_app_upload_task_lifecycle_and_accepted_answer(engine,case):
     import io,hashlib,shutil
     from pathlib import Path
@@ -1044,22 +1053,32 @@ def test_task_tool_scope_normal_app_upload_task_lifecycle_and_accepted_answer(en
         response=http.post("/api/chat",json={"session_id":sid,"message":script.content,"uploads":[ticket]})
         assert response.status_code==200
         events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
+        ends=[d for e,d in events if e=="turn_end"]
+        if case.startswith("foreign_"):
+            assert len(ends)==1 and ends[0]["status"]=="failed",events
+            assert task_manager._path(foreign["id"]).read_bytes()==original
+            assert task_manager.get(script.own_id)["status"]=="completed"
+            assert not any(t["subject"]=="INJECTED" for t in task_manager.list_all_raw())
+            assert "PRIVATE_OTHER_SESSION" not in json.dumps(events,ensure_ascii=False)
+            denied=[d for e,d in events if e=="tool_issue" and d["code"]=="task_scope_not_found"]
+            assert len(denied)==1,events
+            original_issue=next(m["tool_issue"] for m in manager.get(sid).messages if m.get("tool_issue",{}).get("code")=="task_scope_not_found")
+            assert original_issue["recoverability"]=="stop"
+            assert not manager.get(sid).context.analysis_state.accepted_answers
+            assert "describe_dataset" not in script.calls
+            return
+        assert len(ends)==1 and ends[0]["status"]=="completed",events
         refreshed=http.get("/api/sessions/"+sid).get_json()
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]=="answered",answer
     req=answer["source_snapshot"]["requirements"][0]
-    rows=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    rows=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     assert len(rows)==1 and rows[0]["value"]==3
-    assert script.own_id and script.calls[-3:]==["describe_dataset","record_analysis_plan","describe_dataset"]
+    assert script.own_id and [name for name in script.calls if name!="tool_search"][-2:]==["start_analysis","describe_dataset"]
     assert "PRIVATE_OTHER_SESSION" not in json.dumps(script.task_results,ensure_ascii=False)
     assert task_manager._path(foreign["id"]).read_bytes()==original
     assert task_manager.get(script.own_id)["status"]=="completed"
-    if case=="foreign":
-        rejected=[r for name,r,raw in script.task_results[3:8]]
-        assert len(rejected)==5 and all(r and r.get("error_type")=="task_scope_not_found" for r in rejected),script.task_results
-        assert not any(t["subject"]=="INJECTED" for t in task_manager.list_all_raw())
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md");assert exported["status"]=="exported"
     md=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]
@@ -1102,10 +1121,16 @@ def test_rule_persistence_normal_app_context_read_upload_and_accepted_answer(eng
     content="分析上传数据，将其命名为experiment；先读取当前全局及会话规则作为上下文，再报告真实记录数。"
     class RuleContextModel(_NativeProductModel):
         def __init__(self):
-            super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("show_project_rules",{})])
+            super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("show_project_rules",{})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
             self.prompts=[];self.rule_result=None
         def chat(self,messages,system="",tools=None,**kw):
-            if system!="你是一个JSON输出器，只返回JSON，不要其他内容。":
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(tools):
+                return super().chat(messages,system=system,tools=tools,**kw)
+            # Capture the actual main requests; the public contract marker is
+            # a presentation detail and must not decide whether rules reached
+            # the model. The existing single review is recorded separately.
+            if not system.startswith('审核数据相关开放片段'):
                 self.prompts.append(system)
                 for message in messages:
                     if message.get("role")=="tool" and message.get("name")=="show_project_rules":self.rule_result=message.get("content")
@@ -1121,9 +1146,16 @@ def test_rule_persistence_normal_app_context_read_upload_and_accepted_answer(eng
         refreshed=http.get("/api/sessions/"+sid).get_json()
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
     assert answer["body"]==saved["content"]==ends[0]["reply_content"] and answer["requirement_outcomes"][0]["status"]=="answered"
-    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     assert len(claims)==1 and claims[0]["value"]==3
-    assert script.calls==["describe_dataset","record_analysis_plan","show_project_rules","describe_dataset"]
+    assert [name for name in script.calls if name!="tool_search"]==["show_project_rules","start_analysis","describe_dataset"]
+    current=manager.get(sid);actual=[r['tool_name'] for r in current.context.analysis_state.tool_receipts]
+    assert actual.index('show_project_rules')<actual.index('describe_dataset')
+    meta=json.loads((cfg.sessions_resolved/sid/'workspace_meta.json').read_text('utf-8'))['experiment']
+    assert meta['upload_binding']=={'_upload_id':ticket['upload_id'],'_original_filename':'experiment.csv','_source_sha256':ticket['sha256']}
+    with use_agent_context(current.context):
+        assert current.context.workspace.get('experiment')['amount'].tolist()==[10,20,30]
+    assert answer['source_snapshot']['data_identities']['experiment']==meta['data_identity']
     assert script.prompts and all(expected in p and "CURRENT_SESSION_ONLY" in p and "FOREIGN_SESSION_ONLY" not in p for p in script.prompts)
     rule_result=next(d["web"]["summary"] for e,d in events if e=="tool_result" and d["name"]=="show_project_rules")
     assert expected in rule_result and "CURRENT_SESSION_ONLY" in rule_result and "FOREIGN_SESSION_ONLY" not in rule_result
@@ -1136,3 +1168,145 @@ def test_rule_persistence_normal_app_context_read_upload_and_accepted_answer(eng
         (evidence/(name+".json")).write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
     (evidence/"rules.md").write_bytes(rules.path.read_bytes());shutil.copy2(md,evidence/"reply.md")
 
+
+@pytest.mark.parametrize("cross_second", [False, True], ids=["same_second", "cross_second"])
+def test_file_catalogue_noop_autosave_preserves_captured_sources(engine, tmp_path, monkeypatch, cross_second):
+    """An unchanged request must not lose its directory proof on autosave."""
+    from pathlib import Path
+    from data_agent.session import history
+    from data_agent.knowledge.evidence import EvidenceStore
+    from data_agent.knowledge.sqlite_store import KnowledgeDatabase, _KnowledgeConnection
+    from data_agent.agent.publication.runtime import snapshot_for_turn, publish
+
+    loop, cfg = engine
+    root = cfg.project_resolved
+    root.mkdir(parents=True, exist_ok=True)
+    source = root / "read.txt"
+    source.write_bytes(b"alpha")
+    mode = "cross_second" if cross_second else "same_second"
+    evidence = tmp_path / "catalogue-noop-autosave-evidence" / mode
+    evidence.mkdir(parents=True)
+    # Diagnostic copies must never become entries in the subject catalogue.
+    assert not evidence.resolve().is_relative_to(root.resolve())
+    session = cfg.sessions_resolved / loop.session_id
+    database = cfg.knowledge_dir / "knowledge.sqlite3"
+    phase = {"name": "original_request"}
+    clock = {"saved_at": "2026-10-25 12:00:00"}
+    trace = []
+    record = {"mode": mode, "original_request": "列出此时全部文件",
+        "database": str(database.resolve()), "session": str(session.resolve()),
+        "trace": trace, "stages": {}, "Provider": 0}
+
+    def flush():
+        (evidence / "evidence.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def capture(name):
+        directory = evidence / name
+        directory.mkdir()
+        files = {}
+        for path in [database, Path(str(database) + "-wal"), Path(str(database) + "-shm")]:
+            item = {"exists": path.is_file()}
+            if path.is_file():
+                raw = path.read_bytes()
+                saved = directory / path.name
+                saved.write_bytes(raw)
+                info = path.stat()
+                item.update(bytes=len(raw), sha256="sha256:" + hashlib.sha256(raw).hexdigest(),
+                    original=str(path.resolve()), copy=str(saved.relative_to(evidence)),
+                    mtime_ns=info.st_mtime_ns, birth_ns=getattr(info, "st_birthtime_ns", None))
+            files[path.name] = item
+        metadata = json.loads((session / "meta.json").read_text("utf-8"))
+        canonical = history.load_canonical_history(loop.session_id)
+        stage = {"files": files, "saved_at": metadata["saved_at"],
+            "history_revision": canonical.revision, "history_sha256": canonical.sha256,
+            "messages": canonical.messages,
+            "source_bytes_sha256": "sha256:" + hashlib.sha256(source.read_bytes()).hexdigest(),
+            "source_path": str(source.resolve())}
+        for filename in ["conversation.json", "meta.json"]:
+            raw = (session / filename).read_bytes()
+            (directory / filename).write_bytes(raw)
+        record["stages"][name] = stage
+        flush()
+        return stage
+
+    original_connect = KnowledgeDatabase.connect
+    original_exit = _KnowledgeConnection.__exit__
+    original_index = EvidenceStore.index_session
+
+    def traced_connect(owner):
+        connection = original_connect(owner)
+        identity = {"database": str(owner.path.resolve()), "connection": id(connection)}
+        trace.append({"event": "connect", "phase": phase["name"], **identity})
+        connection.set_trace_callback(lambda statement: trace.append(
+            {"event": "sql", "phase": phase["name"], "statement": statement, **identity}))
+        return connection
+
+    def traced_exit(connection, *error):
+        trace.append({"event": "transaction_exit_enter", "phase": phase["name"],
+            "connection": id(connection), "in_transaction": connection.in_transaction,
+            "total_changes": connection.total_changes, "exception": getattr(error[0], "__name__", None)})
+        try:
+            return original_exit(connection, *error)
+        finally:
+            # The original owner performs commit/rollback and closes the
+            # connection. Do not reopen it or force a diagnostic checkpoint.
+            trace.append({"event": "transaction_exit_return", "phase": phase["name"],
+                "connection": id(connection)})
+
+    def traced_index(owner, session_id):
+        trace.append({"event": "index_enter", "phase": phase["name"], "session_id": session_id,
+            "root": str(owner.root.resolve()), "sessions": str(owner.sessions_dir.resolve()),
+            "database": str(owner.db.path.resolve())})
+        result = original_index(owner, session_id)
+        trace.append({"event": "index_return", "phase": phase["name"], "indexed": result})
+        return result
+
+    monkeypatch.setattr(history, "_now_str", lambda: clock["saved_at"])
+    monkeypatch.setattr(KnowledgeDatabase, "connect", traced_connect)
+    monkeypatch.setattr(_KnowledgeConnection, "__exit__", traced_exit)
+    monkeypatch.setattr(EvidenceStore, "index_session", traced_index)
+    request(loop, record["original_request"], _file_spec("list_files", pattern="**/*"))
+    capture("after_request")
+    phase["name"] = "real_enumeration"
+    rid, result = execute(loop, "list_files", {"pattern": "**/*"})
+    receipt = deepcopy(next(r for r in loop.context.analysis_state.tool_receipts if r["id"] == rid))
+    record.update(receipt=receipt, enumeration=deepcopy(result))
+    captured = capture("after_receipt")
+    original_positions = [(r["id"], r["source_message_ref"], r["source_start"], r["source_end"], r["original_text"])
+        for r in loop.context.analysis_state.answer_requirements]
+    record["original_positions"] = original_positions
+    (root / "later.txt").write_bytes(b"later")
+    clock["saved_at"] = "2026-10-25 12:00:01" if cross_second else "2026-10-25 12:00:00"
+    try:
+        phase["name"] = "noop_snapshot_autosave"
+        snapshot = snapshot_for_turn(loop)
+        record["snapshot"] = snapshot.as_dict()
+        after_snapshot = capture("after_snapshot")
+        phase["name"] = "noop_publication_autosave"
+        body, error = publish(loop, draft(snapshot))
+        record.update(body=body, error=error, answer=deepcopy(loop._accepted_answer))
+    except Exception as exc:
+        record["exception"] = {"type": type(exc).__name__, "message": str(exc)}
+        raise
+    finally:
+        capture("after_publication")
+
+    after = record["stages"]["after_publication"]
+    assert captured["messages"] == after_snapshot["messages"] == after["messages"]
+    assert captured["history_revision"] == after_snapshot["history_revision"] == after["history_revision"]
+    assert captured["history_sha256"] == after_snapshot["history_sha256"] == after["history_sha256"]
+    assert original_positions == [(r["id"], r["source_message_ref"], r["source_start"], r["source_end"], r["original_text"])
+        for r in loop.context.analysis_state.answer_requirements]
+    assert captured["saved_at"] == "2026-10-25 12:00:00" and after["saved_at"] == clock["saved_at"]
+    assert (captured["saved_at"] != after["saved_at"]) is cross_second
+    assert captured["source_path"] == after["source_path"] and captured["source_bytes_sha256"] == after["source_bytes_sha256"]
+    assert all(event["database"] == str(database.resolve()) for event in trace if event["event"] in {"connect", "index_enter"})
+    assert result["status"] == "complete" and result["skipped_entries"] == 0
+    assert not any(entry["path"] == "later.txt" for entry in result["entries"])
+    captured_database = next(entry for entry in result["entries"] if entry["canonical_path"] == str(database.resolve()))
+    assert captured["files"][database.name]["sha256"] == "sha256:" + captured_database["sha256"]
+    assert captured["files"][database.name]["sha256"] == after_snapshot["files"][database.name]["sha256"] == after["files"][database.name]["sha256"]
+    claims = [c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"] == rid]
+    assert len(claims) == 1 and claims[0]["value"] == result["entries"]
+    assert error is None and loop._accepted_answer["requirement_outcomes"][0]["status"] == "answered"
+    assert "枚举时点" in body and any(c["id"] == claims[0]["id"] for c in loop._accepted_answer["source_snapshot"]["claims"])

@@ -126,6 +126,9 @@ class RequestBudget:
 
     def estimate(self, messages, tools=None, *, response_format=None):
         result = count_request_tokens(self.model_id, messages, tools, tokenizer_path=self.tokenizer_path, response_format=response_format)
+        # A byte upper bound protects hard admission; it is not a token count
+        # for an elective summarization threshold.
+        result["soft_tokens"] = None if result["method"] == "utf8_conservative_estimate" else result["tokens"]
         return {**result, "input_allowance": self.input_allowance, "context_tokens": self.context_tokens,
                 "max_input_tokens": self.max_input_tokens, "output_reserved": self.output_reserved,
                 "safety_tokens": self.safety_tokens, "capacity_source": self.source}

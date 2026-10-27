@@ -250,19 +250,17 @@ def create_workflow_tasks_from_spec(spec: dict) -> dict:
 @registry.register(
     name="task_create",
     description=(
-        "创建分析任务。支持单个任务、批量 tasks JSON，以及从 AnalysisSpec 创建 workflow task。"
-        "复杂分析应先形成 AnalysisSpec，再用任务节点执行 method_plan。"
+        "创建本会话的普通待办任务，支持单个任务和批量 tasks JSON。"
+        "分析计算的执行任务由原请求及实际工具准入登记。"
     ),
     schema_overrides={
         "tasks": {"description": '批量创建模式：JSON 数组 [{"subject": "...", "description": "..."}]'},
-        "analysis_spec_json": {"description": "可选：AnalysisSpec JSON，用于从 method_plan 批量创建 workflow task"},
     },
 )
 def task_create(
     subject: str = "",
     description: str = "",
     tasks: str = "",
-    analysis_spec_json: str = "",
     workflow_id: str = "",
     project_name: str = "",
     stage: str = "",
@@ -279,13 +277,6 @@ def task_create(
     if project_name and _foreign_creation_scope({"project_name": project_name}):
         return _scope_error()
 
-    if analysis_spec_json:
-        try:
-            spec = json.loads(analysis_spec_json)
-        except json.JSONDecodeError:
-            return json.dumps({"error": "analysis_spec_json 必须是有效 JSON"}, ensure_ascii=False)
-        return json.dumps(create_workflow_tasks_from_spec(spec), ensure_ascii=False, indent=2)
-
     current_spec = _current_analysis_spec()
     active_plan_id = task_manager.get_active_plan_id(_session_id(), _project_name())
     active_tasks = (
@@ -301,9 +292,9 @@ def task_create(
         # transition guard turned into a permanent error phase.
         return json.dumps({
             "error": (
-                "当前存在未完成的结构化分析计划（record_analysis_plan 已投影任务）。"
+                "当前存在由原请求建立的未完成分析任务。"
                 "请勿手动创建重复任务：按步骤执行工具形成真实回执，"
-                "或重新提交修订后的 record_analysis_plan。"
+                "需要变更业务时请沿原继续、换源或撤回事务处理。"
             ),
             "error_type": "active_stage_plan_task_create_refused",
             "active_plan_id": active_plan_id,
@@ -343,7 +334,7 @@ def task_create(
 
         owned={"analysis_plan_id","step_id","plan_sha256","requirement_ids","required_delivery_ids","dataset_inputs","dataset_contract_ids","combination_mode","required_evidence_step_ids"}
         if any(isinstance(t,dict) and owned.intersection(t) for t in task_list_data):
-            return json.dumps({"error":"Analysis bindings require record_analysis_plan"})
+            return json.dumps({"error":"Analysis execution bindings are host-owned; use the original business transaction and native tools"})
         llm_plan = _ensure_llm_plan_for_batch(task_list_data, current_spec, active_plan_id, active_tasks)
         if llm_plan.get("id"):
             common_fields["plan_id"] = llm_plan["id"]

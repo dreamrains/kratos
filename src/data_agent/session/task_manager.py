@@ -343,6 +343,30 @@ class TaskManager:
         started = self.update(ready[0]["id"], status="in_progress")
         return int(started["id"]) if started is not None else None
 
+    def activate_registered_step(self, state, step_id: str) -> dict:
+        """Dispatch the host-admitted method, without selecting future work."""
+        from data_agent.agent.context import get_current_context
+        from data_agent.agent.publication.contracts import ContractError
+        context=get_current_context()
+        if context is None or context.analysis_state is not state:
+            raise ContractError('dispatch_task_owner','派发步骤没有当前原会话所有者。')
+        with self._authority_lock:
+            plan=state.analysis_plan or {}
+            steps=[s for s in plan.get('method_plan',[]) if s['step_id']==step_id]
+            tasks=self.list_active_for_scope(session_id=context.session_id,project_name=context.project_name or '')
+            candidates=[t for t in tasks if t.get('analysis_plan_id')==plan.get('id')
+                and t.get('plan_sha256')==plan.get('plan_sha256') and t.get('step_id')==step_id]
+            if (len(steps)!=1 or len(candidates)!=1
+                    or candidates[0].get('status') not in {'pending','in_progress'}
+                    or candidates[0].get('blockedBy')
+                    or sorted(candidates[0].get('required_delivery_ids',[]))!=sorted(d['id'] for d in steps[0]['required_deliveries'])):
+                raise ContractError('dispatch_task_binding','实际所选步骤未登记、依赖未就绪或原交付绑定不一致。')
+            selected=candidates[0]
+            for task in tasks:
+                if task['id']!=selected['id'] and task.get('status')=='in_progress':
+                    self.update(task['id'],status='pending')
+            return self.update(selected['id'],status='in_progress')
+
     def _active_plans_path(self) -> Path:
         return self.dir / "active_plans.json"
 
@@ -387,6 +411,17 @@ class TaskManager:
         active = self._read_active_plans()
         active[self._plan_key(session_id, project_name)] = plan_id
         self._write_active_plans(active)
+
+    def release_idle_execution_cursor(self, session_id: str = '', project_name: str = '') -> bool:
+        """No next method is chosen when an explicit change retires the current step."""
+        with self._authority_lock:
+            plan_id=self.get_active_plan_id(session_id,project_name)
+            if not plan_id:return False
+            tasks=self._session_project_tasks(session_id=session_id,project_name=project_name,include_stale=True)
+            if any(t.get('plan_id')==plan_id and self._is_stage3c0b_scoped_task(t) and t.get('status')=='in_progress' for t in tasks):return False
+            active=self._read_active_plans();active.pop(self._plan_key(session_id,project_name),None)
+            self._write_active_plans(active)
+            return True
 
     def _session_project_tasks(
         self,
@@ -780,7 +815,12 @@ class TaskManager:
                 if any(not ctx.workspace._receipt_identity_matches(n,i) for n,i in req.get("source_data_identities",{}).items()): return {}
             except (ValueError,OSError,KeyError,TypeError): return {}
         claims,artifacts,gaps,_,effects=collect_products(state,ctx.session_id)
-        return project_deliveries(active,claims,artifacts,effects=effects,product_gaps=gaps)[1]
+        from copy import deepcopy
+        execution = deepcopy(active)
+        for req in execution:
+            if req.get('request_root'):
+                req['necessary_deliveries'] = [deepcopy(d) for d in step['required_deliveries'] if d['requirement_id'] == req['id']]
+        return project_deliveries(execution,claims,artifacts,effects=effects,product_gaps=gaps)[1]
 
     def reconcile_deliveries(self, session_id):
         """Receipt arrival advances factual steps only after every delivery closes."""

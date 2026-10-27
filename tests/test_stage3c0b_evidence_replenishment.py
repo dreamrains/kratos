@@ -1,39 +1,21 @@
-from data_agent.agent.synthesis_policy import (
-    build_synthesis_instruction,
-    derive_synthesis_policy,
-)
+"""Current request projection can expose evidence without inventing work."""
+from copy import deepcopy
+import json
+from tests.test_trusted_publication_semantics import engine
 
 
-def test_synthesis_instruction_allows_bounded_evidence_replenishment_without_raw_reads():
-    policy = derive_synthesis_policy(
-        user_input="Synthesize findings from the available evidence.",
-        evidence_records=[{
-            "claim": "Revenue per user increased.",
-            "confidence": "medium",
-            "result_summary": "Revenue per user increased by 8%.",
-        }],
-    )
-
-    instruction = build_synthesis_instruction(policy)
-
-    assert "necessary typed deliveries before execution" in instruction
-    assert "record_analysis_plan" in instruction
-    assert "current host catalogue and claim IDs" in instruction
-    assert "do not read raw data during synthesis" in instruction.lower()
-
-
-def test_synthesis_instruction_avoids_brittle_coverage_gates_and_magic_scores():
-    policy = derive_synthesis_policy(
-        user_input="Synthesize findings from the available evidence.",
-        evidence_records=[{
-            "claim": "Retention is stable.",
-            "confidence": "high",
-            "result_summary": "Retention varied within normal range.",
-        }],
-    )
-
-    instruction = build_synthesis_instruction(policy).lower()
-
-    assert "question_id" not in instruction
-    assert "magic threshold" not in instruction
-    assert "score =" not in instruction
+def test_projection_preserves_original_obligations_and_does_not_register_a_plan(engine):
+    from data_agent.agent.publication.runtime import publication_prompt
+    loop,_=engine
+    loop._reset_turn_tracking()
+    loop.messages.append({'role':'user','content':'说明两种竞争解释及区分它们所需的证据。','request_id':'original-explanations'})
+    loop._prepare_analysis_turn(loop.messages[-1]['content'])
+    state=loop.context.analysis_state
+    before=deepcopy(state.__dict__)
+    prompt=publication_prompt(loop)
+    assert publication_prompt(loop)==prompt and state.__dict__==before
+    assert not state.analysis_plan and state.hypothesis_sets==[] and state.evidence_records==[]
+    assert len(state.answer_requirements)==1
+    assert state.answer_requirements[0]['original_text']==loop.messages[-1]['content']
+    tools={t['name'] for t in loop._tools_for_current_round()}
+    assert 'submit_answer' in tools and 'record_analysis_plan' not in tools

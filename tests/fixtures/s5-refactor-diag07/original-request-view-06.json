@@ -1,0 +1,401 @@
+{
+  "request_source": {
+    "message_ref": "src_c899d3c6150d22de23f85aac",
+    "spans": [
+      {
+        "ref": "src_e8a6032185aa79d7f4f78a0d",
+        "text": "请先基于当前订单给出一份证据受限的事实摘要，"
+      },
+      {
+        "ref": "src_03f0b8af25c68f94c089a6f5",
+        "text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。"
+      },
+      {
+        "ref": "src_c899d3c6150d22de23f85aac",
+        "text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。\n分析文件: M01-sales.csv"
+      },
+      {
+        "ref": "src_72c1ae500167e024c819e4d0",
+        "text": "明确计算并列出订单记录数与 amount 总额。"
+      },
+      {
+        "ref": "src_b53cc8ca1fc7217206fd5010",
+        "text": "分析文件: M01-sales.csv"
+      }
+    ]
+  },
+  "requirements": [
+    {
+      "artifact_ids": [],
+      "claim_ids": [
+        "c_c944fcbf42304dc3d4942379",
+        "c_1f09b52f52066594f3fe17cd"
+      ],
+      "context_claim_ids": [
+        "c_1f09b52f52066594f3fe17cd",
+        "c_25481bfcfc9c77a49f55b141",
+        "c_854ff49207c06e3f3750444d",
+        "c_aa11a75f5b85f8c1d5a8ef04",
+        "c_4d2a45a5fbcc0438fc90ea8e",
+        "c_694e9ee4d45ae0f3c9d41b7e",
+        "c_4fe2aa2e58d478f8fa1bb1ca",
+        "c_c304f6fede0ea6105c9a3f2d",
+        "c_3e3d8a1dcdf1e4859e2ba6f6",
+        "c_97a734934b9c1d074f02308e",
+        "c_3d502b9e1c085f0091286811",
+        "c_3353e79fdfd0fff03ea9a0e5",
+        "c_f5196d2759b30f96a82332e9",
+        "c_070f13b936fc5c11ff80c4c7",
+        "c_cf1f03f8c2cce28b4d26ca93",
+        "c_7fffa4d3210c91190bfda24a",
+        "c_c944fcbf42304dc3d4942379",
+        "c_2b15646a7afafa148b9fc3f3",
+        "c_f2e8cf4daee8b09170fe997f",
+        "c_31e61c2935906cb01083f887",
+        "c_949b584da64e8f0a2b4a457d",
+        "c_42ca35d259796bb8612d58d6",
+        "c_f783e963780ebf92d5294a83",
+        "c_edd6c6af4068d80b7d2ae341"
+      ],
+      "effect_ids": [],
+      "gap": null,
+      "id": "rq_c22a8a6e7d1825e481da",
+      "open_purposes": [],
+      "pending_deliveries": [],
+      "source_request": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。\n分析文件: M01-sales.csv",
+      "source_turn": "msg_bc61228c4ec243e5a5897291a931846c",
+      "text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。\n分析文件: M01-sales.csv",
+      "verified_limits": [],
+      "withdrawn": false
+    }
+  ],
+  "claim_fields": [
+    "id",
+    "label",
+    "value",
+    "unit",
+    "scope_ref",
+    "limitations_ref",
+    "target_ref",
+    "delivery_kind",
+    "quantity",
+    "declared_delivery_ids"
+  ],
+  "claims": [
+    [
+      "c_1f09b52f52066594f3fe17cd",
+      "记录数",
+      12,
+      "条",
+      3,
+      0,
+      0,
+      "measurement",
+      "rows",
+      [
+        "dl_578f19e8818517677f4ea556"
+      ]
+    ],
+    [
+      "c_25481bfcfc9c77a49f55b141",
+      "观测日期含首尾日数",
+      12,
+      "天",
+      4,
+      0,
+      1,
+      "measurement",
+      "calendar_days",
+      []
+    ],
+    [
+      "c_854ff49207c06e3f3750444d",
+      "order_id：missing_count",
+      0,
+      null,
+      3,
+      0,
+      2,
+      "measurement",
+      "missing_count",
+      []
+    ],
+    [
+      "c_aa11a75f5b85f8c1d5a8ef04",
+      "order_id：missing_pct",
+      0.0,
+      "percent",
+      3,
+      0,
+      3,
+      "measurement",
+      "missing_pct",
+      []
+    ],
+    [
+      "c_4d2a45a5fbcc0438fc90ea8e",
+      "order_id：unique_values",
+      12,
+      null,
+      3,
+      0,
+      4,
+      "measurement",
+      "unique_values",
+      []
+    ],
+    [
+      "c_694e9ee4d45ae0f3c9d41b7e",
+      "order_id：top_values",
+      {
+        "O01": 1,
+        "O02": 1,
+        "O03": 1,
+        "O04": 1,
+        "O05": 1
+      },
+      null,
+      3,
+      0,
+      5,
+      "measurement",
+      "top_values",
+      []
+    ],
+    [
+      "c_4fe2aa2e58d478f8fa1bb1ca",
+      "date：missing_count",
+      0,
+      null,
+      3,
+      0,
+      6,
+      "measurement",
+      "missing_count",
+      []
+    ],
+    [
+      "c_c304f6fede0ea6105c9a3f2d",
+      "date：missing_pct",
+      0.0,
+      "percent",
+      3,
+      0,
+      7,
+      "measurement",
+      "missing_pct",
+      []
+    ],
+    [
+      "c_3e3d8a1dcdf1e4859e2ba6f6",
+      "date：unique_values",
+      12,
+      null,
+      3,
+      0,
+      8,
+      "measurement",
+      "unique_values",
+      []
+    ],
+    [
+      "c_97a734934b9c1d074f02308e",
+      "channel：missing_count",
+      0,
+      null,
+      3,
+      0,
+      9,
+      "measurement",
+      "missing_count",
+      []
+    ],
+    [
+      "c_3d502b9e1c085f0091286811",
+      "channel：missing_pct",
+      0.0,
+      "percent",
+      3,
+      0,
+      10,
+      "measurement",
+      "missing_pct",
+      []
+    ],
+    [
+      "c_3353e79fdfd0fff03ea9a0e5",
+      "channel：unique_values",
+      1,
+      null,
+      3,
+      0,
+      11,
+      "measurement",
+      "unique_values",
+      []
+    ],
+    [
+      "c_f5196d2759b30f96a82332e9",
+      "channel：top_values",
+      {
+        "all": 12
+      },
+      null,
+      3,
+      0,
+      12,
+      "measurement",
+      "top_values",
+      []
+    ],
+    [
+      "c_070f13b936fc5c11ff80c4c7",
+      "amount：missing_count",
+      0,
+      null,
+      3,
+      0,
+      13,
+      "measurement",
+      "missing_count",
+      []
+    ],
+    [
+      "c_cf1f03f8c2cce28b4d26ca93",
+      "amount：missing_pct",
+      0.0,
+      "percent",
+      3,
+      0,
+      14,
+      "measurement",
+      "missing_pct",
+      []
+    ],
+    [
+      "c_7fffa4d3210c91190bfda24a",
+      "amount：unique_values",
+      1,
+      null,
+      3,
+      0,
+      15,
+      "measurement",
+      "unique_values",
+      []
+    ],
+    [
+      "c_c944fcbf42304dc3d4942379",
+      "amount：sum",
+      120,
+      null,
+      3,
+      0,
+      16,
+      "measurement",
+      "sum",
+      [
+        "dl_16d1948ebdee0c966bc20d8a"
+      ]
+    ],
+    [
+      "c_2b15646a7afafa148b9fc3f3",
+      "amount：mean",
+      10.0,
+      null,
+      3,
+      0,
+      17,
+      "measurement",
+      "mean",
+      []
+    ],
+    [
+      "c_f2e8cf4daee8b09170fe997f",
+      "amount：std",
+      0.0,
+      null,
+      3,
+      0,
+      18,
+      "measurement",
+      "std",
+      []
+    ],
+    [
+      "c_31e61c2935906cb01083f887",
+      "amount：min",
+      10,
+      null,
+      3,
+      0,
+      19,
+      "measurement",
+      "min",
+      []
+    ],
+    [
+      "c_949b584da64e8f0a2b4a457d",
+      "amount：25%",
+      10.0,
+      null,
+      3,
+      0,
+      20,
+      "measurement",
+      "25%",
+      []
+    ],
+    [
+      "c_42ca35d259796bb8612d58d6",
+      "amount：50%",
+      10.0,
+      null,
+      3,
+      0,
+      21,
+      "measurement",
+      "50%",
+      []
+    ],
+    [
+      "c_f783e963780ebf92d5294a83",
+      "amount：75%",
+      10.0,
+      null,
+      3,
+      0,
+      22,
+      "measurement",
+      "75%",
+      []
+    ],
+    [
+      "c_edd6c6af4068d80b7d2ae341",
+      "amount：max",
+      10,
+      null,
+      3,
+      0,
+      23,
+      "measurement",
+      "max",
+      []
+    ]
+  ],
+  "delivery_projection": {
+    "dl_16d1948ebdee0c966bc20d8a": {
+      "catalogue_ids": [
+        "c_c944fcbf42304dc3d4942379"
+      ],
+      "gap": null
+    },
+    "dl_578f19e8818517677f4ea556": {
+      "catalogue_ids": [
+        "c_1f09b52f52066594f3fe17cd"
+      ],
+      "gap": null
+    }
+  },
+  "deferred_details": []
+}

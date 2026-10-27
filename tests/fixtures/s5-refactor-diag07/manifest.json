@@ -1,0 +1,23 @@
+{
+  "original_session_id": "8779fdab2805",
+  "source": "artifacts/s5-refactor-diagnostic07/raw-real-run.zip",
+  "files": {
+    "original-plan-01.json": "sha256:774b46e3c61d1eaca1963ff632cbba2c2ade264d2509ffdaa7ffe58d5f1ff09c",
+    "original-plan-02.json": "sha256:774b46e3c61d1eaca1963ff632cbba2c2ade264d2509ffdaa7ffe58d5f1ff09c",
+    "original-plan-03.json": "sha256:2b96a7e78f63935ee49a27b2859ee7cf44eb0619b3a453f2b83b360f1c8b8f05",
+    "original-plan-04.json": "sha256:8697082937e2387105303b0344055aa9be8927a2030d591afa1c94e8a5b8675f",
+    "original-progress-06.txt": "sha256:31be108cce04c846003692b2c8642c7a960cd794441e56ba063dfd5414e0f3a0",
+    "original-progress-07.txt": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "original-request-view-06.json": "sha256:97175c9dff10a8969d5d14c236d1cabd19a2ed081c3a199ce7a9857a44c6aad4",
+    "original-request-view-07.json": "sha256:97175c9dff10a8969d5d14c236d1cabd19a2ed081c3a199ce7a9857a44c6aad4",
+    "original-session.zip": "sha256:75924c117fdaaa890404ba073e256da9b26fabc1715fe63b1e9f8d545a4b7485",
+    "original-terminal-06.json": "sha256:3d2ef8e654473f2073cb4d328838eddd668c8d3fc2eb6148c15960030b17e8e7",
+    "original-terminal-07.json": "sha256:095a996371b7e2bbbb4363ffd67127784f6f19581dd61556c475ca83c31ef330"
+  },
+  "original_endpoint_capacity": {
+    "model_context_tokens": 1000000,
+    "model_max_input_tokens": 1000000,
+    "model_max_output_tokens": 128000,
+    "model_tokenizer": null
+  }
+}

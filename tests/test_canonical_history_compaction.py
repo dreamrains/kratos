@@ -223,8 +223,11 @@ def _sessions_app(loop):
     return app
 
 
-def _loop(messages, client):
-    return SimpleNamespace(
+def _loop(messages, client, *, session_id='unbound_compact_fixture'):
+    from data_agent.agent.context import AgentContext
+    from data_agent.agent.loop import AgentLoop
+    from types import MethodType
+    loop = SimpleNamespace(
         messages=list(messages),
         client=client,
         _compact_state=CompactState(),
@@ -233,6 +236,10 @@ def _loop(messages, client):
         _build_session_meta=lambda: {},
         invalidate_prompt_cache=MagicMock(),
     )
+    loop.context = AgentContext(session_id)
+    loop.session_id = session_id
+    loop.compact_context = MethodType(AgentLoop.compact_context, loop)
+    return loop
 
 
 def test_web_compact_reads_canonical_snapshot_not_stale_cache(tmp_path, monkeypatch):
@@ -241,7 +248,7 @@ def test_web_compact_reads_canonical_snapshot_not_stale_cache(tmp_path, monkeypa
     history.save_session(messages, "web")
     client = MagicMock()
     client.chat.return_value = SimpleNamespace(text="earlier answers are complete")
-    loop = _loop([{"role": "user", "content": "stale cache"}], client)
+    loop = _loop([{"role": "user", "content": "stale cache"}], client, session_id='web')
 
     response = _compact_app(loop).test_client().post("/api/compact", json={"session_id": "web"})
 
@@ -268,7 +275,7 @@ def test_web_compact_cas_conflict_preserves_new_message_and_cache_state(tmp_path
         )
         return SimpleNamespace(text="summary")
     client.chat.side_effect = concurrent_append
-    loop = _loop(snapshot.messages, client)
+    loop = _loop(snapshot.messages, client, session_id='conflict')
 
     response = _compact_app(loop).test_client().post("/api/compact", json={"session_id": "conflict"})
 
@@ -278,6 +285,37 @@ def test_web_compact_cas_conflict_preserves_new_message_and_cache_state(tmp_path
     assert loop.messages == snapshot.messages
     assert history.load_canonical_history("conflict").messages[-1]["content"] == "arrived during summary"
     loop.invalidate_prompt_cache.assert_not_called()
+
+
+@pytest.mark.parametrize('route', ['http', 'manual', 'automatic'])
+def test_all_compaction_entrypoints_keep_real_session_physical_owner(tmp_path, monkeypatch, route):
+    from data_agent.agent.context import get_current_context
+    from scripts.testing.run_p08_real_matrix import ProviderLedger
+    _use_session_root(monkeypatch, tmp_path)
+    messages = _multi_turn_messages()
+    history.save_session(messages, 'physical-owner')
+    ledger = ProviderLedger(tmp_path / 'physical.jsonl', 20, scenario_caps={'M03': 20})
+    ledger.begin_scenario('M03')
+    seen = []
+    def summarize(**kwargs):
+        from litellm import ModelResponse
+        seen.append(get_current_context())
+        return ModelResponse(choices=[{'message': {'role': 'assistant',
+            'content': 'The earlier original answers remain in the canonical transcript.'}, 'finish_reason': 'stop'}])
+    from data_agent.llm.client import LLMClient
+    client = LLMClient(transport=ledger.wrap(summarize))
+    loop = _loop(messages, client, session_id='physical-owner')
+    loop.auxiliary_llm_client = client
+    assert get_current_context() is None
+    if route == 'http':
+        response = _compact_app(loop).test_client().post('/api/compact', json={'session_id': loop.session_id})
+        assert response.status_code == 200
+    else:
+        compacted = loop.compact_context(messages, loop._compact_state,
+            auxiliary=route == 'automatic', token_threshold=0)
+        assert len(compacted) < len(messages)
+    assert seen == [loop.context] and ledger.count == 1 and not ledger._provider_fault
+    assert get_current_context() is None
 
 
 @pytest.mark.parametrize("publication_schema", ["", "answer_bindings.v2"])

@@ -15,6 +15,13 @@ import pandas as pd
 
 from data_agent.config import get_config
 from data_agent.llm.client import LLMClient
+from data_agent.agent.execution_authorization import (
+    authorization_needed as _authorization_needed,
+    authorize_once as _authorize_once,
+    allowed_tool_names as _authorized_tool_names,
+    require_tool_permission as _require_execution_permission,
+    prompt_hint as _execution_permission_hint,
+)
 
 from data_agent.skills.loader import SkillLoader
 from data_agent.tools.registry import registry
@@ -70,8 +77,7 @@ _PROFILING_TOOLS = {
 
 _SUBSTANTIVE_TOOLS = {
     "record_analysis_spec",
-    "record_analysis_plan",
-    "record_evidence_record",
+        "record_evidence_record",
     "compare_periods",
     "analyze_time_series",
     "funnel_analysis",
@@ -104,27 +110,6 @@ _PUBLICATION_EVIDENCE_TOOLS = _SUBSTANTIVE_TOOLS | {
     "detect_data_quality",
     "interpret_dataset",
 }
-
-_ANALYSIS_QUALITY_GUARD_MESSAGE = (
-    "<analysis_quality_guard>\n"
-    "The user requested analysis, but this turn has only loaded or profiled data. "
-    "Continue by creating or applying an AnalysisSpec, running relevant analysis steps, "
-    "and recording evidence before giving the final answer.\n"
-    "</analysis_quality_guard>"
-)
-
-_HYPOTHESIS_QUALITY_GUARD_MESSAGE = (
-    "<competing_hypothesis_quality_guard>\n"
-    "The user explicitly requested competing hypotheses, but the structured audit trail is incomplete: {gaps}. "
-    "Continue with tools before answering. Record an analysis plan, keep at least two stable hypotheses, "
-    "and attach receipt-backed support/refute proposals through record_evidence_record.competing_hypotheses "
-    "using the current-plan hypothesis IDs in <competing_hypotheses> when available. "
-    "If no IDs are listed yet, record the plan first; the host will show current IDs on the next round. "
-    "The host will validate each relation. "
-    "Report unsupported, refuted, supported, contested, inconclusive, or stale exactly as the resulting state shows; "
-    "do not ask the user to choose an analysis method and do not invent a verdict.\n"
-    "</competing_hypothesis_quality_guard>"
-)
 
 _WRAP_UP_GUARD_MESSAGE = (
     "<analysis_wrap_up_guard>\n"
@@ -173,18 +158,6 @@ _MISSING_CONFIRMED_RESULT_RECOVERY_MESSAGE = (
     "Rejection: {error}\n"
     "</confirmed_result_execution_recovery>"
 )
-
-_FALLBACK_RESOLUTION_GUIDANCE = (
-    "<fallback_resolution_guidance>\n"
-    "已执行的 Python 计算结果尚未沉淀。可用现有 synthesize_time_series、compare_periods "
-    "或 transform_data 生成独立同版本计算回执；这些回执不自动验证 Python 输出。"
-    "也可调用 record_evidence_record 记录结果、口径、样本与限制；"
-    "或直接给出最终答复——发布已观测范围内的描述性结论，并对无法支持的部分明确边界"
-    "（例如“无法预测 D30：仅观测到 D7，缺少 D8—D30 观测与验证窗口”）。\n"
-    "带证据边界的拒答是有效完成状态；不要继续无关探索性工具调用，也不要为未观测数值编造估计。\n"
-    "</fallback_resolution_guidance>"
-)
-
 
 # === LoopResult: Agent loop return types ===
 
@@ -287,6 +260,8 @@ class UserConfirmationRequired(Exception):
         decision_context: dict | None = None,
         measurement_mapping: str = "",
         reuse_decision_id: str = "",
+        necessary_scope: str = "",
+        upload_object_binding: str = "",
     ):
         self.reuse_decision_id = reuse_decision_id
         self.question = question
@@ -302,6 +277,8 @@ class UserConfirmationRequired(Exception):
         # affected_operations/scope_data_version），模型自报字段仍经宿主校验。
         self.decision_context = dict(decision_context or {})
         self.measurement_mapping = str(measurement_mapping or "")
+        self.necessary_scope = necessary_scope
+        self.upload_object_binding = upload_object_binding
         super().__init__(question)
 
 
@@ -478,7 +455,7 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
         if kind in CONSULTATION_INTENTS and not current_request_uses_data(loop) and tool_name not in CONSULTATION_TOOLS:
             return json_dumps({"error": "当前只交付咨询，未授权执行数据分析；请直接回答当前知识或方案需求。",
                                "error_type": "consultation_execution_not_requested"}, ensure_ascii=False)
-        if kind=="result_followup" and tool_name not in CONSULTATION_TOOLS | {"record_answer_targets", "record_analysis_plan"}:
+        if kind=="result_followup" and tool_name not in CONSULTATION_TOOLS:
             from data_agent.agent.publication.requirements import target_datasets
             from data_agent.agent.publication.runtime import collect_products
             from data_agent.agent.publication.deliveries import project_deliveries
@@ -495,8 +472,7 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
         try:
             scope = loop.context.workspace_scope
             if tool_name in {"load_data", "reload_data", "load_sql"} and scope is not None and scope.phase not in {"legacy","error"}:
-                # Explicit ingestion starts a new data basis. Keep original
-                # requirement identities; only a new declared plan can execute.
+                # Explicit ingestion uses its original ingestion permission.
                 loop.prepare_for_bound_upload()
             from data_agent.agent.execution_scope import EXPLORATION_TOOLS, dataset_arguments_for_tool
             result = loop_context_operation(
@@ -518,16 +494,26 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
             # Use the existing authoritative guard checkpoint. A second refresh
             # can erase its failure or observe a different task than the guard.
             scope = loop.context.workspace_scope
-            from data_agent.agent.publication.native import OPERATION_TOOLS,DATASET_OPERATIONS,operation_spec,operation_requested
+            from data_agent.agent.publication.native import DATASET_OPERATIONS,direct_operation,operation_spec,operation_requested
             if (scope is not None and tool_name not in EXPLORATION_TOOLS and scope.phase in {"legacy","planning"}
+                    and not direct_operation(tool_name,arguments)
                     and (tool_name=="run_python" or dataset_arguments_for_tool(tool_registry,tool_name,arguments))):
                 return json_dumps({"error":"Formal computation requires a current pre-dispatch analysis plan; bounded structure/preview/quality exploration may precede it.",
-                    "error_type":"formal_plan_required","details":{"stage":"dispatch","tool":tool_name,"recoverable":True,"next_action":"record_analysis_plan"}},ensure_ascii=False)
+                    "error_type":"formal_plan_required","details":{"stage":"dispatch","tool":tool_name,"recoverable":True,"next_action":"select_native_business_tool"}},ensure_ascii=False)
             if operation_requested(tool_name,arguments):
                 state=loop.context.analysis_state;plan=state.analysis_plan or {}
                 step=next((s for s in plan.get("method_plan",[]) if scope is not None and scope.active and s["step_id"]==scope.step_id),{})
                 try:spec=operation_spec(tool_name,arguments)
                 except ValueError as exc:return json_dumps({"error":str(exc),"error_type":"operation_arguments"},ensure_ascii=False)
+                if direct_operation(tool_name,arguments):
+                    admission = getattr(loop, '_native_admission_state', None)
+                    offered = admission[2] if admission and len(admission) == 3 and admission[0] is getattr(loop, '_active_request_frame', None) else {}
+                    declared=[d for d in offered.get('execution_deliveries', [])
+                        if offered.get('method') == tool_name and offered.get('method_parameters') == arguments
+                        and d['kind']=='operation' and d['scope'].get('operation')==spec
+                        and d['requirement_id'] in loop.context.turn_requirement_ids]
+                    if not declared:return json_dumps({'error':'操作效果缺少本次原请求的执行前参数绑定。','error_type':'operation_plan_required'},ensure_ascii=False)
+                    return ''
                 declared=[d for d in step.get("required_deliveries",[]) if d["kind"]=="operation" and d["scope"].get("operation",{}).get("action")==tool_name]
                 if not step or (declared and not any(d["scope"]["operation"]==spec for d in declared)) or (tool_name not in DATASET_OPERATIONS and not declared):
                     return json_dumps({"error":"操作须在派发前声明匹配的对象和完整参数。","error_type":"operation_plan_required"},ensure_ascii=False)
@@ -641,7 +627,8 @@ class AgentLoop:
         self.context.analysis_state = load_analysis_state(self.session_id, active_project)
         from data_agent.session.history import load_session
         stored=load_session(self.session_id) or {}
-        self._legacy_readonly=bool(stored.get("messages") and stored.get("publication_schema")!="answer_bindings.v2")
+        from data_agent.agent.publication.runtime import is_read_only_session
+        self._legacy_readonly = is_read_only_session(stored)
         self._forked_from = str(stored.get("forked_from") or "")
         self.messages: list[dict] = []
         self.token_threshold = cfg.token_threshold
@@ -651,6 +638,7 @@ class AgentLoop:
         self._prompt_cache_key: tuple[str, str] | None = None
         self._knowledge_retrieval_service = None
         self._interrupt_event = threading.Event()
+        self._tool_lock = threading.RLock()
         self._compact_state = CompactState()
         self._last_jsonl_idx: int = 0  # 上次 JSONL 推送的消息索引
 
@@ -713,6 +701,19 @@ class AgentLoop:
             raise
         self.invalidate_prompt_cache()
         return retired
+
+    def _finish_business_scope_change(self, requirement_id, action):
+        """Release authority only after the original recorded domain change."""
+        from data_agent.session.task_manager import task_manager
+        root=next(r for r in self.context.analysis_state.answer_requirements if r['id']==requirement_id)
+        owner=next((r for r in self.context.analysis_state.answer_requirements if r['id']==root.get('business_requirement_id')),None)
+        recorded=(bool(root.get('business_withdrawal')) if action=='withdraw_current_analysis' else bool(owner and any(
+            c.get('operation')=='replace_source' and c.get('source_message_ref')==root.get('source_message_ref') for c in owner.get('business_changes',[]))))
+        if not recorded or task_manager.get_active_plan_id(self.session_id,self.context.project_name or ''):
+            raise ValueError('Business change did not release its exact execution cursor.')
+        # Reuse the same protected authority transition as explicit ingestion;
+        # no unscoped setter or workspace token is exposed to a tool/model.
+        return self.__context_operation('reset_for_new_data')
 
     def rollback_bound_upload(self, retirement: dict) -> dict:
         """Restore the prior execution scope after ingestion fails."""
@@ -910,7 +911,7 @@ class AgentLoop:
     def request_interrupt(self) -> None:
         """请求中断当前正在执行的 turn。"""
         self._interrupt_event.set()
-        for client in (self.client, self.auxiliary_llm_client):
+        for client in (self.client, self.auxiliary_llm_client, getattr(self, '_execution_authorization_client', None)):
             if isinstance(client, LLMClient):
                 client.cancel()
 
@@ -922,8 +923,9 @@ class AgentLoop:
                 client.reset_cancellation()
 
     def _build_retrieval_query(self, messages: list[dict]) -> str:
-        for message in reversed(messages[-6:]):
-            if message.get("role") == "user":
+        canonical = any(m.get('role') == 'user' and m.get('request_id') for m in messages)
+        for message in reversed(messages):
+            if message.get("role") == "user" and (not canonical or message.get('request_id')):
                 content = message.get("content", "")
                 if isinstance(content, str):
                     return content[:500]
@@ -956,13 +958,13 @@ class AgentLoop:
         from data_agent.session.workspace import workspace
         from data_agent.tools.knowledge_tools import get_knowledge_instances
 
-        tool_list = ", ".join(registry.tool_names)
+        tool_list = ", ".join(d['name'] for d in self._tools_for_current_round())
         sid = self.session_id
 
         # 提取最近用户输入用于任务级别推断
         user_input = ""
         for msg in reversed(self.messages):
-            if msg.get("role") == "user":
+            if msg.get("role") == "user" and msg.get('request_id'):
                 content = msg.get("content", "")
                 user_input = content if isinstance(content, str) else str(content)
                 break
@@ -1055,7 +1057,7 @@ class AgentLoop:
         no_data_recovery = ""
         from data_agent.agent.publication.runtime import CONSULTATION_INTENTS,current_request_uses_data
         needs_data = getattr(self.context.turn_intent,"intent_type",None) not in CONSULTATION_INTENTS or current_request_uses_data(self)
-        if not datasets and needs_data:
+        if not datasets and needs_data and bool(self.context.turn_requirement_ids):
             no_data_recovery = (
                 "<no_data_recovery>\n"
                 "当前没有可分析的数据。回复保持最短：说明缺少数据，并给出一个明确的上传或选择数据集入口；"
@@ -1101,7 +1103,7 @@ class AgentLoop:
         # Chat 模式：只注入 rules（业务约束），跳过 domain/experience
         if level == "chat":
             return build_system_prompt(
-                turn_intent=self.context.turn_intent,
+                    turn_intent=self.context.turn_intent,
                 tool_list=tool_list,
                 project_rules=(no_data_recovery + "\n\n" + rules_prompt).strip(),
                 domain_knowledge="",
@@ -1130,14 +1132,12 @@ class AgentLoop:
             audience=audience,
         )
 
-    def _get_system_prompt(self) -> str:
+    def _get_system_prompt(self, _permission_hint=_execution_permission_hint) -> str:
         """获取系统提示词（带缓存）。"""
         with self.__context_operation("use"):
             scope = self.__context_operation("refresh")
             source_input = next((m.get("content","") for m in reversed(self.messages)
                                  if m.get("role")=="user" and m.get("request_id")),"")
-            self._verify_before_publication(source_input)
-            self._maybe_inject_synthesis_policy(source_input)
             bundle_fingerprint = ""
             state = getattr(self.context, "analysis_state", None)
             from data_agent.agent.data_understanding import validate_data_understanding_bundle
@@ -1154,152 +1154,29 @@ class AgentLoop:
                 self._prompt_cache_key = cache_key
             from data_agent.agent.publication.runtime import publication_prompt
             prompt = self._prompt_cache
-            synthesis_instruction = getattr(self, "_turn_synthesis_policy_instruction", "")
-            if getattr(self, "_turn_final_guard_injected", False) and getattr(
-                self, "_turn_analysis_quality_gaps", None
-            ):
-                synthesis_instruction = synthesis_instruction.partition(
-                    "<competing_hypotheses>"
-                )[0].rstrip()
-            if synthesis_instruction:
-                prompt = prompt + "\n\n" + synthesis_instruction
-            if getattr(self, "_turn_final_guard_injected", False) and getattr(
-                self, "_turn_analysis_quality_gaps", None
-            ):
-                brief = self._current_plan_hypothesis_brief()
-                if brief:
-                    prompt = prompt + "\n\n" + brief
             hint = self._execution_prompt_hint()
             if hint:
                 prompt += f"\n\n<execution_control>\n{hint}\n</execution_control>"
+            prompt += "\n\n<execution_permission>\n" + _permission_hint(self) + "\n</execution_permission>"
             return prompt + "\n\n" + publication_prompt(self, base_prompt=prompt)
 
     def _prepare_analysis_turn(self, user_input: str):
-        from data_agent.agent.analysis_flow_controller import AnalysisFlowController
-        from data_agent.agent.intent import plan_turn_intent
-        from data_agent.session.workspace import workspace
-
-        controller = AnalysisFlowController(self.session_id, self.context.project_name)
-        self._flow_controller = controller
-        state = self.context.analysis_state if self.context.analysis_state is not None else controller.load_state()
-        self.context.analysis_state = state
-        datasets = workspace.list_datasets()
-        context_parts = []
-        for name, info in datasets.items():
-            context_parts.append(
-                f"- {name}: {info['rows']} rows x {info['columns']} cols, "
-                f"columns: {', '.join(str(c) for c in info['column_names'][:10])}"
-            )
-        session_ctx = "\n".join(context_parts)
-        current_plan = getattr(state, "analysis_plan", None) or getattr(state, "analysis_spec", None)
-        current_plan_id = str(current_plan.get("id") or "") if isinstance(current_plan, dict) else ""
-        intent_ctx = session_ctx + "\ncanonical_requirements: " + json.dumps(state.answer_requirements, ensure_ascii=False) + "\naccepted_answer_refs: " + json.dumps(state.accepted_answers,ensure_ascii=False)
-        from data_agent.agent.publication.runtime import read_answer
-        outcomes={};last_answer=None
-        for reference in state.accepted_answers:
-            try:
-                accepted=read_answer(self.session_id,reference)
-                outcomes.update({r["requirement_id"]:r["status"] for r in accepted["requirement_outcomes"]})
-                last_answer={"answer_id":accepted["answer_id"],"requirement_outcomes":accepted["requirement_outcomes"]}
-            except (ValueError,OSError,KeyError,TypeError):continue
-        self._turn_delivery_outcomes=outcomes
-        intent_ctx += "\ncurrent_delivery_state: " + json.dumps({"last_accepted_answer":last_answer,
-            "unfinished_requirement_ids":[r["id"] for r in state.answer_requirements
-                if r.get("lifecycle_status")=="active" and outcomes.get(r["id"])!="answered"]},ensure_ascii=False)
-        intent_ctx += "\ncurrent_uploads: " + json.dumps(getattr(self,"_current_uploads",{}),ensure_ascii=False)
-        if current_plan_id:
-            intent_ctx += (
-                f"\ncurrent_analysis_plan_id: {current_plan_id}"
-                f"\ncurrent_analysis_goal: {str(current_plan.get('goal') or '')[:300]}"
-            )
-        if self.auxiliary_llm_client is None:
-            intent = plan_turn_intent(user_input, intent_ctx, current_plan_id=current_plan_id)
-        else:
-            intent = plan_turn_intent(
-                user_input,
-                intent_ctx,
-                llm_client=self.auxiliary_llm_client,
-                current_plan_id=current_plan_id,
-                enrich_requested_outputs=True,
-            )
-        binder=getattr(self,"_bind_current_uploads",None)
-        if binder is not None:
-            self._turn_object_question = binder(user_input,intent.upload_bindings,intent)
-            if self._turn_object_question is not None:
-                self.context.turn_intent = self._last_turn_intent = intent
-                return set()
-            self._bind_current_uploads=None
-            self._current_uploads={}
-            datasets=workspace.list_datasets()
-            session_ctx="\n".join(f"- {name}: {info['rows']} rows x {info['columns']} cols, columns: {', '.join(str(c) for c in info['column_names'][:10])}" for name,info in datasets.items())
-        return self._complete_analysis_turn(user_input,intent,session_ctx)
-
-    def _complete_analysis_turn(self,user_input,intent,session_ctx=None,*,register_outputs=True):
-        """Finish the one semantic decision after any host object mapping."""
-        from data_agent.agent.analysis_flow_controller import AnalysisFlowController
-        from data_agent.session.workspace import workspace
-        state = self.context.analysis_state
-        controller = AnalysisFlowController(self.session_id,self.context.project_name)
-        self._flow_controller = controller
-        if session_ctx is None:
-            datasets = workspace.list_datasets()
-            session_ctx = "\n".join(f"- {name}: {info['rows']} rows x {info['columns']} cols, columns: {', '.join(str(c) for c in info['column_names'][:10])}" for name,info in datasets.items())
-        source_ref = next((m.get("request_id") for m in reversed(self.messages)
-                           if m.get("role")=="user" and m.get("request_id")),None)
-        intent.measurement_mappings = [dict(row,source_message_ref=source_ref)
-                                       for row in intent.measurement_mappings]
-        from data_agent.agent.publication.runtime import register_request
-        if register_outputs:
-            register_request(self,user_input,intent)
-        try:
-            from data_agent.agent.trust_workflow_runtime import refine_turn_intent_with_state
-
-            intent = refine_turn_intent_with_state(user_input, intent, state)
-        except Exception as exc:
-            logger.warning(
-                "Trust workflow loop intent refinement skipped",
-                extra={"extra_data": {"error": str(exc), "session_id": self.session_id}},
-            )
-        self.context.turn_intent = intent
-        self._last_turn_intent = intent
-        self._turn_existing_pending_ids = {
-            str(c.get("id") or c.get("suspension_id") or "")
-            for c in getattr(state, "pending_confirmations", []) or []
-            if self._is_actionable_pending_confirmation(c)
-        }
-        if self.auxiliary_llm_client is None:
-            controller.prepare_turn(
-                state,
-                intent,
-                user_input=user_input,
-                dataset_profile=session_ctx,
-            )
-        else:
-            controller.prepare_turn(
-                state,
-                intent,
-                user_input=user_input,
-                dataset_profile=session_ctx,
-                llm_client=self.auxiliary_llm_client,
-            )
-        try:
-            from data_agent.agent.question_need_detector import detect_question_need
-
-            self._turn_question_need = detect_question_need(user_input, intent, state)
-        except Exception as exc:
-            self._turn_question_need = None
-            logger.warning(
-                "Question need detection skipped",
-                extra={"extra_data": {"error": str(exc), "session_id": self.session_id}},
-            )
-        profile = _intent_to_budget_profile(intent.intent_type)
-        cfg = get_config()
-        self.context.turn_state = TurnExecutionState(ToolExecutionBudget(
-            profile=profile,
-        ))
+        """Prepare only host state; semantics arrive in the first main response."""
+        from data_agent.agent.intent import TurnIntent
+        self.context.turn_intent = TurnIntent("intent_negotiation", "clear", "unknown", "scope", "guide_analysis")
+        self._last_turn_intent = self.context.turn_intent
+        self.context.turn_state = TurnExecutionState(ToolExecutionBudget(profile="analysis"))
+        self._turn_existing_pending_ids = {str(c.get("id") or c.get("suspension_id") or "")
+            for c in self.context.analysis_state.pending_confirmations if self._is_actionable_pending_confirmation(c)}
+        self._turn_question_need = None
+        self._auto_save()
+        from data_agent.agent.publication.turns import ensure_request_root
+        ensure_request_root(self)
+        return set()
 
 
-        return controller.activate_tool_groups(registry, intent, state, user_input)
+
+
 
     def _auto_measurement_question(self):
         """Schedule all proposed material mappings through the existing decision store."""
@@ -1459,7 +1336,7 @@ class AgentLoop:
         if not turn_state.should_converge:
             return
         self._quality_reminder_injected = True
-        self.messages.append({"role": "user", "content": (
+        self.messages.append({"role": "system", "context_kind": "runtime_reminder", "content": (
             "<quality_reminder>\n"
             "输出前请确保满足以下用户要求：\n"
             f"{self.context.user_quality_requirements}\n"
@@ -1481,6 +1358,10 @@ class AgentLoop:
 
         state = getattr(self.context, "analysis_state", None)
         if state is None:
+            return False
+        from data_agent.agent.publication.turns import current_request_root
+        if current_request_root(state, self.messages) is not None:
+            # Native turns use the durable, request-owned runtime checkpoint.
             return False
         controller = AnalysisFlowController(self.session_id, self.context.project_name)
         return controller.is_tool_blocked_by_confirmation(state, tool_name)
@@ -1520,6 +1401,10 @@ class AgentLoop:
         # Persist the receipt, but deliver the bounded page itself unchanged.
         # A summary of this page would recursively replace the requested bytes.
         if getattr(tc, "name", "") == "read_file" and isinstance(tool_result.data, dict) and tool_result.data.get("schema_version") == "file_page.v1":
+            return summary
+        if getattr(tc, 'name', '') == 'tool_search' and isinstance(tool_result.data, dict):
+            # Discovery is a structured result consumed by the next request
+            # view. Truncation/detail prose cannot replace its actual contracts.
             return summary
 
         # If summary is short enough, keep as-is
@@ -1581,8 +1466,12 @@ class AgentLoop:
             expected_ids = {tc["id"] for tc in msg["tool_calls"]}
             # Scan subsequent messages for tool responses
             j = i + 1
-            while j < len(self.messages) and self.messages[j].get("role") == "tool":
-                expected_ids.discard(self.messages[j].get("tool_call_id"))
+            while j < len(self.messages):
+                following = self.messages[j]
+                if following.get('role') in {'user', 'assistant'}:
+                    break
+                if following.get('role') == 'tool':
+                    expected_ids.discard(following.get("tool_call_id"))
                 j += 1
             # Fill in any missing responses
             for missing_id in expected_ids:
@@ -1626,12 +1515,14 @@ class AgentLoop:
         return False
 
     def _reset_turn_tracking(self) -> None:
+        self._turn_goal_refs = {}
+        self._turn_delivery_declarations = {}
+        self._active_request_frame = None
+        self._native_admission_state = None
         self._turn_tools_used = []
         self._turn_successful_substantive_tools = set()
         self._turn_successful_publication_tools = set()
         self._turn_loaded_data = False
-        self._turn_final_guard_injected = False
-        self._turn_analysis_quality_gaps = []
         self._turn_verification_injected = False
         self._turn_wrap_up_injected = False
         self._turn_action_preview_binding_digest = ""
@@ -1642,8 +1533,6 @@ class AgentLoop:
         self._turn_publication_recovery_used = False
         self._turn_semantic_review_calls = 0
         self._turn_origin_revision_issued = False
-        self._turn_synthesis_policy_injected = False
-        self._turn_synthesis_policy_instruction = ""
         self._turn_presentation_source_packet_id = ""
         self._resumed_result_requirement_ids = []
         self._resumed_analysis_goal_id = ""
@@ -1658,6 +1547,15 @@ class AgentLoop:
         self._post_commit_export_events=[]
         self.context.turn_receipt_ids = []
         self.context.turn_requirement_ids = []
+
+    _continuation_tracking_fields=('_turn_tools_used','_turn_successful_substantive_tools',
+        '_turn_successful_publication_tools','_turn_loaded_data','_turn_finalization_mode',
+        '_turn_budget_exhaustion','_turn_finalization_recovery_used','_turn_publication_recovery_used',
+        '_turn_semantic_review_calls','_publication_audit_used')
+
+    def _continuation_tracking(self):
+        return {name:sorted(value) if isinstance(value,set) else copy.deepcopy(value)
+            for name in self._continuation_tracking_fields if (value:=getattr(self,name,None)) is not None}
 
     def _has_substantive_turn_evidence(self) -> bool:
         """Whether this turn has executed a computation suitable for synthesis."""
@@ -1680,33 +1578,37 @@ class AgentLoop:
             )})
         return True
 
-    def _budget_finalization_response(self, response):
-        # A model ignoring tools=None cannot reopen execution or gain a retry.
-        if getattr(self, "_turn_budget_exhaustion", None) and response.has_tool_calls:
-            from data_agent.llm.client import Response
-            from data_agent.agent.publication.runtime import snapshot_for_turn
-            from data_agent.agent.publication.contracts import encode
-            snapshot = snapshot_for_turn(self)
-            return Response(text=encode({"schema": "answer_bindings.v2",
-                                         "snapshot_digest": snapshot.digest, "sections": []}))
-        return response
+    def _current_method_binding(self):
+        # Native arguments are supplied once, on the actual business call.
+        return {}
 
-    def _tools_for_current_round(self):
-        """Offer tools until a sufficiently evidenced turn enters finalization.
+    def compact_context(self, messages, state, *, auxiliary=False, **kwargs):
+        """Keep all compaction calls under this real session's context owner."""
+        from data_agent.agent.compact import compact_history
+        client = (self.auxiliary_llm_client or self.client) if auxiliary else self.client
+        with use_agent_context(self.context):
+            return compact_history(self.session_id, client, messages, state, **kwargs)
 
-        Finalization still leaves the model free to reason and write its own
-        answer. It only closes further tool exploration after substantive
-        analysis, preventing a soft wrap-up reminder from being ignored until
-        an external journey budget is exhausted.
-        """
-        if getattr(self, "_turn_finalization_mode", False):
-            return None
-        definitions = registry.active_definitions()
-        from data_agent.agent.publication.runtime import CONSULTATION_INTENTS, current_request_uses_data
-        from data_agent.tools.registry import CONSULTATION_TOOLS
-        if getattr(self.context.turn_intent, "intent_type", "") in CONSULTATION_INTENTS and not current_request_uses_data(self):
-            definitions = [d for d in definitions if d["name"] in CONSULTATION_TOOLS]
-        return definitions or None
+    def _tools_for_current_round(self, _allowed_tools=_authorized_tool_names):
+        from data_agent.agent.publication.turns import terminal_tool_definitions
+        terminal = terminal_tool_definitions(self)
+        if getattr(self, '_turn_finalization_mode', False):
+            return terminal
+        # Native task operations are part of the initial public contract.
+        # Discovery extends analytical methods; it does not gate the ability
+        # to register evidence or change the current business analysis.
+        names = {'tool_search', 'ask_user_question', 'describe_dataset', 'preview_data',
+                 'start_analysis', 'continue_analysis', 'withdraw_current_analysis',
+                 'replace_current_analysis_source', 'propose_hypotheses', 'record_evidence_record'}
+        call_names = {c['id']:c.get('function',{}).get('name') for m in self.messages for c in m.get('tool_calls',[]) if 'id' in c}
+        start = next((i for i in range(len(self.messages)-1,-1,-1) if self.messages[i].get('role') == 'user' and self.messages[i].get('request_id')), 0)
+        for message in self.messages[start:]:
+            if message.get('role') != 'tool' or message.get('name',call_names.get(message.get('tool_call_id'))) != 'tool_search': continue
+            try: discovered = json.loads(message.get('content',''))
+            except (ValueError,TypeError): continue
+            names.update(t['name'] for t in discovered.get('tools',[]) if isinstance(t,dict) and 'name' in t)
+        permitted = _allowed_tools(self)
+        return [d for d in registry.all_definitions() if d['name'] in names and d['name'] in permitted] + terminal
 
     def _tool_source_version(self, tool_name: str, args: dict) -> str:
         """Duplicate identity includes source versions and predeclared products.
@@ -1715,10 +1617,37 @@ class AgentLoop:
         Merely changing a plan name or prose still grants no new duplicate budget.
         """
         if not isinstance(args,dict): return ""
-        binding=self._capture_tool_execution_binding(tool_name,args,capture_operation=False)
-        sources={n:i.get("version_id") for n,i in binding["input_data_identities"].items()}
+        definition = registry.get(tool_name)
+        binding = ({} if definition is not None and definition.declare is None else
+                   self._capture_tool_execution_binding(tool_name,args,capture_operation=False))
+        from data_agent.agent.execution_scope import dataset_arguments_for_tool
+        # This guard precedes native admission. The previous execution cursor
+        # cannot describe a new call's inputs or grant its read permission.
+        inputs=dataset_arguments_for_tool(registry,tool_name,args)
+        sources={n:i.get('version_id') for n in inputs
+                 if (i:=self.context.workspace._publication_data_identity(n))}
         if not sources: return ""
-        return json.dumps({"sources":sources,"deliveries":sorted(binding["required_delivery_ids"])},sort_keys=True,separators=(",",":"))
+        tool=registry.get(tool_name)
+        # Native products are declared after this guard under the actual
+        # business owner. A cursor left by a different call is not new work.
+        identity={"sources":sources,"deliveries":[] if tool is not None and tool.declare is not None
+                  else sorted(binding.get("required_delivery_ids", []))}
+        frame=getattr(self,'_active_request_frame',None)
+        request_id=(frame.request_id if frame else next((m.get('request_id') for m in reversed(self.messages)
+            if m.get('role')=='user' and m.get('request_id')),None))
+        state=self.context.analysis_state
+        current=next((r for r in state.answer_requirements if r.get('request_root') and r.get('source_message_ref')==request_id),None)
+        if current:
+            owner_id=current.get('business_requirement_id') or current['id']
+            owner=next((r for r in state.answer_requirements if r['id']==owner_id),None)
+            if owner:
+                from data_agent.agent.publication.contracts import digest,encode
+                # Native admission follows this guard. Its empty step cannot
+                # collapse a read before and after an actual business change.
+                # Only the original owner/changes count, never plan prose or
+                # a fresh call ID; identical work in the same scope stays shut.
+                identity['business']={'owner_id':current.get('business_requirement_id'),'changes':digest(encode(owner.get('business_changes',[])))}
+        return json.dumps(identity,sort_keys=True,separators=(",",":"))
 
     def _maybe_inject_wrap_up(self,round_num,user_input=""):
         threshold=get_config().wrap_up_round
@@ -1726,15 +1655,6 @@ class AgentLoop:
             self._turn_wrap_up_injected=True
             self.messages.append({"role":"system","content":_WRAP_UP_GUARD_MESSAGE})
 
-
-    def _tool_content_is_error(self, content: str) -> bool:
-        stripped = (content or "").lstrip()
-        lowered = stripped.lower()
-        return (
-            stripped.startswith('{"error":')
-            or stripped.startswith('{"error": ')
-            or lowered.startswith("error")
-        )
 
     def _capture_tool_execution_binding(self, tool_name: str = "", arguments: dict | None = None, *, capture_operation: bool = True) -> dict:
         """Capture the host plan and scope before a tool can advance the DAG."""
@@ -1758,7 +1678,14 @@ class AgentLoop:
         inputs = {name: identity for name in names
                   if (identity := self.context.workspace.get_data_identity(name))}
         from data_agent.agent.publication.native import capture_operation_binding
-        operation=capture_operation_binding(self.context,tool_name,arguments or {}) if capture_operation else None
+        capture_options = {'frame': self._active_request_frame} if tool_name in {'load_data', 'reload_data'} else {}
+        operation=capture_operation_binding(self.context,tool_name,arguments or {},**capture_options) if capture_operation else None
+        if operation is not None and tool_name=='withdraw_current_analysis':
+            from data_agent.tools.analysis_flow import _withdrawal
+            frame=self._active_request_frame
+            request=next(r for r in state.answer_requirements if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
+            owner=next(r for r in state.answer_requirements if r['id']==request['business_request']['owner_id'])
+            operation['withdrawal']=_withdrawal(self,frame,owner,(arguments or {}).get('scope'))[1]
         return deepcopy({
             **({"producer_binding":{"session_id":self.session_id,"tool_name":tool_name,"arguments":deepcopy(arguments or {})}} if tool_name=="create_chart" else {}),
             **({"operation_binding":operation} if operation is not None else {}),
@@ -1775,6 +1702,7 @@ class AgentLoop:
             "scope_fingerprint": catalog["binding"]["scope_fingerprint"] if catalog is not None else scope.fingerprint if scope is not None else "",
             "requirement_ids": step.get("requirement_ids", []),
             "required_delivery_ids": [d["id"] for d in step.get("required_deliveries", [])],
+            "execution_deliveries": step.get("required_deliveries", []),
         })
 
     def _record_turn_tool_result(
@@ -1787,14 +1715,16 @@ class AgentLoop:
         *,
         execution_binding: dict | None = None,
     ) -> str:
+        from data_agent.tools.registry import ToolResult
+        failed = ToolResult(summary=tool_msg_content, data=structured_data).is_error
         if not hasattr(self, "_turn_tools_used"):
             self._reset_turn_tracking()
         self._turn_tools_used.append(tool_name)
-        if tool_name in _SUBSTANTIVE_TOOLS and not self._tool_content_is_error(tool_msg_content):
+        if tool_name in _SUBSTANTIVE_TOOLS and not failed:
             self._turn_successful_substantive_tools.add(tool_name)
-        if tool_name in _PUBLICATION_EVIDENCE_TOOLS and not self._tool_content_is_error(tool_msg_content):
+        if tool_name in _PUBLICATION_EVIDENCE_TOOLS and not failed:
             self._turn_successful_publication_tools.add(tool_name)
-        if tool_name == "load_data" and not self._tool_content_is_error(tool_msg_content):
+        if tool_name == "load_data" and not failed:
             self._turn_loaded_data = True
         state = getattr(self.context, "analysis_state", None)
         if state is not None and execution_binding is not None and tool_name in {"load_data", "reload_data", "load_sql"}:
@@ -1814,7 +1744,7 @@ class AgentLoop:
                     if failure.get("error_type") in {"sql_read_only_unsupported", "sql_read_only_unverified", "sql_read_only_violation"}:
                         pending = req.setdefault("source_binding", {})
                         pending.setdefault("load_failures", {})[name] = {"error_type": failure["error_type"], "reason": failure["error"]}
-                    elif not self._tool_content_is_error(tool_msg_content):
+                    elif not failed:
                         pending.get("load_failures", {}).pop(name, None)
                 if req.get("lifecycle_status") == "active" and req["id"] in self.context.turn_requirement_ids and pending.get("status") == "pending" and name in target_datasets(req):
                     pending["required_load_datasets"] = sorted(set(pending.get("required_load_datasets", [])) | {name})
@@ -1845,7 +1775,7 @@ class AgentLoop:
                         failures = req.setdefault("source_binding", {}).setdefault("operation_failures", {})
                         if failure.get("error_type") in ({"mcp_server_not_found", "mcp_config_write_failed"} if tool_name in MCP_CONFIG_OPERATIONS else {"conversation_export_failed"}):
                             failures[delivery["id"]] = {"operation": spec, "code": failure["error_type"], "reason": failure["error"]}
-                        elif not self._tool_content_is_error(tool_msg_content):
+                        elif not failed:
                             failures.pop(delivery["id"], None)
             if state.answer_requirements != before_requirements:
                 try:
@@ -1856,8 +1786,8 @@ class AgentLoop:
         if state is not None and tool_name=="create_chart" and execution_binding is not None:
             from data_agent.agent.publication.deliveries import record_chart_delivery_failure
             record_chart_delivery_failure(self.context,execution_binding,tool_args or {},structured_data,
-                                          is_error=self._tool_content_is_error(tool_msg_content))
-        if self._tool_content_is_error(tool_msg_content):
+                                          is_error=failed)
+        if failed:
             return ""
 
         add_receipt = getattr(state, "add_tool_receipt", None)
@@ -1951,7 +1881,7 @@ class AgentLoop:
                 "detail_ref": detail_ref,
             })
             receipt_id = str(receipt.get("id") or "")
-            if receipt_id and (tool_name=="transform_data" or tool_name=="top_n" and args.get("save_as")):
+            if receipt_id and (tool_name in {'transform_data','derive_field','synthesize_time_series'} or tool_name=="top_n" and args.get("save_as")):
                 try:self.context.workspace._register_child_contract(receipt_id)
                 except Exception as exc:
                     logger.warning("Derived contract unavailable; original operation receipt retained",
@@ -1980,6 +1910,9 @@ class AgentLoop:
             if receipt_id and isinstance(receipt_ids, list):
                 receipt_ids.append(receipt_id)
             if receipt_id and binding.get("required_delivery_ids"):
+                from data_agent.agent.publication.products import seal_products
+                seal_products(self, receipt)
+                state.save()
                 from data_agent.session.task_manager import task_manager
                 try:
                     task_manager.reconcile_deliveries(self.session_id)
@@ -1992,6 +1925,9 @@ class AgentLoop:
                 "Tool receipt recording skipped",
                 extra={"extra_data": {"tool": tool_name, "error": str(exc)}},
             )
+            if execution_binding and execution_binding.get("required_delivery_ids"):
+                from data_agent.agent.publication.contracts import ContractError
+                raise ContractError("receipt_persistence", "正式执行的结果/回执未能持久核验，不能交付或继续本轮。") from exc
             return ""
 
 
@@ -2006,9 +1942,6 @@ class AgentLoop:
         stays honest (R21: both M04 runs left eternally-pending tasks and the
         deterministic auditor rightly flags that residue).
         """
-        turn_state = getattr(self.context, "turn_state", None)
-        if turn_state is not None:
-            turn_state.pending_fallback_resolution = False
         try:
             from data_agent.session.task_manager import task_manager
 
@@ -2026,8 +1959,6 @@ class AgentLoop:
         from data_agent.agent.publication.runtime import commit,export_current_answer_deliveries
         error=commit(self,assistant_msg,final_text)
         if error is None:
-            turn_state=getattr(self.context,"turn_state",None)
-            if turn_state is not None:turn_state.pending_fallback_resolution=False
             export_current_answer_deliveries(self)
         return error
 
@@ -2035,29 +1966,12 @@ class AgentLoop:
 
 
 
-    def _render_terminal_publication(self,user_input,final_text,*,persist=False):
-        from data_agent.agent.publication.runtime import publish
-        return publish(self,final_text)
-
-
     def _maybe_replan_after_data_load(self, user_input: str) -> None:
-        if not getattr(self, "_turn_loaded_data", False):
-            return
-        self._turn_loaded_data = False
-        if not user_input:
-            return
-        self._prompt_cache_dirty = True
-        with self.__context_operation("use"):
-            intent = getattr(self,"_last_turn_intent",None)
-            if intent is None:
-                return
-            from types import SimpleNamespace
-            from data_agent.session.workspace import workspace
-            prepared = dict(vars(intent))
-            loaded = bool(workspace.list_datasets())
-            prepared.update(data_state="data_loaded" if loaded else "no_data",
-                            execution_readiness="ready" if loaded else "missing_data")
-            self._complete_analysis_turn(user_input,SimpleNamespace(**prepared),register_outputs=False)
+        # A load changes the host request view, never a second semantic decision.
+        if getattr(self, "_turn_loaded_data", False):
+            self._turn_loaded_data = False
+            self._prompt_cache_dirty = True
+
 
     def _turn_tool_error_count(self) -> int:
         turn_state = getattr(self.context, "turn_state", None)
@@ -2084,29 +1998,6 @@ class AgentLoop:
                 profile_lines.append(f"- {name}: {info}")
         return "\n".join(profile_lines)
 
-    def _maybe_inject_synthesis_policy(self, user_input: str) -> None:
-        intent=getattr(self,"_last_turn_intent",None)
-        state=getattr(self.context,"analysis_state",None)
-        if intent is None or state is None: return
-        from data_agent.agent.synthesis_policy import build_synthesis_instruction, derive_synthesis_policy
-        from data_agent.agent.trust_workflow_runtime import maybe_create_hypothesis_set
-        from data_agent.agent.hypotheses import hydrate_hypothesis_refs, hypotheses_prompt_brief
-        if (state.analysis_plan or {}).get("id"):
-            maybe_create_hypothesis_set(user_input,intent,state)
-        request_id=next((m.get("request_id") for m in reversed(self.messages) if m.get("role")=="user" and m.get("request_id")),None)
-        policy=derive_synthesis_policy(intent=intent,state=state,proficiency=self.context.user_proficiency,current_request_id=request_id)
-        instruction=build_synthesis_instruction(policy)
-        hydrated=hydrate_hypothesis_refs(list(state.hypothesis_sets or []))
-        brief=hypotheses_prompt_brief(state,hydrated=hydrated)
-        self._turn_synthesis_policy_instruction=instruction+("\n"+brief if brief else "")
-        self._turn_synthesis_policy_injected=True
-
-    def _verify_before_publication(self,user_input):
-        from data_agent.agent.trust_workflow_runtime import maybe_create_hypothesis_set
-        intent=getattr(self,"_last_turn_intent",None)
-        if intent is not None and self.context.analysis_state is not None:
-            maybe_create_hypothesis_set(user_input,intent,self.context.analysis_state)
-
 
     @staticmethod
     def _budget_truncation_message(response) -> str | None:
@@ -2125,155 +2016,11 @@ class AgentLoop:
             "请在设置中提高 MAX_TOKENS 或更换模型后重试。"
         )
 
-    def _should_continue_for_analysis_quality(self, user_input: str, final_text: str) -> bool:
-        if getattr(self, "_turn_budget_exhaustion", None):
-            return False
-        hypothesis_gaps = self._competing_hypothesis_quality_gaps(user_input)
-        self._turn_analysis_quality_gaps = hypothesis_gaps
-        if hypothesis_gaps:
-            return not getattr(self, "_turn_final_guard_injected", False)
-        return self._is_analysis_quality_guard_candidate()
-
-    def _competing_hypothesis_quality_gaps(self, user_input: str) -> list[str]:
-        """Return missing audit structures for an explicit hypothesis task.
-
-        The gate is deliberately host-owned: a plan-shaped object and one
-        model relation-shaped record are not completion evidence. Per the
-        2026-09-21 goal realignment the task ledger is host bookkeeping:
-        unfinished projected tasks no longer block publication (both R21 M04
-        runs died on that), and the host closes open tasks with an explicit
-        reason once the final answer publishes.  What still blocks is the
-        absence of current, bound structured evidence.
-        """
-        try:
-            from data_agent.agent.question_need_detector import explicit_task_reason
-
-            reason = explicit_task_reason(user_input)
-        except Exception:
-            return []
-        if reason not in {"hypothesis_task", "competing_hypotheses", "evidence_reassessment"}:
-            return []
-        state = getattr(self.context, "analysis_state", None)
-        if state is None:
-            return ["analysis state is missing"]
-        gaps: list[str] = []
-        plan = getattr(state, "analysis_plan", None)
-        if not isinstance(plan, dict) or not str(plan.get("id") or "").strip():
-            gaps.append("record_analysis_plan has not produced a current plan")
-        hypothesis_sets = getattr(state, "hypothesis_sets", None)
-        if not isinstance(hypothesis_sets, list) or not hypothesis_sets:
-            gaps.append("no persisted competing-hypothesis set exists")
-        evidence_records = getattr(state, "evidence_records", None)
-        has_relation_proposal = any(
-            isinstance(record, dict) and bool(record.get("competing_hypotheses"))
-            for record in (evidence_records or [])
-        )
-        from data_agent.agent.hypotheses import receipt_verified_descriptive_directions
-
-        direct_directions = receipt_verified_descriptive_directions(
-            state, [record for record in (evidence_records or []) if isinstance(record, dict)],
-        )
-        if not has_relation_proposal and not direct_directions:
-            gaps.append("no evidence record contains structured hypothesis relations")
-        if evidence_records and isinstance(plan, dict) and isinstance(hypothesis_sets, list):
-            from data_agent.agent.hypotheses import (
-                hydrate_hypothesis_refs,
-                receipt_verified_hypothesis_measurements,
-                update_hypotheses_from_evidence,
-            )
-            from data_agent.agent.trust_workflow_runtime import (
-                _split_evidence_by_data_freshness,
-                _workspace_data_identities,
-            )
-
-            current_plan_id = str(plan.get("id") or "").strip()
-            fresh_records, _ = _split_evidence_by_data_freshness(
-                [record for record in (evidence_records or []) if isinstance(record, dict)],
-                _workspace_data_identities(),
-            )
-            verified_measurements = receipt_verified_hypothesis_measurements(state, fresh_records)
-            verified_directions = receipt_verified_descriptive_directions(state, fresh_records)
-            has_audited_relation = False
-            for hypothesis_set in hydrate_hypothesis_refs(hypothesis_sets):
-                if not current_plan_id or hypothesis_set.get("plan_id") != current_plan_id:
-                    continue
-                refreshed = update_hypotheses_from_evidence(
-                    hypothesis_set, fresh_records, verified_measurements=verified_measurements,
-                    verified_directions=verified_directions,
-                )
-                if any(
-                    isinstance(hypothesis, dict)
-                    and (
-                        hypothesis.get("evidence_relations")
-                        or any(
-                            isinstance(candidate, dict) and candidate.get("reason") in {
-                                "measurement_not_receipt_verified", "measurement_value_mismatch",
-                                "inferential_relation_not_receipt_verified",
-                            }
-                            for candidate in hypothesis.get("relation_candidates") or []
-                        )
-                    )
-                    for hypothesis in (refreshed.get("hypotheses") or [])
-                ):
-                    has_audited_relation = True
-                    break
-            if not has_audited_relation:
-                gaps.append("no current-plan host-validated hypothesis relation exists")
-        return gaps
 
 
-    def _is_analysis_quality_guard_candidate(self) -> bool:
-        if getattr(self, "_turn_final_guard_injected", False):
-            return False
-        intent = getattr(self, "_last_turn_intent", None)
-        if intent is None or intent.intent_type not in ("directed_analysis", "comprehensive_report"):
-            return False
-        if getattr(intent, "execution_readiness", "") not in ("ready", "pending_load"):
-            return False
-        tools_used = set(getattr(self, "_turn_tools_used", []))
-        if tools_used & _SUBSTANTIVE_TOOLS:
-            return False
-        # Any tool use without a substantive analysis tool (including browsing
-        # helpers like list_files that fall outside the profiling set) still
-        # means the turn only profiled data and must not answer yet.
-        if not tools_used:
-            return False
-        return True
 
-    def _inject_analysis_quality_guard(self) -> None:
-        self._turn_final_guard_injected = True
-        if self.messages:
-            last_msg = self.messages[-1]
-            if last_msg.get("role") == "assistant" and not last_msg.get("tool_calls"):
-                self.messages.pop()
-        gaps = list(getattr(self, "_turn_analysis_quality_gaps", []) or [])
-        content = (
-            _HYPOTHESIS_QUALITY_GUARD_MESSAGE.format(gaps="; ".join(gaps))
-            if gaps else _ANALYSIS_QUALITY_GUARD_MESSAGE
-        )
-        if gaps:
-            brief = self._current_plan_hypothesis_brief()
-            if brief:
-                content += "\n" + brief
-        self.messages.append({"role": "system", "content": content})
 
-    def _current_plan_hypothesis_brief(self) -> str:
-        """Show only actual IDs belonging to the current structured plan."""
-        state = getattr(self.context, "analysis_state", None)
-        plan = getattr(state, "analysis_plan", None)
-        plan_id = str(plan.get("id") or "").strip() if isinstance(plan, dict) else ""
-        if not plan_id:
-            return ""
-        from data_agent.agent.hypotheses import hydrate_hypothesis_refs, hypotheses_prompt_brief
 
-        refs = getattr(state, "hypothesis_sets", None)
-        if not isinstance(refs, list):
-            return ""
-        current = [
-            item for item in hydrate_hypothesis_refs(refs)
-            if item.get("plan_id") == plan_id
-        ]
-        return hypotheses_prompt_brief(state, hydrated=current) if current else ""
 
     def _last_external_user_message(self) -> str:
         for msg in reversed(self.messages):
@@ -2317,6 +2064,7 @@ class AgentLoop:
         request: UserConfirmationRequired,
         *,
         turn_id: str,
+        frame=None,
     ) -> SuspendedForConfirmation:
         from data_agent.agent.confirmation.models import ConfirmationStatus
         from data_agent.agent.confirmation.policy import RequestDisposition
@@ -2327,10 +2075,38 @@ class AgentLoop:
         )
 
         from data_agent.agent.publication.runtime import current_request_uses_data
+        business_candidate=getattr(request,'business_candidate',None)
+        if business_candidate is not None:
+            from data_agent.agent.confirmation.models import QuestionCandidate
+            from data_agent.agent.publication.requirements import business_task_binding
+            if (not isinstance(business_candidate,QuestionCandidate) or business_candidate.source!='native_business'
+                    or business_candidate.session_id!=self.session_id
+                    or business_candidate.resolution_params.get('business_task_binding')!=business_task_binding(self.context,
+                        unfinished=business_candidate.resolution_params['business_task_binding']['unfinished'])):
+                raise ValueError('Business confirmation does not match current original tasks.')
+            return self._request_confirmation_candidate(business_candidate)
         if (getattr(self.context.turn_intent,"intent_type",None) in {"analysis_consultation","knowledge_qa"}
                 and not current_request_uses_data(self)):
             return "本轮是知识或方案咨询，没有需要阻塞的计算目标。请先交付所需字段、步骤和限制；口径不同可分别说明，不要求先选择或上传。"
         service = self._confirmation_runtime()
+        if request.upload_object_binding:
+            from data_agent.agent.publication.contracts import ContractError
+            if any((request.question, request.options, request.context, request.multi_select,
+                    request.confirmation_type, request.blocking_reason, request.state_updates,
+                    request.related_task_id, request.related_spec_id, request.measurement_mapping,
+                    request.reuse_decision_id, request.necessary_scope)):
+                raise ContractError('upload_object_binding', '附件对象提议不能混用其他确认或状态动作。')
+            from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
+            from data_agent.agent.publication.turns import RequestFrame
+            candidate = build_upload_object_binding_candidate(self, frame or RequestFrame.capture(self),
+                request.upload_object_binding, turn_id=turn_id)
+            return self._request_confirmation_candidate(candidate)
+        if request.necessary_scope:
+            from data_agent.agent.confirmation.runtime import build_necessary_scope_candidate
+            from data_agent.agent.publication.turns import RequestFrame
+            candidate=build_necessary_scope_candidate(self,frame or RequestFrame.capture(self),
+                request.necessary_scope,turn_id=turn_id)
+            return self._request_confirmation_candidate(candidate)
         # A top-level model mapping cannot cancel unresolved batch members.
         # Batch mappings stay unassessed; the existing per-question gate owns them.
         if request.measurement_mapping and not request.context:
@@ -2349,9 +2125,13 @@ class AgentLoop:
             if not isinstance(span, str):
                 return "该指标映射未通过宿主校验；保持单位未评估。"
             messages = [dict(message) for message in self.messages if isinstance(message, dict)]
-            source_ref = target.get("source_message_ref") or next(
-                (message.get("request_id") for message in reversed(messages)
-                 if message.get("role") == "user"), None,
+            # A confirmation response is not a new canonical request. Keep the
+            # exact original frame across serial questions and cold resumes.
+            source_ref = target.get("source_message_ref") or (
+                frame.request_id if frame is not None else next(
+                    (message["request_id"] for message in reversed(messages)
+                     if message.get("role") == "user" and message.get("request_id")), None,
+                )
             )
             if not isinstance(source_ref, str):
                 return "该指标映射未通过宿主校验；保持单位未评估。"
@@ -2386,6 +2166,14 @@ class AgentLoop:
         from data_agent.agent.confirmation.policy import RequestDisposition
         from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result
         from data_agent.agent.confirmation.runtime import bind_confirmation_candidate
+        if (candidate.source == 'host_upload_object_binding.v1'
+                or candidate.spec_version == 'upload_object_binding.v1'):
+            from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate
+            from data_agent.agent.publication.contracts import ContractError
+            if (candidate.source != 'host_upload_object_binding.v1'
+                    or candidate.spec_version != 'upload_object_binding.v1'
+                    or not validate_upload_object_binding_candidate(self, candidate)):
+                raise ContractError('upload_object_binding', '附件对象原问、票据或目标绑定已失效。')
         scope = self.__context_operation("refresh")
         request_id = getattr(self,"_publication_turn_id",candidate.turn_id)
         candidate = bind_confirmation_candidate(candidate, context=self.context,
@@ -2395,12 +2183,25 @@ class AgentLoop:
         from data_agent.agent.confirmation.runtime import bind_referenced_decision
         candidate = bind_referenced_decision(candidate, service=service, context=self.context,
             scope=scope, request_id=request_id)
+        if candidate.source=='ask_user_question':
+            from data_agent.agent.publication.turns import current_request_root
+            from data_agent.agent.publication.contracts import ContractError
+            root=current_request_root(self.context.analysis_state,self.messages)
+            if root and root.get('uses_data'):
+                existing=service._store(self.session_id).load_records()
+                decision=service.policy.evaluate(candidate,existing=existing.values())
+                if decision.disposition==RequestDisposition.CONFIRMATION:
+                    raise ContractError('necessary_scope_required',
+                        '当前问题没有可核的必要依赖证明；已有范围不自动授权追加必要问题。确需范围判断时可提议原文锚定的necessary_scope；真实字段/指标风险须沿原宿主证据与确认入口。',
+                        path=['necessary_scope'],fault_scope='call',recoverability='correct_proposal')
         intent = self.context.turn_intent
         candidate = replace(candidate,continuation_context={
             "turn_id":getattr(self,"_publication_turn_id",candidate.turn_id),
             "intent":dict(vars(intent)) if intent is not None else {},
             "requirement_ids":list(self.context.turn_requirement_ids),
-            "receipt_ids":list(self.context.turn_receipt_ids)})
+            "receipt_ids":list(self.context.turn_receipt_ids),
+            "tracking":self._continuation_tracking(),
+            "execution":self.context.turn_state.checkpoint() if self.context.turn_state is not None else None})
         request_result = service.request(candidate)
 
         def log_decision(suspended):
@@ -2447,7 +2248,7 @@ class AgentLoop:
             return self._nonblocking_confirmation_response(request_result)
 
         record = request_result.record
-        checkpoint = service.checkpoint(self.session_id)
+        checkpoint = service.checkpoint(self.session_id, eligible_ids={record.confirmation_id})
         if checkpoint is not None and checkpoint.confirmation_id == record.confirmation_id:
             record = checkpoint
         elif record.status == ConfirmationStatus.PENDING:
@@ -2503,6 +2304,7 @@ class AgentLoop:
         *,
         source: str,
         operation: str,
+        producer_spec_version: str = "",
     ) -> SuspendedForConfirmation | None:
         from data_agent.agent.confirmation.runtime import build_required_question_candidate
 
@@ -2514,26 +2316,44 @@ class AgentLoop:
             source=source,
             operation=operation or "auto_required_question",
         )
+        if producer_spec_version:
+            from dataclasses import replace
+            candidate = replace(candidate, spec_version=producer_spec_version)
         result = self._request_confirmation_candidate(candidate)
         return result if isinstance(result, SuspendedForConfirmation) else None
 
     def _expire_stale_confirmation_bindings(self, service, scope, request_id=None):
-        from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
+        from data_agent.agent.confirmation.runtime import confirmation_binding_is_current, confirmation_ids_for_request
         from data_agent.agent.confirmation.models import ConfirmationStatus
         if request_id is None:
             request_id = getattr(self,"_publication_turn_id",None)
-        for record in service._store(self.session_id).load_records().values():
-            if (record.status in {ConfirmationStatus.PENDING, ConfirmationStatus.SUSPENDED}
+        records = service._store(self.session_id).load_records()
+        eligible = confirmation_ids_for_request(self.context.analysis_state, self.messages, records, include_retired=True)
+        for record in records.values():
+            request_only = record.resolution_params.get('host_binding', {}).get('status') == 'request_only'
+            if ((eligible is None or record.confirmation_id in eligible or request_only)
+                    and record.status in {ConfirmationStatus.PENDING, ConfirmationStatus.SUSPENDED}
                     and not confirmation_binding_is_current(record, context=self.context, scope=scope, request_id=request_id)):
                 service.expire(self.session_id, record.confirmation_id, record.version,
                     "confirmation_host_binding_changed: 本次请求、原需求、相关对象版本或原权限已变化，未应用用户回答。")
 
-    def _runtime_confirmation_checkpoint(self) -> SuspendedForConfirmation | None:
-        from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result
+    def _runtime_confirmation_checkpoint(self, *, scope=None) -> SuspendedForConfirmation | None:
+        from data_agent.agent.confirmation.runtime import confirmation_record_to_loop_result, confirmation_ids_for_request
 
         service = self._confirmation_runtime()
-        self._expire_stale_confirmation_bindings(service, self.__context_operation("refresh"))
-        record = service.checkpoint(self.session_id)
+        records = service._store(self.session_id).load_records()
+        if not records:
+            return None
+        # Tool admission already owns a fresh pre-execution snapshot. A
+        # second refresh here must not consume the guard checkpoint or turn
+        # a transient authoritative error into permission to execute.
+        scope = self.__context_operation('refresh') if scope is None else scope
+        if scope.phase == 'error':
+            return None  # Preserve both the error and the durable card.
+        self._expire_stale_confirmation_bindings(service, scope)
+        records = service._store(self.session_id).load_records()
+        eligible = confirmation_ids_for_request(self.context.analysis_state, self.messages, records)
+        record = service.checkpoint(self.session_id, eligible_ids=eligible)
         if record is None:
             return None
         return confirmation_record_to_loop_result(
@@ -2596,9 +2416,57 @@ class AgentLoop:
         confirmation_id = susp.confirmation_id or susp.suspension_id
         service = self._confirmation_runtime()
         record = service.get(self.session_id, confirmation_id)
+        if any(r.get('request_root') for r in self.context.analysis_state.answer_requirements):
+            from data_agent.agent.confirmation.runtime import confirmation_ids_for_request
+            from data_agent.agent.confirmation.service import ConfirmationVersionConflict
+            eligible = confirmation_ids_for_request(self.context.analysis_state, self.messages,
+                {record.confirmation_id: record})
+            if eligible is None or record.confirmation_id not in eligible:
+                # Check before restoring tracking/budget or applying any answer.
+                # Another business's temporary scope cannot expire this record.
+                raise ConfirmationVersionConflict('确认不属于当前原请求或其实际选定业务；未恢复旧续接或应用回答。')
         prepared = record.continuation_context
         if prepared:
+            from data_agent.agent.confirmation.models import ConfirmationStatus
+            from data_agent.agent.confirmation.service import ConfirmationVersionConflict
+            # The original typed terminal failure closes this continuation.
+            # Replaying a completed answer is safe; re-entering failed work is not.
+            if record.status!=ConfirmationStatus.SUSPENDED:
+                start=next((i for i in range(len(self.messages)-1,-1,-1)
+                    if self.messages[i].get('role')=='user' and self.messages[i].get('request_id')),None)
+                source=self.messages[start]['request_id'] if start is not None else None
+                same_request=any(r['id'] in prepared['requirement_ids'] and r.get('request_root')
+                    and r.get('source_message_ref')==source for r in self.context.analysis_state.answer_requirements)
+                failed=same_request and any(m.get('execution_error') or
+                    (m.get('tool_issue',{}).get('fault_scope')=='turn' and m['tool_issue'].get('recoverability')=='stop')
+                    for m in self.messages[start+1:])
+                if failed:
+                    from data_agent.agent.publication.runtime import resumed_answer
+                    if resumed_answer(self,confirmation_id) is None:
+                        raise ConfirmationVersionConflict('原确认续接已失败并关闭；未继续调用或重置原执行额度。')
             from types import SimpleNamespace
+            from data_agent.agent.confirmation.service import ConfirmationVersionConflict
+            cold=not hasattr(self,'_turn_tools_used')
+            if cold:
+                # Initialize before any request frame exists. A first receipt
+                # must never reset the restored canonical request identity.
+                self._reset_turn_tracking()
+            restore_execution=cold or getattr(self,'_publication_turn_id',None)!=prepared['turn_id'] or self.context.turn_state is None
+            if prepared.get('execution') is not None and restore_execution:
+                self.context.turn_state=TurnExecutionState.from_checkpoint(prepared['execution'])
+                tracking=prepared.get('tracking',{})
+                if set(tracking)-set(self._continuation_tracking_fields):
+                    raise ConfirmationVersionConflict('原确认执行记录字段不可核，未恢复执行。')
+                for name,value in tracking.items():
+                    expected=getattr(self,name,None)
+                    if isinstance(expected,set):value=set(value)
+                    elif expected is not None and type(value) is not type(expected):
+                        raise ConfirmationVersionConflict('原确认执行记录类型不可核，未恢复执行。')
+                    setattr(self,name,copy.deepcopy(value))
+            elif self.context.turn_state is None:
+                from data_agent.agent.publication.runtime import resumed_answer
+                if resumed_answer(self,confirmation_id) is None:
+                    raise ConfirmationVersionConflict('原确认缺少可核执行预算，未重置额度或继续调用。')
             self._publication_turn_id = prepared["turn_id"]
             self.context.turn_intent = SimpleNamespace(**prepared["intent"])
             self._last_turn_intent = self.context.turn_intent
@@ -2726,7 +2594,10 @@ class AgentLoop:
             # 原子性保证：即使失败也写入 assistant 消息，避免连续 user 消息
             import traceback
             tb = traceback.format_exc()
-            error_msg = f"⚠ 分析中断：{type(e).__name__}: {e}"
+            from data_agent.session.public_messages import PUBLIC_EXECUTION_FAILURE
+            self.messages.append({'role':'system','content':'本轮执行失败，内部诊断已记录。',
+                'execution_internal':True,'execution_error':{'messages':[str(e)],'type':type(e).__name__}})
+            error_msg = "⚠ 分析中断：" + PUBLIC_EXECUTION_FAILURE
             self.messages.append({"role": "assistant", "content": error_msg})
             self._auto_save()
             logger.error("Turn failed", extra={"extra_data": {"error": str(e), "traceback": tb}})
@@ -2822,7 +2693,7 @@ class AgentLoop:
             loaded_skills = [s.name for s in self._skill_loader.list_loaded()]
 
         return {
-            "publication_schema":"answer_bindings.v2",
+            "publication_schema":"answer_bindings.v3",
             "project_name": self.context.project_name,
             "datasets": {
                 name: {"rows": info["rows"], "columns": info["columns"]}
@@ -2870,26 +2741,46 @@ class AgentLoop:
         resumed_input = self._build_resume_user_input(susp, user_response)
         confirmation_id = susp.confirmation_id or susp.suspension_id
 
-        self.messages.append({"role": "user", "content": (
-            f"<confirmation_response confirmation_id=\"{confirmation_id}\" suspension_id=\"{confirmation_id}\" version=\"{susp.version}\">\n"
-            f"Question: {susp.question}\n"
-            f"User answered: {user_response}\n"
-            f"</confirmation_response>"
-        )})
+        self._append_confirmation_response(susp, user_response, record)
         pending_mapping = self._auto_measurement_question()
         if pending_mapping is not None:
             self._auto_save()
             return pending_mapping
         result = self._loop(resumed_input)
         if isinstance(result, FinalResponse):
-            self._maybe_archive("", result.content)
+            if getattr(self,'_accepted_answer',None) is not None:
+                self._maybe_archive("", result.content)
+            # Sync/CLI continuation owns the same durable call/result closure
+            # as the streaming Web adapter, including a terminal tool failure.
+            self._auto_save()
         return result
+
+    def _append_confirmation_response(self, susp, user_response, record) -> None:
+        """Keep the protocol value for execution and the exact selected label for display."""
+        confirmation_id = susp.confirmation_id or susp.suspension_id
+        options = {option.value: option for option in record.options}
+        values = record.response if isinstance(record.response, (list, tuple)) else [record.response]
+        selected = [options[value] for value in values if isinstance(value, str) and value in options]
+        display = "\n".join(
+            option.label + ("：" + option.description if option.description else "")
+            for option in selected
+        ) if selected and len(selected) == len(values) else str(user_response)
+        self.messages.append({"role": "user", "content": (
+            f"<confirmation_response confirmation_id=\"{confirmation_id}\" suspension_id=\"{confirmation_id}\" version=\"{susp.version}\">\n"
+            f"Question: {susp.question}\n"
+            f"User answered: {user_response}\n"
+            f"</confirmation_response>"
+        ), "confirmation_display": {"question": record.question, "answer": display}})
 
     def _track_confirmed_result_for_publication(self, susp: SuspendedForConfirmation) -> None:
         """Carry original result identity through a business-scope resume."""
         self._resumed_result_requirement_ids = []
         self._resumed_analysis_goal_id = ""
         self._resumed_business_confirmation_id = ""
+        record=self._confirmation_runtime().get(self.session_id,susp.confirmation_id or susp.suspension_id)
+        if record is not None and record.source=='native_business':
+            self._resumed_business_confirmation_id=record.confirmation_id
+            return
         if susp.confirmation_type not in {"metric_scope", "metric_definition"}:
             return
         self._resumed_business_confirmation_id = str(
@@ -3033,7 +2924,7 @@ class AgentLoop:
         messages = self._provider_messages()
         if messages is None: return None
         system = self._get_system_prompt()
-        tools = self._tools_for_current_round()
+        tools = copy.deepcopy(self._tools_for_current_round())
         cfg = get_config()
         model = getattr(self.client, "model_id", None)
         if not isinstance(model, str): model = cfg.model_id
@@ -3044,17 +2935,18 @@ class AgentLoop:
             clean = [{k:v for k,v in m.items() if k not in {"reply_id", "publication_rejected"}} for m in messages]
             return policy.estimate([{"role":"system","content":system}] + clean, _convert_tools(tools) if tools else None)
         projected = estimate()
-        if (projected["tokens"] > min(self.token_threshold, policy.input_allowance)
+        if (projected["tokens"] > policy.input_allowance
+                or projected.get("soft_tokens") is not None and projected["soft_tokens"] > self.token_threshold
                 or getattr(self, "_publication_model_view_issue", None)):
             # One existing compaction attempt, at a safe user-turn boundary.
             # No paid retry or alternate output policy is introduced here.
-            self.messages[:] = compact_history(self.session_id, self.auxiliary_llm_client or self.client,
-                        self.messages, self._compact_state, token_threshold=min(self.token_threshold, policy.input_allowance))
+            self.messages[:] = self.compact_context(self.messages, self._compact_state, auxiliary=True,
+                        token_threshold=min(self.token_threshold, policy.input_allowance))
             self._repair_broken_tool_sequence()
             messages = self._provider_messages()
             if messages is None: return None
             system = self._get_system_prompt()
-            tools = self._tools_for_current_round()
+            tools = copy.deepcopy(self._tools_for_current_round())
             projected = estimate()
         if projected["tokens"] > policy.input_allowance:
             from data_agent.llm.request_policy import RequestCapacityError
@@ -3062,265 +2954,343 @@ class AgentLoop:
         self._request_budget_estimate = projected
         return {"messages":messages, "tools":tools, "system":system}
 
-    def _stream_llm_round(self, round_num: int):
-        """Execute one LLM round using streaming. Yields SSE event dicts.
-
-        The caller buffers text until the round is durably persisted, then
-        decides whether it is safe to publish it.  When the round completes,
-        the final Response is returned via a ``{"type": "_response", ...}``
-        event so the caller can decide what to do next.
-        """
-        from data_agent.llm.client import StreamTextDelta, StreamComplete
-
-        yield {"type": "llm_call_start", "round": round_num}
-
-        response = None
-        streamed_text = ""
-
-        # Defensive: repair any broken tool_call sequences from prior turns
-        self._repair_broken_tool_sequence()
-
+    def _model_round(self, round_num: int, *, streaming: bool,
+                     _authorization_needed=_authorization_needed, _authorize_once=_authorize_once):
+        """The transport adapter ends at one complete, locally bound response."""
+        from data_agent.llm.client import StreamComplete, StreamTextDelta, bind_request_frame, bind_request_purpose
         from data_agent.llm.request_policy import close_stream
-        from data_agent.llm.request_policy import RequestCapacityError
+        from data_agent.agent.publication.turns import RequestFrame
+        stream = None
         try:
+            if _authorization_needed(self):
+                yield {"type": "llm_call_start", "round": 0, "purpose": "execution_authorization"}
+                _authorize_once(self)
+            yield {"type": "llm_call_start", "round": round_num, "purpose": "main"}
             request = self._prepare_provider_request()
-        except RequestCapacityError as exc:
-            yield {"type":"_round_failure", "code":exc.code, "detail":str(exc)}
-            return
-        if request is None:
-            yield {
-                "type": "_round_failure",
-                "code": "invalid_tool_message_sequence",
-                "detail": "会话工具消息存在不可配对条目，已阻止本次 Provider 投递；请回退或重开该轮。",
-            }
-            return
-        stream = self.client.stream_chat_structured(**request)
-        try:
-            for ev in stream:
-                if self._interrupt_event.is_set():
-                    return
-                if isinstance(ev, StreamTextDelta):
-                    streamed_text += ev.text
-                    yield {"type": "text_delta", "text": ev.text, "turn_id": None}
-                elif isinstance(ev, StreamComplete):
-                    response = ev.response
+            if request is None:
+                raise ValueError("invalid_tool_message_sequence")
+            frame = RequestFrame.capture(self, tools=request["tools"])
+            self._active_request_frame = frame
+            response = None
+            with bind_request_purpose("main"), bind_request_frame(frame):
+                if streaming:
+                    stream = self.client.stream_chat_structured(**request)
+                    for event in stream:
+                        if self._interrupt_event.is_set():
+                            return
+                        if isinstance(event, StreamComplete):
+                            response = event.response
+                        # Raw text/thinking never becomes a published answer.
+                else:
+                    response = self.client.chat(**request)
+            if response is None or response.request_frame is not frame:
+                raise ValueError("missing_or_wrong_request_frame")
+            frame.validate(self)
+            yield {"type": "_response", "response": response, "streamed_text": ""}
         except Exception as exc:
-            if getattr(exc, "error_domain", "") == "acceptance":
-                code = "acceptance_stopped"
-            else:
-                code = getattr(exc, "code", None) or (str(exc) if type(exc).__name__ == "JourneyStructureError" else "provider_request_failed")
-            detail = _provider_failure_detail(exc)
-            logger.warning("Streaming request failed", extra={"extra_data": {
-                "error": type(exc).__name__, "code": code, "detail": detail,
-            }})
-            yield {"type": "_round_failure", "code": code, "detail": detail}
-            return
+            code = ("acceptance_stopped" if getattr(exc, "error_domain", "") == "acceptance"
+                    else getattr(exc, "code", None) or "provider_request_failed")
+            failure = {"type": "_round_failure", "code": code, "detail": _provider_failure_detail(exc)}
+            if code == "execution_authorization_storage":
+                failure["phase"] = getattr(exc, "phase", None)
+            yield failure
         finally:
             close_stream(stream)
 
-        # Internal event — caller uses this to continue the loop
-        yield {"type": "_response", "response": response, "streamed_text": streamed_text}
 
-    def _process_tool_calls(
-        self,
-        response,
-        round_num: int,
-        _scope_guard=_protected_scope_guard,
-    ):
-        """Process tool calls from an LLM response. Yields SSE event dicts."""
+    def _confirm_native_input_fields(self, tool, arguments, declarations, _scope_guard=_protected_scope_guard, *, guarded_scope=None):
+        """Apply the original confirmation lifecycle to actual producer fields.
+
+        Native admission has established the real task's read boundary. The
+        producer may now resolve its own explicit/default column selection,
+        before a physical tool call, its budget debit, or a result receipt.
+        """
+        from data_agent.agent.artifact_refs import declared_field_question, current_field_decisions, normalize_declared_field_uses
+        from data_agent.agent.publication.native import declared_input_fields, declared_unit_fields
+        if not getattr(self.context.analysis_state, 'cleaning_logs', None):
+            return None
+        # This path follows the new native plan commit. It needs that plan's
+        # real read boundary before producer selection or original hydration;
+        # the pre-admission cursor cannot grant this new call's source reads.
+        from data_agent.agent.publication.contracts import ContractError
+        if guarded_scope is None:
+            # A newly committed formal plan must establish its new actual
+            # boundary through the original nonreplaceable guard, as before.
+            guard_error = _scope_guard(self, tool.name, dict(arguments))
+            if guard_error:
+                payload = json.loads(guard_error)
+                raise ContractError(payload.get('error_type', 'tool_scope'), payload.get('error', guard_error))
+            scope = self.context.workspace_scope
+        else:
+            # Only the same invocation's successful original guard may pass
+            # this exact current immutable host object. No wire/dict/bool,
+            # copied snapshot, self cache, or second authority refresh.
+            from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+            if (not isinstance(guarded_scope, WorkspaceScopeSnapshot)
+                    or guarded_scope is not self.context.workspace_scope):
+                raise ContractError('producer_field_scope_checkpoint', '字段准入须使用本次原权限核验后的当前读取域。')
+            scope = guarded_scope
+            if scope.phase == 'error':
+                raise ContractError(scope.error_type or 'tool_scope', scope.message)
+        sources = {name for declaration in declarations for name in declaration.get('scope', {}).get('datasets', [])}
+        if not declarations:
+            from data_agent.agent.execution_scope import dataset_arguments_for_tool
+            sources = set(dataset_arguments_for_tool(registry, tool.name, arguments))
+        if scope.phase != 'legacy' and not sources.issubset(scope.allowed_datasets):
+            raise ContractError('dataset_outside_current_task_scope', '生产者声明来源不属于当前真实读取域。')
+        decisions = current_field_decisions(self.context.analysis_state, sources)
+        if not decisions:
+            return None
+        resolved = tool.input_fields(self.context, arguments) if tool.input_fields is not None else declared_input_fields(declarations)
+        if resolved is None:
+            # Dynamic program reads remain unknown, never proof that fields
+            # are unrelated or that an analysis method is ready. The existing
+            # I/O/effect and professional-result verifiers retain their roles.
+            return None
+        if not isinstance(resolved, dict) or any(not isinstance(name, str) or name not in sources
+                or (scope.phase != 'legacy' and name not in scope.allowed_datasets)
+                for name, columns in resolved.items()):
+            raise ContractError('producer_field_contract', '生产者输入字段合同与实际读取域不一致。')
+        fields = normalize_declared_field_uses(resolved)
+        for name, columns in declared_unit_fields(declarations).items():
+            uses = fields.setdefault(name, {})
+            for column in columns:
+                uses[column] = uses.get(column, frozenset()) | {'unknown'}
+        question = declared_field_question(self.context.analysis_state, fields,
+            tool_name=tool.name, decisions=decisions, declared_uses=resolved,
+            context=self.context, arguments=arguments, guarded_scope=scope,
+            producer=tool.input_fields)
+        if question is None:
+            return None
+        from data_agent.agent.publication.contracts import digest
+        return self._suspend_for_required_question_payload(question,
+            source='question_need_detector', operation='data_quality_confirmation',
+            producer_spec_version='cleaning_fields.v1:' + digest(question['business_scope']))
+
+    def _invoke_tool(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
+                     _require_permission=_require_execution_permission):
+        """One admission/execution/receipt owner, independent of scheduling."""
+        from copy import deepcopy
+        from data_agent.agent.publication.contracts import ContractError
+        from data_agent.agent.publication.turns import bind_turn_owner
+        from data_agent.tools.registry import ToolResult
         import time
-
-        for i, tc in enumerate(response.tool_calls):
-            self.__context_operation("refresh")
-            # Check interrupt between tool calls
-            if self._interrupt_event.is_set():
-                self._fill_remaining_tool_responses(response.tool_calls, i, "Turn interrupted by user")
-                return
-            logger.info("Stream tool call", extra={"extra_data": {"tool": tc.name}})
-            registry.expand_from_tool_call(tc.name)
-            turn_state = getattr(self.context, "turn_state", None)
-            if self._is_tool_blocked_by_confirmation(tc.name):
-                blocked = self._blocked_tool_message(tc.name)
-                self.messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": json.dumps({"error": blocked, "error_type": "confirmation_required"}, ensure_ascii=False),
-                })
-                self._fill_remaining_tool_responses(response.tool_calls, i + 1, "Turn blocked by confirmation")
-                yield {"type": "error", "message": blocked}
-                return
-            if turn_state is not None:
-                try:
-                    turn_state.ensure_can_call(
-                        tc.name, tc.arguments,
-                        source_version=self._tool_source_version(tc.name, tc.arguments),
-                    )
-                except BudgetExceeded as exc:
-                    error_payload = {"error": str(exc), "error_type": "budget_exceeded", "budget_code": exc.code}
-                    self.messages.append({
-                        "role": "tool",
-                        "tool_call_id": tc.id,
-                        "content": json.dumps(error_payload, ensure_ascii=False),
-                    })
-                    self._fill_remaining_tool_responses(response.tool_calls, i + 1, str(exc))
-                    closing = self._close_tools_on_budget_exhaustion(exc)
-                    if closing or exc.code == "fallback_resolution":
-                        # P08-02: 指明两条合法继续路径，而不是让错误像终态。
-                        if not closing:
-                            self.messages.append({
-                                "role": "system",
-                                "content": _FALLBACK_RESOLUTION_GUIDANCE,
-                            })
-                        # This is a recoverable policy rejection, not a failed
-                        # turn. Emit paired attempted-call/result events so the
-                        # browser and durable message history observe the same
-                        # lifecycle while the next LLM round can finalize.
-                        for offset, blocked_tc in enumerate(response.tool_calls[i:]):
-                            blocked_payload = error_payload if offset == 0 else {
-                                "error": str(exc),
-                                "error_type": "early_termination",
-                            }
-                            yield {
-                                "type": "tool_call",
-                                "tool_call_id": blocked_tc.id,
-                                "name": blocked_tc.name,
-                                "arguments": blocked_tc.arguments,
-                                "round": round_num,
-                            }
-                            yield {
-                                "type": "tool_result",
-                                "tool_call_id": blocked_tc.id,
-                                "name": blocked_tc.name,
-                                "web": blocked_payload,
-                                "duration_ms": 0,
-                            }
-                        return
-                    yield {"type": "error", "message": str(exc)}
-                    return
-                turn_state.record_tool_call(
-                    tc.name, tc.arguments,
-                    source_version=self._tool_source_version(tc.name, tc.arguments),
-                )
-            yield {
-                "type": "tool_call",
-                "tool_call_id": tc.id,
-                "name": tc.name,
-                "arguments": tc.arguments,
-                "round": round_num,
-            }
-
-            scope_error = _scope_guard(self, tc.name, tc.arguments)
-            if scope_error:
+        args = deepcopy(tc.arguments)
+        events = [{"type": "tool_call", "tool_call_id": tc.id, "name": tc.name,
+                   "arguments": args, "round": round_num}]
+        started = time.monotonic()
+        binding = {}
+        turn_state = getattr(self.context, "turn_state", None)
+        try:
+            with self._tool_lock:
+                pre_scope = self.__context_operation("refresh")
+                if pre_scope.phase == 'error':
+                    raise ContractError(pre_scope.error_type or 'tool_scope', pre_scope.message)
+                if self._interrupt_event.is_set():
+                    raise ContractError("cancelled", "本轮已取消。")
+                frame.validate_admission(self)
+                _require_permission(self, tc.name)
+                accepted = frame.require_offered_tool(self, registry, tc.name)
+                from data_agent.agent.publication.contracts import encode
+                if any(k in args and encode(args[k]) != encode(v) for k, v in accepted.items()):
+                    raise ContractError("method_parameters", "实际调用显式改变已接受参数；须先沿原计划明确变更。")
+                args.update(deepcopy(accepted))
+                if tc.name not in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis', 'replace_current_analysis_source'}:
+                    suspension = self._runtime_confirmation_checkpoint(scope=pre_scope)
+                    if suspension is not None:
+                        self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
+                            'content': 'Suspended for user confirmation. confirmation_id=' + (suspension.confirmation_id or suspension.suspension_id)})
+                        return events + [self._suspended_event(suspension)]
+                if self._is_tool_blocked_by_confirmation(tc.name):
+                    raise ContractError("confirmation_required", self._blocked_tool_message(tc.name))
+                if tc.name=='create_chart':
+                    from data_agent.tools.visualization import chart_input_arguments
+                    args=chart_input_arguments(self.context,args)
+                source_version = self._tool_source_version(tc.name, args)
                 if turn_state is not None:
-                    turn_state.record_tool_error(tc.name, tc.arguments, scope_error)
-                self._record_turn_tool_result(tc.name, scope_error, tc.arguments, tc.id)
-                self.messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": scope_error,
-                })
-                if json.loads(scope_error).get("error_type") == "consultation_execution_not_requested":
-                    yield {"type": "tool_result", "tool_call_id": tc.id, "name": tc.name, "content": scope_error, "duration_ms": 0}
+                    turn_state.ensure_can_call(tc.name, args, source_version=source_version)
+                from data_agent.agent.publication.turns import admit_native_call
+                errors = registry.get(tc.name).argument_errors(args)
+                if errors:
+                    raise ContractError('invalid_tool_arguments', encode(errors), path=errors[0]['path'], fault_scope='call', recoverability='correct_proposal')
+                admission=admit_native_call(self, frame, tc, registry.get(tc.name), args)
+                if isinstance(admission, SuspendedForConfirmation):
+                    self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
+                        'content': 'Suspended for user confirmation. confirmation_id=' +
+                                   (admission.confirmation_id or admission.suspension_id)})
+                    return events + [self._suspended_event(admission)]
+                if admission:
+                    self.__context_operation('refresh')
+                scope_error = _scope_guard(self, tc.name, args)
+                if scope_error:
+                    payload = json.loads(scope_error)
+                    raise ContractError(payload.get("error_type", "tool_scope"), payload.get("error", scope_error))
+                definition = registry.get(tc.name)
+                if admission is not True and definition.input_fields is not None:
+                    # Empty/native-metadata declarations create no new formal
+                    # plan. Reuse this invocation's already successful original
+                    # guard checkpoint before any field callback or execution.
+                    declarations = admission.get('execution_deliveries', []) if isinstance(admission, dict) else []
+                    suspension = self._confirm_native_input_fields(definition, args, declarations,
+                        guarded_scope=self.context.workspace_scope)
+                    if suspension is not None:
+                        self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
+                            'content': 'Suspended for user confirmation. confirmation_id=' +
+                                       (suspension.confirmation_id or suspension.suspension_id)})
+                        return events + [self._suspended_event(suspension)]
+                if not admission and registry.get(tc.name).declare is None:
+                    # Metadata and optional annotations belong to this request.
+                    # They do not execute the previous producer's active step.
+                    root = next(r for r in self.context.analysis_state.answer_requirements
+                        if r.get('request_root') and r.get('source_message_ref') == frame.request_id
+                        and r.get('lifecycle_status') == 'active')
+                    binding = {'plan_id':'','plan_sha256':'','step_id':'','task_id':0,'task_plan_id':'',
+                        'requirement_ids':[root['id']], 'required_delivery_ids':[],
+                        'execution_deliveries':[], 'input_data_identities':{}}
                 else:
-                    yield {"type": "error", "message": scope_error}
-                continue
-
-            t0 = time.monotonic()
-            try:
-                with self.__context_operation("use"):
-                    execution_binding = self._capture_tool_execution_binding(tc.name, tc.arguments)
-                    tool_result = registry.execute(tc.name, tc.arguments)
+                    binding = self._capture_tool_execution_binding(tc.name, args)
+                if isinstance(admission, dict):
+                    binding.update(plan_id='', plan_sha256='', step_id='', task_id=0, task_plan_id='', **admission)
+                request=next(r for r in self.context.analysis_state.answer_requirements
+                    if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
+                binding['request_requirement_id']=request['id']
+                binding['requirement_ids']=list(dict.fromkeys([request['id']]+binding.get('requirement_ids',[])))
+                if turn_state is not None:
+                    turn_state.record_tool_call(tc.name, args, source_version=source_version)
+            with self.__context_operation("use"), bind_turn_owner(self, frame):
+                result = registry.execute(tc.name, args)
+            with self._tool_lock:
+                if (tc.name in {'withdraw_current_analysis','replace_current_analysis_source'} and not result.is_error
+                        and isinstance(result.data,dict) and result.data.get('status') in {'withdrawn','source_replaced'}):
+                    from data_agent.session.task_manager import task_manager
+                    if not task_manager.get_active_plan_id(self.session_id,self.context.project_name or ''):
+                        current=next(r for r in self.context.analysis_state.answer_requirements
+                            if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
+                        self._finish_business_scope_change(current['id'],tc.name)
                 post_scope = self.__context_operation("refresh")
-            except UserConfirmationRequired as ucc:
-                susp = self._suspend_for_confirmation_request(
-                    ucc,
-                    turn_id=str(getattr(tc, "id", "") or "direct_user_question"),
-                )
-                if isinstance(susp, str):
-                    # IC2：advisory/reused 的直接询问得到一次正常工具响应并继续
-                    self.messages.append({
-                        "role": "tool",
-                        "tool_call_id": tc.id,
-                        "content": susp,
-                    })
-                    yield {"type": "tool_result", "tool_call_id": tc.id, "name": tc.name, "web": None, "duration_ms": 0}
-                    if getattr(self, "_turn_budget_exhaustion", None):
-                        self._fill_remaining_tool_responses(response.tool_calls, i + 1, "Repeated nonblocking permission allowance exhausted")
-                        return
-                    continue
-                self.messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": f"Suspended for user confirmation. confirmation_id={susp.confirmation_id or susp.suspension_id}",
-                })
-                self._fill_remaining_tool_responses(response.tool_calls, i + 1, "Suspended for user confirmation")
-                yield self._suspended_event(susp)
-                return  # stop processing further tool calls
-
-            if post_scope.phase == "error":
-                scope_error = json.dumps(
-                    {"error": post_scope.message, "error_type": post_scope.error_type},
-                    ensure_ascii=False,
-                )
+                if post_scope.phase == "error":
+                    raise ContractError(post_scope.error_type or "tool_scope", post_scope.message)
+        except UserConfirmationRequired as exc:
+            with self._tool_lock:
+                try:
+                    suspension = self._suspend_for_confirmation_request(exc, turn_id=tc.id,frame=frame)
+                except ContractError as error:
+                    data=error.as_tool_error(phase='admission')
+                    if turn_state is not None:turn_state.record_tool_error(tc.name,args,data)
+                    self.messages.append({'role':'tool','tool_call_id':tc.id,'name':tc.name,
+                        'content':json.dumps(data,ensure_ascii=False),'tool_issue':{
+                            **{k:data[k] for k in ('code','phase','fault_scope','recoverability','path')},
+                            'requirement_ids':list(self.context.turn_requirement_ids),'sources':{},'tool_name':tc.name}})
+                    return events+[{'type':'tool_result','tool_call_id':tc.id,'name':tc.name,'web':None,'duration_ms':0}]
+                if isinstance(suspension, str):
+                    self.messages.append({"role": "tool", "tool_call_id": tc.id, "content": suspension})
+                    return events + [{"type": "tool_result", "tool_call_id": tc.id, "name": tc.name,
+                                      "web": None, "duration_ms": 0}]
+                self.messages.append({"role": "tool", "tool_call_id": tc.id,
+                    "content": "Suspended for user confirmation. confirmation_id=" + (suspension.confirmation_id or suspension.suspension_id)})
+                return events + [self._suspended_event(suspension)]
+        except BudgetExceeded as exc:
+            self._close_tools_on_budget_exhaustion(exc)
+            result = ToolResult.from_str(json.dumps({"error": str(exc), "error_type": exc.code,
+                "code": exc.code, "phase": "admission", "fault_scope": "call", "recoverability": "finalize"}))
+        except ContractError as exc:
+            result = ToolResult.from_str(json.dumps(exc.as_tool_error(phase="admission"), ensure_ascii=False))
+        except Exception as exc:
+            # Metadata lookup and admission use the same fail-closed owner as
+            # the original scope guard. No scheduling lookup may escape it.
+            from dataclasses import replace
+            from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+            current=self.context.workspace_scope
+            failed_scope=(replace(current,phase="error",allowed_datasets=frozenset(),
+                error_type="workspace_scope_guard_error",message="Workspace scope guard failed.")
+                if current is not None else WorkspaceScopeSnapshot(phase="error",session_id=self.session_id,
+                    project_name=self.context.project_name or "",error_type="workspace_scope_guard_error",
+                    message="Workspace scope guard failed."))
+            self.__context_operation("record_worker_refresh_error",failed_scope)
+            logger.error("Tool admission failed",extra={"extra_data":{"tool":tc.name,"detail":_provider_failure_detail(exc)}})
+            result=ToolResult.from_str(json.dumps(ContractError("workspace_scope_guard_error",
+                "Workspace scope guard failed.").as_tool_error(phase="admission")))
+        with self._tool_lock:
+            content = self._compact_tool_output(result, tc)
+            data = result.data if isinstance(result.data, dict) else {}
+            failed = result.is_error
+            if failed:
                 if turn_state is not None:
-                    turn_state.record_tool_error(tc.name, tc.arguments, scope_error)
-                self._record_turn_tool_result(tc.name, scope_error, tc.arguments, tc.id)
-                self.messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": scope_error,
-                })
-                yield {"type": "error", "message": scope_error}
-                continue
+                    turn_state.record_tool_error(tc.name, args, data)
+            receipt = self._record_turn_tool_result(tc.name, content, args, tc.id, result.data, execution_binding=binding)
+            if not failed:
+                try:
+                    with self.__context_operation('use'):
+                        frame.accept_source_effect(self, receipt)
+                except ContractError as exc:
+                    result = ToolResult.from_str(json.dumps(exc.as_tool_error(phase='execution'), ensure_ascii=False))
+                    content = self._compact_tool_output(result, tc)
+                    data = result.data
+                    failed = True
+                    if turn_state is not None:
+                        turn_state.record_tool_error(tc.name, args, data)
+                else:
+                    if turn_state is not None:
+                        turn_state.record_tool_success()
+            message = {"role": "tool", "tool_call_id": tc.id, "name": tc.name, "content": content}
+            if failed:
+                message["public_summary"] = result.to_web()["summary"]
+                message["tool_issue"] = {"code": data.get("code") or data.get("error_type") or "execution_failed",
+                    "phase": data.get("phase", "execution"), "fault_scope": data.get("fault_scope", "call"),
+                    "recoverability": data.get("recoverability", "stop"),
+                    "path": data.get('path', []),
+                    "requirement_ids": binding.get("requirement_ids") or list(self.context.turn_requirement_ids),
+                    "sources": binding.get("input_data_identities", {}), "tool_name": tc.name}
+            elif receipt:
+                # Resolve only known proposal errors on the very same obligation
+                # and source identity. Original failed messages remain untouched.
+                message["resolves"] = [m["tool_call_id"] for m in self.messages if m.get("tool_issue", {}).get("recoverability") == "correct_proposal"
+                    and m["tool_issue"]["tool_name"] == tc.name
+                    and set(m["tool_issue"]["requirement_ids"]) == set(binding.get("requirement_ids", []))
+                    and m["tool_issue"]["sources"] == binding.get("input_data_identities", {})]
+            self.messages.append(message)
+            self._prompt_cache_dirty = True
+            if failed:
+                events.append({"type": "tool_issue", "tool_call_id": tc.id, "name": tc.name,
+                               "issue": message["tool_issue"]})
+            events.append({"type": "tool_result", "tool_call_id": tc.id, "name": tc.name,
+                "web": result.to_web(), "duration_ms": int((time.monotonic() - started) * 1000)})
+            if failed and data.get("recoverability", "stop") == "stop":
+                events.append({"type": "error", "code": data.get("code") or data.get("error_type"), "message": data.get("error", "工具执行未完成。")})
+            if failed and data.get("recoverability") == "finalize" and not getattr(self, "_turn_budget_exhaustion", None):
+                events.append({"type": "error", "code": data.get("code"), "message": data.get("error", "工具执行已停止。")})
+            if receipt:
+                self.context.analysis_state.save()
+                events.append({"type": "products_changed", "session_id": self.session_id,
+                               "turn_id": self._publication_turn_id})
+            return events
 
-            duration_ms = int((time.monotonic() - t0) * 1000)
-            tool_msg_content = self._compact_tool_output(tool_result, tc)
+    def _process_tool_calls(self, response, round_num):
+        """Scheduling only; every call passes through _invoke_tool."""
+        from contextvars import copy_context
+        from concurrent.futures import ThreadPoolExecutor
+        from data_agent.tools.registry import get_read_only_tools
+        calls = response.tool_calls
+        # Admission mutates the original domain state even for read-only data tools.
+        parallel = len(calls) > 1 and all(tc.name in get_read_only_tools(registry,for_parallel=True) for tc in calls)
+        if parallel:
+            with ThreadPoolExecutor(max_workers=min(3, len(calls))) as pool:
+                futures = [pool.submit(copy_context().run, self._invoke_tool, tc, round_num, response.request_frame) for tc in calls]
+                # Executor exit joins all workers before any run can terminate.
+                for future in futures:
+                    yield from future.result()
+        else:
+            for index, tc in enumerate(calls):
+                events = self._invoke_tool(tc, round_num, response.request_frame)
+                yield from events
+                if getattr(self, '_turn_budget_exhaustion', None):
+                    self._fill_remaining_tool_responses(calls, index + 1, 'Tool execution budget exhausted')
+                    return
+                if any(e["type"] in {"suspended", "error"} for e in events) or self._interrupt_event.is_set():
+                    self._fill_remaining_tool_responses(calls, index + 1, "Turn suspended or cancelled")
+                    return
+        self._auto_save()
 
-            if tool_msg_content.startswith('{"error":') or tool_msg_content.startswith('{"error": '):
-                if turn_state is not None:
-                    turn_state.record_tool_error(tc.name, tc.arguments, tool_msg_content)
-                tool_msg_content = registry.format_result(tc.name, tool_result)
-
-            elif turn_state is not None:
-                turn_state.record_tool_success()
-
-            self._record_turn_tool_result(
-                tc.name,
-                tool_msg_content,
-                tc.arguments,
-                tc.id,
-                getattr(tool_result, "data", None),
-                execution_binding=execution_binding,
-            )
-            self._auto_track_task_progress(tc.name, True)
-
-            # Phase 3: check for stage regression after tool execution
-            regression_msg = None
-            if self.context.analysis_state is not None:
-                fc = getattr(self, '_flow_controller', None)
-                if fc is not None:
-                    regression_msg = fc.check_tool_regression(
-                        self.context.analysis_state, tc.name, tool_msg_content,
-                    )
-                if regression_msg:
-                    self.messages.append({
-                        "role": "system",
-                        "content": f"[分析流程回退] {regression_msg}",
-                    })
-
-            self.messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": tool_msg_content,
-            })
-
-            yield {
-                "type": "tool_result",
-                "tool_call_id": tc.id,
-                "name": tc.name,
-                "web": tool_result.to_web(),
-                "duration_ms": duration_ms,
-            }
 
     def _stream_turn_impl(self, user_input: str, turn_context: str = ""):
         """Generator variant of run_turn for SSE streaming. Yields event dicts."""
@@ -3362,9 +3332,9 @@ class AgentLoop:
             }
             return
 
-        yield from self._stream_analysis_loop(user_input)
+        yield from self._run_events(user_input, streaming=True)
 
-    def _stream_analysis_loop(self, user_input: str):
+    def _run_events(self, user_input: str, *, streaming: bool):
         """Shared normal/resumed execution and durable publication lifecycle."""
         final_text = ""
         round_num = 0
@@ -3379,7 +3349,7 @@ class AgentLoop:
 
             # Safety valve: force summary at high round count
             if round_num == 300:
-                self.messages.append({"role": "user", "content": (
+                self.messages.append({"role": "system", "context_kind": "runtime_reminder", "content": (
                     "分析已进行超过 300 轮工具调用。请立即停止调用工具，"
                     "基于已获得的所有数据和分析结果输出总结报告。"
                 )})
@@ -3411,13 +3381,15 @@ class AgentLoop:
             streamed_text = ""
             round_failure = ""
             round_failure_detail = ""
-            for ev in self._stream_llm_round(round_num):
+            round_failure_phase = None
+            for ev in self._model_round(round_num, streaming=streaming):
                 if ev["type"] == "_response":
                     response = ev["response"]
                     streamed_text = ev["streamed_text"]
                 elif ev["type"] == "_round_failure":
                     round_failure = str(ev.get("code") or "")
                     round_failure_detail = str(ev.get("detail") or "")
+                    round_failure_phase = ev.get("phase")
                 elif ev["type"] == "text_delta":
                     if buffer_text_events:
                         pending_text_events.append(ev)
@@ -3432,6 +3404,13 @@ class AgentLoop:
                 return
 
             if round_failure:
+                if round_failure == "execution_authorization_storage":
+                    message = f"执行授权证据保存失败（{round_failure}）"
+                    if round_failure_detail:
+                        message += f"：{round_failure_detail}"
+                    yield {"type": "error", "message": message,
+                           "code": round_failure, "phase": round_failure_phase}
+                    return
                 if round_failure == "round_cap_exceeded":
                     message = f"LLM 轮次已达到上限（{round_failure}）"
                 else:
@@ -3450,7 +3429,8 @@ class AgentLoop:
                 yield {"type": "error", "message": budget_truncation}
                 return
 
-            response = self._budget_finalization_response(response)
+            from data_agent.agent.publication.turns import is_terminal_response
+            terminal_response = is_terminal_response(response)
             assistant_msg: dict = {"role": "assistant", "content": response.text or ""}
             if response.reasoning_content:
                 assistant_msg["reasoning_content"] = response.reasoning_content
@@ -3459,7 +3439,7 @@ class AgentLoop:
                 # the preceding tool prose or rejected candidate as its draft.
                 final_text = response.text or ""
 
-            if response.has_tool_calls:
+            if response.has_tool_calls and not terminal_response:
                 assistant_msg["tool_calls"] = [
                     {
                         "id": tc.id,
@@ -3472,19 +3452,30 @@ class AgentLoop:
                     for tc in response.tool_calls
                 ]
 
-            if not response.has_tool_calls:
-                if self._should_continue_for_analysis_quality(user_input, final_text):
-                    rejected = dict(assistant_msg)
-                    rejected["publication_rejected"] = True
-                    self.messages.append(rejected)
-                    self._inject_analysis_quality_guard()
+            if terminal_response:
+                from data_agent.agent.publication.turns import prepare_terminal_draft
+                from data_agent.agent.publication.contracts import ContractError
+                try:
+                    final_text = prepare_terminal_draft(self, response)
+                except ContractError as exc:
+                    shell_errors = {'typed_terminal_required', 'typed_terminal_envelope', 'invalid_json', 'duplicate_json_key',
+                                    'invalid_unicode', 'typed_terminal_schema'}
+                    if (exc.code not in shell_errors or self._turn_finalization_recovery_used):
+                        yield {"type": "error", "message": str(exc), "code": exc.code, "path": exc.path}
+                        return
+                    self._turn_finalization_recovery_used = True
+                    self.messages.append({"role": "system", "content": json.dumps({
+                        "error_type": exc.code, "code": exc.code, "phase": "terminal",
+                        "path": exc.path, "reason": str(exc), "recoverability": "correct_proposal",
+                        "recovery_remaining": 0}, ensure_ascii=False)})
+                    self._auto_save()
                     continue
-                published_text, publication_error = self._render_terminal_publication(
-                    user_input, final_text, persist=False
-                )
-                if publication_error:
-                    continue
-                final_text = published_text or final_text
+                from data_agent.agent.publication.runtime import publish
+                try:
+                    final_text, _ = publish(self, final_text)
+                except ContractError as exc:
+                    yield {"type": "error", "message": str(exc), "code": exc.code, "path": exc.path}
+                    return
                 assistant_msg["content"] = final_text
                 pending_text_events = [{"type": "text_delta", "text": final_text, "turn_id": None}]
                 blocked_confirmation = self._runtime_confirmation_checkpoint()
@@ -3495,7 +3486,6 @@ class AgentLoop:
                     self.messages.append(rejected)
                     yield self._suspended_event(blocked_confirmation)
                     return
-                self._maybe_archive(user_input, final_text)
                 persistence_error = self._persist_accepted_answer(assistant_msg, final_text)
                 if persistence_error:
                     yield {"type": "error", "message": persistence_error}
@@ -3510,7 +3500,7 @@ class AgentLoop:
 
             # Tool-round prose is execution context, not a second published answer.
             # Only the committed accepted body is emitted as text_delta.
-            self._auto_save()
+            # Save after the admitted response transaction, before the next request.
 
             # Budget-based quality reminder injection
             self._maybe_inject_quality_reminder()
@@ -3519,13 +3509,12 @@ class AgentLoop:
             suspended = False
             for ev in self._process_tool_calls(response, round_num):
                 yield ev
-                if ev["type"] == "suspended":
+                if ev["type"] in {"suspended", "error"}:
                     suspended = True
             if suspended:
                 return
 
             self._maybe_replan_after_data_load(user_input)
-            self._maybe_inject_synthesis_policy(user_input)
             self._maybe_inject_wrap_up(round_num, user_input)
 
             # Check interrupt after tool calls
@@ -3539,9 +3528,9 @@ class AgentLoop:
                     "session": self.session_id, "rounds": round_num,
                 }})
                 yield {"type": "error", "message": "分析未完成：已达到安全轮次上限。"}
-                self._maybe_archive(user_input, final_text)
                 self._auto_save()
                 return
+
 
     def _resume_turn_streaming_impl(
         self,
@@ -3585,424 +3574,47 @@ class AgentLoop:
         resumed_input = self._build_resume_user_input(susp, user_response)
         confirmation_id = susp.confirmation_id or susp.suspension_id
 
-        self.messages.append({"role": "user", "content": (
-            f"<confirmation_response confirmation_id=\"{confirmation_id}\" suspension_id=\"{confirmation_id}\" version=\"{susp.version}\">\n"
-            f"Question: {susp.question}\n"
-            f"User answered: {user_response}\n"
-            f"</confirmation_response>"
-        )})
+        self._append_confirmation_response(susp, user_response, record)
 
         pending_mapping = self._auto_measurement_question()
         if pending_mapping is not None:
             self._auto_save()
             yield self._suspended_event(pending_mapping)
             return
-        yield from self._stream_analysis_loop(resumed_input)
+        yield from self._run_events(resumed_input, streaming=True)
 
     def _loop(self, user_input: str = "") -> LoopResult:
-        """Run the agent loop inside this session's AgentContext."""
+        """Synchronous adapter consuming the same persisted internal events."""
+        from dataclasses import fields
         with self.__context_operation("use"):
-            return self._loop_impl(user_input)
+            text = ""
+            for event in self._run_events(user_input, streaming=False):
+                if event["type"] == "text_delta":
+                    text += event["text"]
+                elif event["type"] == "suspended":
+                    names = {f.name for f in fields(SuspendedForConfirmation)}
+                    values = {k: v for k, v in event.items() if k in names}
+                    values.setdefault("snapshot", {"messages": self._serialize_messages()})
+                    return SuspendedForConfirmation(**values)
+                elif event["type"] == "error":
+                    self.messages.append({'role':'system','content':'本轮执行失败，内部诊断已记录。',
+                        'execution_internal':True,'execution_error':{'turn_id':self._publication_turn_id,
+                            'messages':[event['message']]}})
+                    return FinalResponse(content=event["message"])
+            return FinalResponse(content=text, execution_notice=getattr(self, "_post_commit_export_notice", ""))
 
-    def _execute_tools_sequential(self, tool_calls, final_text: str) -> LoopResult | None:
-        """Execute tool calls sequentially. Returns LoopResult if the loop should exit, None to continue."""
-        for i, tc in enumerate(tool_calls):
-            if self._interrupt_event.is_set():
-                logger.info("Interrupted during tool execution")
-                self._fill_remaining_tool_responses(tool_calls, i, "Turn interrupted by user")
-                return FinalResponse(content=(final_text or "分析已中断。") + "\n\n[已中断]")
 
-            logger.info("Tool call", extra={"extra_data": {"tool": tc.name, "args_keys": list(tc.arguments.keys())}})
 
-            registry.expand_from_tool_call(tc.name)
-            turn_state = getattr(self.context, "turn_state", None)
-            if self._is_tool_blocked_by_confirmation(tc.name):
-                blocked = self._blocked_tool_message(tc.name)
-                self.messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": json.dumps({"error": blocked, "error_type": "confirmation_required"}, ensure_ascii=False),
-                })
-                self._fill_remaining_tool_responses(tool_calls, i + 1, "Turn blocked by confirmation")
-                return FinalResponse(content=blocked)
-            if turn_state is not None:
-                try:
-                    turn_state.ensure_can_call(
-                        tc.name, tc.arguments,
-                        source_version=self._tool_source_version(tc.name, tc.arguments),
-                    )
-                except BudgetExceeded as exc:
-                    self.messages.append({
-                        "role": "tool",
-                        "tool_call_id": tc.id,
-                        "content": json.dumps({"error": str(exc), "error_type": "budget_exceeded", "budget_code": exc.code}, ensure_ascii=False),
-                    })
-                    self._fill_remaining_tool_responses(tool_calls, i + 1, str(exc))
-                    if self._close_tools_on_budget_exhaustion(exc):
-                        return None
-                    if exc.code == "fallback_resolution":
-                        self.messages.append({
-                            "role": "system",
-                            "content": _FALLBACK_RESOLUTION_GUIDANCE,
-                        })
-                    return FinalResponse(content=str(exc))
-                turn_state.record_tool_call(
-                    tc.name, tc.arguments,
-                    source_version=self._tool_source_version(tc.name, tc.arguments),
-                )
 
-            result = self._execute_single_tool(tc, tool_calls, i)
-            if result is not None:
-                return result
-            if getattr(self, "_turn_budget_exhaustion", None):
-                self._fill_remaining_tool_responses(tool_calls, i + 1, "Repeated nonblocking permission allowance exhausted")
-                return None
-        return None
 
-    def _execute_single_tool(
-        self,
-        tc,
-        tool_calls,
-        index: int,
-        _scope_guard=_protected_scope_guard,
-    ) -> LoopResult | None:
-        """Execute a single tool call and append result message.
 
-        Returns LoopResult if the loop should exit (suspension), None to continue.
-        """
-        import time
 
-        self.__context_operation("refresh")
-        turn_state = getattr(self.context, "turn_state", None)
 
-        scope_error = _scope_guard(self, tc.name, tc.arguments)
-        if scope_error:
-            if turn_state is not None:
-                turn_state.record_tool_error(tc.name, tc.arguments, scope_error)
-            self._record_turn_tool_result(tc.name, scope_error, tc.arguments, tc.id)
-            self.messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": scope_error,
-            })
-            return None
 
-        try:
-            with self.__context_operation("use"):
-                execution_binding = self._capture_tool_execution_binding(tc.name, tc.arguments)
-                tool_result = registry.execute(tc.name, tc.arguments)
-            post_scope = self.__context_operation("refresh")
-        except UserConfirmationRequired as ucc:
-            susp = self._suspend_for_confirmation_request(
-                ucc,
-                turn_id=str(getattr(tc, "id", "") or "direct_user_question"),
-            )
-            if isinstance(susp, str):
-                # IC2：advisory/reused 的直接询问得到一次正常工具响应并继续
-                self.messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "content": susp,
-                })
-                return None
-            self.messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": f"Suspended for user confirmation. confirmation_id={susp.confirmation_id or susp.suspension_id}",
-            })
-            self._fill_remaining_tool_responses(tool_calls, index + 1, "Suspended for user confirmation")
-            return susp
 
-        if post_scope.phase == "error":
-            scope_error = json.dumps(
-                {"error": post_scope.message, "error_type": post_scope.error_type},
-                ensure_ascii=False,
-            )
-            if turn_state is not None:
-                turn_state.record_tool_error(tc.name, tc.arguments, scope_error)
-            self._record_turn_tool_result(tc.name, scope_error, tc.arguments, tc.id)
-            self.messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": scope_error,
-            })
-            return None
 
-        tool_msg_content = self._compact_tool_output(tool_result, tc)
 
-        if tool_msg_content.startswith('{"error":') or tool_msg_content.startswith('{"error": '):
-            if turn_state is not None:
-                turn_state.record_tool_error(tc.name, tc.arguments, tool_msg_content)
-            tool_msg_content = registry.format_result(tc.name, tool_result)
-            logger.warning("Tool error", extra={"extra_data": {"tool": tc.name, "error": tool_msg_content[:200]}})
-        elif turn_state is not None:
-            turn_state.record_tool_success()
 
-        self._record_turn_tool_result(
-            tc.name,
-            tool_msg_content,
-            tc.arguments,
-            tc.id,
-            getattr(tool_result, "data", None),
-            execution_binding=execution_binding,
-        )
-        self._auto_track_task_progress(tc.name, tool_msg_content and not tool_msg_content.startswith('{"error":'))
-
-        # Check for stage regression after tool execution
-        if self.context.analysis_state is not None:
-            fc = getattr(self, '_flow_controller', None)
-            if fc is not None:
-                regression_msg = fc.check_tool_regression(
-                    self.context.analysis_state, tc.name, tool_msg_content,
-                )
-                if regression_msg:
-                    self.messages.append({
-                        "role": "system",
-                        "content": f"[分析流程回退] {regression_msg}",
-                    })
-
-        self.messages.append({
-            "role": "tool",
-            "tool_call_id": tc.id,
-            "content": tool_msg_content,
-        })
-        return None
-
-    def _execute_tools_parallel(
-        self,
-        tool_calls,
-        _scope_guard=_protected_scope_guard,
-    ) -> list[tuple]:
-        """Execute read-only tool calls in parallel with structured result facts."""
-        from concurrent.futures import ThreadPoolExecutor, as_completed
-        from contextvars import copy_context
-
-        turn_state = getattr(self.context, "turn_state", None)
-        guarded_contexts = {}
-        guard_errors = {}
-
-        # Record all tool calls for budget tracking
-        for tc in tool_calls:
-            if turn_state is not None:
-                turn_state.record_tool_call(tc.name, tc.arguments)
-            self.__context_operation("refresh")
-            scope_error = _scope_guard(self, tc.name, tc.arguments)
-            if scope_error:
-                if turn_state is not None:
-                    turn_state.record_tool_error(tc.name, tc.arguments, scope_error)
-                guard_errors[tc.id] = scope_error
-            guarded_contexts[tc.id] = copy_context()
-
-        def _run_tool(tc):
-            try:
-                scope_error = guard_errors.get(tc.id, "")
-                if scope_error:
-                    return (tc, scope_error, None, None, {})
-                t0 = time.monotonic()
-                with self.__context_operation("use"):
-                    execution_binding = self._capture_tool_execution_binding(tc.name, tc.arguments)
-                    tool_result = registry.execute(tc.name, tc.arguments)
-                post_scope = self.__context_operation("refresh")
-                if post_scope.phase == "error":
-                    scope_error = json.dumps(
-                        {"error": post_scope.message, "error_type": post_scope.error_type},
-                        ensure_ascii=False,
-                    )
-                    if turn_state is not None:
-                        turn_state.record_tool_error(tc.name, tc.arguments, scope_error)
-                    return (tc, scope_error, post_scope, None, {})
-                duration_ms = int((time.monotonic() - t0) * 1000)
-                tool_msg_content = self._compact_tool_output(tool_result, tc)
-
-                if tool_msg_content.startswith('{"error":') or tool_msg_content.startswith('{"error": '):
-                    if turn_state is not None:
-                        turn_state.record_tool_error(tc.name, tc.arguments, tool_msg_content)
-                    tool_msg_content = registry.format_result(tc.name, tool_result)
-                elif turn_state is not None:
-                    turn_state.record_tool_success()
-
-                return (tc, tool_msg_content, None, getattr(tool_result, "data", None), execution_binding)
-            except Exception as e:
-                error_content = json.dumps({"error": str(e)}, ensure_ascii=False)
-                if turn_state is not None:
-                    turn_state.record_tool_error(tc.name, tc.arguments, error_content)
-                return (tc, error_content, None, None, {})
-
-        import time
-
-        results = {}
-        max_workers = min(len(tool_calls), 3)
-
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = {}
-            for tc in tool_calls:
-                ctx = guarded_contexts[tc.id]
-                future = pool.submit(lambda t=tc: ctx.run(_run_tool, t))
-                futures[future] = tc.id
-
-            for future in as_completed(futures):
-                tc_obj, content, refresh_error, structured_data, execution_binding = future.result()
-                if refresh_error is not None:
-                    self.__context_operation("record_worker_refresh_error", refresh_error)
-                results[tc_obj.id] = (tc_obj, content, structured_data, execution_binding)
-
-        # Return in original order
-        return [results[tc.id] for tc in tool_calls if tc.id in results]
-
-    def _loop_impl(self, user_input: str = "") -> LoopResult:
-        """循环调用 LLM 直到获得最终文本回复。"""
-        final_text = ""
-        round_num = 0
-
-        # 惰性初始化 MCP
-        self._ensure_mcp_initialized()
-
-        while True:
-            round_num += 1
-            # 协作式中断检查
-            if self._interrupt_event.is_set():
-                logger.info("Turn interrupted by user")
-                return FinalResponse(content=(final_text or "分析已中断。") + "\n\n[已中断]")
-
-            # Safety valve: force summary at high round count
-            if round_num == 300:
-                self.messages.append({"role": "user", "content": (
-                    "分析已进行超过 300 轮工具调用。请立即停止调用工具，"
-                    "基于已获得的所有数据和分析结果输出总结报告。"
-                )})
-
-            _microcompact(self.session_id, self.messages)
-
-            blocked_confirmation = self._runtime_confirmation_checkpoint()
-            if blocked_confirmation is not None:
-                return blocked_confirmation
-
-            # Defensive: repair any broken tool_call sequences from prior turns
-            self._repair_broken_tool_sequence()
-
-            request = self._prepare_provider_request()
-            if request is None:
-                return FinalResponse(content=(
-                    "会话工具消息存在不可配对条目，已阻止本次请求；"
-                    "请回退到上一完整轮次或重开该轮后再继续。"
-                ))
-            response = self.client.chat(**request)
-
-            response = self._budget_finalization_response(response)
-            assistant_msg: dict = {"role": "assistant", "content": response.text or ""}
-            if response.reasoning_content:
-                assistant_msg["reasoning_content"] = response.reasoning_content
-            if response.text or not response.has_tool_calls:
-                # A terminal empty candidate has its own identity; never reuse
-                # the preceding tool prose or rejected candidate as its draft.
-                final_text = response.text or ""
-
-            if response.has_tool_calls:
-                assistant_msg["tool_calls"] = [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.name,
-                            "arguments": json.dumps(tc.arguments, ensure_ascii=False),
-                        },
-                    }
-                    for tc in response.tool_calls
-                ]
-
-            if not response.has_tool_calls:
-                if self._should_continue_for_analysis_quality(user_input, final_text):
-                    rejected = dict(assistant_msg)
-                    rejected["publication_rejected"] = True
-                    self.messages.append(rejected)
-                    self._inject_analysis_quality_guard()
-                    continue
-                published_text, publication_error = self._render_terminal_publication(
-                    user_input, final_text, persist=False
-                )
-                if publication_error:
-                    continue
-                final_text = published_text or final_text
-                assistant_msg["content"] = final_text
-                blocked_confirmation = self._runtime_confirmation_checkpoint()
-                if blocked_confirmation is not None:
-                    rejected = dict(assistant_msg)
-                    rejected["publication_rejected"] = True
-                    rejected["publication_pending_confirmation"] = True
-                    self.messages.append(rejected)
-                    return blocked_confirmation
-                persistence_error = self._persist_accepted_answer(assistant_msg, final_text)
-                if persistence_error:
-                    return FinalResponse(content=persistence_error)
-                self._close_ledger_for_published_turn()
-                return FinalResponse(content=final_text,execution_notice=getattr(self,"_post_commit_export_notice",""))
-
-            self.messages.append(assistant_msg)
-
-            # Budget-based quality reminder injection
-            self._maybe_inject_quality_reminder()
-
-            # 执行工具，每条结果作为独立的 tool 消息
-            tool_calls = response.tool_calls
-
-            # Check if all tool calls are read-only → parallel execution
-            from data_agent.tools.registry import get_read_only_tools
-            read_only = get_read_only_tools(registry)
-            all_read_only = len(tool_calls) > 1 and all(
-                tc.name in read_only for tc in tool_calls
-            )
-
-            if all_read_only:
-                # Pre-check all tools (group expansion, confirmation, budget)
-                can_parallelize = True
-                for tc in tool_calls:
-                    registry.expand_from_tool_call(tc.name)
-                    if self._is_tool_blocked_by_confirmation(tc.name):
-                        can_parallelize = False
-                        break
-                    turn_state = getattr(self.context, "turn_state", None)
-                    if turn_state is not None:
-                        try:
-                            turn_state.ensure_can_call(tc.name, tc.arguments)
-                        except BudgetExceeded:
-                            can_parallelize = False
-                            break
-
-                if can_parallelize:
-                    results = self._execute_tools_parallel(tool_calls)
-                    for tc, tool_msg_content, structured_data, execution_binding in results:
-                        self._record_turn_tool_result(
-                            tc.name,
-                            tool_msg_content,
-                            tc.arguments,
-                            tc.id,
-                            structured_data,
-                            execution_binding=execution_binding,
-                        )
-                        self.messages.append({
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "content": tool_msg_content,
-                        })
-                else:
-                    seq_result = self._execute_tools_sequential(tool_calls, final_text)
-                    if seq_result is not None:
-                        return seq_result
-            else:
-                seq_result = self._execute_tools_sequential(tool_calls, final_text)
-                if seq_result is not None:
-                    return seq_result
-
-            self._maybe_replan_after_data_load(user_input)
-            self._maybe_inject_synthesis_policy(user_input)
-            self._maybe_inject_wrap_up(round_num, user_input)
-
-            # Safety valve: hard stop at 310 rounds
-            if round_num >= 310:
-                logger.warning("Safety valve triggered", extra={"extra_data": {
-                    "session": self.session_id, "rounds": round_num,
-                }})
-                return FinalResponse(content=final_text + "\n\n分析未完成：已达到安全轮次上限。")
 
     def _maybe_archive(self, user_input: str, reply: str) -> None:
         """当有实质性分析结果时自动归档。"""
@@ -4177,3 +3789,7 @@ AgentLoop.stream_turn, AgentLoop.resume_turn_streaming = _create_streaming_conte
 del _create_scope_guard_descriptor
 del _protected_scope_guard, _scope_guard_dispatch
 del _create_loop_context_dispatch_descriptor, _create_streaming_context_methods
+
+# Captured entries keep metadata aliases from becoming dispatch authority.
+del _authorization_needed, _authorize_once, _authorized_tool_names
+del _require_execution_permission, _execution_permission_hint

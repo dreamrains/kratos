@@ -21,7 +21,7 @@ from data_agent.agent.confirmation.models import (
     ConfirmationRecord,
     ConfirmationRequest,
     ConfirmationStatus,
-    FREE_TEXT_ANSWER_ACTIONS,
+    record_only_accepts_free_text,
     QuestionCandidate,
 )
 from data_agent.agent.confirmation.policy import (
@@ -123,7 +123,8 @@ class ConfirmationService:
                 request_payload = policy_result.request.to_dict()
                 existing_payload = existing.to_dict()
                 if any(
-                    existing_payload[key] != value
+                    existing_payload[key] != value and not (key=='continuation_context'
+                        and self._same_continuation_context(existing_payload[key],value))
                     for key, value in request_payload.items()
                 ):
                     raise ConfirmationVersionConflict(
@@ -206,10 +207,12 @@ class ConfirmationService:
             replacement_id = f"{base_id}_{suffix}"
             suffix += 1
 
-    def checkpoint(self, session_id: str) -> ConfirmationRecord | None:
+    def checkpoint(self, session_id: str, *, eligible_ids: set[str] | None = None) -> ConfirmationRecord | None:
         with _session_lock(self.sessions_root, session_id):
             store = self._store(session_id)
             records = store.load_records()
+            if eligible_ids is not None:
+                records = {key: record for key, record in records.items() if key in eligible_ids}
             for record in records.values():
                 if is_obsolete_confirmation_record(record):
                     continue
@@ -412,6 +415,23 @@ class ConfirmationService:
         return record
 
     @staticmethod
+    def _same_continuation_context(original, candidate):
+        """An identical pending request retains its first frozen checkpoint.
+
+        Only repeated clock observations may differ. Ownership, the original
+        budget, all spent counters and every recovery flag still compare exactly.
+        """
+        if not isinstance(original,dict) or not isinstance(candidate,dict):return False
+        first=dict(original);second=dict(candidate)
+        old=first.pop('execution',None);new=second.pop('execution',None)
+        if first!=second or old is None or new is None:return False
+        from data_agent.agent.execution_control import TurnExecutionState
+        try:
+            TurnExecutionState.from_checkpoint(old);TurnExecutionState.from_checkpoint(new)
+        except (TypeError,ValueError,KeyError):return False
+        return old['schema']==new['schema'] and old['state']==new['state']
+
+    @staticmethod
     def _expect_version(record: ConfirmationRecord, expected_version: int) -> None:
         if record.version != expected_version:
             raise ConfirmationVersionConflict(
@@ -455,7 +475,7 @@ class ConfirmationService:
             # affordance. State-driving actions stay strict (see
             # FREE_TEXT_ANSWER_ACTIONS).
             if (
-                record.resolution_action in FREE_TEXT_ANSWER_ACTIONS
+                record_only_accepts_free_text(record)
                 and isinstance(answer, str)
                 and answer.strip()
             ):
@@ -473,7 +493,7 @@ class ConfirmationService:
             # option values (parity with single-select + CLI). State-driving
             # actions stay strict because they key off specific option values.
             if (
-                record.resolution_action not in FREE_TEXT_ANSWER_ACTIONS
+                not record_only_accepts_free_text(record)
                 and any(value not in values for value in normalized)
             ):
                 raise ConfirmationAnswerError("answer contains invalid options")

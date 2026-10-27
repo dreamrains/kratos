@@ -30,20 +30,38 @@ class EvidenceStore:
         messages = self._read_messages(session_dir)
         project_id = str(meta.get("project_name") or meta.get("project_id") or "")
         created_at = str(meta.get("saved_at") or _now())
-        inserted = 0
+        indexed = {}
+        for idx, message in enumerate(messages):
+            content = self._message_content(message)
+            if not content or message.get("publication_rejected") is True:
+                # Rejected candidates have no retrievable evidence authority.
+                continue
+            evidence_id = f"ev_{session_id}_{idx}"
+            indexed[evidence_id] = {
+                "id": evidence_id,
+                "session_id": session_id,
+                "project_id": project_id,
+                "kind": self._evidence_kind_for_message(message).value,
+                "content_ref": f"{session_id}:message:{idx}",
+                "summary": content[:300],
+                "embedding_ref": "",
+                "tags": json.dumps([str(message.get("role", ""))], ensure_ascii=False),
+            }
         with self.db.connect() as conn:
-            conn.execute("DELETE FROM evidence_records WHERE session_id = ?", (session_id,))
-            for idx, message in enumerate(messages):
-                content = self._message_content(message)
-                if not content:
+            # Compare and write under the same existing transaction. A new
+            # autosave time is not new evidence; unchanged rows keep their
+            # original creation identity and do not dirty the database bytes.
+            conn.execute("BEGIN IMMEDIATE")
+            existing = {row["id"]: row for row in conn.execute(
+                "SELECT * FROM evidence_records WHERE session_id = ?", (session_id,)
+            ).fetchall()}
+            for evidence_id in existing.keys() - indexed.keys():
+                conn.execute("DELETE FROM evidence_records WHERE session_id = ? AND id = ?",
+                    (session_id, evidence_id))
+            for evidence_id, value in indexed.items():
+                previous = existing.get(evidence_id)
+                if previous is not None and all(previous[key] == item for key, item in value.items()):
                     continue
-                if message.get("publication_rejected") is True:
-                    # P2-1：被拒发布候选不进入证据库——它未通过发布合同，
-                    # 不是可检索证据（真实泄漏：候选散文因含"不是"曾被
-                    # 误分类为 user_correction 并可被检索注入未来上下文）。
-                    continue
-                kind = self._evidence_kind_for_message(message)
-                evidence_id = f"ev_{session_id}_{idx}"
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO evidence_records
@@ -52,20 +70,21 @@ class EvidenceStore:
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        evidence_id,
-                        session_id,
-                        project_id,
-                        kind.value,
-                        f"{session_id}:message:{idx}",
-                        content[:300],
-                        "",
+                        value["id"],
+                        value["session_id"],
+                        value["project_id"],
+                        value["kind"],
+                        value["content_ref"],
+                        value["summary"],
+                        value["embedding_ref"],
                         created_at,
-                        json.dumps([str(message.get("role", ""))], ensure_ascii=False),
+                        value["tags"],
                     ),
                 )
-                inserted += 1
+        # Always retry the original extractor, including after an earlier
+        # caught extraction failure with otherwise unchanged evidence rows.
         self._try_extract_memory_candidates(session_id)
-        return inserted
+        return len(indexed)
 
     def search(self, query: str, project_id: str = "", limit: int = 10) -> list[EvidenceRecord]:
         limit = search_limit(limit)

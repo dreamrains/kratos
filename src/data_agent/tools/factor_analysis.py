@@ -17,9 +17,13 @@ def _finite(value):
     return round(float(value), 8) if value is not None and math.isfinite(float(value)) else None
 
 
-def _attribution_result(frame, arguments, identity):
+def _attribution_columns(frame, arguments):
     raw=arguments.get("features", "")
-    features=[c.strip() for c in raw.split(",")] if raw else [c for c in frame.select_dtypes(include=[np.number]).columns if c!=arguments["target_col"]]
+    return [c.strip() for c in raw.split(",")] if raw else [c for c in frame.select_dtypes(include=[np.number]).columns if c!=arguments["target_col"]]
+
+
+def _attribution_result(frame, arguments, identity):
+    features=_attribution_columns(frame,arguments)
     return _factor_result(frame, arguments["name"], arguments["target_col"], features, arguments.get("unit_col", ""), arguments.get("time_col", ""), identity)
 
 

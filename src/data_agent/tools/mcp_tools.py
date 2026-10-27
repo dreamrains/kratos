@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from data_agent.agent.publication.native import operation_deliveries
+
 import json
 
 from data_agent.config import get_config
@@ -157,8 +159,10 @@ def _verify_mcp_catalog_binding(context, receipt, result):
 
 @registry.register(
     name="list_mcp_servers",
+    declare=lambda context,arguments:[{'kind':'table','scope':{'datasets':[],'parameters':{
+        'catalog_scope':'current_visible','catalog_output':output}}} for output in ('mcp_servers','mcp_health')],
     description="List global MCP configuration and separate current-process cached connection records. An unavailable manager means connection state is unknown; this does not connect, probe, or call a remote server.",
-    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"]},
+    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"]},
     parameters={"type": "object", "properties": {}},
 )
 def list_mcp_servers() -> str:
@@ -168,6 +172,7 @@ def list_mcp_servers() -> str:
 
 @registry.register(
     name="add_mcp_server",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"add_mcp_server"),
     capability={"capability_id":"system.add_mcp_server","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Add or replace a global MCP server configuration.",
@@ -198,6 +203,7 @@ def add_mcp_server(
 
 @registry.register(
     name="enable_mcp_server",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"enable_mcp_server"),
     capability={"capability_id":"system.enable_mcp_server","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Enable a global MCP server configuration.",
@@ -209,6 +215,7 @@ def enable_mcp_server(name: str) -> ToolResult:
 
 @registry.register(
     name="disable_mcp_server",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"disable_mcp_server"),
     capability={"capability_id":"system.disable_mcp_server","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Disable a global MCP server configuration.",
@@ -224,6 +231,7 @@ def _set_mcp_server_enabled(name: str, enabled: bool) -> ToolResult:
 
 @registry.register(
     name="delete_mcp_server",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"delete_mcp_server"),
     capability={"capability_id":"system.delete_mcp_server","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Delete a global MCP server configuration.",

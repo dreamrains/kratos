@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from data_agent.agent.publication.native import operation_deliveries
+
 import json
 
 from data_agent.tools.registry import registry, ToolResult
@@ -29,6 +31,7 @@ def _operate(name,action):
 
 @registry.register(
     name="load_skill",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"load_skill"),
     capability={"capability_id":"system.load_skill","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Load an enabled global skill into the current agent context.",
@@ -44,6 +47,7 @@ def load_skill(name: str) -> str:
 
 @registry.register(
     name="unload_skill",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"unload_skill"),
     capability={"capability_id":"system.unload_skill","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Unload a skill from the current agent context without deleting it.",
@@ -135,8 +139,10 @@ def _verify_skills_binding(context,receipt,result):
 
 @registry.register(
     name="list_skills",
+    declare=lambda context,arguments:[{'kind':'table','scope':{'datasets':[],'parameters':{
+        'catalog_scope':'current_visible','catalog_output':'skills'}}}],
     description="List installed global skills and the current session's enabled/loaded state. The verified catalogue may be empty; it is metadata, not dataset evidence.",
-    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"]},
+    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"]},
     parameters={"type": "object", "properties": {}},
 )
 def list_skills() -> str:
@@ -148,6 +154,7 @@ def list_skills() -> str:
 
 @registry.register(
     name="enable_skill",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"enable_skill"),
     capability={"capability_id":"system.enable_skill","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Enable an installed global skill.",
@@ -163,6 +170,7 @@ def enable_skill(name: str) -> str:
 
 @registry.register(
     name="disable_skill",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"disable_skill"),
     capability={"capability_id":"system.disable_skill","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Disable an installed global skill and unload it if active.",
@@ -178,6 +186,7 @@ def disable_skill(name: str) -> str:
 
 @registry.register(
     name="delete_skill",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"delete_skill"),
     capability={"capability_id":"system.delete_skill","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Delete an installed global skill.",

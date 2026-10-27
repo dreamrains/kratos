@@ -1863,7 +1863,7 @@ function chatApp() {
                     }
                 }
                 state.turns.push({
-                    role: 'user', content: userResponse,
+                    role: 'user', content: this._confirmationAnswerText(confirmation, userResponse),
                     roundIndex: this._countUserTurns(state.turns) + 1,
                     isConfirmationResponse: true,
                 });
@@ -2756,8 +2756,13 @@ function chatApp() {
                 case 'llm_call_start':
                     turn.isResponding = true;
                     turn.isThinking = true;
-                    turn.thinkingText = this._thinkingStates[0];
-                    this._startThinkingCycle(turn);
+                    if (data.purpose === 'execution_authorization') {
+                        this._stopThinkingCycle();
+                        turn.thinkingText = '正在核对本次允许的操作';
+                    } else {
+                        turn.thinkingText = this._thinkingStates[0];
+                        this._startThinkingCycle(turn);
+                    }
                     if (data.pct !== undefined) {
                         state.tokenPct = data.pct;
                         state.tokenSupported = true;
@@ -2782,15 +2787,23 @@ function chatApp() {
                         result_summary: '', status: 'running', _expanded: false,
                     });
                     break;
+                case 'products_changed':
+                    // Existing session/generation checks above guard this GET;
+                    // the response also checks currentSessionId before applying.
+                    this.loadTrustView(sessionId);
+                    break;
+                case 'tool_issue':
+                    // The paired tool result carries the bounded explanation.
+                    break;
                 case 'tool_result':
                     turn.isResponding = true;
                     turn.isThinking = true;
                     turn.thinkingText = '处理结果中...';
                     const step = state.activeSteps.find(s => s.tool_call_id === data.tool_call_id);
                     if (step) {
-                        step.status = 'done';
                         step.duration_ms = data.duration_ms || 0;
                         const web = data.web || {};
+                        step.status = web.status === 'failed' ? 'failed' : 'done';
                         step.result_summary = web.summary || web.content || '';
                         if (web.artifacts) {
                             for (const art of web.artifacts) {
@@ -2873,6 +2886,15 @@ function chatApp() {
             return turns.filter(t => t.role === 'user').length;
         },
 
+        _confirmationAnswerText(confirmation, response) {
+            const values = Array.isArray(response) ? response : [response];
+            const selected = values.map(value => (confirmation.options || []).find(option => option.value === value));
+            const answer = selected.length && selected.every(Boolean)
+                ? selected.map(option => option.label + (option.description ? '：' + option.description : '')).join('\n')
+                : String(response);
+            return [confirmation.question, answer].filter(Boolean).join('\n');
+        },
+
         _persistedConfirmationAnswer(content) {
             const value = String(content || '');
             if (!value.trimStart().startsWith('<confirmation_response ')
@@ -2933,7 +2955,8 @@ function chatApp() {
                 }
             }
             if (currentAssistant) turns.push(currentAssistant);
-            return turns;
+            return turns.filter(turn => turn.role !== 'assistant'
+                || turn.content.trim() || turn.artifacts.length || turn.confirmation);
         },
 
         _scrollToBottom() {

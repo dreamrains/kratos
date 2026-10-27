@@ -10,12 +10,174 @@ from scipy import stats as sp_stats
 
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df
-from data_agent.tools.registry import registry
+from data_agent.tools.registry import registry, field_uses
 from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
+
+
+def _ab_unit_column(frame, unit_col):
+    return unit_col or ('user_id' if 'user_id' in frame.columns else '')
+
+
+class _DidInputError(ValueError):
+    """Original DID parameter/data rejection; never a question-need signal."""
+
+
+def _did_working_input(frame, arguments):
+    """One owner for DID's original parameter, dropna, finite and0/1 checks."""
+    treatment_col = arguments['treatment_col']
+    outcome_col, target_col = arguments.get('outcome_col', ''), arguments.get('target_col', '')
+    time_col, method = arguments.get('time_col', ''), arguments.get('method', 'did')
+    if outcome_col and target_col and outcome_col != target_col:
+        raise _DidInputError("outcome_col 与 target_col 指向不同指标。")
+    outcome = target_col or outcome_col
+    if not outcome or not time_col or method != "did":
+        raise _DidInputError("DID 需要 outcome_col/target_col、time_col 且 method=did。")
+    if frame is None:
+        return None, outcome
+    required = list(dict.fromkeys([treatment_col, outcome, time_col]))
+    missing = [c for c in required if c not in frame.columns]
+    if missing:
+        raise _DidInputError(f"列不存在: {missing}")
+    working = frame[required].dropna().copy()
+    for column in required:
+        working[column] = pd.to_numeric(working[column], errors="coerce")
+        if not np.isfinite(working[column]).all():
+            raise _DidInputError(f"列 {column} 包含非数值或非有限观测。")
+    if any(not set(working[column]).issubset({0, 1}) for column in (treatment_col, time_col)):
+        raise _DidInputError("treatment_col 与 time_col 必须使用 0/1，不能截断或忽略其他组/期。")
+    return working, outcome
+
+
+def _did_partition_input(frame, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    try:
+        return _did_working_input(frame, arguments)[0]
+    except _DidInputError as exc:
+        raise ContractError('invalid_did_input', str(exc), fault_scope='call',
+                            recoverability='correct_proposal') from exc
+
+
+def _current_shap_models(name, target_col, model_kind, data_identity):
+    """The existing SHAP model/session/version selection, shared before use."""
+    from data_agent.tools.ml import _trained_models, _trained_model_metadata, _model_key
+    current=[];stale=False
+    for kind in (("regression","classification") if model_kind=="auto" else (model_kind,)):
+        model_key=_model_key(name,kind,target_col)
+        if model_key in _trained_models:
+            metadata=_trained_model_metadata.get(model_key,{})
+            if metadata.get("data_identity")!=data_identity:
+                stale=True;continue
+            current.append((kind,model_key,_trained_models[model_key],metadata))
+    return current,stale
+
+
+def _shap_label_observation(frame, arguments):
+    from data_agent.agent.artifact_refs import CodedMathematicalObservation
+    from data_agent.agent.context import get_current_context
+    from data_agent.tools.ml import _classification_training_origin
+    context=get_current_context()
+    if context is None:
+        return None
+    name=arguments['name'];target=arguments['target_col']
+    current,_=_current_shap_models(name,target,arguments.get('model_kind','auto'),
+                                  context.workspace.get_data_identity(name))
+    if len(current)!=1 or current[0][0]!='classification':
+        return None
+    _,key,model,metadata=current[0]
+    origin=_classification_training_origin(context,key,model,metadata)
+    if origin is None:
+        return None
+    return CodedMathematicalObservation('current_model_class_labels',(target,),{
+        'model_origin':origin,'feature_cols':list(metadata.get('feature_cols',[])),
+        'meaning':'current_model_original_class_mapping_only','business_identity':'unassessed'})
+
+
+def statistical_input_fields(context, arguments, tool):
+    name = arguments['name']
+    frame = context.workspace.get(name)
+    if frame is None:
+        return {}
+    if tool == 'ab_test':
+        unit = _ab_unit_column(frame, arguments.get('unit_col', ''))
+        categorical = arguments.get('method', 'auto') == 'chi2'
+        return {name: field_uses(dimension=[arguments['group_col']] + ([arguments['metric_col']] if categorical else []),
+            numeric_value=[] if categorical else [arguments['metric_col']], identifier=[unit],
+            presence=[arguments['group_col'], arguments['metric_col'], unit])}
+    elif tool == 'causal_analysis':
+        from data_agent.agent.artifact_refs import fixed_binary_dimension_uses
+        # Validate through the original method owner before a classification
+        # question. Invalid0/1 data cannot obtain an extra answer to execute it.
+        _did_partition_input(frame, arguments)
+        uses = field_uses(numeric_value=[arguments.get('outcome_col') or arguments.get('target_col')],
+            dimension=[arguments['treatment_col'], arguments.get('time_col')],
+            presence=[arguments['treatment_col'], arguments.get('time_col'), arguments.get('outcome_col') or arguments.get('target_col')])
+        proofs = fixed_binary_dimension_uses(context, arguments, dataset=name,
+            columns=[arguments['treatment_col'], arguments.get('time_col')],
+            partition=_did_partition_input, producer=registry.get(tool).input_fields)
+        for column, proof in proofs.items():
+            uses[column].remove('dimension')
+            uses[column].add(proof)
+        return {name: uses}
+    else:
+        assert tool == 'shap_analysis'
+        kind = arguments.get('model_kind', 'auto')
+        current,_ = _current_shap_models(name,arguments['target_col'],kind,
+                                        context.workspace.get_data_identity(name))
+        matching = [item[3] for item in current]
+        if len(matching) == 1:
+            metadata = matching[0]
+            categorical = metadata.get('kind') == 'classification'
+            uses = field_uses(numeric_value=metadata.get('feature_cols', []) + ([] if categorical else [metadata['target_col']]),
+                dimension=[metadata['target_col']] if categorical else [], presence=metadata.get('feature_cols', []))
+            if categorical:
+                from data_agent.agent.artifact_refs import coded_mathematical_dimension_uses
+                proofs = coded_mathematical_dimension_uses(context, arguments, dataset=name,
+                    columns=[metadata['target_col']], partition=_shap_label_observation,
+                    producer=registry.get(tool).input_fields, purpose='current_model_class_labels')
+                for column, proof in proofs.items():
+                    uses[column].remove('dimension')
+                    uses[column].add(proof)
+            return {name: uses}
+    return {name: {}}
+
+
+def ab_deliveries(context, arguments):
+    parameters={'ab_method':arguments.get('method','auto')}
+    # Aggregation is a unit-level operation. Row-level samples have no
+    # aggregation in the original result and cannot be bound to a fictitious one.
+    if arguments.get('unit_col'):
+        parameters['unit_aggregation']=arguments.get('unit_aggregation','sum')
+    outputs=(('groups','table'),('difference','table'),('test','table'),
+             ('contingency','table'),('paired_sample_size','measurement'),
+             ('difference','measurement'),('confidence_interval','table'),
+             ('p_value','measurement'),('statistic','measurement'))
+    return [{'kind':kind,'scope':{'datasets':[arguments['name']],'metrics':[arguments['metric_col']],
+        **({'quantity':'difference' if output=='difference' else 'count' if output=='paired_sample_size' else 'value'} if kind=='measurement' else {}),
+        'parameters':dict(parameters,ab_output=output)}} for output,kind in outputs]
+
+
+def causal_deliveries(context, arguments):
+    target=arguments.get('outcome_col') or arguments.get('target_col')
+    return [{'kind':'measurement' if output in {'effect','p_value','standard_error','observations'} else 'table',
+        'scope':{'datasets':[arguments['name']],**({'metrics':[target]} if target else {}),
+            'quantity':'count' if output=='observations' else 'value',
+            'parameters':{'causal_method':arguments.get('method','did'),'causal_output':output}}}
+        for output in ('effect','confidence_interval','standard_error','p_value','cell_means','cell_counts','observations')]
+
+
+def shap_deliveries(context, arguments):
+    parameters={}
+    if arguments.get('model_kind','auto')!='auto':parameters['model_kind']=arguments['model_kind']
+    return [{'kind':'measurement' if output=='observations' else 'table',
+        'scope':{'datasets':[arguments['name']],'metrics':[arguments['target_col']],
+            **({'quantity':'count'} if output=='observations' else {}),
+            'parameters':dict(parameters,shap_output=output)}} for output in ('overall','per_class','observations')]
 
 
 @registry.register(
     name="ab_test",
+    input_fields=lambda context,arguments:statistical_input_fields(context,arguments,'ab_test'),
+    declare=ab_deliveries,
     output_contract=MINIMAL_PRODUCT_CONTRACTS["ab_test"],
     description=(
         "进行 A/B 测试统计检验。比较两组之间的指标差异。"
@@ -53,7 +215,7 @@ def ab_test(
     groups=df[group_col].dropna().unique().tolist()
     if len(groups)!=2 or len({str(v) for v in groups})!=2:
         return reject("invalid_ab_groups",f"A/B检验需要恰好2个可区分组，当前为{len(groups)}组。")
-    unit=unit_col or ("user_id" if "user_id" in df.columns else "")
+    unit=_ab_unit_column(df,unit_col)
     if unit and unit not in df.columns:
         return reject("missing_analysis_unit",f"分析单位列 '{unit}' 不存在")
     working=pd.DataFrame({"group":df[group_col],"metric":df[metric_col]})
@@ -175,6 +337,8 @@ def ab_test(
 
 @registry.register(
     name="causal_analysis",
+    input_fields=lambda context,arguments:statistical_input_fields(context,arguments,'causal_analysis'),
+    declare=causal_deliveries,
     output_contract=MINIMAL_PRODUCT_CONTRACTS["causal_analysis"],
     description=(
         "因果分析：DID（双重差分）；当前采用四格独立组均值与正态近似，平行趋势未验证。缺格不计算效应，任一格不足两条仅交付点估计。"
@@ -194,23 +358,18 @@ def ab_test(
 def causal_analysis(name: str, treatment_col: str, outcome_col: str = "", target_col: str = "", time_col: str = "", method: str = "did") -> str:
     def error(reason):
         return json.dumps({"error": reason, "error_type": "invalid_did_input"}, ensure_ascii=False)
-    if outcome_col and target_col and outcome_col != target_col:
-        return error("outcome_col 与 target_col 指向不同指标。")
-    outcome = target_col or outcome_col
-    if not outcome or not time_col or method != "did":
-        return error("DID 需要 outcome_col/target_col、time_col 且 method=did。")
+    arguments = dict(name=name, treatment_col=treatment_col, outcome_col=outcome_col,
+        target_col=target_col, time_col=time_col, method=method)
+    try:
+        _, outcome = _did_working_input(None, arguments)
+    except _DidInputError as exc:
+        return error(str(exc))
     df, err = get_df(name)
     if err: return err
-    required = list(dict.fromkeys([treatment_col, outcome, time_col]))
-    missing = [c for c in required if c not in df.columns]
-    if missing: return error(f"列不存在: {missing}")
-    working = df[required].dropna().copy()
-    for column in required:
-        working[column] = pd.to_numeric(working[column], errors="coerce")
-        if not np.isfinite(working[column]).all():
-            return error(f"列 {column} 包含非数值或非有限观测。")
-    if any(not set(working[column]).issubset({0, 1}) for column in (treatment_col, time_col)):
-        return error("treatment_col 与 time_col 必须使用 0/1，不能截断或忽略其他组/期。")
+    try:
+        working, outcome = _did_working_input(df, arguments)
+    except _DidInputError as exc:
+        return error(str(exc))
     means, variances, counts = {}, {}, {}
     for treatment in (0, 1):
         for period in (0, 1):
@@ -259,6 +418,8 @@ def causal_analysis(name: str, treatment_col: str, outcome_col: str = "", target
 
 @registry.register(
     name="shap_analysis",
+    input_fields=lambda context,arguments:statistical_input_fields(context,arguments,'shap_analysis'),
+    declare=shap_deliveries,
     output_contract=MINIMAL_PRODUCT_CONTRACTS["shap_analysis"],
     description="使用 SHAP 值分析已训练模型的特征重要性。需要先通过 regression_analysis 或 classification 训练模型。",
     # The implementation checks the exact current trained model; either family suffices.
@@ -269,17 +430,9 @@ def causal_analysis(name: str, treatment_col: str, outcome_col: str = "", target
     },
 )
 def shap_analysis(name: str, target_col: str, model_kind: str = "auto") -> str:
-    from data_agent.tools.ml import _trained_models,_trained_model_metadata,_model_key
     if model_kind not in {"auto","regression","classification"}:
         return json.dumps({"error":"不支持的model_kind","error_type":"invalid_model_kind"},ensure_ascii=False)
-    current=[];stale=False
-    for kind in (("regression","classification") if model_kind=="auto" else (model_kind,)):
-        model_key=_model_key(name,kind,target_col)
-        if model_key in _trained_models:
-            metadata=_trained_model_metadata.get(model_key,{})
-            if metadata.get("data_identity")!=workspace.get_data_identity(name):
-                stale=True;continue
-            current.append((kind,model_key,_trained_models[model_key],metadata))
+    current,stale=_current_shap_models(name,target_col,model_kind,workspace.get_data_identity(name))
     if len(current)>1:return json.dumps({"error":"当前目标同时存在回归和分类模型；请显式选择model_kind。","error_type":"ambiguous_current_model"},ensure_ascii=False)
     if not current:return json.dumps({"error":f"当前会话和数据版未找到目标'{target_col}'的已训练模型。请先训练。","error_type":"stale_model_data_identity" if stale else "missing_current_model"},ensure_ascii=False)
     kind,model_key,model,metadata=current[0]

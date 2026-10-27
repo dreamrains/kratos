@@ -1,4 +1,5 @@
 from __future__ import annotations
+from data_agent.tools.analysis_flow import commit_analysis_plan
 
 import json
 
@@ -211,7 +212,7 @@ def test_bounded_replenishment_loop_projects_independent_task_and_completes_from
     contract_id=next(c["id"] for c in hydrate_refs(state.dataset_contracts) if c["dataset"]=="orders")
     plan=_two_claim_replenishment_plan();plan["method_plan"].pop(1)
     plan["method_plan"][-1]["required_evidence_step_ids"]=["step_orders_revenue"]
-    result=json.loads(registry.execute("record_analysis_plan",{"plan_json":bind_plan_fixture(state,plan)}).summary)
+    result=commit_analysis_plan(bind_plan_fixture(state,plan))
     assert "error" not in result,result
     from data_agent.session.history import load_canonical_history
     loop.messages=load_canonical_history(loop.session_id).messages
@@ -253,7 +254,7 @@ def test_replenishment_failure_isolates_only_the_missing_claim(tmp_path,engine):
     contract_id=next(c["id"] for c in hydrate_refs(state.dataset_contracts) if c["dataset"]=="orders")
     source=tmp_path/"retention.csv";pd.DataFrame({"day7_retention":[.2]*24}).to_csv(source,index=False)
     load_data(str(source),"retention")
-    result=json.loads(registry.execute("record_analysis_plan",{"plan_json":bind_plan_fixture(state,_two_claim_replenishment_plan())}).summary)
+    result=commit_analysis_plan(bind_plan_fixture(state,_two_claim_replenishment_plan()))
     assert "error" not in result,result
     from data_agent.session.history import load_canonical_history
     loop.messages=load_canonical_history(loop.session_id).messages

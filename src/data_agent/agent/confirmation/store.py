@@ -111,6 +111,17 @@ class ConfirmationStore:
                 self._write_snapshot(result)
             return result
 
+    def read_only(self) -> StoreLoadResult:
+        """Replay current events without creating or repairing persisted state.
+
+        Product/source verification is a query. Commands and cold recovery
+        retain load()/append() and their existing snapshot materialization.
+        Each query independently replays the authoritative log under its lock;
+        neither a stored snapshot nor a previous query grants a decision.
+        """
+        with self._lock:
+            return self._replay()
+
     def load_records(self) -> dict[str, ConfirmationRecord]:
         result = self.load()
         if result.integrity_status == "corrupt":

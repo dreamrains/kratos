@@ -34,9 +34,9 @@ def test_basic_summary_uses_current_frame_and_keeps_prose_separate(engine):
     calls=[]
     def audit(candidate):
         calls.append(candidate)
-        return {"schema":"publication_audit.v2","snapshot_digest":candidate["snapshot_digest"],"draft_digest":candidate["draft_digest"],
-            "decisions":[{"part_id":p["part_id"],"disposition":"accept","reason":"descriptive scope",
-                "evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in candidate["parts"]]}
+        from tests.support.audit_return import bind,document
+        return bind(candidate,document(candidate,[{"part_id":p["part_id"],"disposition":"accept","reason":"descriptive scope",
+                "evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in candidate["parts"]]))
     answer=PublicationService(snapshot,auditor=audit).publish(encode(payload)).as_dict()
     assert len(calls)==1 and prose in answer["body"]
     for trace in answer["render_trace"]:
@@ -89,12 +89,12 @@ def test_described_table_rejects_ambiguous_observations(engine):
 def test_described_only_does_not_reuse_python_summary_when_other_host_claims_exist(engine):
     loop,_=engine;_small(loop)
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    execute(loop,"run_python",{"code":"result = {'amount_sum': float(get_dataset('orders')['amount'].sum())}"})
+    execute(loop,"run_python",{"code":"result = {'amount_sum': float(get_dataset('orders')['amount'].sum())}",'inputs':['orders'],'outputs':[{'key':'amount_sum','kind':'measurement'}]})
     current=snapshot_for_turn(loop).as_dict()
     assert current["requirements"][0]["claim_ids"]==[] and current["requirements"][0]["gap"]["status"]=="not_computed"
     # A valid Python calculation is retained but cannot discharge another tool's obligation.
-    assert any(c["value"]=={"amount_sum":30.0} for c in current["claims"])
-    execute(loop,"describe_dataset",{"name":"orders"})
+    assert any(c["value"]==30.0 and c["basis_refs"][0]["result_path"]==["result_data","amount_sum"] for c in current["claims"])
+    execute(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
     current=snapshot_for_turn(loop).as_dict()
     bound=current["requirements"][0]["claim_ids"]
     assert bound and all(c["target"]["tool"]=="describe_dataset" for c in current["claims"] if c["id"] in bound)
@@ -103,13 +103,15 @@ def test_described_only_does_not_reuse_python_summary_when_other_host_claims_exi
 def test_described_summary_precedes_supplemental_python_and_host_recomputes_rows(engine):
     loop,_=engine;_small(loop)
     request(loop,"计算当前观测",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    execute(loop,"run_python",{"code":"result = {'amount_sum': float(get_dataset('orders')['amount'].sum())}"})
+    execute(loop,"run_python",{"code":"result = {'amount_sum': float(get_dataset('orders')['amount'].sum())}",'inputs':['orders'],'outputs':[{'key':'amount_sum','kind':'measurement'}]})
     before=snapshot_for_turn(loop)
     assert "记录数" not in _values(before) and "观测日期含首尾日数" not in _values(before)
-    execute(loop,"describe_dataset",{"name":"orders"})
+    execute(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
     current=snapshot_for_turn(loop)
     values=_values(current)
     assert values["记录数"]==2 and values["观测日期含首尾日数"]==2 and values["amount：sum"]==30
-    answer=PublicationService(current).publish(draft(current)).as_dict()
-    assert answer["requirement_outcomes"][0]["status"]=="answered"
+    from data_agent.agent.publication.runtime import publish
+    body,error=publish(loop,draft(current));assert error is None
+    answer=loop._accepted_answer
+    assert answer["requirement_outcomes"][0]["status"]=="answered", {"requirements":current.as_dict()["requirements"],"outcomes":answer["requirement_outcomes"]}
     assert {c["target"]["tool"] for c in current.as_dict()["claims"]}=={"run_python","describe_dataset"}

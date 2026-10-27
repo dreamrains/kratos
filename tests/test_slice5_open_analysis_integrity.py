@@ -1,7 +1,7 @@
 import json
 
 from data_agent.agent.compact import CompactState, compact_history
-from data_agent.agent.synthesis_policy import build_synthesis_instruction, derive_synthesis_policy
+from data_agent.agent.synthesis_policy import derive_synthesis_policy
 from data_agent.knowledge.retrieval import KnowledgeRetrievalService
 from data_agent.tools.registry import registry, tool_search
 from data_agent.tools.sandbox import run_python
@@ -17,12 +17,13 @@ def test_tool_search_discovers_then_reaches_advanced_group():
 
 def test_run_python_blocks_pandas_and_numpy_io_and_emits_replay_receipt():
     for code in ("pd.read_csv('secret.csv')", "np.save('secret.npy', [1])"):
-        blocked = json.loads(run_python(code))
+        blocked = json.loads(run_python(code,inputs=[],outputs=[{'key':'calculation','kind':'table'}]))
         assert blocked["error_type"] == "sandbox_violation"
         assert "I/O" in blocked["error"]
 
-    receipt = json.loads(run_python("1 + 1", purpose="unsupported calculation"))
-    assert receipt["result"] == "2"
+    receipt = json.loads(run_python("result={'calculation':{'value':1+1}}", inputs=[],
+        outputs=[{'key':'calculation','kind':'table'}],purpose="unsupported calculation"))
+    assert receipt['result_data']=={'calculation':{'value':2}}
     assert receipt["execution_label"] == "exploratory_sandbox"
     assert receipt["replay"]["contract_version"] == "sandbox_replay.v1"
     assert len(receipt["replay"]["code_sha256"]) == 64
@@ -34,13 +35,11 @@ def test_synthesis_keeps_conditional_recommendations_and_explanation_discipline(
         state={"answer_requirements":[{"id":"rq_action","lifecycle_status":"active","semantic_kind":"conditional_action"}]},
         evidence_records=[{"claim": "D7 retention fell", "confidence": "high"}],
     )
-    instruction = build_synthesis_instruction(policy).lower()
 
     assert policy.answer_mode == "advisory"
     assert "decision_recommendation" not in policy.suppressed_moves
-    assert "preserving source, unit, window and limitations" in instruction
-    assert "competing explanations" in instruction
-    assert "complete trigger and stop conditions" in instruction
+    assert policy.risk_boundary=="host_claims"
+    assert policy.required_moves==["core_answer","method_note","limitation","next_step"]
 
 
 def test_conflict_detection_requires_explicit_shared_identifier_not_token_overlap():

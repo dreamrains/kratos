@@ -1,0 +1,12 @@
+[
+  {
+    "name": "tool_search",
+    "arguments": "{\"keyword\":\"describe dataset statistics rows sum\"}",
+    "id": "call_4a4a86a36f0e4396a7683c39"
+  },
+  {
+    "name": "record_analysis_plan",
+    "arguments": "{\"plan_json\":{\"plan\": {\"steps\": [{\"delivery_refs\": [\"meas_order_rows\", \"meas_amount_sum\"], \"local_ref\": \"step_describe_M01_sales\", \"method_ref\": \"describe_dataset\", \"method_parameters\": {}}]}, \"turn_proposal\": {\"changes\": [{\"deliveries\": [{\"business_spec\": {\"datasets\": [\"M01-sales\"], \"metrics\": [\"order_id\"], \"quantity\": \"rows\"}, \"kind\": \"measurement\", \"local_ref\": \"meas_order_rows\"}, {\"business_spec\": {\"datasets\": [\"M01-sales\"], \"metrics\": [\"amount\"], \"quantity\": \"sum\"}, \"kind\": \"measurement\", \"local_ref\": \"meas_amount_sum\"}], \"kind\": \"result\", \"local_ref\": \"goal_fact_summary\", \"source_ref\": \"src_a7b4331727b9cc982b078f24\"}], \"intent_type\": \"directed_analysis\"}}}",
+    "id": "call_7e173efb436446189ed4a65e"
+  }
+]

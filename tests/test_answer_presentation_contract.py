@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from data_agent.agent.analysis_state import AnalysisSessionState
-from data_agent.agent.synthesis_policy import build_synthesis_instruction, derive_synthesis_policy
+from data_agent.agent.synthesis_policy import derive_synthesis_policy
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,16 +22,17 @@ def test_ac30_briefness_does_not_remove_explicit_question_coverage_contract():
     policy = derive_synthesis_policy(
         intent=_Intent(), state=_state(), user_input="简短回答收入和复购率",
     )
-    instruction = build_synthesis_instruction(policy)
     assert policy.answer_mode == "analytical"
-    assert "original business goals" in instruction
-    assert "verified values and explicit gaps" in instruction
+    assert policy.risk_boundary=="host_claims"
+    assert "core_answer" in policy.required_moves
+    assert "brevity" not in policy.suppressed_moves
 
 
 def test_ac31_explicit_presentation_preferences_remain_in_prompt_source():
-    prompts = (ROOT / "src/data_agent/agent/prompts.py").read_text(encoding="utf-8")
-    assert "user_requirements" in prompts
-    assert "不为装饰强制作图" in prompts
+    from data_agent.agent.prompts import build_system_prompt
+    preference="保留各问题的必要结果；不为装饰强制作图。"
+    prompt=build_system_prompt("submit_answer",user_requirements=preference)
+    assert "<user_requirements>" in prompt and preference in prompt
 
 
 def test_ac33_full_width_chart_wrapper_and_cross_session_filter_are_implemented():

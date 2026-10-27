@@ -1,0 +1,159 @@
+"""The accepted plan, actual SDK tool view and invocation must agree."""
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+
+
+def _original_plan(loop):
+    from data_agent.agent.publication.turns import admit_native_call
+    from data_agent.tools.registry import registry
+    original = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
+    from data_agent.tools.data_io import _record_trust_workflow
+    data = pd.read_csv('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
+    loop.context.workspace.add('M01-sales', data)
+    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='M01-sales',
+        df=data, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+    loop._reset_turn_tracking()
+    loop.messages.append({'role': 'user', 'content': original, 'request_id': 'original_diag02'})
+    loop._prepare_analysis_turn(original)
+    from tests.test_s5_method_parameters import _actual_frame
+    frame = _actual_frame(loop)
+    from data_agent.llm.client import ToolCall
+    events = loop._invoke_tool(ToolCall('start-business','start_analysis',{'datasets':['M01-sales']}),0,frame)
+    assert not any(e['type']=='error' for e in events), events
+    frame = _actual_frame(loop)
+    from data_agent.llm.client import ToolCall
+    arguments={'name':'M01-sales','record_count':True,'sum_columns':['amount']}
+    call=ToolCall(id='native-plan-registration',name='describe_dataset',arguments=arguments)
+    assert admit_native_call(loop,frame,call,registry.get(call.name),arguments)
+    assert loop.context.analysis_state.analysis_plan
+
+
+def test_original_accepted_diag02_method_is_in_next_actual_sdk_request(engine):
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from types import SimpleNamespace as NS
+    from data_agent.tools.registry import registry
+    loop, _ = engine
+    _original_plan(loop)
+    assert 'eda' not in loop.context.active_tool_groups
+    actual = []
+    def transport(**kwargs):
+        actual.append(kwargs)
+        return NS(choices=[NS(message=NS(content='', tool_calls=[]), finish_reason='stop')])
+    loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=transport, request_policy=ONE_SHOT)
+    events = list(loop._model_round(1, streaming=False))
+    assert any(e['type'] == '_response' for e in events), events
+    definitions = {t['function']['name']: t['function'] for t in actual[0]['tools']}
+    assert definitions['describe_dataset'] == registry.get('describe_dataset').to_llm_schema()
+    assert 'eda' not in loop.context.active_tool_groups
+
+
+@pytest.mark.parametrize('registered', [False, True])
+def test_actual_sdk_export_is_valid_schema_before_and_after_registration(engine, registered):
+    """diag09 was rejected before a stream: validate the actual SDK boundary."""
+    import jsonschema
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from types import SimpleNamespace as NS
+    from tests.support.m05_transport import ExplicitAuthorizationTransport
+    loop, _ = engine
+    if registered:
+        _original_plan(loop)
+    else:
+        loop._reset_turn_tracking()
+        loop.messages.append({'role': 'user', 'content': '计算订单记录数与amount总额',
+                              'request_id': 'schema_export_original'})
+        loop._auto_save()
+        loop._prepare_analysis_turn(loop.messages[-1]['content'])
+    captured = []
+    def transport(**kwargs):
+        captured.append(kwargs)
+        for tool in kwargs['tools']:
+            jsonschema.Draft202012Validator.check_schema(tool['function']['parameters'])
+        return NS(choices=[NS(message=NS(content='', tool_calls=[]), finish_reason='stop')])
+    loop.client = LLMClient(model_id='private/m05-offline', max_tokens=65536,
+                           transport=ExplicitAuthorizationTransport(transport,permitted=('start_analysis','describe_dataset')),
+                           request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client=loop.client.for_purpose()
+    events = list(loop._model_round(1, streaming=False))
+    assert captured
+    assert any(e['type'] == '_response' for e in events), events
+
+
+@pytest.mark.parametrize('mode', ['unoffered', 'changed_contract'])
+def test_actual_request_admission_rejects_before_hooks_budget_and_group_expansion(engine, monkeypatch, mode):
+    from data_agent.tools.registry import registry
+    from data_agent.llm.client import ToolCall
+    loop, _ = engine
+    _original_plan(loop)
+    request = loop._prepare_provider_request()
+    # Capture through the real model adapter so this test also checks the frame
+    # receives the definitions from the request it actually sends.
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from types import SimpleNamespace as NS
+    if mode == 'unoffered':
+        request['tools'] = [t for t in request['tools'] if t['name'] != 'describe_dataset']
+    monkeypatch.setattr(loop, '_prepare_provider_request', lambda: request)
+    loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096,
+        transport=lambda **_: NS(choices=[NS(message=NS(content='', tool_calls=[]), finish_reason='stop')]), request_policy=ONE_SHOT)
+    response = next(e['response'] for e in loop._model_round(2, streaming=False) if e['type'] == '_response')
+    seen = []
+    monkeypatch.setattr(registry, '_before_hooks', [lambda *args: seen.append(args)])
+    tool = registry.get('describe_dataset')
+    if mode == 'changed_contract':
+        changed = deepcopy(tool.parameters)
+        changed['properties']['name']['minLength'] = 2
+        monkeypatch.setattr(tool, 'parameters', changed)
+    groups = set(loop.context.active_tool_groups)
+    budget_calls = []
+    monkeypatch.setattr(loop.context.turn_state, 'record_tool_call', lambda *a, **kw: budget_calls.append((a, kw)))
+    receipts = deepcopy(loop.context.analysis_state.tool_receipts)
+    if mode=='changed_contract':
+        # Preserve the original offered-frame owner rejection independently.
+        # C14 rejects the same changed contract earlier in the public dispatch.
+        from data_agent.agent.publication.contracts import ContractError
+        with pytest.raises(ContractError) as original_guard:
+            response.request_frame.require_offered_tool(loop,registry,'describe_dataset')
+        assert original_guard.value.code=='tool_contract_changed'
+    events = loop._invoke_tool(ToolCall(id='unoffered', name='describe_dataset', arguments={'name': 'M01-sales'}), 2, response.request_frame)
+    if mode == 'unoffered':
+        assert [e['code'] for e in events if e.get('type')=='error']==['tool_not_offered'],events
+    else:
+        issues=[e['issue'] for e in events if e.get('type')=='tool_issue']
+        assert len(issues)==1 and issues[0]['code']=='execution_not_authorized',events
+        assert issues[0]['phase']=='admission' and issues[0]['fault_scope']=='call'
+        assert issues[0]['recoverability']=='correct_proposal'
+    assert not seen and loop.context.active_tool_groups == groups
+    assert not budget_calls
+    assert loop.context.analysis_state.tool_receipts == receipts
+
+
+def test_discovery_offers_new_contract_only_in_next_request_and_keeps_schema_guard(engine, monkeypatch):
+    from data_agent.llm.client import LLMClient, ToolCall
+    from data_agent.llm.request_policy import ONE_SHOT
+    from types import SimpleNamespace as NS
+    from data_agent.tools.registry import registry
+    loop, _ = engine
+    _original_plan(loop)
+    loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096,
+        transport=lambda **_: NS(choices=[NS(message=NS(content='', tool_calls=[]), finish_reason='stop')]), request_policy=ONE_SHOT)
+    frame = next(e['response'].request_frame for e in loop._model_round(1, streaming=False) if e['type'] == '_response')
+    assert not any(t['name'] == 'top_n' for t in json.loads(frame.tools_json))
+    search = loop._invoke_tool(ToolCall(id='search', name='tool_search', arguments={'keyword': 'top_n'}), 1, frame)
+    assert not any(e['type'] == 'error' for e in search), search
+    seen = []
+    monkeypatch.setattr(registry, '_before_hooks', [lambda *args: seen.append(args)])
+    old = loop._invoke_tool(ToolCall(id='too_soon', name='top_n', arguments={'name': 'M01-sales', 'sort_by': 'amount'}), 1, frame)
+    assert any(e.get('code') == 'tool_not_offered' for e in old) and not seen
+    next_frame = next(e['response'].request_frame for e in loop._model_round(2, streaming=False) if e['type'] == '_response')
+    assert any(t['name'] == 'top_n' for t in json.loads(next_frame.tools_json))
+    invalid = loop._invoke_tool(ToolCall(id='invalid_args', name='top_n', arguments={'name': 'M01-sales', 'sort_by': 'amount', 'n': '12'}), 2, next_frame)
+    assert any(e.get('issue', {}).get('code') == 'invalid_tool_arguments' for e in invalid), invalid
+    assert not seen

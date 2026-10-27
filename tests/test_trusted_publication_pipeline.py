@@ -4,6 +4,9 @@ import json
 from copy import deepcopy
 
 import pytest
+from tests.support.audit_return import bind
+from data_agent.agent.publication.audit import AuditSubmission
+from data_agent.agent.publication.contracts import encode
 
 
 IDENTITY = {"orders": {"version_id": "v1", "fingerprint": "orders-sha"}}
@@ -34,16 +37,21 @@ def snapshot(*, requirements=(), claims=(), mode="analysis", uses_result_context
 
 
 def draft(snap, parts, refs=("r1",)):
-    return json.dumps({"schema": "answer_bindings.v2", "snapshot_digest": snap.digest,
+    return json.dumps({"schema": "answer_bindings.v3",
                        "sections": [{"requirement_ids": list(refs), "parts": parts}]}, ensure_ascii=False)
 
 
-def accept_all(request):
-    return {"schema": "publication_audit.v2", "snapshot_digest": request["snapshot_digest"],
-            "draft_digest": request["draft_digest"], "decisions": [
+def decision_document(request):
+    from tests.support.audit_return import document
+    return document(request, [
                 {"part_id": p["part_id"], "disposition": "accept", "reason": "语义和当前请求一致",
-                 "evidence_refs": p["requirement_ids"] + p["claim_refs"]}
-                for p in request["parts"]]}
+                 "evidence_refs": p.get('support_refs') or p["requirement_ids"] + p["claim_refs"]}
+                for p in request["parts"]])
+
+
+def accept_all(request):
+    from tests.support.audit_return import bind
+    return bind(request,decision_document(request))
 
 
 def publish(snap, raw, auditor=None):
@@ -63,12 +71,15 @@ def outcomes(answer):
 def test_pure_consultation_delivers_examples_without_receipts_or_extra_audit(data):
     snap = snapshot(mode="consultation", data_identities=data,
                     requirements=[requirement(purposes=["knowledge"])])
-    def forbidden(_):
-        pytest.fail("Pure consultation must not require another model call")
-    answer = publish(snap, draft(snap, [text_part("示例：100 人中 10 人转化，比例为 10%。", "knowledge")]), forbidden)
+    calls=[]
+    def audit(request):
+        calls.append(request)
+        return accept_all(request)
+    answer = publish(snap, draft(snap, [text_part("示例：100 人中 10 人转化，比例为 10%。", "knowledge")]), audit)
     assert "10%" in answer["body"]
     assert outcomes(answer)["r1"]["status"] == "answered"
-    assert answer["audit_status"] == "not_applicable"
+    assert answer["audit_status"] == "reviewed" and len(calls)==1
+    assert not answer["source_snapshot"]["claims"]
 
 
 def test_bad_reference_is_local_and_independent_host_facts_survive():
@@ -123,9 +134,9 @@ def test_conditional_action_and_explanation_share_one_evidence_bound_review():
 
 def test_rejected_open_segment_does_not_remove_neighbor_or_fact():
     def auditor(request):
-        result = accept_all(request)
-        result["decisions"][0].update(disposition="reject", reason="没有因果证据")
-        return result
+        result = decision_document(request)
+        result["decisions"]["part_0"].update(disposition="reject", reason="没有因果证据")
+        return bind(request,result)
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["conditional_action", "interpretation"])])
     answer = publish(snap, draft(snap, [
         text_part("这个结果证明活动造成收入增长。", "conditional_action", ["total"]),
@@ -140,13 +151,13 @@ def test_rejected_open_segment_does_not_remove_neighbor_or_fact():
 def test_review_faults_preserve_closed_facts_without_granting_open_coverage(fault):
     def auditor(request):
         if fault == "timeout": raise TimeoutError("bounded review timeout")
-        result = accept_all(request)
-        if fault == "wrong_snapshot": result["snapshot_digest"] = "sha256:" + "b" * 64
-        if fault == "unknown_part": result["decisions"][0]["part_id"] = "outside"
-        if fault == "unknown_evidence": result["decisions"][0]["evidence_refs"] = ["outside"]
+        result = decision_document(request)
+        if fault == "wrong_snapshot": return AuditSubmission("sha256:" + "b" * 64, encode(result))
+        if fault == "unknown_part": result["decisions"]["part_0"]["part_id"] = "outside"
+        if fault == "unknown_evidence": result["decisions"]["part_0"]["evidence_refs"] = ["outside"]
         if fault == "replace_fact": result["claims"] = [{"value": 999}]
-        if fault == "missing_decision": result["decisions"] = []
-        return result
+        if fault == "missing_decision": result["decisions"] = {}
+        return bind(request,result)
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["interpretation"])])
     answer = publish(snap, draft(snap, [text_part("仅供描述性比较。", refs=["total"])]), auditor)
     assert "120" in answer["body"]
@@ -335,9 +346,9 @@ def test_separate_action_requirement_references_its_section_result(decision):
     calls=[]
     def auditor(request):
         calls.append(request)
-        response=accept_all(request)
-        response["decisions"][0].update(disposition=decision,reason="未来双条件语义核对")
-        return response
+        response=decision_document(request)
+        response["decisions"]["part_0"].update(disposition=decision,reason="未来双条件语义核对")
+        return bind(request,response)
     action=dict(requirement("action",purposes=["conditional_action"]),context_claim_ids=["total"])
     snap=snapshot(claims=[claim()],requirements=[requirement("result",claims=["total"]),action])
     answer=publish(snap,draft(snap,[{"kind":"claim","ref":"total"},text_part("未来收入和利润同时达标才追加预算。","conditional_action",["total"])],refs=["result","action"]),auditor)
@@ -358,12 +369,14 @@ def test_action_cannot_borrow_fact_outside_its_section():
 @pytest.mark.parametrize("fault",["foreign_evidence","duplicate","unknown_extra","malformed_row"])
 def test_audit_row_fault_is_local_and_keeps_other_valid_decision(fault):
     def auditor(request):
-        result=accept_all(request)
-        if fault=="foreign_evidence":result["decisions"][0]["evidence_refs"]=["foreign"]
-        if fault=="duplicate":result["decisions"][1]=deepcopy(result["decisions"][0])
-        if fault=="unknown_extra":result["decisions"][0]["part_id"]="outside"
-        if fault=="malformed_row":result["decisions"][0]={"part_id":request["parts"][0]["part_id"]}
-        return result
+        result=decision_document(request)
+        if fault=="foreign_evidence":result["decisions"]["part_0"]["evidence_refs"]=["foreign"]
+        if fault=="duplicate":
+            result["decisions"]["part_0"]["part_id"]=request["parts"][0]["part_id"]
+            result["decisions"]["part_1"]["part_id"]=request["parts"][0]["part_id"]
+        if fault=="unknown_extra":result["decisions"]["part_0"]["part_id"]="outside"
+        if fault=="malformed_row":result["decisions"]["part_0"]={"part_id":request["parts"][0]["part_id"]}
+        return bind(request,result)
     snap=snapshot(claims=[claim()],requirements=[requirement(claims=["total"],purposes=["interpretation"])])
     answer=publish(snap,draft(snap,[text_part("第一解释",refs=["total"]),text_part("第二解释",refs=["total"])]),auditor)
     assert "120" in answer["body"]
@@ -427,7 +440,8 @@ def test_audit_large_required_input_uses_client_capacity_and_keeps_parse_bound(m
     from data_agent.agent.publication.contracts import encode
     from data_agent.llm.request_policy import RequestCapacityError
     request={"snapshot_digest":"sha256:source", "draft_digest":"sha256:draft",
-        "claims":[{"value":"required value "*10000}],
+        "claims":[{"id":"c1","value":"required value "*10000}],
+        "requirements":[requirement(claims=['c1'])],
         "parts":[{"part_id":"p1","requirement_ids":["r1"],"claim_refs":["c1"]}]}
     original=deepcopy(request);calls=[]
     assert len(encode(request).encode("utf-8"))>MAX_AUDIT_BYTES
@@ -435,9 +449,9 @@ def test_audit_large_required_input_uses_client_capacity_and_keeps_parse_bound(m
         calls.append(payload)
         if mode=="capacity":
             raise RequestCapacityError("request_context_capacity","too large for actual endpoint")
-        response=accept_all(payload)
-        if mode=="oversized_response":response["decisions"][0]["reason"]="x"*(MAX_AUDIT_BYTES+1)
-        return response
+        response=decision_document(payload)
+        if mode=="oversized_response":response["decisions"]["part_0"]["reason"]="x"*(MAX_AUDIT_BYTES+1)
+        return bind(payload,response)
     decisions,status=review_parts(request,auditor)
     assert len(calls)==1 and calls[0]==original and request==original
     assert status==("reviewed" if mode=="accept" else "unavailable")
@@ -454,7 +468,7 @@ def test_s4_reviewed_gap_guidance_keeps_host_status_and_one_existing_audit(gap_s
         requirement("r1", gap={"status": gap_status, "reason": "原交付仍缺独立分母。"}),
         requirement("r2", claims=["total"]),
     ])
-    raw = json.dumps({"schema":"answer_bindings.v2","snapshot_digest":snap.digest,"sections":[
+    raw = json.dumps({"schema":"answer_bindings.v3","sections":[
         {"requirement_ids":["r1"],"parts":[text_part("当前同范围分母尚未核定。", "limitation"),
             text_part("补充同范围分母并确认口径后再重算。", "conditional_action")]},
         {"requirement_ids":["r2"],"parts":[{"kind":"claim","ref":"total"}]}]}, ensure_ascii=False)
@@ -475,9 +489,9 @@ def test_s4_reviewed_gap_guidance_keeps_host_status_and_one_existing_audit(gap_s
 @pytest.mark.parametrize("decision", ["reject", "unassessed"])
 def test_s4_unaccepted_gap_guidance_is_not_published_as_a_reviewed_action(decision):
     def reviewer(request):
-        result = accept_all(request)
-        for row in result["decisions"]:row["disposition"] = decision
-        return result
+        result = decision_document(request)
+        for row in result["decisions"].values():row["disposition"] = decision
+        return bind(request,result)
     snap = snapshot(requirements=[requirement(gap={"status":"not_computed", "reason":"当前计算未交付。"})])
     answer = publish(snap, draft(snap, [text_part("条件满足后再执行。", "conditional_action")]), reviewer)
     assert "条件满足后再执行。" not in answer["body"]
@@ -488,9 +502,9 @@ def test_s4_unaccepted_gap_guidance_is_not_published_as_a_reviewed_action(decisi
 
 def test_gap_body_does_not_republish_rejected_numbers_or_internal_diagnostics():
     def reviewer(request):
-        result = accept_all(request)
-        result["decisions"][0].update(disposition="reject", reason="internal-selector: unsupported 99999 threshold")
-        return result
+        result = decision_document(request)
+        result["decisions"]["part_0"].update(disposition="reject", reason="internal-selector: unsupported 99999 threshold")
+        return bind(request,result)
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["conditional_action"],
         gap={"status":"not_computed", "reason":"host internal-key: not computed 88888"})])
     answer = publish(snap, draft(snap, [{"kind":"claim", "ref":"total"}, text_part("新增门槛 99999。", "conditional_action", ["total"])]), reviewer)
@@ -513,11 +527,11 @@ def test_one_audit_shares_exact_full_original_request_for_related_parts():
     assert "两项同时达标" in answer["body"]
 
 
-def test_gap_without_reviewed_next_action_remains_explicitly_unassessed():
+def test_gap_does_not_invent_an_unrequested_next_action():
     snap=snapshot(requirements=[dict(requirement(gap={"status":"evidence_insufficient","reason":"internal detail"}),
         gap_context={"code":"dataset_missing","datasets":["missing_orders"]})])
     answer=publish(snap,draft(snap,[]))
-    assert "下一步建议未核" in answer["body"] and "缺少数据集" in answer["body"]
+    assert "下一步建议未核" not in answer["body"] and "缺少数据集" in answer["body"]
     assert "internal detail" not in answer["body"]
 
 
@@ -527,12 +541,12 @@ def test_equal_reviewed_text_keeps_each_owner_without_repeating_one_origin(diffe
     b=requirement("r2",claims=["other"] if different=="evidence" else ["total"],purposes=["interpretation"])
     if different=="origin":b["source_turn"]="user-2"
     snap=snapshot(requirements=[a,b],claims=[claim(),claim("other",30)] if different=="evidence" else [claim()])
-    proposal={"schema":"answer_bindings.v2","snapshot_digest":snap.digest,"sections":[{"requirement_ids":[r["id"]],"parts":[text_part("同一范围的已审解释。",refs=r["claim_ids"])]} for r in [a,b]]}
+    proposal={"schema":"answer_bindings.v3","sections":[{"requirement_ids":[r["id"]],"parts":[text_part("同一范围的已审解释。",refs=r["claim_ids"])]} for r in [a,b]]}
     calls=[]
     def reviewer(value):
-        calls.append(value);response=accept_all(value)
-        if different=="rejected":response["decisions"][1]["disposition"]="reject"
-        return response
+        calls.append(value);response=decision_document(value)
+        if different=="rejected":response["decisions"]["part_1"]["disposition"]="reject"
+        return bind(value,response)
     answer=publish(snap,json.dumps(proposal,ensure_ascii=False),reviewer)
     assert len(calls)==1
     assert answer["body"].count("同一范围的已审解释。")== (2 if different in {"origin","evidence"} else 1)

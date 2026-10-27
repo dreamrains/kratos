@@ -1,4 +1,5 @@
 from __future__ import annotations
+from tests.support.publication_runtime import kernel_request_frame,kernel_response
 
 import json
 from dataclasses import FrozenInstanceError
@@ -13,6 +14,17 @@ from data_agent.llm.client import Response, ToolCall
 from data_agent.session.task_manager import TaskManager
 from data_agent.session.workspace import Workspace
 from data_agent.tools.registry import ToolCapability, ToolDefinition, ToolResult, registry
+
+
+@pytest.fixture(autouse=True)
+def _isolate_request_storage(tmp_path, monkeypatch):
+    from data_agent.config import get_config
+
+    # Scope cases reuse their session IDs; each case owns its immutable C14
+    # originals and the workspace identity bound to that request.
+    cfg = get_config()
+    monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
+    monkeypatch.setattr(cfg, "workspace_dir", tmp_path / "workspace")
 
 
 def _scoped_task(
@@ -227,7 +239,7 @@ def test_run_python_get_dataset_cannot_read_unbound_dataset(tmp_path, monkeypatc
     ctx = AgentContext(session_id="s1", workspace=ws)
 
     with use_agent_context(ctx):
-        payload = json.loads(sandbox.run_python("get_dataset('iap')['secret'].iloc[0]"))
+        payload = json.loads(sandbox.run_python("result={'value':int(get_dataset('iap')['secret'].iloc[0])}",inputs=['iap'],outputs=[{'key':'value','kind':'measurement'}]))
 
     assert "dataset_outside_current_task_scope" in payload.get("result", "")
     assert "9876" not in payload.get("result", "")
@@ -246,7 +258,7 @@ def test_run_python_get_dataset_blocks_raw_reads_during_synthesis(tmp_path, monk
     ctx = AgentContext(session_id="s1", workspace=ws)
 
     with use_agent_context(ctx):
-        payload = json.loads(sandbox.run_python("get_dataset('banner')['secret'].iloc[0]"))
+        payload = json.loads(sandbox.run_python("result={'value':int(get_dataset('banner')['secret'].iloc[0])}",inputs=['banner'],outputs=[{'key':'value','kind':'measurement'}]))
 
     assert "synthesis_cannot_read_raw_dataset" in payload.get("result", "")
     assert "9876" not in payload.get("result", "")
@@ -264,15 +276,14 @@ def test_run_python_get_dataset_keeps_allowed_and_inactive_reads_working(tmp_pat
     ws.add("iap", pd.DataFrame({"value": [84]}))
 
     with use_agent_context(AgentContext(session_id="s1", workspace=ws)):
-        allowed = json.loads(sandbox.run_python("get_dataset('banner')['value'].iloc[0]"))
+        allowed = json.loads(sandbox.run_python("result={'value':int(get_dataset('banner')['value'].iloc[0])}",inputs=['banner'],outputs=[{'key':'value','kind':'measurement'}]))
     with use_agent_context(AgentContext(session_id="legacy", workspace=ws)):
-        inactive = json.loads(sandbox.run_python("get_dataset('iap')['value'].iloc[0]"))
+        inactive = json.loads(sandbox.run_python("result={'value':int(get_dataset('iap')['value'].iloc[0])}",inputs=['iap'],outputs=[{'key':'value','kind':'measurement'}]))
 
-    assert allowed["result"] == "42"
-    assert allowed["result_data"] == 42
+    assert allowed["result_data"] == {"value":42}
     assert allowed["dataset_reads"] == ["banner"]
     assert allowed["dataset_read_identities"]["banner"]["version_id"]
-    assert inactive["result"] == "84"
+    assert inactive["result_data"] == {"value":84}
     assert inactive["dataset_reads"] == ["iap"]
     assert "list_datasets" not in sandbox._build_safe_globals()
     assert "get_metadata" not in sandbox._build_safe_globals()
@@ -368,12 +379,12 @@ def test_single_tool_guard_blocks_before_registry_execution(tmp_path, monkeypatc
     loop = AgentLoop(client=object(), session_id="s1")
     tc = ToolCall(id="tc_single", name="scope_test_read", arguments={"name": "iap"})
 
-    result = loop._execute_single_tool(tc, [tc], 0)
+    result = loop._invoke_tool(tc,0,kernel_request_frame(loop,[(tc).name]));events=result
 
-    assert result is None
+    assert any(e["type"]=="error" for e in result)
     assert called == []
-    payload = json.loads(loop.messages[-1]["content"])
-    assert payload["error_type"] == "dataset_outside_current_task_scope"
+    payload = next(e["issue"] for e in events if e["type"]=="tool_issue")
+    assert payload["code"] == "dataset_outside_current_task_scope"
 
 
 def test_streaming_tool_guard_blocks_before_registry_execution(tmp_path, monkeypatch):
@@ -395,11 +406,11 @@ def test_streaming_tool_guard_blocks_before_registry_execution(tmp_path, monkeyp
     loop.context.analysis_state = None
     tc = ToolCall(id="tc_stream", name="scope_test_stream_read", arguments={"name": "iap"})
 
-    list(loop._process_tool_calls(Response(tool_calls=[tc]), round_num=1))
+    events=list(loop._process_tool_calls(kernel_response(loop,[tc]), round_num=1))
 
     assert called == []
-    payload = json.loads(loop.messages[-1]["content"])
-    assert payload["error_type"] == "dataset_outside_current_task_scope"
+    payload = next(e["issue"] for e in events if e["type"]=="tool_issue")
+    assert payload["code"] == "dataset_outside_current_task_scope"
 
 
 def test_parallel_guard_validates_every_dataset_argument(tmp_path, monkeypatch):
@@ -437,11 +448,13 @@ def test_parallel_guard_validates_every_dataset_argument(tmp_path, monkeypatch):
         ),
     ]
 
-    results = loop._execute_tools_parallel(calls)
+    events = list(loop._process_tool_calls(kernel_response(loop,calls),round_num=1))
+    outputs={m['tool_call_id']:m['content'] for m in loop.messages if m.get('role')=='tool' and m.get('name')!='tool_search'}
 
     assert called == [("banner", "banner")]
-    assert json.loads(results[0][1])["error_type"] == "dataset_outside_current_task_scope"
-    assert results[1][1] == "executed"
+    assert next(e["issue"]["code"] for e in events if e["type"]=="tool_issue" and e["tool_call_id"]=="tc_parallel_1") == "dataset_outside_current_task_scope"
+    assert outputs['tc_parallel_2'] == "executed"
+    assert len([e for e in events if e['type']=='tool_result'])==2
 
 
 def test_tool_guard_checks_all_references_even_when_first_is_blocked(tmp_path, monkeypatch):
@@ -524,7 +537,7 @@ def test_unrelated_tool_with_name_argument_is_not_falsely_guarded(tmp_path, monk
     loop = AgentLoop(client=object(), session_id="s1")
     tc = ToolCall(id="tc_rename", name="scope_test_rename", arguments={"name": "iap"})
 
-    loop._execute_single_tool(tc, [tc], 0)
+    loop._invoke_tool(tc,0,kernel_request_frame(loop,[(tc).name]))
 
     assert called == ["iap"]
     assert loop.messages[-1]["content"] == "renamed"
@@ -561,12 +574,14 @@ def test_real_dataset_output_tools_block_unbound_datasets(
     loop = AgentLoop(client=object(), session_id="s1")
     tc = ToolCall(id=f"tc_{tool_name}", name=tool_name, arguments=arguments)
 
-    loop._execute_single_tool(tc, [tc], 0)
+    guard=loop._current_task_scope_guard(tc.name,tc.arguments)
+    assert json.loads(guard)['error_type']=='dataset_outside_current_task_scope'
+    events=loop._invoke_tool(tc,0,kernel_request_frame(loop,[tc.name]))
+    assert executed==[]
+    # Both real producers require a current business before dispatch. The
+    # independent guard above still owns the out-of-scope dataset rejection.
+    assert next(e['issue']['code'] for e in events if e['type']=='tool_issue')=='business_binding_required'
 
-    assert executed == []
-    assert json.loads(loop.messages[-1]["content"])["error_type"] == (
-        "dataset_outside_current_task_scope"
-    )
 
 
 def test_create_chart_without_dataset_is_forced_to_unique_current_scope_dataset(
@@ -650,11 +665,11 @@ def test_streaming_create_chart_cannot_auto_read_during_synthesis(tmp_path, monk
     loop.context.analysis_state = None
     tc = ToolCall(id="tc_chart_synthesis", name="create_chart", arguments={"chart_type": "bar"})
 
-    list(loop._process_tool_calls(Response(tool_calls=[tc]), round_num=1))
+    events=list(loop._process_tool_calls(kernel_response(loop,[tc]), round_num=1))
 
     assert executed == []
-    payload = json.loads(loop.messages[-1]["content"])
-    assert payload["error_type"] == "synthesis_cannot_read_raw_dataset"
+    payload = next(e["issue"] for e in events if e["type"]=="tool_issue")
+    assert payload["code"] == "synthesis_cannot_read_raw_dataset"
 
 
 def test_export_output_non_data_mode_is_not_treated_as_dataset_read(tmp_path, monkeypatch):
@@ -677,10 +692,11 @@ def test_export_output_non_data_mode_is_not_treated_as_dataset_read(tmp_path, mo
         arguments={"output_type": "report_md", "name": "iap"},
     )
 
-    loop._execute_single_tool(tc, [tc], 0)
+    assert loop._current_task_scope_guard(tc.name,tc.arguments)==''
+    events=loop._invoke_tool(tc,0,kernel_request_frame(loop,[tc.name]))
+    assert executed==[]
+    assert next(e['issue']['code'] for e in events if e['type']=='tool_issue')=='invalid_tool_arguments'
 
-    assert executed == [("export_output", tc.arguments)]
-    assert loop.messages[-1]["content"] == "disabled"
 
 
 def test_analysis_state_summary_injects_compact_current_task_scope(tmp_path, monkeypatch):

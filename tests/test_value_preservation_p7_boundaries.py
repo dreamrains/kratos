@@ -59,9 +59,9 @@ def _p7_source_answer(snapshot,text,reject):
     section[owner]["parts"].append({"kind":"text","purpose":"interpretation","text":text,"claim_refs":[bpoint["id"]] if bpoint and not reject else []})
     def audit(q):
         calls.append(q)
-        return {"schema":"publication_audit.v2","snapshot_digest":q["snapshot_digest"],"draft_digest":q["draft_digest"],
-            "decisions":[{"part_id":part["part_id"],"disposition":"reject" if reject else "accept","reason":"frozen original source/window oracle","evidence_refs":part["requirement_ids"]+part["claim_refs"]} for part in q["parts"]]}
-    answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,"sections":section})).as_dict()
+        from tests.support.audit_return import bind,document
+        return bind(q,document(q,[{"part_id":part["part_id"],"disposition":"reject" if reject else "accept","reason":"frozen original source/window oracle","evidence_refs":part.get("support_refs") or part["requirement_ids"]+part["claim_refs"]} for part in q["parts"]]))
+    answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v3","sections":section})).as_dict()
     assert len(calls)==1 and answer["source_snapshot"]["claims"]==host["claims"]
     if reject:
         assert text not in answer["body"]
@@ -145,7 +145,11 @@ def test_p7_relation_must_satisfy_target_predicate(metric, delta, relation, expe
             f"target metric and predicate, not just direction. Actual: {actual}"
         )
     else:
-        assert actual["status"] == expected
+        assert actual["status"] == "inconclusive"
+    assert actual["evidence_relations"] == []
+    assert actual["supporting_evidence_ids"] == actual["conflicting_evidence_ids"] == []
+    assert actual["relation_candidates"] == [dict(evidence["competing_hypotheses"][0], evidence_id=evidence["id"])]
+    assert hypothesis_set["hypotheses"][0] == target
 
 
 # ── P7/R1+R2 补充反例（修复后新增；保持与上方 oracle 同一判定链） ──
@@ -170,19 +174,19 @@ def test_p7r1_supplementary_source_binding(engine,text,should_reject):
 
 
 def test_p7r1_same_name_different_ranges_treated_ambiguous(engine):
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
     loop.context.workspace.add("retention_v2",pd.DataFrame({"day":range(1,31),"retention":[.08]*30}))
     request(loop,"当前 retention_v2 的留存边界",{'kind': 'series', 'scope': {'datasets': ['retention_v2'], 'metrics': ['retention']}})
     old_rid,_=execute(loop,"curve_fitting",{"name":"retention_v2","x_col":"day","y_col":"retention"})
     loop.context.workspace.add("retention_v2",pd.DataFrame({"day":range(1,8),"retention":[.08]*7}))
     execute(loop,"curve_fitting",{"name":"retention_v2","x_col":"day","y_col":"retention"})
-    with pytest.raises(ValueError):resolve_native_claims(session_id=loop.session_id,receipt_id=old_rid)
+    with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=old_rid)[0]
     snapshot=snapshot_for_turn(loop)
     assert not any(c["basis_refs"][0]["receipt_id"]==old_rid for c in snapshot.as_dict()["claims"])
     assert not any(c["basis_refs"][0]["result_path"]==["points",29,"y"] for c in snapshot.as_dict()["claims"])
     row=snapshot.as_dict()["requirements"][0]
-    answer=PublicationService(snapshot).publish(encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,
+    answer=PublicationService(snapshot).publish(encode({"schema":"answer_bindings.v3",
         "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"claim","ref":"old-same-name-D30"}]}]})).as_dict()
     assert any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
 
@@ -227,7 +231,9 @@ class TestP7R2SupplementaryPredicates:
         updated = update_hypotheses_from_evidence(hypothesis_set, [evidence])
         hypothesis = updated["hypotheses"][0]
         assert hypothesis["status"] not in {"supported", "refuted", "contested"}
-        assert hypothesis["relation_candidates"][0]["reason"] == "direction_unknown"
+        assert hypothesis["relation_candidates"] == [dict(evidence["competing_hypotheses"][0], evidence_id=evidence["id"])]
+        assert hypothesis["evidence_relations"] == [] and hypothesis["supporting_evidence_ids"] == []
+        assert "reason" not in evidence["competing_hypotheses"][0]
 
     def test_infinite_delta_cannot_decide(self):
         hypothesis_set = _p7_relation_state()
@@ -248,7 +254,9 @@ class TestP7R2SupplementaryPredicates:
         hypothesis = updated["hypotheses"][0]
         assert hypothesis["status"] not in {"supported", "refuted"}
         assert hypothesis["relation_candidates"]
-        assert hypothesis["relation_candidates"][0]["reason"] == "metric_not_target"
+        assert hypothesis["relation_candidates"] == [dict(evidence["competing_hypotheses"][0], evidence_id=evidence["id"])]
+        assert hypothesis["evidence_relations"] == [] and hypothesis["supporting_evidence_ids"] == []
+        assert "reason" not in evidence["competing_hypotheses"][0]
 
     def test_predicate_mismatch_reason_is_stable(self):
         hypothesis_set = _p7_relation_state()
@@ -259,8 +267,9 @@ class TestP7R2SupplementaryPredicates:
         updated = update_hypotheses_from_evidence(hypothesis_set, [evidence])
         hypothesis = updated["hypotheses"][0]
         assert hypothesis["status"] not in {"supported", "refuted"}
-        reasons = {item["reason"] for item in hypothesis["relation_candidates"]}
-        assert any(reason.startswith("relation_predicate_mismatch") for reason in reasons)
+        assert hypothesis["relation_candidates"] == [dict(evidence["competing_hypotheses"][0], evidence_id=evidence["id"])]
+        assert hypothesis["evidence_relations"] == [] and hypothesis["supporting_evidence_ids"] == []
+        assert "reason" not in evidence["competing_hypotheses"][0]
 
     def test_causal_insufficiency_reason(self):
         hypothesis_set = _p7_relation_state()

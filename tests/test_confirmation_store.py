@@ -1,5 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +11,7 @@ from data_agent.agent.confirmation import (
     ConfirmationOption,
     ConfirmationRecord,
     ConfirmationRequest,
+    ConfirmationStatus,
 )
 from data_agent.agent.confirmation.store import (
     ConfirmationStore,
@@ -42,6 +45,88 @@ def _event(index=1):
     return ConfirmationEvent.requested(_record(index), event_id=f"event_{index}")
 
 
+def _reject_store_writes(monkeypatch, store):
+    original_open = Path.open
+
+    def checked_open(path, mode="r", *args, **kwargs):
+        if any(flag in mode for flag in "wax+") and path.resolve().is_relative_to(
+            store.directory.resolve()
+        ):
+            pytest.fail("A confirmation read attempted to write its original store")
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", checked_open)
+
+
+def test_read_only_replays_fresh_events_without_creating_or_repairing_snapshot(tmp_path, monkeypatch):
+    store = ConfirmationStore(tmp_path, "session_1")
+    with monkeypatch.context() as reads:
+        _reject_store_writes(reads, store)
+        empty = store.read_only()
+    assert empty.integrity_status == "ok" and empty.records == {}
+    assert empty.event_ids == () and empty.events_by_id == {}
+    assert not store.directory.exists()
+
+    store.append(_event())
+    expected = store.load()
+    before = {path.name: path.read_bytes() for path in store.directory.iterdir()}
+    with monkeypatch.context() as reads:
+        _reject_store_writes(reads, store)
+        first = store.read_only()
+    assert first == expected
+    assert {path.name: path.read_bytes() for path in store.directory.iterdir()} == before
+
+    suspended = replace(
+        _record(), status=ConfirmationStatus.SUSPENDED, version=2,
+        updated_at="2026-06-21T00:00:01Z", suspension_id="suspension_1",
+    )
+    expected = store.append(ConfirmationEvent(
+        event_id="event_suspended", confirmation_id=suspended.confirmation_id,
+        session_id=suspended.session_id, event_type="suspended", version=2,
+        occurred_at=suspended.updated_at, record=suspended,
+    ))
+    before = {path.name: path.read_bytes() for path in store.directory.iterdir()}
+    with monkeypatch.context() as reads:
+        _reject_store_writes(reads, store)
+        current = store.read_only()
+    assert current == expected and current.records["cf_1"] == suspended
+    assert first.records["cf_1"].version == 1
+    assert {path.name: path.read_bytes() for path in store.directory.iterdir()} == before
+
+    store.snapshot_path.unlink()
+    events = store.events_path.read_bytes()
+    with monkeypatch.context() as reads:
+        _reject_store_writes(reads, store)
+        assert store.read_only() == current
+    assert not store.snapshot_path.exists()
+    assert store.events_path.read_bytes() == events
+    assert sorted(path.name for path in store.directory.iterdir()) == ["events.jsonl"]
+
+
+def test_native_aggregate_read_does_not_materialize_confirmation_store(tmp_path, monkeypatch):
+    from data_agent.agent.publication.native import _confirmed_aggregate_claims
+    from data_agent.config import get_config
+
+    monkeypatch.setattr(get_config(), "sessions_dir", tmp_path)
+    store = ConfirmationStore(tmp_path, "session_1")
+    # This only exercises the pure confirmation-read boundary. Neither an
+    # absent decision nor an unrelated real record can grant a business fact.
+    for seeded in (False, True):
+        if seeded:
+            store.append(_event())
+        before = {path.name: path.read_bytes() for path in store.directory.iterdir()} if store.directory.exists() else {}
+        with monkeypatch.context() as reads:
+            _reject_store_writes(reads, store)
+            claims = _confirmed_aggregate_claims(
+                "session_1", {"arguments": {"name": "orders", "operation": "group_aggregate"}},
+                {"operation": "group_aggregate", "source_dataset": "orders"}, {},
+            )
+        assert claims == []
+        after = {path.name: path.read_bytes() for path in store.directory.iterdir()} if store.directory.exists() else {}
+        assert after == before
+        assert store.directory.exists() == seeded
+
+
 def test_store_appends_event_and_rebuilds_snapshot(tmp_path):
     store = ConfirmationStore(tmp_path, "session_1")
     record = _record()
@@ -53,27 +138,39 @@ def test_store_appends_event_and_rebuilds_snapshot(tmp_path):
     assert store.snapshot_path.exists()
 
 
-def test_truncated_tail_preserves_valid_events_and_marks_integrity_failure(tmp_path):
+def test_truncated_tail_preserves_valid_events_and_marks_integrity_failure(tmp_path, monkeypatch):
     store = ConfirmationStore(tmp_path, "session_1")
     store.append(_event())
     with store.events_path.open("ab") as handle:
         handle.write(b'{"event_id":"broken"')
 
+    before = {path.name: path.read_bytes() for path in store.directory.iterdir()}
+    with monkeypatch.context() as reads:
+        _reject_store_writes(reads, store)
+        readonly = store.read_only()
+    assert {path.name: path.read_bytes() for path in store.directory.iterdir()} == before
     result = store.load()
 
+    assert readonly == result
     assert result.integrity_status == "truncated_tail"
     assert "cf_1" in result.records
 
 
-def test_mid_log_corruption_fails_closed(tmp_path):
+def test_mid_log_corruption_fails_closed(tmp_path, monkeypatch):
     store = ConfirmationStore(tmp_path, "session_1")
     store.append(_event(1))
     with store.events_path.open("ab") as handle:
         handle.write(b"{broken}\n")
         handle.write((json.dumps(_event(2).to_dict()) + "\n").encode("utf-8"))
 
+    before = {path.name: path.read_bytes() for path in store.directory.iterdir()}
+    with monkeypatch.context() as reads:
+        _reject_store_writes(reads, store)
+        readonly = store.read_only()
+    assert {path.name: path.read_bytes() for path in store.directory.iterdir()} == before
     result = store.load()
 
+    assert readonly == result
     assert result.integrity_status == "corrupt"
     assert result.records == {}
     with pytest.raises(StoreIntegrityError):

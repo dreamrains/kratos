@@ -1,0 +1,296 @@
+[
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "del_rows_M01sales_v1",
+              "del_amount_sum_M01sales_v1"
+            ],
+            "local_ref": "step_describe_M01sales_v1",
+            "method_parameters": {
+              "name": "M01-sales"
+            },
+            "method_ref": "describe_dataset"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "kind": "result",
+            "local_ref": "req_fact_summary_orders_v1",
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。分析文件: M01-sales.csv"
+          }
+        ],
+        "deliveries": [
+          {
+            "business_spec": {
+              "dataset_ref": "M01-sales",
+              "metric": null,
+              "parameters": {},
+              "statistic": "rows",
+              "window": {
+                "kind": "all_observations"
+              }
+            },
+            "kind": "measurement",
+            "local_ref": "del_rows_M01sales_v1"
+          },
+          {
+            "business_spec": {
+              "dataset_ref": "M01-sales",
+              "metric": "amount",
+              "parameters": {},
+              "statistic": "sum",
+              "window": {
+                "kind": "all_observations"
+              }
+            },
+            "kind": "measurement",
+            "local_ref": "del_amount_sum_M01sales_v1"
+          }
+        ],
+        "intent_type": "directed_analysis",
+        "presentation_style": "analyst"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "del_rows_M01sales_v1",
+              "del_amount_sum_M01sales_v1"
+            ],
+            "local_ref": "step_describe_M01sales_v1",
+            "method_parameters": {
+              "name": "M01-sales"
+            },
+            "method_ref": "describe_dataset"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "parameters": {},
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "del_rows_M01sales_v1"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "parameters": {},
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "del_amount_sum_M01sales_v1"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "req_fact_summary_orders_v1",
+            "op": "add",
+            "presentation_style": "analyst",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。分析文件: M01-sales.csv"
+          }
+        ],
+        "intent_type": "directed_analysis"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "del_rows_M01sales_v1",
+              "del_amount_sum_M01sales_v1"
+            ],
+            "local_ref": "step_describe_M01sales_v1",
+            "method_parameters": {
+              "name": "M01-sales"
+            },
+            "method_ref": "describe_dataset"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "parameters": {},
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "del_rows_M01sales_v1"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "parameters": {},
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "del_amount_sum_M01sales_v1"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "req_fact_summary_orders_v1",
+            "occurrence": 0,
+            "op": "add",
+            "presentation_style": "analyst",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。\n分析文件: M01-sales.csv"
+          }
+        ],
+        "intent_type": "directed_analysis"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "turn_proposal": {
+        "changes": [
+          {
+            "kind": "result",
+            "local_ref": "reuse_goal_order_facts_summary",
+            "op": "reuse",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。分析文件: M01-sales.csv",
+            "target_ref": "rq_e03185d218ae89970caf"
+          },
+          {
+            "change_axis": "presentation",
+            "kind": "presentation",
+            "local_ref": "pres_business_owner_actionable",
+            "op": "replace",
+            "source_text": "请改成业务负责人表达，强调可行动含义，但不要改变数字、范围、限制和证据等级。",
+            "target_ref": "rq_e03185d218ae89970caf"
+          }
+        ],
+        "intent_type": "result_followup",
+        "presentation_role": "style",
+        "presentation_scope": "turn",
+        "presentation_style": "business",
+        "purposes": [
+          "interpretation",
+          "conditional_action",
+          "limitation"
+        ]
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "turn_proposal": {
+        "changes": [
+          {
+            "kind": "result",
+            "local_ref": "reuse_goal_order_facts_summary",
+            "op": "reuse",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。分析文件: M01-sales.csv",
+            "target_ref": "rq_e03185d218ae89970caf"
+          },
+          {
+            "change_axis": "presentation",
+            "kind": "presentation",
+            "local_ref": "pres_business_owner_actionable",
+            "op": "replace",
+            "source_text": "请改成业务负责人表达，强调可行动含义，但不要改变数字、范围、限制和证据等级。",
+            "target_ref": "rq_e03185d218ae89970caf"
+          }
+        ],
+        "intent_type": "result_followup",
+        "presentation_role": "style",
+        "presentation_scope": "turn",
+        "presentation_style": "business",
+        "purposes": [
+          "interpretation",
+          "conditional_action",
+          "limitation"
+        ]
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "turn_proposal": {
+        "changes": [
+          {
+            "kind": "result",
+            "local_ref": "reuse_goal_order_facts_summary",
+            "op": "reuse",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。分析文件: M01-sales.csv",
+            "target_ref": "rq_e03185d218ae89970caf"
+          },
+          {
+            "change_axis": "presentation",
+            "kind": "presentation",
+            "local_ref": "pres_business_owner_actionable",
+            "op": "replace",
+            "source_text": "请改成业务负责人表达，强调可行动含义，但不要改变数字、范围、限制和证据等级。",
+            "target_ref": "rq_e03185d218ae89970caf"
+          }
+        ],
+        "intent_type": "result_followup"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "turn_proposal": {
+        "changes": [
+          {
+            "kind": "result",
+            "local_ref": "reuse_goal_order_facts_summary",
+            "occurrence": 0,
+            "op": "reuse",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。分析文件: M01-sales.csv",
+            "target_ref": "rq_e03185d218ae89970caf"
+          },
+          {
+            "change_axis": "presentation",
+            "kind": "presentation",
+            "local_ref": "pres_business_owner_actionable",
+            "occurrence": 0,
+            "op": "replace",
+            "source_text": "请改成业务负责人表达，强调可行动含义，但不要改变数字、范围、限制和证据等级。"
+          }
+        ],
+        "intent_type": "result_followup"
+      }
+    }
+  }
+]

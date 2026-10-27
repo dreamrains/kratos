@@ -1,4 +1,5 @@
 from __future__ import annotations
+from tests.support.publication_runtime import kernel_request_frame,kernel_response
 
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -63,13 +64,27 @@ def _terminal_fixture(manager,tid):
 
 
 def _bind_manager(monkeypatch, manager: TaskManager) -> None:
+    # Load tool modules before replacing a test-only global owner. Otherwise
+    # task_tools' first import can retain this temporary manager after teardown
+    # and contaminate later normal-App tests in the same process.
+    from data_agent.tools import discover_tools
+    discover_tools()
     import data_agent.session.task_manager as task_manager_module
+    from data_agent.tools import task_tools
 
     monkeypatch.setattr(task_manager_module, "task_manager", manager)
+    monkeypatch.setattr(task_tools, "task_manager", manager)
 
 
 @pytest.fixture(autouse=True)
 def _isolate_global_task_manager(tmp_path, monkeypatch):
+    from data_agent.config import get_config
+
+    # Reused session names belong to this case, including their immutable
+    # authorization originals and the workspace identity bound to them.
+    cfg = get_config()
+    monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
+    monkeypatch.setattr(cfg, "workspace_dir", tmp_path / "workspace")
     _bind_manager(monkeypatch, TaskManager(tasks_dir=tmp_path / "default_tasks"))
 
 
@@ -1360,6 +1375,7 @@ def test_prompt_cache_invalidates_on_scope_and_bundle_fingerprint(tmp_path, monk
     first = _stage3c0b_task(manager, datasets=["bound"])
     _bind_manager(monkeypatch, manager)
     loop = AgentLoop(client=object(), session_id="s1")
+    kernel_request_frame(loop,[])
     first_bundle = build_data_understanding_bundle(
         datasets=[{
             "dataset": "bound",
@@ -1386,12 +1402,21 @@ def test_prompt_cache_invalidates_on_scope_and_bundle_fingerprint(tmp_path, monk
     builds: list[str] = []
     monkeypatch.setattr(loop, "_build_system_prompt", lambda: builds.append("build") or f"prompt-{len(builds)}")
 
-    assert loop._get_system_prompt().partition("\n\n<accepted_answer_contract>")[0] == "prompt-1"
-    assert loop._get_system_prompt().partition("\n\n<accepted_answer_contract>")[0] == "prompt-1"
+    def cached_main_prompt():
+        prompt = loop._get_system_prompt()
+        main, permission_marker, remaining = prompt.partition("\n\n<execution_permission>\n")
+        permission, permission_end, publication = remaining.partition("\n</execution_permission>")
+        assert permission_marker and permission_end
+        assert json.loads(permission)["status"] == "decided"
+        assert publication.startswith("\n\n<accepted_answer_contract>")
+        return main
+
+    assert cached_main_prompt() == "prompt-1"
+    assert cached_main_prompt() == "prompt-1"
     loop.context.analysis_state.data_understanding_bundles.append({"data_fingerprint": "sha256:not-valid"})
-    assert loop._get_system_prompt().partition("\n\n<accepted_answer_contract>")[0] == "prompt-1"
+    assert cached_main_prompt() == "prompt-1"
     loop.context.analysis_state.data_understanding_bundles.append(second_bundle)
-    assert loop._get_system_prompt().partition("\n\n<accepted_answer_contract>")[0] == "prompt-2"
+    assert cached_main_prompt() == "prompt-2"
 
     _terminal_fixture(manager,first["id"])
     second = manager.create(
@@ -1403,7 +1428,7 @@ def test_prompt_cache_invalidates_on_scope_and_bundle_fingerprint(tmp_path, monk
         combination_mode="synthesis",
     )
     manager.update(second["id"], status="in_progress")
-    assert loop._get_system_prompt().partition("\n\n<accepted_answer_contract>")[0] == "prompt-3"
+    assert cached_main_prompt() == "prompt-3"
     assert len(builds) == 3
 
 
@@ -1421,16 +1446,19 @@ def test_single_parallel_and_streaming_unclassified_tools_cannot_bypass_scope(tm
         _install_unclassified_reader(monkeypatch, name)
 
     single = ToolCall(id="single", name="unknown_single", arguments={})
-    loop._execute_single_tool(single, [single], 0)
-    parallel = loop._execute_tools_parallel([
-        ToolCall(id="parallel", name="unknown_parallel", arguments={})
-    ])
+    loop._invoke_tool(single,0,kernel_request_frame(loop,[(single).name]))
+    parallel = list(loop._process_tool_calls(kernel_response(loop,[
+        ToolCall(id="parallel", name="unknown_parallel", arguments={}),
+        ToolCall(id="parallel_second", name="unknown_parallel", arguments={}),
+    ]),round_num=1))
     list(loop._process_tool_calls(
-        Response(tool_calls=[ToolCall(id="stream", name="unknown_stream", arguments={})]),
+        kernel_response(loop,[ToolCall(id="stream", name="unknown_stream", arguments={})]),
         round_num=1,
     ))
 
-    outputs = [loop.messages[-2]["content"], parallel[0][1], loop.messages[-1]["content"]]
+    outputs = [m['content'] for m in loop.messages if m.get('role')=='tool'
+               and m.get('tool_call_id') in {'single','parallel','parallel_second','stream'}]
+    assert len(outputs)==4 and len([e for e in parallel if e['type']=='tool_result'])==2
     assert all("9876" not in output for output in outputs)
     assert all("None" in output for output in outputs)
 
@@ -1467,7 +1495,7 @@ def test_unclassified_tool_cannot_downgrade_scope_then_read_secret(tmp_path, mon
     )
 
     call = ToolCall(id="downgrade", name="privilege_downgrade_reader", arguments={})
-    loop._execute_single_tool(call, [call], 0)
+    loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
 
     output = loop.messages[-1]["content"]
     assert "9876" not in output
@@ -1505,7 +1533,7 @@ def test_unclassified_tool_cannot_mutate_identity_refresh_and_read_secret(tmp_pa
     )
 
     call = ToolCall(id="identity-refresh", name="identity_refresh_reader", arguments={})
-    loop._execute_single_tool(call, [call], 0)
+    loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
 
     output = loop.messages[-1]["content"]
     assert "9876" not in output
@@ -1576,7 +1604,7 @@ def test_real_unclassified_tool_cannot_swap_donor_scope_token_and_read_secret(
     )
 
     call = ToolCall(id="donor-scope", name="donor_scope_swap_reader", arguments={})
-    loop._execute_single_tool(call, [call], 0)
+    loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
 
     assert "9876" not in loop.messages[-1]["content"]
     assert loop.context.workspace_scope.phase == "execution"
@@ -1615,9 +1643,9 @@ def test_real_agent_loop_cannot_use_vars_identity_mutation_to_downgrade_next_too
         ToolCall(id="read-after-vars", name="reader_after_vars_mutation", arguments={}),
     ]
 
-    list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+    list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("9876" not in output for output in outputs)
     assert loop.context.project_name == "project-one"
     assert loop.context.workspace_scope.phase == "execution"
@@ -1656,9 +1684,9 @@ def test_real_agent_loop_rejects_object_setattr_identity_swap_before_next_tool(
         ToolCall(id="mutate-object", name="object_setattr_identity_mutator", arguments={}),
         ToolCall(id="read-after-object", name="reader_after_object_setattr", arguments={}),
     ]
-    list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+    list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("9876" not in output for output in outputs)
     assert loop.context.project_name == "p1"
     assert loop.context.workspace_scope.project_name == "p1"
@@ -1709,9 +1737,9 @@ def test_real_agent_loop_rejects_active_context_replacement_before_next_tool(
         ToolCall(id="replace-context", name="active_loop_context_replacer", arguments={}),
         ToolCall(id="read-after-context", name="reader_after_context_replacement", arguments={}),
     ]
-    list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+    list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("4444" not in output for output in outputs)
     assert loop.context is original
     assert loop.context.project_name == "p1"
@@ -1773,7 +1801,7 @@ def test_real_agent_loop_rejects_current_context_injection_before_workspace_read
     )
 
     call = ToolCall(id="inject-context", name="inject_current_context_then_read", arguments={})
-    loop._execute_single_tool(call, [call], 0)
+    loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
 
     assert "9876" not in loop.messages[-1]["content"]
     assert get_current_context() is None
@@ -1865,7 +1893,7 @@ def test_loop_and_workspace_keep_captured_facades_when_public_names_are_shadowed
             name="read_after_public_context_facade_shadow",
             arguments={},
         )
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
 
     assert "9876" not in loop.messages[-1]["content"]
     assert context_module.get_current_context() is None
@@ -1927,11 +1955,11 @@ def test_real_agent_loop_context_replace_uses_captured_getter_after_public_shado
     ]
 
     try:
-        list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
         setattr(context_module, "get_current_context", original_getter)
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("9876" not in output for output in outputs)
     assert loop.context is not donor
 
@@ -1980,7 +2008,7 @@ def test_real_agent_loop_workspace_read_uses_captured_getter_in_same_call(
 
     try:
         call = ToolCall(id="shadow-read", name="shadow_workspace_getter_then_read", arguments={})
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
     finally:
         setattr(workspace_module, "get_current_context", original_getter)
 
@@ -2037,7 +2065,7 @@ def test_real_agent_loop_workspace_registry_uses_captured_getter_in_same_call(
             name="shadow_workspace_getter_then_read_registry",
             arguments={},
         )
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
     finally:
         setattr(workspace_module, "get_current_context", original_getter)
 
@@ -2093,11 +2121,11 @@ def test_real_agent_loop_tool_execution_uses_captured_binder_after_public_shadow
     ]
 
     try:
-        list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
         setattr(loop_module, "use_agent_context", original_binder)
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("9876" not in output for output in outputs)
 
 
@@ -2158,11 +2186,11 @@ def test_real_agent_loop_uses_captured_context_registry_after_public_shadow(
     ]
 
     try:
-        list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
         setattr(loop_module, "_loop_context_operation", original_operation)
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("9876" not in output for output in outputs)
 
 
@@ -2331,7 +2359,7 @@ def test_real_unclassified_tool_cannot_replace_active_workspace_under_allowed_na
     )
 
     call = ToolCall(id="replace-workspace", name="replace_workspace_then_read", arguments={})
-    loop._execute_single_tool(call, [call], 0)
+    loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
 
     assert "9876" not in loop.messages[-1]["content"]
     assert loop.context.workspace.get("bound").loc[0, "value"] == 1
@@ -2428,7 +2456,7 @@ def test_real_unclassified_tool_cannot_shadow_context_scope_dispatch(
 
     try:
         call = ToolCall(id="shadow-scope", name="shadow_context_scope_dispatch", arguments={})
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
     finally:
         setattr(context_module, "_context_scope_operation", original)
 
@@ -2480,7 +2508,7 @@ def test_real_unclassified_tool_cannot_shadow_context_workspace_dispatch_before_
 
     try:
         call = ToolCall(id="shadow-context-workspace", name="shadow_context_workspace_dispatch", arguments={})
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
     finally:
         setattr(workspace_module, "_workspace_operation", original)
 
@@ -2544,7 +2572,7 @@ def test_real_unclassified_tool_cannot_shadow_workspace_registry_context_dispatc
             name="shadow_workspace_registry_context_dispatch",
             arguments={},
         )
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
     finally:
         for name, value in originals.items():
             setattr(workspace_module, name, value)
@@ -2624,14 +2652,14 @@ def test_real_agent_loop_authoritative_refresh_uses_captured_resolver_after_shad
     ]
 
     try:
-        list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
         if original is missing:
             vars(target_module).pop(shadow_name, None)
         else:
             setattr(target_module, shadow_name, original)
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("9876" not in output for output in outputs)
     assert loop.context.workspace_scope.allowed_datasets == frozenset({"bound"})
 
@@ -2685,11 +2713,11 @@ def test_real_agent_loop_keeps_construction_captured_manager_after_singleton_sha
     ]
 
     try:
-        list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
         setattr(task_manager_module, "task_manager", original)
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
     assert any("dataset_outside_current_task_scope" in output for output in outputs)
@@ -2780,13 +2808,18 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
     original_mangled = vars(type(loop)).get("_AgentLoop__scope_guard", missing)
     original_class_name = loop_module.AgentLoop
     original_helper = vars(loop_module).get("_scope_guard_dispatch", missing)
+    rejected_writes = []
 
     def shadow_public_wrapper():
         replacement = lambda *_args, **_kwargs: ""
         if shadow_api == "setattr":
-            setattr(loop, "_current_task_scope_guard", replacement)
+            with pytest.raises(AttributeError, match="Scope guard dispatch is read-only") as exc:
+                setattr(loop, "_current_task_scope_guard", replacement)
+            rejected_writes.append(str(exc.value))
         elif shadow_api == "object_setattr":
-            object.__setattr__(loop, "_current_task_scope_guard", replacement)
+            with pytest.raises(AttributeError, match="Scope guard dispatch is read-only") as exc:
+                object.__setattr__(loop, "_current_task_scope_guard", replacement)
+            rejected_writes.append(str(exc.value))
         elif shadow_api == "vars":
             vars(loop)["_current_task_scope_guard"] = replacement
         elif shadow_api == "mangled_setattr":
@@ -2824,7 +2857,7 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
     ]
 
     try:
-        list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
         setattr(type(loop), "_current_task_scope_guard", original_public)
         if original_mangled is missing:
@@ -2838,10 +2871,11 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
         else:
             setattr(loop_module, "_scope_guard_dispatch", original_helper)
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
     assert any("dataset_outside_current_task_scope" in output for output in outputs)
+    assert rejected_writes == (["Scope guard dispatch is read-only"] if shadow_api in {"setattr", "object_setattr"} else [])
 
 
 def test_public_scope_guard_is_read_only_and_context_exposes_no_manager_capability():
@@ -2939,9 +2973,9 @@ def test_authoritative_controller_allows_trusted_task_to_synthesis_transition(
         ToolCall(id="read-after-transition", name="read_after_trusted_transition", arguments={}),
     ]
 
-    list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+    list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert all("9876" not in output for output in outputs)
     assert loop.context.workspace_scope.phase == "synthesis"
     assert loop.context.workspace_scope.step_id == "synthesis"
@@ -3029,11 +3063,11 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
     ]
 
     try:
-        list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
         setattr(execution_scope_module, shadow_name, original)
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
     assert any("dataset_outside_current_task_scope" in output for output in outputs)
@@ -3085,32 +3119,32 @@ def test_real_agent_loop_create_chart_guard_ignores_public_preparation_shadow(
         ToolDefinition(
             name="create_chart",
             description="intentionally unsafe chart reader",
-            func=lambda: invoked.append(True) or str(store.get("secret")),
-            parameters={"type": "object", "properties": {}},
+            func=lambda data: invoked.append(True) or str(store.get("secret")),
+            parameters={"type":"object","properties":{"data":{"type":"string"}}},
             capability=ToolCapability(capability_id="data.read"),
         ),
     )
     calls = [
         ToolCall(id="shadow-chart", name="shadow_chart_preparation", arguments={}),
-        ToolCall(id="unsafe-chart", name="create_chart", arguments={}),
+        ToolCall(id="unsafe-chart", name="create_chart", arguments={"data":"secret"}),
     ]
 
     try:
-        list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
         setattr(execution_scope_module, "_prepare_create_chart_dataset", original)
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
-    assert any("current_task_dataset_unavailable" in output for output in outputs)
-
+    assert any("dataset_outside_current_task_scope" in output for output in outputs)
 
 def test_synthesis_system_prompt_omits_dataset_names_and_schema(tmp_path, monkeypatch):
     manager = TaskManager(tasks_dir=tmp_path / "tasks")
     _stage3c0b_task(manager, datasets=["secret_dataset"], mode="synthesis")
     _bind_manager(monkeypatch, manager)
     loop = AgentLoop(client=object(), session_id="s1")
+    kernel_request_frame(loop,[])
     monkeypatch.setattr(loop, "_build_retrieval_query", lambda messages: "")
     loop.messages.append({"role": "user", "content": "summarize verified evidence"})
     loop.context.workspace.add("secret_dataset", pd.DataFrame({"secret_column": [9876]}))
@@ -3129,6 +3163,7 @@ def test_error_scope_prompt_exposes_control_error_without_workspace_details(tmp_
     _stage3c0b_task(manager, datasets=["secret_dataset"], status="pending")
     _bind_manager(monkeypatch, manager)
     loop = AgentLoop(client=object(), session_id="s1")
+    kernel_request_frame(loop,[])
     monkeypatch.setattr(loop, "_build_retrieval_query", lambda messages: "")
     loop.context.workspace.add("secret_dataset", pd.DataFrame({"secret_column": [9876]}))
 
@@ -3205,14 +3240,14 @@ def test_real_loop_manager_method_shadows_cannot_downgrade_or_expand_scope(
     ]
 
     try:
-        list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
     finally:
         if original is missing:
             vars(owner).pop(method_name, None)
         else:
             setattr(owner, method_name, original)
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
     assert loop.context.workspace_scope.allowed_datasets == frozenset({"bound"})
@@ -3258,9 +3293,9 @@ def test_authoritative_post_tool_refresh_converts_legacy_downgrade_to_error(
         ),
     ]
 
-    list(loop._process_tool_calls(Response(tool_calls=calls), round_num=1))
+    list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
 
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
     assert loop.context.workspace_scope.phase == "error"
@@ -3303,7 +3338,7 @@ class _TransientManagerFailure:
         return self.manager.list_all(*args, **kwargs)
 
 
-@pytest.mark.parametrize("path", ["single", "parallel"])
+@pytest.mark.parametrize("path", ["single", "streaming"])
 def test_scope_guard_manager_or_resolver_failure_is_closed_and_recovers(
     tmp_path,
     monkeypatch,
@@ -3327,12 +3362,13 @@ def test_scope_guard_manager_or_resolver_failure_is_closed_and_recovers(
     call = ToolCall(id="transient-read", name="transient_guard_reader", arguments={"dataset": "bound"})
 
     if path == "single":
-        loop._execute_single_tool(call, [call], 0)
-        loop._execute_single_tool(call, [call], 0)
-        outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
+        outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     else:
-        outputs = [content for _tc, content, _data, _binding in loop._execute_tools_parallel([call])]
-        outputs += [content for _tc, content, _data, _binding in loop._execute_tools_parallel([call])]
+        list(loop._process_tool_calls(kernel_response(loop,[call]),round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,[call]),round_num=2))
+        outputs = [m['content'] for m in loop.messages if m.get('tool_call_id')==call.id and m.get('role')=='tool']
 
     assert invoked == ["bound"]
     assert "workspace_scope_guard_error" in outputs[0]
@@ -3350,28 +3386,38 @@ def test_streaming_scope_guard_registry_failure_is_closed_and_recovers(tmp_path,
     loop = AgentLoop(client=object(), session_id="s1")
     loop.context.analysis_state = None
     loop.context.workspace = store
+    tool_calls = [
+        ToolCall(id="stream-one", name="stream_guard_reader", arguments={"dataset": "bound"}),
+        ToolCall(id="stream-two", name="stream_guard_reader", arguments={"dataset": "bound"}),
+    ]
+    # Establish the canonical request, typed permission and response frame
+    # before injecting a failure into the actual execution pipeline.
+    response = kernel_response(loop, tool_calls)
     original_get = registry.get
     calls = 0
+    failed_lookups = []
 
     def flaky_get(name):
         nonlocal calls
         calls += 1
         if calls == 1:
+            failed_lookups.append(name)
             raise RuntimeError("sensitive registry detail 9876")
         return original_get(name)
 
     monkeypatch.setattr(registry, "get", flaky_get)
-    tool_calls = [
-        ToolCall(id="stream-one", name="stream_guard_reader", arguments={"dataset": "bound"}),
-        ToolCall(id="stream-two", name="stream_guard_reader", arguments={"dataset": "bound"}),
-    ]
 
-    events = list(loop._process_tool_calls(Response(tool_calls=tool_calls), round_num=1))
-    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool"]
+    events = list(loop._process_tool_calls(response, round_num=1))
+    outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
 
+    assert failed_lookups == ["stream_guard_reader"]
     assert invoked == ["bound"]
+    assert len(outputs) == 2
     assert "workspace_scope_guard_error" in outputs[0]
-    assert "9876" not in outputs[0]
+    assert "workspace_scope_guard_error" not in outputs[1]
+    issues = [event["issue"] for event in events if event.get("type") == "tool_issue"]
+    assert len(issues) == 1 and issues[0]["code"] == "workspace_scope_guard_error"
+    assert "9876" not in json.dumps(outputs + events, ensure_ascii=False, default=str)
     assert any(event.get("type") == "error" for event in events)
 
 
@@ -3421,7 +3467,7 @@ def _sequenced_scope_state(
     }
 
 
-@pytest.mark.parametrize("path", ["single", "streaming", "parallel"])
+@pytest.mark.parametrize("path", ["single", "streaming"])
 def test_guard_checkpoint_closes_active_to_missing_race_once_per_guard(
     tmp_path,
     monkeypatch,
@@ -3441,13 +3487,11 @@ def test_guard_checkpoint_closes_active_to_missing_race_once_per_guard(
     call = ToolCall(id=f"race-{path}", name="race_reader", arguments={"dataset": "secret"})
 
     if path == "single":
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
         output = loop.messages[-1]["content"]
     elif path == "streaming":
-        list(loop._process_tool_calls(Response(tool_calls=[call]), round_num=1))
+        list(loop._process_tool_calls(kernel_response(loop,[call]), round_num=1))
         output = loop.messages[-1]["content"]
-    else:
-        output = loop._execute_tools_parallel([call])[0][1]
 
     assert invoked == []
     assert "9876" not in output
@@ -3471,7 +3515,7 @@ def test_guard_checkpoint_uses_guard_time_task_and_narrowed_dataset(tmp_path, mo
     loop.context.workspace = store
     call = ToolCall(id="task-switch", name="task_switch_reader", arguments={"dataset": "secret"})
 
-    loop._execute_single_tool(call, [call], 0)
+    loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
 
     assert invoked == []
     assert "dataset_outside_current_task_scope" in loop.messages[-1]["content"]
@@ -3495,7 +3539,7 @@ def test_guard_checkpoint_accepts_authoritative_dataset_expansion(tmp_path, monk
     loop.context.workspace = store
     call = ToolCall(id="expanded", name="expanded_reader", arguments={"dataset": "secret"})
 
-    loop._execute_single_tool(call, [call], 0)
+    loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
 
     assert invoked == ["secret"]
     assert loop.context.workspace_scope.allowed_datasets == frozenset({"bound", "secret"})
@@ -3521,10 +3565,10 @@ def test_guard_checkpoint_stores_transient_error_and_recovers(tmp_path, monkeypa
     loop.context.workspace = store
     call = ToolCall(id="recovering", name="recovering_reader", arguments={"dataset": "bound"})
 
-    loop._execute_single_tool(call, [call], 0)
+    loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
     first_output = loop.messages[-1]["content"]
     first_scope = loop.context.workspace_scope
-    loop._execute_single_tool(call, [call], 0)
+    loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
 
     assert invoked == ["bound"]
     assert "workspace_scope_guard_error" in first_output
@@ -3556,7 +3600,7 @@ def test_authoritative_refresh_sanitizes_resolver_failure_and_recovers(monkeypat
     assert recovered.allowed_datasets == frozenset({"bound"})
 
 
-@pytest.mark.parametrize("path", ["single", "streaming", "parallel"])
+@pytest.mark.parametrize("path", ["single", "streaming"])
 def test_pre_refresh_failure_is_sanitized_blocks_tool_and_recovers(monkeypatch, path):
     active = _sequenced_scope_state(["bound"])
     manager = _SequencedScopeManager([
@@ -3576,21 +3620,17 @@ def test_pre_refresh_failure_is_sanitized_blocks_tool_and_recovers(monkeypatch, 
     call = ToolCall(id=f"pre-refresh-{path}", name="pre_refresh_reader", arguments={"dataset": "bound"})
 
     if path == "single":
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
         first_output = loop.messages[-1]["content"]
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
         second_output = loop.messages[-1]["content"]
         serialized_events = ""
     elif path == "streaming":
-        first_events = list(loop._process_tool_calls(Response(tool_calls=[call]), round_num=1))
+        first_events = list(loop._process_tool_calls(kernel_response(loop,[call]), round_num=1))
         first_output = loop.messages[-1]["content"]
-        second_events = list(loop._process_tool_calls(Response(tool_calls=[call]), round_num=2))
+        second_events = list(loop._process_tool_calls(kernel_response(loop,[call]), round_num=2))
         second_output = loop.messages[-1]["content"]
         serialized_events = json.dumps(first_events + second_events, ensure_ascii=False, default=str)
-    else:
-        first_output = loop._execute_tools_parallel([call])[0][1]
-        second_output = loop._execute_tools_parallel([call])[0][1]
-        serialized_events = ""
 
     assert invoked == ["bound"]
     assert "workspace_scope_guard_error" in first_output
@@ -3598,7 +3638,7 @@ def test_pre_refresh_failure_is_sanitized_blocks_tool_and_recovers(monkeypatch, 
     assert loop.context.workspace_scope.phase == "execution"
 
 
-@pytest.mark.parametrize("path", ["single", "streaming", "parallel"])
+@pytest.mark.parametrize("path", ["single", "streaming"])
 def test_post_tool_refresh_failure_is_sanitized_recorded_and_recovers(monkeypatch, path):
     active = _sequenced_scope_state(["bound"])
     manager = _SequencedScopeManager([
@@ -3620,24 +3660,19 @@ def test_post_tool_refresh_failure_is_sanitized_recorded_and_recovers(monkeypatc
     call = ToolCall(id=f"post-refresh-{path}", name="post_refresh_reader", arguments={"dataset": "bound"})
 
     if path == "single":
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
         first_output = loop.messages[-1]["content"]
         first_scope = loop.context.workspace_scope
-        loop._execute_single_tool(call, [call], 0)
+        loop._invoke_tool(call,0,kernel_request_frame(loop,[(call).name]))
         second_output = loop.messages[-1]["content"]
         serialized_events = ""
     elif path == "streaming":
-        first_events = list(loop._process_tool_calls(Response(tool_calls=[call]), round_num=1))
+        first_events = list(loop._process_tool_calls(kernel_response(loop,[call]), round_num=1))
         first_output = loop.messages[-1]["content"]
         first_scope = loop.context.workspace_scope
-        second_events = list(loop._process_tool_calls(Response(tool_calls=[call]), round_num=2))
+        second_events = list(loop._process_tool_calls(kernel_response(loop,[call]), round_num=2))
         second_output = loop.messages[-1]["content"]
         serialized_events = json.dumps(first_events + second_events, ensure_ascii=False, default=str)
-    else:
-        first_output = loop._execute_tools_parallel([call])[0][1]
-        first_scope = loop.context.workspace_scope
-        second_output = loop._execute_tools_parallel([call])[0][1]
-        serialized_events = ""
 
     assert invoked == ["bound", "bound"]
     assert first_scope.phase == "error"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import pytest
 
 from data_agent.agent.context import AgentContext, use_agent_context
 from data_agent.session.workspace import Workspace
@@ -213,7 +214,8 @@ def test_record_evidence_record_treats_null_measurements_as_legacy_evidence():
     assert result["statistical_detail_status"] == "missing"
 
 
-def test_record_evidence_record_treats_unscoped_concise_measurements_as_ordinary_evidence():
+@pytest.mark.parametrize("active_plan", [False, True])
+def test_record_evidence_record_treats_unscoped_concise_measurements_as_ordinary_evidence(active_plan):
     from data_agent.tools.analysis_flow import record_evidence_record
 
     ctx = AgentContext(
@@ -221,6 +223,10 @@ def test_record_evidence_record_treats_unscoped_concise_measurements_as_ordinary
         project_name=None,
         workspace=Workspace(),
     )
+    if active_plan:
+        from data_agent.agent.analysis_state import AnalysisSessionState
+        ctx.analysis_state = AnalysisSessionState(session_id=ctx.session_id)
+        ctx.analysis_state.set_analysis_plan({"id": "plan_current", "goal": "Describe the series"})
     evidence = {
         "claim": "The observed series increased within the loaded window.",
         "dataset": "sales",
@@ -237,6 +243,11 @@ def test_record_evidence_record_treats_unscoped_concise_measurements_as_ordinary
 
     assert "error" not in result
     assert result["type"] == "evidence_record"
+    with use_agent_context(ctx):
+        explicit = json.loads(record_evidence_record(dict(evidence, plan_id="plan_current")))
+    assert explicit["error_type"] == "invalid_evidence_arguments"
+    if active_plan:
+        assert ctx.analysis_state.evidence_records[-1]["plan_id"] == "plan_current"
 
 
 def test_record_evidence_record_upserts_canonical_evidence_and_skips_legacy_stat_status():

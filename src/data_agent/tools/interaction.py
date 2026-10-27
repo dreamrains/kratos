@@ -394,6 +394,26 @@ def _ask_multiple(questions: list[dict]) -> dict:
                     "宿主校验原文、列、范围及版本并生成业务选项；模型不得代替用户回答。"
                 ),
             },
+            "necessary_scope": {
+                "type":"string",
+                "description":("仅在确需证明提前问题与原请求必要范围的关系、且没有有效确认时提供的JSON提议。"
+                    "results为完整必要结果，每项含本次request_source提供的source_ref、用户可读meaning、原BusinessSpec scope；"
+                    "explicit_limit_refs为原明确限制的source_ref列表。不得填工具、步骤、产品或已确认标志。"
+                    "若原业务范围确有多个待选值，可改给choices列表；每项含稳定value、用户可读label以及该选择的完整results/explicit_limit_refs，用户在同一原卡选择并确认该完整范围。"
+                    "原请求允许多选时可在该提议中给multi_select=true，所选项合起来构成完整范围；修订、未选项及任意文字不授权。"
+                    "宿主核原文/原业务/权限版本，以原确认卡请用户确认一次；提议本身不授权，不默认每请求确认。"),
+            },
+            "upload_object_binding": {
+                "type": "string",
+                "description": (
+                    "仅在本轮真实附件的替换对象有歧义时提供JSON提议。"
+                    "source_ref须为本次request_source公开引用；relations为数组，每项仅含"
+                    "本轮current_uploads中的upload_id、relation='replace'和候选旧对象名candidates数组。"
+                    "宿主核真实票据、对象和权限后生成一次对象卡，只记录用户真实选择；"
+                    "不代替load/reload/replace许可、公式确认或必要范围。"
+                    "不填SHA、版本、已选标志或状态动作，不与其他问答参数混用；明确同对象关系沿原事务，无须另问。"
+                ),
+            },
         },
         "required": [],
     },
@@ -411,25 +431,37 @@ def ask_user_question(
     related_spec_id: str = "",
     measurement_mapping: str = "",
     reuse_decision_id: str = "",
+    necessary_scope: str = "",
+    upload_object_binding: str = "",
 ) -> str:
     """向用户展示问题并获取回答。支持单问题和多问题模式。"""
 
     from data_agent.agent.loop import UserConfirmationRequired
+    from data_agent.agent.publication.contracts import ContractError
+
+    if upload_object_binding and any((question, options, multi_select, preview, questions,
+            confirmation_type, blocking_reason, state_updates, related_task_id, related_spec_id,
+            measurement_mapping, reuse_decision_id, necessary_scope)):
+        raise ContractError('upload_object_binding', '附件对象提议须独立提供，由宿主构造原卡与选项。',
+            path=['upload_object_binding'], fault_scope='call', recoverability='correct_proposal')
 
     # ── 多问题模式 ──
     if questions:
         try:
             parsed_questions = json.loads(questions)
         except (TypeError, json.JSONDecodeError):
-            raise ValueError("questions 必须是有效 JSON 数组，包含 1—4 个问题。") from None
+            raise ContractError('invalid_tool_arguments','questions 必须是有效 JSON 数组，包含 1—4 个问题。',
+                path=['questions'],fault_scope='call',recoverability='correct_proposal') from None
 
         if not isinstance(parsed_questions, list) or not 1 <= len(parsed_questions) <= 4:
-            raise ValueError("questions 必须是有效 JSON 数组，包含 1—4 个问题。")
+            raise ContractError('invalid_tool_arguments','questions 必须是有效 JSON 数组，包含 1—4 个问题。',
+                path=['questions'],fault_scope='call',recoverability='correct_proposal')
         for index, item in enumerate(parsed_questions):
             if (not isinstance(item, dict)
                     or not isinstance(item.get("question"), str)
                     or not item["question"].strip()):
-                raise ValueError(f"questions[{index}].question 必须是非空文本。")
+                raise ContractError('invalid_tool_arguments',f'questions[{index}].question 必须是非空文本。',
+                    path=['questions',index,'question'],fault_scope='call',recoverability='correct_proposal')
 
         # 先完整核验本批，保留原顺序与选项，再进入原确认流程。
         combined_q = "; ".join(q["question"] for q in parsed_questions)
@@ -444,6 +476,8 @@ def ask_user_question(
             related_spec_id=related_spec_id,
             measurement_mapping=measurement_mapping,
             reuse_decision_id=reuse_decision_id,
+            necessary_scope=necessary_scope,
+            upload_object_binding=upload_object_binding,
         )
 
     # ── 解析单问题选项 ──
@@ -473,4 +507,6 @@ def ask_user_question(
         related_spec_id=related_spec_id,
         measurement_mapping=measurement_mapping,
         reuse_decision_id=reuse_decision_id,
+        necessary_scope=necessary_scope,
+        upload_object_binding=upload_object_binding,
     )

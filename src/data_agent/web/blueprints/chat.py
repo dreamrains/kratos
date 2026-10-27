@@ -11,6 +11,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 from data_agent.web.event_bus import SSEEvent, EventQueue
 
 chat_bp = Blueprint("chat", __name__)
+from data_agent.session.public_messages import PUBLIC_EXECUTION_FAILURE as _PUBLIC_EXECUTION_FAILURE
 
 
 def _token_usage(loop) -> dict | None:
@@ -34,7 +35,12 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
         close_stream(gen)
         notice = ""
         if terminal_status == "failed":
-            notice = "**执行失败：** " + "；".join(errors or ["本轮分析未完成。"])
+            notice = "**执行失败：** " + _PUBLIC_EXECUTION_FAILURE
+            if errors:
+                # Keep originals in the same canonical history for auditing,
+                # separate from model content and every public projection.
+                loop.messages.append({"role": "system", "content": "本轮执行失败，内部诊断已记录。",
+                    "execution_internal": True, "execution_error": {"turn_id": turn_id, "messages": list(errors)}})
         elif terminal_status == "cancelled":
             notice = "**已停止：** 本轮执行已取消，未完成的分析不代表有效结论。"
         if notice:
@@ -43,6 +49,18 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             messages = loop.messages
             if not messages or messages[-1].get("content") != notice:
                 messages.append({"role": "assistant", "content": notice})
+        post_notice = getattr(loop, "_post_commit_export_notice", "")
+        if post_notice:
+            if getattr(loop, "_post_commit_export_failed", False):
+                # A failed export does not replace its accepted answer owner.
+                owner = next((m for m in reversed(loop.messages) if m.get("role") == "assistant"), None)
+                if owner is not None:
+                    owner["execution_error"] = {"turn_id": turn_id, "messages": [post_notice]}
+                notice = "；".join(filter(None, [notice, "原分析答案已保存，所请求的导出未完成；内部诊断已记录。" ]))
+                if terminal_status == "completed":
+                    terminal_status = "failed"
+            else:
+                notice = "；".join(filter(None, [notice, post_notice]))
         loop._auto_save()
         from data_agent.session.public_messages import assistant_replies
         from data_agent.session.history import load_session
@@ -57,9 +75,6 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             if len(owners) != 1:
                 raise ValueError("Replayed accepted reply identity is not unique")
             reply = owners[0]
-        if getattr(loop,"_post_commit_export_notice",""):
-            notice="；".join(filter(None,[notice,loop._post_commit_export_notice]))
-            if getattr(loop,"_post_commit_export_failed",False) and terminal_status=="completed":terminal_status="failed"
         state = runs.finish(loop.session_id, turn_id, terminal_status, notice=notice) if runs is not None else {}
         eq.put(SSEEvent("turn_end", {
             "session_id": loop.session_id, "turn_id": turn_id,
@@ -71,7 +86,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
         for event in gen:
             etype = event["type"]
             if etype == "llm_call_start":
-                eq.put(SSEEvent("llm_call_start", {"round": event["round"], **_pct_payload()}))
+                eq.put(SSEEvent("llm_call_start", {"round": event["round"], "purpose": event.get("purpose", "main"), **_pct_payload()}))
             elif etype == "tool_call":
                 eq.put(SSEEvent("tool_call", {
                     "tool_call_id": event["tool_call_id"],
@@ -89,6 +104,13 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 # Forward task updates when task tools are called
                 if event["name"] in ("task_create", "task_update"):
                     eq.put(SSEEvent("task_update", {}))
+            elif etype == "products_changed":
+                eq.put(SSEEvent("products_changed", {"session_id": loop.session_id,
+                    "turn_id": turn_id}))
+            elif etype == "tool_issue":
+                # Recoverable call rejection is progress, not a durable run end.
+                eq.put(SSEEvent("tool_issue", {"tool_call_id": event.get("tool_call_id"),
+                    "name": event.get("name"), "code": event.get("issue", {}).get("code")}))
             elif etype == "text_delta":
                 if event.get("reply_id"):
                     replay_reply_id = event["reply_id"]
@@ -115,12 +137,12 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             elif etype == "error":
                 status = "failed"
                 errors.append(str(event["message"]))
-                eq.put(SSEEvent("error", {"message": event["message"]}))
+                eq.put(SSEEvent("error", {"message": _PUBLIC_EXECUTION_FAILURE}))
         if getattr(loop, "_interrupt_event", None) is not None and loop._interrupt_event.is_set():
             status = "cancelled"
         finish(status)
     except Exception as exc:
-        eq.put(SSEEvent("error", {"message": str(exc)}))
+        eq.put(SSEEvent("error", {"message": _PUBLIC_EXECUTION_FAILURE}))
         errors.append(str(exc))
         try:
             finish("failed")

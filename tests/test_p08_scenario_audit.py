@@ -72,6 +72,41 @@ class TestOracleContractConsistency:
 
 
 class TestSessionVerdicts:
+    @pytest.mark.parametrize('task_status', ['completed', 'pending'])
+    def test_terminal_plan_pointer_preserves_read_scope_without_hiding_pending_tasks(self, tmp_path, task_status):
+        sdir = _make_session(tmp_path, 's_plan', summary=M01_SUMMARY)
+        _write_json(tmp_path/'workspace/tasks/active_plans.json', {'s_plan::':'plan1'})
+        _write_json(tmp_path/'workspace/tasks/task_1.json', {'session_id':'s_plan','plan_id':'plan1','status':task_status})
+        check = next(c for c in audit_session(sdir, 'M05', actions=[])['checks'] if c['check']=='tasks_terminal')
+        assert check['passed'] is (task_status == 'completed')
+
+    @pytest.mark.parametrize('fault', [None, 'wrong_body', 'empty', 'wrong_reply', 'wrong_sha', 'unfrozen_export'])
+    def test_frozen_reply_export_checks_exact_accepted_content_independent_of_filename(self, tmp_path, fault):
+        import hashlib
+        from scripts.testing.p08_scenario_audit import _export_content_matches
+        body = '记录数12；amount原始总和120，单位未知。'
+        answer = {'answer_id':'accepted1','session_id':'s_exp','body':body}
+        raw = json.dumps(answer, ensure_ascii=False).encode()
+        ref = {'answer_id':'accepted1','path':'analyses/answer.json',
+               'sha256':'sha256:'+hashlib.sha256(raw).hexdigest(),
+               'content_sha256':'sha256:'+hashlib.sha256(body.encode()).hexdigest()}
+        sdir = _make_session(tmp_path, 's_exp', summary=M01_SUMMARY,
+            messages=[{'role':'assistant','reply_id':'reply1','answer_ref':ref,'content':body}])
+        (sdir/'analyses').mkdir(); (sdir/'analyses/answer.json').write_bytes(raw)
+        _write_json(sdir/'analysis_state.json', {'accepted_answers':[ref]})
+        export = b'' if fault=='empty' else ('accepted1\n'+('1200' if fault=='wrong_body' else body)).encode()
+        (sdir/'reports/arbitrary-name.md').write_bytes(export)
+        row = {'session_id':'s_exp','turn':2,'action':'export_reply_markdown','reply_id':'reply1',
+            'accepted_answer_ids':['accepted1'],'download_sha256':'sha256:'+hashlib.sha256(export).hexdigest(),
+            'response':{'artifact_path':'sessions/s_exp/reports/arbitrary-name.md'}}
+        if fault=='wrong_reply':row['reply_id']='wrong'
+        if fault=='wrong_sha':row['download_sha256']='sha256:wrong'
+        turns = [{'session_id':'s_exp','turn':2,'terminal':'completed','terminal_payload':{'reply_id':'reply1'}},row]
+        (tmp_path/'http-matrix.jsonl').write_text('\n'.join(json.dumps(r) for r in turns), 'utf-8')
+        passed, _ = _export_content_matches(sdir, ['export_reply_markdown'],
+            [] if fault=='unfrozen_export' else [{'turn':2,'format':'markdown'}])
+        assert passed is (fault is None)
+
     def test_clean_session_passes_all_blocking_checks(self, tmp_path):
         sdir = _make_session(
             tmp_path, "s_clean", summary=M01_SUMMARY,
@@ -316,17 +351,18 @@ class TestYoyReceiptBinding:
 M06_SUMMARY = "请分析名为 missing_orders 的数据集"
 
 
-@pytest.mark.parametrize("defect",[None,"missing","sha","session","check","unassessed","failed"])
-def test_browser_assessment_requires_bound_current_visual_receipt(tmp_path,defect):
+@pytest.mark.parametrize("defect",[None,"missing","sha","session","check","checks_list","unassessed","failed"])
+def test_browser_assessment_requires_bound_current_visual_receipt(tmp_path,defect,monkeypatch):
     import hashlib
     from scripts.testing.p08_scenario_audit import _browser_assessments
-    freeze={"matrix":["M06"],"operator_protocol":{"visual_checkpoint":"closed_ledger_stdin_v2",
+    freeze={"matrix":["M06"],"call_cap":40,"operator_protocol":{"control_route":"combined_http_api_browser","visual_checkpoint":"closed_ledger_stdin_v2",
         "visual_checks":{"scenario_end":["answer","workbench","refresh"],"confirmation":["confirmation"]}},
         "scenario_inputs":{"M06":{"actions":["export_markdown"],"confirmations":{"2":{}}}}}
     receipt={"scenario":"M06","session_id":"s1","checkpoint":"scenario_end","status":"passed",
         "checks":{k:"passed" for k in ("answer","workbench","refresh","exports")},"evidence":["actual-screen.png"]}
     if defect=="session":receipt["session_id"]="other"
     if defect=="check":receipt["checks"].pop("exports")
+    if defect=="checks_list":receipt["checks"]=[{"name":"answer","status":"passed"}]
     if defect in {"unassessed","failed"}:receipt["status"]=defect
     _write_json(tmp_path/"visual.json",receipt)
     row={"scenario":"M06","session_id":"s1","checkpoint":"scenario_end","action":"visual_checkpoint_result",
@@ -335,6 +371,13 @@ def test_browser_assessment_requires_bound_current_visual_receipt(tmp_path,defec
     if defect=="sha":row["evidence_sha256"]="sha256:"+"0"*64
     rows=[{"scenario":"M06","session_id":"s1","terminal":"completed"}]+([] if defect=="missing" else [row])
     (tmp_path/"http-matrix.jsonl").write_text("\n".join(json.dumps(r) for r in rows),encoding="utf-8")
+    if defect=="checks_list":
+        from scripts.testing import run_p08_http_matrix as driver
+        monkeypatch.setattr(driver,"_ledger_state",lambda *_args:{"started":0})
+        reply={k:v for k,v in row.items() if k in {"scenario","session_id","checkpoint","visual_status","evidence_path","evidence_sha256"}}
+        monkeypatch.setattr("builtins.input",lambda:json.dumps(reply))
+        with pytest.raises(RuntimeError,match="checks must be an object"):
+            driver._visual_checkpoint("http://127.0.0.1:1",freeze,tmp_path/"driver-checkpoint.jsonl","M06","s1")
     verdict=_browser_assessments(tmp_path,freeze)
     assert verdict["browser:M06:scenario_end"]["status"]==("passed" if defect is None else "unassessed" if defect in {"missing","unassessed"} else "failed")
     assert verdict["browser:M06:confirmation:2"]["status"]=="unassessed"

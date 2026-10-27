@@ -63,34 +63,25 @@ class ScenarioResult:
 
 
 class FakeLLMClient:
-    def __init__(self, responses: list[Response]):
-        self._responses = list(responses)
-        self.calls: list[dict[str, Any]] = []
-        self.loop = None
-
-    def chat(self, messages, tools=None, system=None) -> Response:
-        self.calls.append({"messages": messages, "tools": tools, "system": system})
-        if system and system.startswith("审核数据相关开放片段"):
-            request = json.loads(messages[0]["content"])
-            return Response(text=json.dumps({"schema":"publication_audit.v2","snapshot_digest":request["snapshot_digest"],"draft_digest":request["draft_digest"],"decisions":[{"part_id":p["part_id"],"disposition":"accept","reason":"scripted mechanism; no natural audit claim","evidence_refs":p["requirement_ids"]} for p in request["parts"]]}))
-        if not self._responses:
-            raise AssertionError("FakeLLMClient exhausted responses")
-        if self.loop.context.turn_intent.intent_type=="directed_analysis" and not getattr(self,"declared",False):
-            self.declared=True
-            state=self.loop.context.analysis_state
-            goal=next(r for r in state.answer_requirements if r["semantic_kind"]=="result")
-            specs=[("measurement",{"datasets":["main"],"quantity":q}) for q in ["sum","difference","relative_change","rows","calendar_days"]] if self.loop.context.project_name=="golden_revenue_decline" else [("table",{"datasets":["main"]})]
-            plan={"contract_version":"stage3c0b.v2","requirement_revision":state.requirement_revision,"goal":goal["original_text"],"method_plan":[{"step_id":"golden","goal":"Original golden measurements","dataset_inputs":["main"],"combination_mode":"independent","expected_output":"Current products","evidence_requirements":["actual receipt"],"required_deliveries":[{"requirement_id":goal["id"],"kind":k,"scope":scope,"label":k+str(i)} for i,(k,scope) in enumerate(specs)]}],"visualization_strategy":[]}
-            return tool_response(tc("record_analysis_plan",{"plan_json":plan}))
-        response = self._responses.pop(0)
-        if response.has_tool_calls:
-            return response
-        from data_agent.agent.publication.runtime import snapshot_for_turn
-        snapshot = snapshot_for_turn(self.loop)
-        host = snapshot.as_dict()
-        parts = [{"kind":"claim","ref":c["id"]} for c in host["claims"] if any(c["id"] in r["claim_ids"] for r in host["requirements"])]
-        parts.append({"kind":"text","purpose":"knowledge" if host["mode"]=="consultation" else "interpretation","text":response.text,"claim_refs":[c["id"] for c in host["claims"]]})
-        return Response(text=json.dumps({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,"sections":[{"requirement_ids":[r["id"] for r in host["requirements"] if not r["withdrawn"]],"parts":parts}]}))
+    """Original scripted business actions use the actual native turn contract."""
+    def __init__(self, case):
+        from tests.support.publication_runtime import _NativeProductModel
+        actions=[(call.name,call.arguments) for response in case.responses for call in response.tool_calls]
+        text=next(response.text for response in reversed(case.responses) if not response.has_tool_calls)
+        tool,args=actions[-1] if actions else (None,None)
+        original_permissions={
+            'I want to evaluate whether a savings card should keep operating. What data do I need?':('record_data_requirement','task_create','tool_search'),
+            '为什么收入下降':'all',
+            '分析转化漏斗哪里流失最大':'all',
+        }
+        assert case.user_input in original_permissions,'Unreviewed golden input has no permission fallback'
+        self.native=_NativeProductModel(case.user_input,None,tool,args,[],actions[:-1],
+            business_datasets=list(case.datasets),expected_root_kind="result" if case.datasets else "explanation",terminal_content=[{
+                'purpose':'interpretation' if case.datasets else 'knowledge','text':text}],authorization_permissions=original_permissions[case.user_input])
+        self.calls=[]
+    def chat(self,messages,tools=None,system=None):
+        self.calls.append({'messages':messages,'tools':tools,'system':system})
+        return self.native.chat(messages,tools=tools,system=system or '')
 
 
 class ToolTraceRecorder:
@@ -151,27 +142,20 @@ def run_scenario(case: ScenarioCase, tmp_path: Path) -> ScenarioResult:
     task_manager._next_id_val = 0
 
     try:
-        loop = AgentLoop(client=FakeLLMClient(case.responses), session_id=f"g_{case_key}", project_name=case.name)
-        # The golden harness validates AgentLoop/tool/state behavior, not prompt
-        # template rendering. Keeping the system prompt empty also avoids loading
-        # optional heavy tool modules in the minimal test environment.
-        loop._get_system_prompt = lambda: ""
-        loop.client.loop = loop
+        loop = AgentLoop(client=FakeLLMClient(case), session_id=f"g_{case_key}", project_name=case.name)
         with use_agent_context(loop.context):
             for name, df in case.datasets.items():
                 workspace.add(name, df)
 
         recorder = ToolTraceRecorder()
-        # Script only the semantic source selector, retaining the actual route,
-        # app loop, native tools and independently computed golden measurements.
-        intent = plan_turn_intent(case.user_input, "\n".join(case.datasets))
-        if case.expected_intent == "directed_analysis":
+        # The classifier/playbook unit checks below remain independent. The
+        # normal chain uses original source admission and public native tools.
+        if case.datasets:
             from data_agent.tools.data_io import _record_trust_workflow
             with use_agent_context(loop.context):
                 for name,df in case.datasets.items():
-                    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset=name,df=df,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")
-            intent.requested_outputs = [{"kind":"result","exact_span":case.user_input,'business_scope':{'datasets': ['main']}}, {"kind":"presentation","exact_span":case.user_input,"business_scope":{"datasets":["main"]}}]
-        with recorder, patch("data_agent.agent.intent.plan_turn_intent", return_value=intent):
+                    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset=name,df=df,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        with recorder:
             final_text = loop.run_turn(case.user_input)
 
         state = load_analysis_state(loop.session_id, case.name)
@@ -188,6 +172,8 @@ def run_scenario(case: ScenarioCase, tmp_path: Path) -> ScenarioResult:
         task_manager._next_id_val = old_next_id
 
 
+@patch("data_agent.agent.intent._try_llm_classify",lambda *a,**kw: None)
+@patch("data_agent.agent.llm_playbook.select_playbook_llm",lambda *a,**kw: None)
 def assert_intent(case: ScenarioCase):
     context = "\n".join(
         f"- {name}: {len(df)} rows x {len(df.columns)} cols, columns: {', '.join(map(str, df.columns))}"
@@ -394,12 +380,16 @@ def test_golden_savings_card_effect_evaluation(tmp_path):
     assert not result.state.pending_confirmations
     assert not any(t.get("node_type")=="confirmation" for t in result.tasks)
     assert_tool_trace(result, includes={"record_data_requirement", "task_create"})
+    assert {t.name for t in result.traces}<={'record_data_requirement','task_create','tool_search'}
+    assert not result.state.active_business_requirement_id and not result.state.analysis_plan
+    assert all(not t.get('dataset_inputs') and not t.get('analysis_plan_id') and not t.get('step_id') for t in result.tasks)
     requirement_text = json.dumps(result.state.data_requirements, ensure_ascii=False).lower()
     for term in ("control", "cost", "retention", "causal"):
         assert term in requirement_text
     assert_final_boundary(result, ["limitation", "confidence"])
 
 
+@patch("data_agent.agent.intent._try_llm_classify", lambda *a, **k: None)
 @patch("data_agent.agent.llm_playbook.select_playbook_llm", lambda *a, **k: None)
 def test_feature_effect_goal_selects_business_playbook_stack():
     from data_agent.agent.intent import plan_turn_intent
@@ -420,6 +410,7 @@ def test_feature_effect_goal_selects_business_playbook_stack():
     assert "user_behavior_analysis" in ids
 
 
+@patch("data_agent.agent.intent._try_llm_classify", lambda *a, **k: None)
 @patch("data_agent.agent.llm_playbook.select_playbook_llm", lambda *a, **k: None)
 def test_marketing_campaign_goal_selects_business_playbook_stack():
     from data_agent.agent.intent import plan_turn_intent

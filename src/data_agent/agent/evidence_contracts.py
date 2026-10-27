@@ -64,6 +64,16 @@ NORMALIZED_MEASUREMENT_TEXT_FIELDS = (
 )
 
 
+def executable_evidence_schema() -> dict[str, Any]:
+    """Expose existing canonical presence requirements from their owner."""
+    return {"required": list(CANONICAL_EVIDENCE_FIELDS), "properties": {
+        **{name: {"description": "Required by the existing executable evidence contract."}
+           for name in CANONICAL_EVIDENCE_FIELDS},
+        "measurements": {"type": "array", "minItems": 1, "items": {
+            "type": "object", "required": list(MEASUREMENT_FIELDS),
+            "properties": {name: {} for name in MEASUREMENT_FIELDS}}}}}
+
+
 @dataclass
 class EvidenceValidationResult:
     ok: bool
@@ -184,29 +194,38 @@ def validate_stage3c0b_evidence(
             "Stage 3C0B EvidenceRecord requires a non-empty measurements list.",
         )
 
-    normalized_measurements = []
-    for index, measurement in enumerate(measurements):
-        measurement_validation = validate_stage3c0b_measurement(measurement, index=index)
-        if not measurement_validation.ok:
-            return measurement_validation
-        normalized_measurements.append(measurement_validation.record)
-
-    normalized = dict(record)
+    arithmetic = validate_evidence_arithmetic(record)
+    if not arithmetic.ok:
+        return arithmetic
+    normalized = arithmetic.record
     for field_name in NORMALIZED_EVIDENCE_TEXT_FIELDS:
         if field_name in normalized:
             normalized[field_name] = _text(normalized[field_name])
-    normalized["measurements"] = normalized_measurements
-    derived = record.get("derived_measurements")
-    if derived is not None:
-        validation = validate_derived_measurements(derived, normalized_measurements)
-        if not validation.ok:
-            return validation
-        normalized["derived_measurements"] = validation.record.get("derived_measurements", [])
     normalized["id"] = evidence_id_for(
         normalized.get("plan_id"),
         normalized.get("step_id"),
         normalized.get("claim_key"),
     )
+    return EvidenceValidationResult(True, record=normalized)
+
+
+def validate_evidence_arithmetic(record: dict[str, Any]) -> EvidenceValidationResult:
+    """Validate candidate arithmetic without making its plan or values authoritative."""
+    measurements = record.get("measurements")
+    if not isinstance(measurements, list) or not measurements:
+        return _error("missing_measurements", "Evidence arithmetic requires canonical measurements.")
+    normalized_measurements = []
+    for index, measurement in enumerate(measurements):
+        validation = validate_stage3c0b_measurement(measurement, index=index)
+        if not validation.ok:
+            return validation
+        normalized_measurements.append(validation.record)
+    normalized = dict(record, measurements=normalized_measurements)
+    if record.get("derived_measurements") is not None:
+        validation = validate_derived_measurements(record["derived_measurements"], normalized_measurements)
+        if not validation.ok:
+            return validation
+        normalized["derived_measurements"] = validation.record["derived_measurements"]
     return EvidenceValidationResult(True, record=normalized)
 
 

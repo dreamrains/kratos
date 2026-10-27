@@ -39,9 +39,9 @@ def _publish(scope, *, text=None, disposition="accept", reverse=False, extra=Non
     calls=[]
     def audit(candidate):
         calls.append(candidate)
-        return {"schema":"publication_audit.v2","snapshot_digest":candidate["snapshot_digest"],"draft_digest":candidate["draft_digest"],
-            "decisions":[{"part_id":p["part_id"],"disposition":disposition,"reason":"frozen scenario oracle",
-                          "evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in candidate["parts"]]}
+        from tests.support.audit_return import bind,document
+        return bind(candidate,document(candidate,[{"part_id":p["part_id"],"disposition":disposition,"reason":"frozen scenario oracle",
+                          "evidence_refs":p.get("support_refs") or p["requirement_ids"]+p["claim_refs"]} for p in candidate["parts"]]))
     answer=PublicationService(snapshot,auditor=audit).publish(encode(payload)).as_dict()
     accepted={t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
     assert accepted=={cid for r in snapshot.as_dict()["requirements"] if not r["withdrawn"] for cid in r["claim_ids"]}
@@ -65,7 +65,7 @@ class TestRangeEnvelope:
         text=f"三个模型在请求点的未验证参数情景范围为 {low!r} 到 {high!r}，不是未来真实值。"
         answer,calls=_publish(scope,text=text)
         assert text in answer["body"] and len(calls)==1
-        assert next(c for c in calls[0]["claims"] if c["id"]==scope[2]["id"])=={k:scope[2][k] for k in ("id","label","value","unit","scope","limitations")}
+        assert {k:next(c for c in calls[0]["claims"] if c["id"]==scope[2]["id"])[k] for k in ("id","label","value","unit","scope","limitations")}=={k:scope[2][k] for k in ("id","label","value","unit","scope","limitations")}
         assert calls[0]["parts"][0]["claim_refs"]==[scope[2]["id"]]
 
     def test_range_outside_family_envelope_still_rejects(self,scope):
@@ -76,7 +76,8 @@ class TestRangeEnvelope:
 
     def test_single_anonymous_value_outside_all_families_rejects(self,scope):
         answer,calls=_publish(scope,extra={"kind":"claim","ref":"invented-anonymous-D30-50-percent"})
-        assert not calls and any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
+        assert len(calls)==1 and any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
+        assert all(c["id"]!="invented-anonymous-D30-50-percent" for c in calls[0]["claims"])
         assert "invented-anonymous-D30" not in answer["body"]
 
 
@@ -100,7 +101,7 @@ class TestBidirectionalPairing:
 class TestDisclosureRegexesRetired:
     def test_scenario_passes_without_prose_disclosures(self,scope):
         answer,calls=_publish(scope)
-        assert not calls and answer["audit_status"]=="not_applicable"
+        assert len(calls)==1 and answer["audit_status"]=="reviewed"
         assert has_record(answer["body"], {'状态':'unvalidated'})
         assert "未来真实值未知" in answer["body"] and "不裁剪负值" in answer["body"]
 

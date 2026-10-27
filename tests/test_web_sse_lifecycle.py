@@ -553,6 +553,28 @@ function acceptedWorkbenchFragmentsUseTablesWithoutArtifactAuthority() {
 }
 
 const scenarios = {
+  resolved_confirmation_history: () => {
+    const app = makeApp();
+    const option = {label:'两种成本',value:'{"costs":["coupon","channel"]}',description:'扣代金券及渠道成本'};
+    const confirmation = {question:'确认成本？',options:[option]};
+    const friendly = app._confirmationAnswerText(confirmation, option.value);
+    assert.strictEqual(friendly, '确认成本？\n两种成本：扣代金券及渠道成本');
+    const turns = app._reconstructTurns([
+      {role:'user',content:'计算净收益'},
+      {role:'assistant',content:'',reply_id:'tools',tool_calls:[{id:'c'}]},
+      {role:'tool',content:'internal confirmation payload'},
+      {role:'user',content:friendly,is_confirmation_response:true},
+      {role:'assistant',content:'账面净收益86',reply_id:'answer'},
+    ]);
+    assert.strictEqual(turns.length, 3);
+    assert.strictEqual(turns[1].content, friendly);
+    assert.strictEqual(turns[2].content, '账面净收益86');
+    const state = {turns:app._reconstructTurns([{role:'user',content:'新版本'}])};
+    app._restoreActiveConfirmation(state, {confirmation_id:'new', question:'新版确认？',options:[option]});
+    assert.strictEqual(state.turns.length, 2);
+    assert.strictEqual(state.turns[1].confirmation.question, '新版确认？');
+    assert(app._confirmationAnswerText(confirmation,'自由输入').endsWith('自由输入'));
+  },
   accepted_workbench_fragment: acceptedWorkbenchFragmentsUseTablesWithoutArtifactAuthority,
   r07_identity: r07OriginalReplyAndFailureNoticeRemainSeparate,
   accepted_host_chart_links: acceptedHostChartLinksRenderAtTheirExactBodyPosition,
@@ -584,6 +606,7 @@ const scenarios = {
 @pytest.mark.parametrize(
     "scenario",
     [
+        "resolved_confirmation_history",
         "normal_chat",
         "upload_file_refs",
         "terminal_before_eof",

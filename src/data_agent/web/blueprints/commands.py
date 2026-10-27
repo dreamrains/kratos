@@ -39,7 +39,7 @@ def execute_command(name: str):
 @commands_bp.post("/compact")
 def compact_context():
     """Manually compact the conversation context for a session."""
-    from data_agent.agent.compact import estimate_tokens, compact_history, CompactState
+    from data_agent.agent.compact import estimate_tokens, CompactState
     from data_agent.session.history import (
         CanonicalHistoryConflict,
         load_canonical_history,
@@ -79,9 +79,7 @@ def compact_context():
         last_summary=agent_loop._compact_state.last_summary,
         recent_files=list(agent_loop._compact_state.recent_files),
     )
-    compacted = compact_history(
-        session_id,
-        agent_loop.client,
+    compacted = agent_loop.compact_context(
         snapshot.messages,
         candidate_state,
         focus=focus,

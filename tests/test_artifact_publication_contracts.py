@@ -224,7 +224,8 @@ def test_publication_scope_rejects_unperformed_test_and_fit_extrapolation(engine
     allowed=set(snapshot.as_dict()["requirements"][0]["claim_ids"])
     raw["sections"][0]["parts"]=[p for p in raw["sections"][0]["parts"] if p.get("ref") in allowed]
     raw["sections"][0]["parts"] += [{"kind":"claim","ref":"unperformed_test"},{"kind":"claim","ref":"future_d60"}]
-    answer=PublicationService(snapshot).publish(json.dumps(raw)).as_dict()
+    from tests.test_trusted_publication_pipeline import accept_all
+    answer=PublicationService(snapshot,auditor=accept_all).publish(json.dumps(raw)).as_dict()
     assert [i["code"] for i in answer["issues"]]==["unknown_claim_ref"]*2
     assert any(t["kind"]=="claim" and t["disposition"]=="accepted" for t in answer["render_trace"])
     assert answer["requirement_outcomes"][0]["status"]=="answered"

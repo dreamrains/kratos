@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import csv
 import json
 from pathlib import Path
@@ -69,11 +70,20 @@ def test_provider_ledger_marks_early_close_and_stream_error(tmp_path):
     early = ledger.wrap(lambda **_kwargs: iter(["delta", "more"]))(stream=True)
     assert next(early) == "delta"
     early.close()
+    closed = json.loads(ledger.path.read_text().splitlines()[-1])
+    captured = ledger.path.parent / closed["response_path"]
+    assert json.loads(captured.read_text()) == ["delta"]
+    assert closed["response_sha256"] == "sha256:" + hashlib.sha256(captured.read_bytes()).hexdigest()
+    assert closed["received_chunks"] == 1 and closed["response_complete"] is False
 
     def broken(**_kwargs):
         def chunks():
             yield "delta"
-            raise ValueError("transport interrupted")
+            error = ValueError("transport interrupted")
+            error.is_pre_first_chunk = False
+            error.status_code = 502
+            error.original_exception = ConnectionError("Bearer private-test-secret")
+            raise error
         return chunks()
 
     with pytest.raises(RuntimeError, match="provider_failure_latched"):
@@ -87,6 +97,14 @@ def test_provider_ledger_marks_early_close_and_stream_error(tmp_path):
     stream.close()
     events = [json.loads(line)["event"] for line in ledger.path.read_text().splitlines()]
     assert events == ["started", "dispatched", "stream_failed"]
+    failed = json.loads(ledger.path.read_text().splitlines()[-1])
+    captured = ledger.path.parent / failed["response_path"]
+    assert json.loads(captured.read_text()) == ["delta"]
+    assert failed["response_sha256"] == "sha256:" + hashlib.sha256(captured.read_bytes()).hexdigest()
+    assert failed["received_chunks"] == 1 and failed["response_complete"] is False
+    assert failed["sdk_is_pre_first_chunk"] is False
+    assert failed["status_code"] == 502 and failed["cause_type"] == "ConnectionError"
+    assert "private-test-secret" not in ledger.path.read_text()
     with pytest.raises(RuntimeError, match="provider_failure_latched"):
         ledger.wrap(broken)(stream=True)
     assert ledger.count == 1

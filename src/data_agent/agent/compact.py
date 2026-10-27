@@ -351,8 +351,9 @@ def _find_safe_boundary(messages: list[dict], keep_recent: int) -> int:
     target = len(messages) - keep_recent
     if target <= 0:
         return 0
+    canonical = any(m.get('role') == 'user' and m.get('request_id') for m in messages)
     boundaries = [index for index in range(1, len(messages))
-                  if messages[index].get("role") == "user"]
+                   if messages[index].get("role") == "user" and (not canonical or messages[index].get('request_id'))]
     if not boundaries:
         return 0
     # The message-count target is soft. A short latest turn must not prevent
@@ -379,6 +380,14 @@ def compact_history(
         return messages
 
     split_idx = _find_safe_boundary(messages, keep_recent)
+    early = messages[:split_idx]
+    recent = messages[split_idx:]
+    # Reuse the verified same prefix, including after cold restore.
+    if (not focus and len(early) == 2 and early[0].get("canonical_transcript")
+            and early[1] == {"role": "assistant", "content": "好的，继续。"}):
+        from data_agent.session.history import read_canonical_prefix
+        read_canonical_prefix(session_id, early[0]["canonical_transcript"], early[0])
+        return messages
     transcript_meta = dict(history_identity or {})
     transcript_meta.update({
         "message_count": len(messages),
@@ -395,11 +404,10 @@ def compact_history(
         })
         return messages
 
-    early = messages[:split_idx]
-    recent = messages[split_idx:]
-
     # 截断过长内容用于摘要
-    conv_text = json.dumps(early, default=str, ensure_ascii=False)[:80000]
+    summary_input = [{k: v for k, v in message.items() if k not in {"execution_error", "confirmation_display"}}
+                     for message in early if message.get("execution_internal") is not True]
+    conv_text = json.dumps(summary_input, default=str, ensure_ascii=False)[:80000]
 
     summary_prompt = (
         "请将以下数据分析对话历史压缩为结构化摘要，必须保留以下关键信息：\n"

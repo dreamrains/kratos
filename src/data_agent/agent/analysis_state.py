@@ -139,6 +139,7 @@ class AnalysisSessionState:
     verification_reports: list[dict[str, Any]] = field(default_factory=list)
     accepted_answers: list[dict[str, Any]] = field(default_factory=list)
     answer_requirements: list[dict[str, Any]] = field(default_factory=list)
+    active_business_requirement_id: str = ""
     requirement_revision: int = 0
     hypothesis_sets: list[dict[str, Any]] = field(default_factory=list)
     pending_confirmations: list[dict[str, Any]] = field(default_factory=list)
@@ -175,6 +176,7 @@ class AnalysisSessionState:
             verification_reports=list(data.get("verification_reports") or []),
             accepted_answers=_dict_list_or_empty(data.get("accepted_answers")),
             answer_requirements=_dict_list_or_empty(data.get("answer_requirements")),
+            active_business_requirement_id=str(data.get("active_business_requirement_id") or ""),
             requirement_revision=int(data.get("requirement_revision") or 0),
             hypothesis_sets=list(data.get("hypothesis_sets") or []),
             pending_confirmations=list(data.get("pending_confirmations") or []),
@@ -209,6 +211,7 @@ class AnalysisSessionState:
             "verification_reports": self.verification_reports,
             "accepted_answers": self.accepted_answers,
             "answer_requirements": self.answer_requirements,
+            "active_business_requirement_id": self.active_business_requirement_id,
             "requirement_revision": self.requirement_revision,
             "hypothesis_sets": self.hypothesis_sets,
             "pending_confirmations": self.pending_confirmations,
@@ -267,8 +270,9 @@ class AnalysisSessionState:
             "timestamp": _now(),
         })
 
-    def save(self) -> Path:
-        self.touch()
+    def save(self, *, touch: bool = True) -> Path:
+        if touch:
+            self.touch()
         path = _state_path(self.session_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         from data_agent.utils.atomic_files import write_text_atomic

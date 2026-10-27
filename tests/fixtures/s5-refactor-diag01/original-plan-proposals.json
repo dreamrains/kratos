@@ -1,0 +1,338 @@
+[
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "delivery_row_count",
+              "delivery_amount_total",
+              "delivery_amount_missing"
+            ],
+            "local_ref": "step_compute_summary",
+            "method_ref": "run_python"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows(订单记录数)",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_row_count"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum(amount列非缺失值求和)",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_amount_total"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "count_nonnull(amount列非缺失计数)",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_amount_missing"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "fact_summary_m01",
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。分析文件: M01-sales.csv"
+          }
+        ],
+        "intent_type": "data_operation",
+        "presentation_style": "business"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "delivery_row_count",
+              "delivery_amount_total",
+              "delivery_amount_missing"
+            ],
+            "local_ref": "step_compute_summary",
+            "method_ref": "run_python"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows(订单记录数)",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_row_count"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum(amount列非缺失值求和)",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_amount_total"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "count_nonnull(amount列非缺失计数)",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_amount_missing"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "fact_summary_m01",
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。分析文件: M01-sales.csv"
+          }
+        ],
+        "intent_type": "data_operation"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "delivery_row_count",
+              "delivery_amount_total",
+              "delivery_amount_missing"
+            ],
+            "local_ref": "step_compute_summary",
+            "method_ref": "run_python"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows(订单记录数)",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_row_count"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum(amount列非缺失值求和)",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_amount_total"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "count_nonnull(amount列非缺失计数)",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_amount_missing"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "fact_summary_m01",
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。"
+          }
+        ],
+        "intent_type": "data_operation"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "delivery_row_count",
+              "delivery_amount_total",
+              "delivery_amount_count"
+            ],
+            "local_ref": "step_compute_summary",
+            "method_ref": "run_python"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_row_count"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_amount_total"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "count",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "fact_summary",
+                "local_ref": "delivery_amount_count"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "fact_summary_m01",
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。"
+          }
+        ],
+        "intent_type": "data_operation"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "delivery_row_count",
+              "delivery_amount_total",
+              "delivery_amount_count"
+            ],
+            "local_ref": "step_compute_summary",
+            "method_ref": "run_python"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "result",
+                "local_ref": "delivery_row_count"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "result",
+                "local_ref": "delivery_amount_total"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "count",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "result",
+                "local_ref": "delivery_amount_count"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "fact_summary_m01",
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。"
+          }
+        ],
+        "intent_type": "data_operation"
+      }
+    }
+  }
+]

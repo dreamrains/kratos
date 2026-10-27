@@ -1,0 +1,331 @@
+[
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "d_rows",
+              "d_amount_sum"
+            ],
+            "local_ref": "step_describe",
+            "method_ref": "describe_dataset"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_rows"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_amount_sum"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "chg_fact_summary",
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。分析文件: M01-sales.csv"
+          }
+        ],
+        "intent_type": "directed_analysis"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "d_rows",
+              "d_amount_sum"
+            ],
+            "local_ref": "step_describe",
+            "method_ref": "describe_dataset"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_rows"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_amount_sum"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "chg_fact_summary",
+            "occurrence": 1,
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。",
+            "target_ref": "M01-sales.csv"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "d_rows",
+              "d_amount_sum"
+            ],
+            "local_ref": "step_describe",
+            "method_ref": "describe_dataset"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_rows"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_amount_sum"
+              }
+            ],
+            "intent_type": "directed_analysis",
+            "kind": "result",
+            "local_ref": "chg_fact_summary",
+            "occurrence": 1,
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "d_rows",
+              "d_amount_sum"
+            ],
+            "local_ref": "step_describe",
+            "method_ref": "describe_dataset"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_rows"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_amount_sum"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "chg_fact_summary",
+            "occurrence": 1,
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。"
+          }
+        ],
+        "intent_type": "directed_analysis"
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "d_rows",
+              "d_amount_sum"
+            ],
+            "local_ref": "step_describe",
+            "method_ref": "describe_dataset"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_rows"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_amount_sum"
+              }
+            ],
+            "intent_type": "directed_analysis",
+            "kind": "result",
+            "local_ref": "chg_fact_summary",
+            "occurrence": 0,
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "plan_json": {
+      "plan": {
+        "steps": [
+          {
+            "combination_mode": "independent",
+            "delivery_refs": [
+              "d_rows",
+              "d_amount_sum"
+            ],
+            "local_ref": "step_describe",
+            "method_ref": "describe_dataset"
+          }
+        ]
+      },
+      "turn_proposal": {
+        "changes": [
+          {
+            "deliveries": [
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": null,
+                  "statistic": "rows",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_rows"
+              },
+              {
+                "business_spec": {
+                  "dataset_ref": "M01-sales",
+                  "metric": "amount",
+                  "statistic": "sum",
+                  "window": {
+                    "kind": "all_observations"
+                  }
+                },
+                "kind": "measurement",
+                "local_ref": "d_amount_sum"
+              }
+            ],
+            "kind": "result",
+            "local_ref": "chg_fact_summary",
+            "occurrence": 0,
+            "op": "add",
+            "source_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。"
+          }
+        ],
+        "intent_type": "directed_analysis"
+      }
+    }
+  }
+]

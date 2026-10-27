@@ -562,21 +562,34 @@
                 <button type="button" class="session-side-tab" :class="{ 'is-active': sessionSidePanelTab === 'outputs' }" @click="sessionSidePanelTab = 'outputs'">产出与导出</button>
             </div>
 
+            <section class="trust-section" data-testid="workbench-current-results"
+                     x-show="sessionSidePanelTab === 'current' && (trustView?.workbench?.current_results || []).length">
+              <h4 class="text-sm font-semibold text-stone-700 dark:text-stone-300">当前计算结果</h4>
+              <template x-for="product in (trustView?.workbench?.current_results || [])" :key="product.id">
+                <div class="workbench-item mt-2">
+                  <p class="text-xs text-stone-500" x-text="product.label"></p>
+                  <div x-show="product.status === 'ready' || product.status === 'partial'" class="prose prose-sm dark:prose-invert max-w-none"
+                       x-html="renderMarkdown(product.rendered_content || '', null, false)"></div>
+                </div>
+              </template>
+            </section>
+
             <section class="trust-section" data-testid="workbench-verified-conclusions"
                      x-show="sessionSidePanelTab === 'current'">
               <h4 class="text-sm font-semibold text-stone-700 dark:text-stone-300"
-                  x-text="'已验证结论' + (verifiedTotal() ? '（' + visibleListItems('workbench-verified', verifiedConclusions()).length + '/' + verifiedTotal() + '）' : '')"></h4>
+                  x-text="'当前分析结果' + (verifiedTotal() ? '（' + visibleListItems('workbench-verified', verifiedConclusions()).length + '/' + verifiedTotal() + '）' : '')"></h4>
               <div class="space-y-1.5 mt-2">
                 <template x-for="conclusion in visibleListItems('workbench-verified', verifiedConclusions())" :key="conclusion.id">
                   <div class="workbench-item">
                     <div class="text-xs font-medium text-stone-700 dark:text-stone-300" x-text="conclusion.claim"></div>
+                    <div class="text-xs text-stone-500 mt-1" x-text="conclusion.confidence === 'semantic_reviewed' ? '语义审核：' + ({supported:'支持',refuted:'反证',contested:'冲突',unresolved:'未决'}[conclusion.relation] || '未核') : '已核计算事实'"></div>
                     <details x-show="conclusion.summary" class="workbench-conclusion-details mt-1">
-                      <summary>查看计算详情</summary>
+                      <summary>查看证据与限制</summary>
                       <div class="workbench-conclusion-summary prose prose-sm dark:prose-invert max-w-none" x-html="renderMarkdown(conclusion.summary, null, false)"></div>
                     </details>
                   </div>
                 </template>
-                <div x-show="!verifiedConclusions().length" class="text-xs text-stone-400 mt-1">暂无已验证结论</div>
+                <div x-show="!verifiedConclusions().length" class="text-xs text-stone-400 mt-1">暂无当前分析结果</div>
                 <button type="button" x-show="hiddenListCount('workbench-verified', verifiedConclusions())"
                         class="text-xs text-stone-500 hover:text-stone-700 dark:text-stone-400 underline"
                         @click="showMoreListItems('workbench-verified', verifiedConclusions())"

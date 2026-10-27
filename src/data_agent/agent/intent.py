@@ -477,5 +477,8 @@ def _try_llm_classify(text: str, session_context: str, *, client=None) -> tuple[
             result.get("requested_outputs", []),
             result.get("upload_bindings", []), result.get("measurement_mappings", []),
         )
-    except Exception:
+    except Exception as exc:
+        from data_agent.llm.client import AuxiliaryRequestError
+        if isinstance(exc, AuxiliaryRequestError) or getattr(client, "manages_request_timeout", False) is True:
+            raise
         return None

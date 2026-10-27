@@ -54,18 +54,29 @@ _CLASSIFICATION_PROMPT_TEMPLATE = """\
 这只标识计划关系，不确认数据、业务口径或分析结论。
 
 ## 用户要求的输出
+knowledge 包括一般概念、指标建议、分析方案、所需字段、方法步骤及一般限制；
+这些是无需计算的实质咨询交付，不是result。只咨询怎样分析时，即使把问题拆成
+“指标”“字段”“步骤”“限制”多个原文需求，也逐项使用kind=knowledge。
+result只表示用户要求对当前或指定数据实际计算/执行的结果，不能因为词语“方案”
+“字段”或“输出”出现在需求中就登记计算目标。纯咨询不需要执行计划或数据审核。
+混合请求逐项区分：解释方法用knowledge，明确计算当前数据用result；不得用全局
+analysis_consultation标签覆盖或删除明确计算目标，也不能把已有数据当执行许可。
 对需要实际分析的请求，可列出全部独立需求（最多128项，不得截断）的原文片段，分别标记
 result、presentation、conditional_action 或 gap。exact_span 必须逐字取自
 本轮用户输入；这只记录用户所求，不表示已完成、证据充分或建议安全。
 presentation 包含表达方式与交付形式的限制，例如折叠、完整展示、导出可访问性；
 即使这类要求写成“如果……就……”，也不是业务行动。
-conditional_action 仅用于用户要求根据分析结果决定现实中的业务动作，
-并给出触发或停止条件；不要把正文排版、数据交付或工具操作标为业务行动。
+conditional_action 用于用户要求的业务动作或缺口下的补证/确认/检验建议，保留触发或停止条件；
+例如要求一个具体下一步补证动作时，明确用conditional_action，不标成无用途的presentation。
+这只是建议交付，不授予实际执行权限；正文排版、完整表格和导出形式仍为presentation。
 若用户要求把现有结果换一种表达，kind=presentation，并按语义选择
 presentation_style：business、analyst、manager、plain 或 technical。
 只标记表达方式，不把它当新数据或对行动建议的证据授权。
 presentation_role=style 仅指用户明确改变受众/语言/深度的偏好；
 图表、摘要、完整来源和导出要求是 delivery，解释已有结果是 explanation。
+纯约束（例如不得编造、不得把拟合写成已验证、只给一个动作）使用presentation_role=constraint；
+约束与同一原请求整体核对，不要求另写解释段，不附business_scope/purposes/source_answer_id。
+混合片段同时要求动作与限制时，将动作原文列为conditional_action，限制可保留为constraint；不得丢动作。
 style 同时提议 presentation_scope：仅原文明确持续到后续轮次时为 session，
 其余（含仅本轮及未明确持续）为 turn。本轮偏好不撤回会话偏好。
 不能因风格变化撤回计算、图表或数据覆盖需求。
@@ -82,6 +93,8 @@ requested_outputs 每项可含 op=add/replace/withdraw/reuse，替换/撤回/等
 result 可给business_scope={"datasets":["真实业务别名"],"metrics":["原指标列"],"quantity":"sum","parameters":{"period_a":"原业务窗口"}}。
 纯操作可声明business_scope.operation={action:公开操作名,arguments:原调用参数}；数据派生/清洗同时给datasets，文件/扩展操作不附会数据来源。操作效果不属于数据事实。
 quantity只表示用户要求的统计量（sum、mean、rows等），不要猜测技术工具或结果路径。缺少明确范围仍保留原需求为未计算，由执行前计划声明必要交付。多个来源和指标分别覆盖，原业务范围不可静默改变。
+以下字段目录从宿主同一范围合同生成，只用于提议，不代替完整校验。不得自行发明parameters键；未知口径保留原请求，不要求用户编辑内部JSON。
+__BUSINESS_SCOPE_FIELDS__
 knowledge 用于一般知识咨询；不要因为存在数据自动要求执行分析。缺少完整解析仍保留原需求为未计算，不谎报覆盖。
 
 ## 本轮上传与实质口径
@@ -131,6 +144,15 @@ current_uploads是服务器验票并加载的本轮附件，prior_objects是上�
 {"intent_type": "...", "reason": "...", "ambiguities": [{"field": "...", "issue": "..."}], "continuation_of_plan_id": "", "requested_outputs": [{"exact_span": "用户原文片段", "kind": "result"}]}"""
 
 _client: Optional[object] = None
+
+
+def _business_scope_fields():
+    from data_agent.agent.publication.deliveries import business_scope_schema
+    properties = business_scope_schema()["properties"]
+    def shape(schema):
+        return {k: v for k, v in schema.items() if k in {"type", "enum", "const", "minimum", "maximum"}}
+    return json.dumps({"fields": {k: shape(v) for k, v in properties.items() if k != "parameters"},
+        "parameters": {k: shape(v) for k, v in properties["parameters"]["properties"].items()}}, ensure_ascii=False, separators=(",", ":"))
 
 
 def _get_client():
@@ -195,7 +217,7 @@ def classify_intent_llm(
 
     prompt = _CLASSIFICATION_PROMPT_TEMPLATE.replace("__USER_INPUT__", user_input).replace(
         "__SESSION_CONTEXT__", session_context or "无上下文",
-    )
+    ).replace("__BUSINESS_SCOPE_FIELDS__", _business_scope_fields())
     messages = [{"role": "user", "content": prompt}]
 
     try:
@@ -206,6 +228,9 @@ def classify_intent_llm(
             response = _call_with_timeout(client.chat, (messages,), kwargs, 8)
     except Exception as exc:
         logger.warning("Intent classification call failed: %s", type(exc).__name__)
+        if getattr(client, "manages_request_timeout", False) is True:
+            from data_agent.llm.client import AuxiliaryRequestError
+            raise AuxiliaryRequestError("Intent request failed: " + str(exc)) from exc
         return None
 
     if not response or not response.text:
@@ -250,7 +275,7 @@ def classify_intent_llm(
             }:
                 output["presentation_style"] = style
             role=item.get("presentation_role")
-            if kind=="presentation" and isinstance(role,str) and role in {"style","delivery","explanation"}:
+            if kind=="presentation" and isinstance(role,str) and role in {"style","delivery","explanation","constraint"}:
                 output["presentation_role"]=role
             if kind=="presentation" and role=="style" and "presentation_style" in output:
                 # Preserve invalid proposals for atomic rejection by the host owner.

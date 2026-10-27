@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from data_agent.agent.publication.native import operation_deliveries
+
 import json
 
 import pandas as pd
 
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import validate_pandas_expr
-from data_agent.tools.registry import registry
+from data_agent.tools.registry import registry, field_uses
 
 
 def _sum_preserving_missing(series):
@@ -55,12 +57,173 @@ def _transform_sources(arguments):
     return list(dict.fromkeys(names))
 
 
+def _group_aggregate_result(frame, parameters):
+    """One producer for original grouped tables and their whole-source facts.
+
+    Measurement identities come from actual aggregation parameters/columns,
+    never from parsing flattened output names or an arbitrary single-row table.
+    """
+    group_by = parameters.get("group_by", "")
+    if isinstance(group_by, str):
+        group_by = [g.strip() for g in group_by.split(",") if g.strip()]
+    grouped = frame.groupby(group_by, dropna=False)
+    agg_spec = parameters.get("agg")
+    if agg_spec and isinstance(agg_spec, dict):
+        actual = {}
+        for column, functions in agg_spec.items():
+            if isinstance(functions, str):
+                actual[column] = _sum_preserving_missing if functions == "sum" else functions
+            elif isinstance(functions, list):
+                actual[column] = [_sum_preserving_missing if f == "sum" else f for f in functions]
+            else:
+                actual[column] = functions
+        raw = grouped.agg(actual)
+        if isinstance(raw.columns, pd.MultiIndex):
+            identities = [(col, "sum" if fn == "_sum_preserving_missing" else fn) for col, fn in raw.columns]
+        else:
+            identities = [(col, agg_spec[col]) for col in raw.columns]
+    else:
+        function = parameters.get("agg_func", "count")
+        column = parameters.get("agg_col", "")
+        if function == "size":
+            raw = grouped.size().to_frame(name="count")
+        elif function == "count":
+            if not column:
+                raise ValueError("count 需要指定 agg_col 列；计算行数请使用 size")
+            raw = grouped[column].count().to_frame(name="count")
+        elif function == "sum":
+            raw = grouped[column].sum(min_count=1).to_frame()
+        elif function in {"mean", "min", "max"}:
+            # Preserve the legacy method's original missing-key behavior.
+            raw = getattr(frame.groupby(group_by)[column], function)().to_frame()
+        else:
+            raise ValueError(f"不支持的聚合函数: {function}")
+        identities = [(column, function)]
+    measurements = []
+    counts = grouped.size()
+    if len(raw) == 1 and len(counts) == 1 and int(counts.iloc[0]) == len(frame) and len(frame):
+        values = json.loads(raw.to_json(orient="values", double_precision=15))[0]
+        for (column, function), value in zip(identities, values):
+            if function == "sum" and not pd.api.types.is_numeric_dtype(frame[column]):
+                continue  # A pandas string concatenation is not a numeric sum.
+            if function in {"sum", "count", "size"}:
+                measurements.append({"metric": None if function == "size" else column,
+                    "quantity": "rows" if function == "size" else function,
+                    "value": value, "population": "all_source_rows", "source_rows": len(frame)})
+    result = raw.reset_index()
+    if isinstance(result.columns, pd.MultiIndex):
+        result.columns = [f"{col}_{'sum' if fn == '_sum_preserving_missing' else fn}" if fn else col for col, fn in result.columns]
+    return result, measurements
+
+
+def transform_deliveries(context, arguments):
+    """Declare actual returned tables separately from creating the new object."""
+    declarations = operation_deliveries(context, arguments, 'transform_data')
+    operation = arguments['operation']
+    outputs = ['measurement_records'] if operation in {'group_aggregate','resample','pivot'} else []
+    if operation == 'group_aggregate': outputs.append('source_observation')
+    if operation == 'resample': outputs.append('resample_audit')
+    parameters = _transform_parameters(arguments)
+    for output in outputs:
+        declarations.append({'kind':'table','scope':{'datasets':_transform_sources(arguments),
+            'parameters':{'transform_operation':operation,'transform_parameters':parameters,'transform_output':output}}})
+    return declarations
+
+
+def transform_input_fields(context, arguments):
+    """Fields used by this operation, rather than every carried-through column."""
+    name = arguments['name']
+    frame = context.workspace.get(name)
+    if frame is None:
+        return {}
+    try:
+        parameters = _transform_parameters(arguments)
+        operation = arguments['operation']
+        def names(value):
+            return [v.strip() for v in value.split(',') if v.strip()] if isinstance(value, str) else list(value or [])
+        def pandas_labels(value):
+            return [] if value is None else list(value) if isinstance(value, (list, tuple)) else [value]
+        def value_role(column):
+            return ('numeric_value' if pd.api.types.is_numeric_dtype(frame[column])
+                    else 'time' if pd.api.types.is_datetime64_any_dtype(frame[column]) else 'dimension')
+        def add_aggregations(uses, aggregation):
+            for column, functions in aggregation.items():
+                if column not in frame:
+                    continue
+                for function in functions if isinstance(functions, list) else [functions]:
+                    if function == 'size':
+                        continue  # Row cardinality does not interpret values.
+                    role = 'presence' if function == 'count' else 'identifier' if function == 'nunique' else value_role(column)
+                    uses.setdefault(column, set()).update((role, 'presence'))
+        if operation == 'merge':
+            other_name = parameters.get('other_name', '')
+            other = context.workspace.get(other_name)
+            if other is None:
+                return {}
+            on = parameters.get('on')
+            left, right = parameters.get('left_on'), parameters.get('right_on')
+            common = [column for column in frame if column in other]
+            return {name: field_uses(identifier=pandas_labels(on or left) if on or left else common),
+                    other_name: field_uses(identifier=pandas_labels(on or right) if on or right else common)}
+        if operation == 'filter':
+            from data_agent.tools.data_understand import expression_field_uses
+            return {name: expression_field_uses(parameters.get('condition', ''), frame)}
+        elif operation == 'select':
+            columns = names(parameters.get('columns'))
+            uses = field_uses(copy=columns)
+        elif operation == 'rename':
+            # Renaming labels carries values without interpreting them.
+            uses = {}
+        elif operation == 'sort':
+            columns = names(parameters.get('by'))
+            uses = {column: {value_role(column)} for column in columns if column in frame}
+        elif operation == 'group_aggregate':
+            columns = names(parameters.get('group_by'))
+            uses = field_uses(dimension=columns)
+            aggregation = parameters.get('agg')
+            if isinstance(aggregation, dict) and aggregation:
+                add_aggregations(uses, aggregation)
+            elif parameters.get('agg_func', 'count') != 'size':
+                add_aggregations(uses, {parameters.get('agg_col', ''): parameters.get('agg_func', 'count')})
+        elif operation == 'resample':
+            date_column = parameters.get('date_col', '')
+            uses = field_uses(time=[date_column])
+            aggregation = parameters.get('agg')
+            if aggregation:
+                if not isinstance(aggregation, dict):
+                    return {}
+                add_aggregations(uses, aggregation)
+            else:
+                for column in frame.select_dtypes(include='number'):
+                    if column != date_column:
+                        uses.setdefault(column, set()).add('numeric_value')
+        elif operation == 'pivot':
+            if 'id_vars' in parameters:
+                identifiers = parameters['id_vars'] if isinstance(parameters['id_vars'], list) else [parameters['id_vars']]
+                columns = identifiers + (pandas_labels(parameters['value_vars']) if parameters.get('value_vars') is not None
+                    else [column for column in frame if column not in identifiers])
+                uses = field_uses(copy=columns)
+            else:
+                identifiers = pandas_labels(parameters.get('index')) + pandas_labels(parameters.get('columns'))
+                columns = (pandas_labels(parameters['values']) if parameters.get('values') is not None
+                    else [column for column in frame if column not in identifiers])
+                uses = field_uses(dimension=identifiers, copy=columns)
+        else:
+            return {}
+        return {name: {column: roles for column, roles in uses.items() if column in frame}}
+    except (ValueError, TypeError, KeyError):
+        # The original producer owns explicit invalid-parameter diagnostics.
+        return {}
+
+
 @registry.register(
     name="transform_data",
+    input_fields=transform_input_fields,
+    declare=transform_deliveries,
     capability={"capability_id":"data.transform_data","category":"data_transform"},
-    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","effect_adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation","measurement","table"]},
+    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","effect_adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation","measurement","table"]},
     description=(
-        "对数据集执行变换操作。"
+        "对数据集执行筛选、选择列、重命名、排序、分组聚合、重采样、透视和合并。聚合count为指定列非缺失计数，size为行数；两者不可互换。返回实际新表、来源及处理范围。"
         "使用场景：数据预处理（筛选/排序/重命名）、多维聚合、时间重采样、数据合并。"
         "不适用场景：列类型转换（用 apply_type_conversion）、数据清洗（用 clean_data）。"
         "参数说明：根据 operation 选择对应参数即可，无需所有参数都填写。"
@@ -274,55 +437,11 @@ def transform_data(
             result = df.rename(columns=rename_map)
 
         elif operation == "group_aggregate":
-            group_by = p.get("group_by", "")
-            if isinstance(group_by, str):
-                group_by = [g.strip() for g in group_by.split(",") if g.strip()]
-
-            # 新格式: agg 为 dict（多列多函数）
-            agg_spec = p.get("agg")
-            if agg_spec and isinstance(agg_spec, dict):
-                # agg 格式: {"col1": ["sum", "mean"], "col2": ["count"]}
-                # 或 {"col1": "sum"}
-                agg_dict = {}
-                for col, funcs in agg_spec.items():
-                    if isinstance(funcs, str):
-                        agg_dict[col] = funcs
-                    elif isinstance(funcs, list):
-                        agg_dict[col] = funcs
-                    else:
-                        agg_dict[col] = funcs
-                for col, funcs in agg_dict.items():
-                    if isinstance(funcs, str):
-                        agg_dict[col] = _sum_preserving_missing if funcs == "sum" else funcs
-                    elif isinstance(funcs, list):
-                        agg_dict[col] = [_sum_preserving_missing if f == "sum" else f for f in funcs]
-                result = df.groupby(group_by, dropna=False).agg(agg_dict).reset_index()
-                # 扁平化多级列名
-                if isinstance(result.columns, pd.MultiIndex):
-                    result.columns = [
-                        f"{col}_{'sum' if func == '_sum_preserving_missing' else func}" if func else col
-                        for col, func in result.columns
-                    ]
-            else:
-                # 兼容旧格式
-                agg_func = p.get("agg_func", "count")
-                agg_col = p.get("agg_col", "")
-                if agg_func == "size":
-                    result = df.groupby(group_by, dropna=False).size().reset_index(name="count")
-                elif agg_func == "count":
-                    if not agg_col:
-                        return json.dumps({"error":"count 需要指定 agg_col 列；计算行数请使用 size", "error_type":"invalid_parameter"},ensure_ascii=False)
-                    result = df.groupby(group_by, dropna=False)[agg_col].count().reset_index(name="count")
-                elif agg_func == "sum":
-                    result = df.groupby(group_by, dropna=False)[agg_col].sum(min_count=1).reset_index()
-                elif agg_func == "mean":
-                    result = df.groupby(group_by)[agg_col].mean().reset_index()
-                elif agg_func == "min":
-                    result = df.groupby(group_by)[agg_col].min().reset_index()
-                elif agg_func == "max":
-                    result = df.groupby(group_by)[agg_col].max().reset_index()
-                else:
-                    return json.dumps({"error": f"不支持的聚合函数: {agg_func}"}, ensure_ascii=False)
+            if not p.get("agg") and p.get("agg_func", "count") == "count" and not p.get("agg_col"):
+                return json.dumps({"error":"count 需要指定 agg_col 列；计算行数请使用 size", "error_type":"invalid_parameter"},ensure_ascii=False)
+            if not p.get("agg") and p.get("agg_func", "count") not in {"size", "count", "sum", "mean", "min", "max"}:
+                return json.dumps({"error": f"不支持的聚合函数: {p['agg_func']}"}, ensure_ascii=False)
+            result, aggregate_measurements = _group_aggregate_result(df, p)
 
         elif operation == "resample":
             date_col = p.get("date_col", "")
@@ -391,7 +510,7 @@ def transform_data(
         "source_dataset": name,
         "source_datasets": sources,
         "parameters": p,
-        **({"source_observation": {"rows": len(df), "observation_window": _observed_date_scope(df)}}
+        **({"source_observation": {"rows": len(df), "observation_window": _observed_date_scope(df)}, "aggregate_measurements": aggregate_measurements}
            if operation == "group_aggregate" else {}),
         "operation": operation,
         **({"resample_audit":resample_audit,"status":"partial" if resample_audit["excluded_rows"] else "complete"}

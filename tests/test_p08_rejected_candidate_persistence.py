@@ -10,6 +10,7 @@ RED 素材为 r2 批次 M02 真实轨迹（08c2ac223941）：
 from data_agent.agent.loop import AgentLoop
 from data_agent.config import get_config
 from data_agent.session.history import save_session
+import pytest
 
 
 def _make_loop(tmp_path, monkeypatch, sid):
@@ -26,7 +27,9 @@ from tests.test_trusted_publication_runtime import request
 
 
 def test_second_rejected_candidate_is_persisted_for_audit(engine):
-    from data_agent.agent.publication.runtime import publish,commit,read_answer
+    from data_agent.agent.publication.runtime import publish,commit,read_answer,snapshot_for_turn
+    from data_agent.agent.publication.contracts import ContractError
+    from tests.test_trusted_publication_runtime import draft
     from data_agent.session.history import load_session
     from data_agent.agent.publication.contracts import digest
     import json
@@ -35,8 +38,15 @@ def test_second_rejected_candidate_is_persisted_for_audit(engine):
     execute(loop,"describe_dataset",{"name":"orders"})
     first="第一稿候选：D30 外推 3.6%。"
     second="第二稿候选：D30 外推 5%。"
-    assert publish(loop,first)[1]
-    body,error=publish(loop,second)
+    for candidate in (first,second):
+        with pytest.raises(ContractError) as rejected:
+            publish(loop,candidate)
+        assert rejected.value.code=='request_terminal_draft'
+    assert not loop.context.analysis_state.accepted_answers
+    # Invalid raw candidates remain audit records. Recovery uses the current
+    # typed publication contract, without a second model JSON repair call.
+    valid=draft(snapshot_for_turn(loop))
+    body,error=publish(loop,valid)
     assert error is None and "D30 外推" not in body and "12" in body
     assert commit(loop,{"role":"assistant"},body) is None
     records=[json.loads(p.read_text(encoding="utf-8")) for p in (cfg.sessions_resolved/loop.session_id/"publication_rejected").glob("candidate_*.json")]
@@ -44,18 +54,21 @@ def test_second_rejected_candidate_is_persisted_for_audit(engine):
     assert all(r["draft_digest"]==digest(r["raw_draft"]) and r["reasons"] for r in records)
     message=load_session(loop.session_id)["messages"][-1]
     answer=read_answer(loop.session_id,message["answer_ref"])
-    assert answer["draft_digest"]==digest(second) and message["content"]==answer["body"]==body
+    assert answer["draft_digest"]==digest(valid) and message["content"]==answer["body"]==body
 
 
 def test_first_rejected_candidate_is_persisted_alongside_recovery(engine):
     from data_agent.agent.publication.runtime import publish,snapshot_for_turn
+    from data_agent.agent.publication.contracts import ContractError
     from tests.test_trusted_publication_runtime import draft
     import json
     loop,cfg=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
     candidate="第一稿候选全文。"
-    assert publish(loop,candidate)[1]
+    with pytest.raises(ContractError) as rejected:
+        publish(loop,candidate)
+    assert rejected.value.code=='request_terminal_draft'
     files=list((cfg.sessions_resolved/loop.session_id/"publication_rejected").glob("candidate_*.json"))
     assert len(files)==1 and json.loads(files[0].read_text(encoding="utf-8"))["raw_draft"]==candidate
     body,error=publish(loop,draft(snapshot_for_turn(loop)))

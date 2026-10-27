@@ -539,10 +539,9 @@ def run_repl() -> None:
 
     def cmd_compact(args: str):
         if loop.messages:
-            from data_agent.agent.compact import compact_history, CompactState
             focus = args.strip() if args else None
-            loop.messages[:] = compact_history(
-                loop.session_id, loop.client, loop.messages,
+            loop.messages[:] = loop.compact_context(
+                loop.messages,
                 loop._compact_state, focus=focus,
                 token_threshold=loop.token_threshold,
             )

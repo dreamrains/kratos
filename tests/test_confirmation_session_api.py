@@ -26,7 +26,7 @@ def _write_session(cfg, session_id):
             {"role": "assistant", "content": "I need one answer first."},
         ],
         session_id,
-        extra_meta={"publication_schema": "answer_bindings.v2"},
+        extra_meta={"publication_schema": "answer_bindings.v3"},
     )
 
 
@@ -246,7 +246,7 @@ def test_session_detail_ignores_obsolete_runtime_ledger_states(tmp_path, monkeyp
     assert body["failed_confirmation_count"] == 0
 
 
-@pytest.mark.parametrize("legacy_kind", ["template", "window", "unknown_source", "future_empty"])
+@pytest.mark.parametrize("legacy_kind", ["template", "window", "unknown_source", "future_empty", "previous_current"])
 def test_s3_p7_old_protocol_is_readonly_across_refresh_restart_and_resume(tmp_path, monkeypatch, legacy_kind):
     """Original F5 shapes, produced here; not a recovered historical run."""
     from data_agent.agent.confirmation import AnswerMode, ConfirmationOption, ConfirmationRequest, ConfirmationRecord, ConfirmationEvent
@@ -261,7 +261,7 @@ def test_s3_p7_old_protocol_is_readonly_across_refresh_restart_and_resume(tmp_pa
     cfg = _use_tmp_config(monkeypatch, tmp_path)
     sid = "s3_p7_" + legacy_kind
     messages = [] if legacy_kind == "future_empty" else [{"role": "user", "content": "original request"}, {"role": "assistant", "content": "original result 10%"}]
-    schema = "answer_bindings.v99" if legacy_kind == "future_empty" else "answer_bindings.v1"
+    schema = "answer_bindings.v99" if legacy_kind == "future_empty" else "answer_bindings.v2" if legacy_kind == "previous_current" else "answer_bindings.v1"
     save_session(messages, sid, extra_meta={"publication_schema": schema}, merge_protect=False)
     from data_agent.session.task_manager import task_manager
     monkeypatch.setattr(task_manager, "_dir", cfg.project_resolved / "tasks")
@@ -321,7 +321,7 @@ def test_s3_p7_new_empty_and_current_protocol_remain_writable(tmp_path, monkeypa
     from data_agent.session.history import save_session
     cfg = _use_tmp_config(monkeypatch, tmp_path)
     require_writable("new_empty")
-    save_session([], "current_empty", extra_meta={"publication_schema": "answer_bindings.v2"})
+    save_session([], "current_empty", extra_meta={"publication_schema": "answer_bindings.v3"})
     require_writable("current_empty")
 
 

@@ -122,9 +122,9 @@ class TestUnitPollutionIsReceiptBound:
         calls=[]
         def audit(q):
             calls.append(q)
-            return {"schema":"publication_audit.v2","snapshot_digest":q["snapshot_digest"],"draft_digest":q["draft_digest"],
-                "decisions":[{"part_id":p["part_id"],"disposition":disposition,"reason":"frozen original unit oracle","evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in q["parts"]]}
-        answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,
+            from tests.support.audit_return import bind,document
+            return bind(q,document(q,[{"part_id":p["part_id"],"disposition":disposition,"reason":"frozen original unit oracle","evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in q["parts"]]))
+        answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v3",
             "sections":[{"requirement_ids":[row["id"]],"parts":parts}]})).as_dict()
         assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
         assert any(t["ref"]==claim["id"] and t["disposition"]=="accepted" for t in answer["render_trace"])
@@ -166,7 +166,13 @@ class TestUnitPollutionIsReceiptBound:
         request(loop,"说明数据列与数组元素的区别",kind="knowledge")
         snapshot=snapshot_for_turn(loop);row=snapshot.as_dict()["requirements"][0]
         text="示例数组包含 3 元素，与业务币种无关。"
-        answer=PublicationService(snapshot).publish(encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,
+        from tests.test_trusted_publication_pipeline import accept_all
+        calls=[]
+        def audit(request):
+            calls.append(request)
+            return accept_all(request)
+        answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v3",
             "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"text","purpose":"knowledge","text":text,"claim_refs":[]}]}]})).as_dict()
         assert text in answer["body"] and answer["source_snapshot"]["claims"]==[]
-        assert answer["audit_status"]=="not_applicable" and not answer["issues"]
+        assert answer["audit_status"]=="reviewed" and not answer["issues"]
+        assert len(calls)==1

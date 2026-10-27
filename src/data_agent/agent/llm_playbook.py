@@ -207,11 +207,17 @@ def select_playbook_llm(
             response = client.chat(messages, **kwargs)
         else:
             response = _call_with_timeout(client.chat, (messages,), kwargs, 8)
-    except (_TimeoutException, TimeoutError):
+    except (_TimeoutException, TimeoutError) as exc:
         _selection_result("timeout")
+        if getattr(client, "manages_request_timeout", False) is True:
+            from data_agent.llm.client import AuxiliaryRequestError
+            raise AuxiliaryRequestError("Method request failed: " + str(exc)) from exc
         return None
-    except Exception:
+    except Exception as exc:
         _selection_result("exception")
+        if getattr(client, "manages_request_timeout", False) is True:
+            from data_agent.llm.client import AuxiliaryRequestError
+            raise AuxiliaryRequestError("Method request failed: " + str(exc)) from exc
         return None
 
     if not response or not response.text:

@@ -752,15 +752,15 @@ def test_s1_upload_alias_contract_requires_exact_current_identity(isolated_stora
         assert loop._bind_current_uploads("加载为business",[{"upload_id":ticket["upload_id"],"dataset":"business","relation":"new","exact_span":"加载为business"}]) is None
         request(loop,"统计business记录数",{"kind":"measurement","scope":{"datasets":["business"],"quantity":"rows"}})
         plan=deepcopy(loop.context.analysis_state.analysis_plan)
-        response=registry.execute("record_analysis_plan",{"plan_json":plan})
-        valid=response.data or json.loads(response.summary)
+        from data_agent.tools.analysis_flow import commit_analysis_plan
+        valid=commit_analysis_plan(plan)
         assert "error" not in valid,valid
         loop.context.workspace.add("business",pd.DataFrame({"amount":[99]}))
         plan=deepcopy(loop.context.analysis_state.analysis_plan)
         plan["requirement_revision"]=loop.context.analysis_state.requirement_revision
-        response=registry.execute("record_analysis_plan",{"plan_json":plan})
-        invalid=response.data or json.loads(response.summary)
-        assert invalid["error_type"]=="missing_dataset_contract",invalid
+        from data_agent.agent.publication.contracts import ContractError
+        with pytest.raises(ContractError) as failure:commit_analysis_plan(plan)
+        assert failure.value.code=="missing_dataset_contract"
 
 
 @pytest.mark.parametrize("fault",[None,"load_failure"])

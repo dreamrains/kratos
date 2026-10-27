@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
+import shlex
 import sys
 import uuid
 
+
+EVIDENCE_ENVIRONMENT_NAMES = ('DATA_AGENT_S3_ASK_EVIDENCE', 'DATA_AGENT_S3_AXIS_SELECTION_EVIDENCE', 'DATA_AGENT_S3_BUSINESS_TABLE_EVIDENCE', 'DATA_AGENT_S3_CATEGORY_SCALE_EVIDENCE', 'DATA_AGENT_S3_CHART_AGGREGATION_EVIDENCE', 'DATA_AGENT_S3_CHART_BINDING_EVIDENCE', 'DATA_AGENT_S3_CHART_BOX_AXIS_EVIDENCE', 'DATA_AGENT_S3_CHART_ERROR_EVIDENCE', 'DATA_AGENT_S3_CHART_FINITE_EVIDENCE', 'DATA_AGENT_S3_CHART_FUNNEL_LINE_EVIDENCE', 'DATA_AGENT_S3_CHART_MODES_EVIDENCE', 'DATA_AGENT_S3_CHART_PARAMETERS_EVIDENCE', 'DATA_AGENT_S3_CHART_SELECTORS_EVIDENCE', 'DATA_AGENT_S3_CHART_SERIES_EVIDENCE', 'DATA_AGENT_S3_CHART_SOURCE_EVIDENCE', 'DATA_AGENT_S3_CHART_WRITE_EVIDENCE', 'DATA_AGENT_S3_COMPACT_INTEGRITY_EVIDENCE', 'DATA_AGENT_S3_HTML_TEXT_EVIDENCE', 'DATA_AGENT_S3_LINE_TIME_EVIDENCE', 'DATA_AGENT_S3_NUMERIC_AXIS_EVIDENCE', 'DATA_AGENT_S3_ORIGINAL_BUDGET_EVIDENCE', 'DATA_AGENT_S3_ORIGINAL_SCOPE_EVIDENCE', 'DATA_AGENT_S3_PIE_AGGREGATION_EVIDENCE', 'DATA_AGENT_S3_PYTHON_EVIDENCE', 'DATA_AGENT_S3_STACKED_GROUPS_EVIDENCE', 'DATA_AGENT_S3_SYNTHESIS_ALIAS_EVIDENCE', 'DATA_AGENT_S3_SYNTHESIS_EVIDENCE', 'DATA_AGENT_S3_SYNTHESIS_PERSISTENCE_EVIDENCE', 'DATA_AGENT_S3_UNBOUND_GROUP_EVIDENCE', 'DATA_AGENT_S3_UPLOAD_ATOMIC_EVIDENCE', 'DATA_AGENT_S3_DISTRIBUTION_ID_EVIDENCE')
 
 QUICK_TESTS = (
     "tests/test_execution_control.py",
@@ -42,8 +46,8 @@ def _new_run_dir(root: Path, requested: str | None) -> Path:
     if requested:
         run = (root / requested).resolve()
     else:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        run = (root / "tmp" / "test-runs" / f"{stamp}-{uuid.uuid4().hex[:8]}").resolve()
+        stamp = datetime.now(timezone.utc).strftime("%y%m%d")
+        run = (root / "tmp" / "r" / f"{stamp}-{uuid.uuid4().hex[:8]}").resolve()
     tmp_root = (root / "tmp").resolve()
     if not run.is_relative_to(tmp_root) or run.exists():
         raise SystemExit("run directory must be a fresh path inside repository tmp")
@@ -52,6 +56,8 @@ def _new_run_dir(root: Path, requested: str | None) -> Path:
 
 
 def _suite_paths(suite: str, requested: list[str]) -> list[str]:
+    if suite == "full-offline" and requested:
+        raise ValueError("full-offline always collects all tests; use quick for explicit test paths")
     if requested:
         return requested
     if suite == "quick":
@@ -61,21 +67,73 @@ def _suite_paths(suite: str, requested: list[str]) -> list[str]:
     return ["tests"]
 
 
+def _full_display_options(value: str) -> list[str]:
+    """Accept display options without inheriting hidden scope or stop controls."""
+    tokens = shlex.split(value)
+    result = []
+    index = 0
+    choices = {"--tb": {"auto", "long", "short", "line", "native", "no"},
+               "--color": {"yes", "no", "auto"}}
+    flags = {"-q", "-qq", "--quiet", "-v", "-vv", "-vvv", "--verbose",
+             "--no-header", "--no-summary"}
+    while index < len(tokens):
+        token = tokens[index]
+        if token in flags:
+            result.append(token)
+        else:
+            option, separator, argument = token.partition("=")
+            if option not in choices:
+                label = option if option.startswith("-") else "positional argument"
+                raise ValueError("full-offline refuses inherited pytest scope or unknown option: " + label)
+            if not separator:
+                index += 1
+                argument = tokens[index] if index < len(tokens) else ""
+            if argument not in choices[option]:
+                raise ValueError("Invalid inherited pytest display option: " + option)
+            result.append(option + "=" + argument)
+        index += 1
+    return result
+
+
+def _expected_nodes(root: Path, requested: str | None) -> list[str] | None:
+    if requested is None:
+        return None
+    value = json.loads((root / requested).read_text(encoding="utf-8"))
+    if (not isinstance(value, dict) or value.get("schema") != "regression_collection.v1"
+            or not isinstance(value.get("nodes"), list)
+            or any(not isinstance(node, str) or not node for node in value["nodes"])):
+        raise ValueError("Expected collection must contain regression_collection.v1 and original node IDs")
+    nodes = value["nodes"]
+    if len(set(nodes)) != len(nodes):
+        raise ValueError("Expected collection contains duplicate node IDs")
+    if "node_count" in value and (type(value["node_count"]) is not int or value["node_count"] != len(nodes)):
+        raise ValueError("Expected collection node_count does not match its nodes")
+    return nodes
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", nargs="?", choices=("quick", "full-offline", "slow-offline"), default="full-offline")
     parser.add_argument("paths", nargs="*", help="optional explicit paths below tests/")
     parser.add_argument("--run-dir", help="fresh path below tmp/; generated automatically when omitted")
+    parser.add_argument("--collect-only", action="store_true", help="freeze collection without executing tests")
+    parser.add_argument("--expected-collection", help="previous collection.json whose exact node set must be collected")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parents[2]
-    run = _new_run_dir(root, args.run_dir)
-    paths = _suite_paths(args.suite, args.paths)
+    try:
+        paths = _suite_paths(args.suite, args.paths)
+        expected_nodes = _expected_nodes(root, args.expected_collection)
+        display_options = (_full_display_options(os.environ.get("PYTEST_ADDOPTS", ""))
+                           if args.suite == "full-offline" else [])
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
     # Named nodes keep the quick suite bounded; full-offline still collects all tests.
     resolved_paths = [(root / path.split("::", 1)[0]).resolve() for path in paths]
     tests_root = (root / "tests").resolve()
     if any(not path.is_relative_to(tests_root) or not path.exists() for path in resolved_paths):
         raise SystemExit("every test path must exist below tests/")
+    run = _new_run_dir(root, args.run_dir)
 
     os.environ.update(
         API_BASE="http://127.0.0.1:9",
@@ -87,21 +145,45 @@ def main() -> None:
         WORKSPACE_DIR=str(run / "workspace"),
         SESSIONS_DIR=str(run / "sessions"),
     )
+    # Bind every evidence partition before importing pytest/project modules.
+    evidence_env = {name: str(run / 'evidence' / f'e{i:02}') for i, name in enumerate(EVIDENCE_ENVIRONMENT_NAMES)}
+    os.environ.update(evidence_env, PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1', GIT_OPTIONAL_LOCKS='0')
+    for path in evidence_env.values():Path(path).mkdir(parents=True,exist_ok=True)
+    (run / 'evidence-env.json').write_text(json.dumps(evidence_env, indent=2), encoding='utf-8')
     sys.path[:0] = [str(root), str(root / "src")]
 
     import pytest
+    from scripts.testing.regression_evidence import RegressionEvidence
+
+    if args.suite == "full-offline":
+        # Pass vetted presentation options explicitly; pytest must not reparse
+        # the inherited environment and silently narrow this complete suite.
+        os.environ.pop("PYTEST_ADDOPTS", None)
 
     # Legacy capture helpers use this basename as their evidence partition.
     # Each complete run needs a fresh partition as well as a fresh parent.
     basetemp = run / uuid.uuid4().hex[:8]
     print(f"suite={args.suite} tests={len(paths)} run_dir={run.relative_to(root)} basetemp={basetemp.relative_to(root)} provider_calls=forbidden")
-    raise SystemExit(pytest.main([
+    reporter = RegressionEvidence(run, root=root, full=args.suite == "full-offline",
+                                  collect_only=args.collect_only, expected_nodes=expected_nodes)
+    command = [
         *paths,
         "-q",
+        *display_options,
         "-p", "no:cacheprovider",
         "--basetemp=" + str(basetemp),
         "--junitxml=" + str(run / "junit.xml"),
-    ]))
+        *(["--collect-only"] if args.collect_only else []),
+    ]
+    exception = None
+    try:
+        exit_code = int(pytest.main(command, plugins=[reporter]))
+    except KeyboardInterrupt as exc:
+        exception, exit_code = exc, 2
+    except BaseException as exc:
+        exception, exit_code = exc, 3
+    exit_code = reporter.finish(exit_code, exception)
+    raise SystemExit(exit_code)
 
 
 if __name__ == "__main__":

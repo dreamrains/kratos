@@ -15,12 +15,23 @@ class RawTransport:
     """Fixed public model decisions encoded as raw transport objects, never host state."""
     def __init__(self, model, fault):
         self.model, self.fault, self.calls = model, fault, []
+        self.fault_emitted = False
 
     def __call__(self, **kwargs):
         messages = list(kwargs['messages'])
         system = messages.pop(0)['content'] if messages and messages[0]['role'] == 'system' else ''
         response = self.model.chat(messages, system=system, tools=kwargs.get('tools'))
-        self.calls.append({'stream': bool(kwargs.get('stream')), 'num_retries': kwargs['num_retries'],
+        if self.fault == 'malformed_arguments' and '审核数据相关开放片段' in system:
+            # Fixed external review of this injected failure. A successful
+            # upload effect does not fulfill the original request for a mean.
+            request = json.loads(messages[-1]['content'])
+            kinds = {p['part_id']: p['kind'] for p in request['parts']}
+            for decision in response.tool_calls[0].arguments['coverage'].values():
+                decision.update(disposition='reject', reason='The required mean has not been computed; the input operation alone is insufficient.')
+        from tests.support.execution_authorization import is_authorization_request
+        purpose=('execution_authorization' if is_authorization_request(kwargs.get('tools')) else
+                 'publication_review' if '审核数据相关开放片段' in system else 'main')
+        self.calls.append({'purpose':purpose,'stream': bool(kwargs.get('stream')), 'num_retries': kwargs['num_retries'],
                            'tools': [c.name for c in response.tool_calls]})
         raw_calls = [NS(id=c.id, function=NS(name=c.name, arguments=json.dumps(c.arguments, ensure_ascii=False))) for c in response.tool_calls]
         if not kwargs.get('stream'):
@@ -33,12 +44,14 @@ class RawTransport:
                 arguments = call.function.arguments
                 targeted = call.function.name == 'distribution_analysis'
                 if targeted and self.fault == 'malformed_arguments':
+                    self.fault_emitted = True
                     arguments = '{"name":'
                 # Split JSON and Unicode at arbitrary character boundaries.
                 for offset in range(0, len(arguments), 7):
                     yield chunk(calls=[NS(index=index, id=call.id if offset == 0 else None,
                         function=NS(name=call.function.name if offset == 0 else None, arguments=arguments[offset:offset+7]))])
                 if targeted and self.fault == 'missing_terminal':
+                    self.fault_emitted = True
                     return
             for offset in range(0, len(response.text), 13):
                 yield chunk(content=response.text[offset:offset+13])
@@ -60,7 +73,8 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path
     content = '分析上传文件，将其命名为原始金额；计算amount均值。'
     model = _NativeProductModel(content, '原始金额', 'distribution_analysis',
         {'name': '原始金额', 'columns': 'amount'},
-        [{'kind': 'measurement', 'scope': {'datasets': ['原始金额'], 'metrics': ['amount'], 'quantity': 'mean'}}])
+        [{'kind': 'measurement', 'scope': {'datasets': ['原始金额'], 'metrics': ['amount'], 'quantity': 'mean'}}],
+        authorization_permissions=('load_data','start_analysis','tool_search','distribution_analysis'))
     raw = RawTransport(model, fault)
     main = LLMClient(model_id='private/offline-raw-app', transport=raw, request_policy=ONE_SHOT, max_tokens=4096)
     app = create_app()
@@ -79,7 +93,21 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path
         ends = [d for e, d in events if e == 'turn_end']
         assert len(ends) == 1 and ends[0]['status'] == durable['status']
         assert ends[0]['turn_id'] == durable['turn_id']
-        assert any(not c['stream'] for c in raw.calls) and any(c['stream'] for c in raw.calls)
+        assert any(c['stream'] for c in raw.calls)
+        front=[c for c in raw.calls if c['purpose']=='execution_authorization']
+        main_calls=[c for c in raw.calls if c['purpose']=='main']
+        reviews=[c for c in raw.calls if c['purpose']=='publication_review']
+        assert len(front)==1 and not front[0]['stream']
+        assert any('distribution_analysis' in call['tools'] for call in main_calls), 'The original raw calculation response must actually be reached'
+        assert raw.fault_emitted is (fault!='none'), 'A preliminary permission or discovery failure cannot stand in for the raw SDK fault'
+        assert len(raw.calls)==len(front)+len(main_calls)+len(reviews)
+        if fault=='missing_terminal':
+            # The original main stream still stops before publication/review.
+            # C14's independent preceding sync call is recorded separately.
+            assert main_calls and all(c['stream'] for c in main_calls)
+            assert reviews==[]
+        else:
+            assert len(reviews)==1 and not reviews[0]['stream']
         assert all(c['num_retries'] == 0 for c in raw.calls)
         if fault == 'missing_terminal':
             assert ends[0]['status'] == 'failed'
@@ -97,7 +125,10 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path
             means = [c for c in claims if c.get('target', {}).get('tool') == 'distribution_analysis']
             if fault == 'malformed_arguments':
                 assert not means
-                assert all(o['status'] != 'answered' for o in answer['requirement_outcomes'])
+                state = __import__('data_agent.agent.analysis_state', fromlist=['load_analysis_state']).load_analysis_state(sid)
+                root_ids = {r['id'] for r in state.answer_requirements if r.get('request_root')}
+                assert all(o['status'] != 'answered' for o in answer['requirement_outcomes'] if o['requirement_id'] in root_ids)
+                assert any(e['action']=='load_data' for e in answer['source_snapshot']['effects'])
             else:
                 assert any(c['value'] == 15.5 for c in means)
                 assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])

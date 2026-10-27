@@ -183,15 +183,12 @@ class TestContextBloating:
             # 应包含至少一个分析段落
             assert len(detail) > 0, "详情文件不应为空"
 
-    def test_load_4_datasets_context_growth(self, clean_ctx):
-        """模拟旧会话：加载4个数据文件，测量总上下文增长。
-
-        旧会话中4个 load_data 的 tool result 共占用约 860 字符（4×215）。
-        P3 之后每个 load_data 的 summary 应远小于完整分析输出。
-        """
+    def test_load_4_datasets_context_growth(self, clean_ctx, tmp_path):
+        """Keep four real loads and complete proofs; observe cost without a hard SLO."""
         if not HAS_REAL_DATA:
             pytest.skip("真实数据文件不存在")
 
+        import hashlib
         from data_agent.tools.data_io import load_data
 
         datasets = [
@@ -202,18 +199,53 @@ class TestContextBloating:
         ]
 
         total_output_chars = 0
+        original_outputs = []
         for path, name in datasets:
+            wall, cpu = time.perf_counter(), time.process_time()
             result = load_data(path, name=name)
+            elapsed, cpu_elapsed = time.perf_counter()-wall, time.process_time()-cpu
             assert "Error" not in result, f"加载 {name} 失败: {result[:200]}"
             total_output_chars += len(result)
-
-        # P3 后，4个数据集的 load_data 输出总和应在合理范围
-        # 旧模式（未阶段化）：可能 20000-40000 字符
-        # P3 模式（阶段化摘要）：应控制在 10000 以内
-        assert total_output_chars < 10000, (
-            f"4个 load_data 总输出 {total_output_chars:,} 字符。"
-            f"P3 阶段化应显著减少。"
-        )
+            payload = json.loads(result)
+            assert payload['status'] == 'loaded' and payload['dataset'] == name
+            assert payload['data_identity'] == clean_ctx.workspace._publication_data_identity(name)
+            assert payload['raw_identity'] == clean_ctx.workspace._publication_data_identity(payload['raw_dataset'])
+            assert payload['data_identity']['parent_version_ids'] == [payload['raw_identity']['version_id']]
+            assert payload['source_writes'][name] == payload['data_identity']
+            assert payload['source_writes'][payload['raw_dataset']] == payload['raw_identity']
+            frame = clean_ctx.workspace.get(name)
+            assert frame is not None
+            message = payload.get('message', '')
+            assert isinstance(message, str)
+            proof = {key: value for key, value in payload.items() if key != 'message'}
+            input_raw = Path(path).read_bytes()
+            input_sha = 'sha256:' + hashlib.sha256(input_raw).hexdigest()
+            source_id = 'sha256:' + hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()
+            assert any(origin.get('file_sha256') == input_sha and origin.get('source_id') == source_id
+                       for origin in payload['raw_identity']['source_origins'])
+            output_raw = result.encode('utf-8')
+            original_outputs.append({'name': name, 'input_path': str(Path(path).resolve()),
+                'input_bytes': len(input_raw), 'input_sha256': input_sha,
+                'raw_result': result, 'raw_chars': len(result), 'raw_bytes': len(output_raw),
+                'raw_sha256': 'sha256:' + hashlib.sha256(output_raw).hexdigest(),
+                'native_payload': payload, 'actual_shape': list(frame.shape),
+                'message': message, 'message_chars': len(message), 'proof_envelope': proof,
+                'proof_envelope_chars': len(result)-len(message),
+                'proof_envelope_serialized_chars': len(json.dumps(proof, ensure_ascii=False)),
+                'wall_seconds': elapsed, 'cpu_seconds': cpu_elapsed})
+        assert len(original_outputs) == 4
+        assert total_output_chars == sum(row['raw_chars'] for row in original_outputs)
+        observation = {'schema': 'test_cost_observation.v1',
+            'scope': 'original direct returns; not Provider-context, natural acceptance or a new SLO',
+            'policy': 'C24 performance is observed and does not block acceptance or any phase; original call/time budgets remain',
+            'legacy_raw_character_reference': 10000,
+            'observed_below_legacy_reference': total_output_chars < 10000,
+            'total_raw_chars': total_output_chars,
+            'total_message_chars': sum(row['message_chars'] for row in original_outputs),
+            'total_proof_envelope_chars': sum(row['proof_envelope_chars'] for row in original_outputs),
+            'outputs': original_outputs}
+        (tmp_path/'load4-original-context-observations.json').write_text(
+            json.dumps(observation, ensure_ascii=False, indent=2), encoding='utf-8')
 
     def test_load_data_output_not_json_bomb(self, clean_ctx):
         """load_data 输出不应包含大量 JSON 数据（完整的 data_profile 应持久化而非内联）。"""
@@ -990,7 +1022,7 @@ class TestAnalysisQualityTools:
 
     def test_analysis_plan_validation(self, quality_env):
         """分析计划缺少字段时应报错。"""
-        from data_agent.tools.analysis_flow import record_analysis_plan
+        from data_agent.tools.analysis_flow import commit_analysis_plan
 
         # 缺少 method_plan
         incomplete = json.dumps({
@@ -999,8 +1031,7 @@ class TestAnalysisQualityTools:
             "metrics": ["收益", "复购率"],
         })
 
-        result = record_analysis_plan(incomplete)
-        assert "error" in result.lower(), "不完整的计划应报错"
+        with pytest.raises(ValueError):commit_analysis_plan(json.loads(incomplete))
 
     def test_evidence_must_have_limitations(self, quality_env):
         """证据记录必须包含 limitations。"""

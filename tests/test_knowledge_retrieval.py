@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import published_refs
 import json
 from pathlib import Path
 
@@ -291,7 +292,7 @@ def test_normal_app_search_range_keeps_current_data_answer(engine,monkeypatch,ca
  limit={'negative':-1,'zero':0,'one':1,'overlarge':10,'invalid_float':1.0,'invalid_bool':True,'invalid_string':'1','domain_miss':3}[case];domain='missing_domain' if case=='domain_miss' else ''
  args={'query':'SCOPEKEY','limit':limit,'domain':domain}
  content='分析上传数据，将其命名为experiment；可选上下文准备按精确参数检索SCOPEKEY知识，检索失败如实保留，仍报告当前表真实记录数。检索材料只作上下文。参数：'+json.dumps(args,ensure_ascii=False)
- script=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],[('search_knowledge',args),('retrieve_knowledge_context',{'query':'SCOPEKEY','domain':domain})])
+ script=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],[('search_knowledge',args),('retrieve_knowledge_context',{'query':'SCOPEKEY','domain':domain})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
  manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script);app=create_app();app.config['agent_manager']=manager
  data=b'amount\n10\n20\n30\n'
  with app.test_client() as http:
@@ -300,7 +301,18 @@ def test_normal_app_search_range_keeps_current_data_answer(engine,monkeypatch,ca
   events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
   refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref'])
- result=next(d['web']['summary'] for e,d in events if e=='tool_result' and d['name']=='search_knowledge');error=json.loads(result) if result.startswith('{') else None;found=[] if error else ast.literal_eval(result)
+ result=next(d['web']['summary'] for e,d in events if e=='tool_result' and d['name']=='search_knowledge')
+ issues=[m['tool_issue'] for m in saved['messages'] if m.get('role')=='tool' and m.get('name')=='search_knowledge' and m.get('tool_issue')]
+ if case.startswith('invalid_'):
+  assert len(issues)==1
+  error=issues[0];found=[]
+  assert error['code']=='invalid_tool_arguments' and error['phase']=='admission' and error['path']==['limit']
+  assert error['fault_scope']=='call' and error['recoverability']=='correct_proposal'
+  proposed=[json.loads(c['function']['arguments']) for m in saved['messages'] if m.get('role')=='assistant' for c in m.get('tool_calls',[]) if c['function']['name']=='search_knowledge']
+  assert len(proposed)==1 and proposed[0]==args and type(proposed[0]['limit']) is type(limit)
+ else:
+  assert not issues
+  error=None;found=ast.literal_eval(result)
  context=next(d['web']['summary'] for e,d in events if e=='tool_result' and d['name']=='retrieve_knowledge_context')
  captured=_retrieval_scope_capture('normal_'+case+'.json',{'before':before,'after':_retrieval_scope_raw(library.root),'returned_ids':[r['id'] for r in found],'answer':answer,'events':events,'refreshed':refreshed,'session':saved,'csv_text':data.decode(),'provider_calls':0,'arguments':args,'search_error':error,'context':context,'script_calls':script.calls,'upload_ticket':ticket},cfg)
  assert any(c.get('label')=='记录数' and c.get('value')==3 for c in answer['source_snapshot']['claims'])
@@ -310,7 +322,7 @@ def test_normal_app_search_range_keeps_current_data_answer(engine,monkeypatch,ca
  ends=[d for e,d in events if e=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
  assert answer['requirement_outcomes'][0]['status']=='answered' and not answer['source_snapshot']['effects']
  req=answer['source_snapshot']['requirements'][0]
- delivered=[c for c in answer['source_snapshot']['claims'] if c['id'] in req['claim_ids']]
+ delivered=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim',req['id'])]
  assert len(delivered)==1 and delivered[0]['label']=='记录数' and delivered[0]['value']==3
  assert all(p['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for p in c['basis_refs'])
  assert any(m.get('answer_ref')==saved['messages'][-1]['answer_ref'] and m['content']==answer['body'] for m in refreshed['messages'])
@@ -320,7 +332,6 @@ def test_normal_app_search_range_keeps_current_data_answer(engine,monkeypatch,ca
  import shutil
  export=export_assistant_reply(sid,answer['body'],'md');assert export['status']=='exported'
  md=cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1];assert answer['body'] in md.read_text(encoding='utf-8');shutil.copy2(md,captured.with_suffix('.md'))
-
 @pytest.mark.parametrize('store_index',[0,1,2])
 @pytest.mark.parametrize('value',[False,1.0,1.75,'1',None])
 def test_search_count_rejects_invalid_scalar_before_read(engine,monkeypatch,store_index,value):

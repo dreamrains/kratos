@@ -30,10 +30,10 @@ def test_streaming_context_is_bound_only_while_generator_runs(stream_loop,monkey
         # are covered by the runtime resolved/skipped/cancelled app cases.
         suspension=configure_resume(monkeypatch,loop)
     if termination=="exception":
-        def explode(_round_num):
+        def explode(_round_num,*,streaming):
             yield {"type":"llm_call_start"}
             raise RuntimeError("stream exploded")
-        monkeypatch.setattr(loop,"_stream_llm_round",explode)
+        monkeypatch.setattr(loop,"_model_round",explode)
     outer=AgentContext(session_id="outer",workspace=Workspace()) if outer_context else None
     def exercise():
         assert get_current_context() is outer
@@ -62,6 +62,8 @@ def configure_resume(monkeypatch,loop):
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.confirmation.runtime import build_direct_question_candidate
     with use_agent_context(loop.context): request(loop,"什么是回归分析？",kind="knowledge")
+    from tests.support.publication_runtime import kernel_request_frame
+    kernel_request_frame(loop,["ask_user_question"])
     # Kernel lifecycle fixture, separate from the ordinary knowledge-turn
     # question policy: persist a real record and resolve through the service.
     candidate=build_direct_question_candidate(session_id=loop.session_id,

@@ -6,6 +6,7 @@
 """
 
 from data_agent.agent.loop import AgentLoop
+from tests.support.publication_runtime import kernel_request_frame
 
 
 class _ExplodingClient:
@@ -21,13 +22,15 @@ class _ExplodingClient:
 def _loop_with_failure(session_id: str, message: str = "connection reset by peer"):
     loop = AgentLoop(client=None, session_id=session_id)
     loop.client = _ExplodingClient(message)
+    kernel_request_frame(loop,[])
     return loop
 
 
 def test_round_failure_event_carries_exception_summary():
     loop = _loop_with_failure("failure_surface_event", "connection reset by peer\nsecond line")
 
-    failure = list(loop._stream_llm_round(1))[-1]
+    from data_agent.agent.context import use_agent_context
+    with use_agent_context(loop.context):failure = list(loop._model_round(1,streaming=True))[-1]
 
     assert failure["type"] == "_round_failure"
     assert failure["code"] == "provider_request_failed"
@@ -38,11 +41,9 @@ def test_round_failure_event_carries_exception_summary():
 
 def test_turn_error_message_includes_provider_detail():
     loop = AgentLoop(client=None, session_id="failure_surface_message")
-    loop._stream_llm_round = lambda _round_num: iter([{
-        "type": "_round_failure",
-        "code": "provider_request_failed",
-        "detail": "AuthenticationError: invalid api key (401)",
-    }])
+    loop.client = _ExplodingClient("AuthenticationError: invalid api key (401)")
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    loop.auxiliary_llm_client = FixedAuthorizationClient(permitted="all")
 
     events = list(loop.stream_turn("分析数据"))
 
@@ -55,7 +56,8 @@ def test_detail_is_truncated_for_noisy_provider_errors():
     # litellm 异常体内嵌完整 provider 响应，不能原样进入 UI
     loop = _loop_with_failure("failure_surface_truncate", "x" * 5000)
 
-    failure = list(loop._stream_llm_round(1))[-1]
+    from data_agent.agent.context import use_agent_context
+    with use_agent_context(loop.context):failure = list(loop._model_round(1,streaming=True))[-1]
 
     assert len(failure["detail"]) <= 320
 

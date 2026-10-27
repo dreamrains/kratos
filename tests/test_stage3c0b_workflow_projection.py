@@ -1,3 +1,4 @@
+from data_agent.tools.analysis_flow import commit_analysis_plan
 import json
 from copy import deepcopy
 from tests.test_trusted_publication_semantics import engine
@@ -134,31 +135,206 @@ def test_projector_starts_exactly_one_of_multiple_ready_steps(tmp_path):
     assert len([task for task in tasks if task["status"] == "in_progress"]) == 1
 
 
-def test_evidence_completion_atomically_advances_to_next_ready_step(engine):
-    from tests.test_trusted_publication_runtime import request
-    from tests.test_trusted_publication_semantics import execute
+def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monkeypatch):
+    from data_agent.agent.publication.turns import RequestFrame, ensure_request_root, request_source_view
+    from data_agent.llm.client import ToolCall
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
     from data_agent.session.task_manager import task_manager as manager
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    loop,_=engine;state=loop.context.analysis_state
-    request(loop,"计算记录数和均值",[{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}},{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}}])
-    _record_trust_workflow(session_id=loop.session_id,state=state,dataset="orders",df=loop.context.workspace.get("orders"),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")
-    plan=deepcopy(state.analysis_plan);first=plan["method_plan"][0];deliveries=first["required_deliveries"]
-    first["required_deliveries"]=[{"id":deliveries[0]["id"]}]
-    second=deepcopy(first);second["step_id"]="second";second["required_deliveries"]=[{"id":deliveries[1]["id"]}];second["required_evidence_step_ids"]=["fixture"]
-    plan["method_plan"].append(second);plan["requirement_revision"]=state.requirement_revision
-    output=json.loads(registry.execute("record_analysis_plan",{"plan_json":plan}).summary)
-    assert "error" not in output,output
-    tasks=manager.list_active_for_scope(session_id=loop.session_id);a,b=sorted(tasks,key=lambda t:t["id"])
-    assert manager.complete_matching_tasks_from_evidence(loop.session_id,{"claim":"completed","confidence":"high"})==[]
-    assert manager.update(a["id"],status="completed") is None and manager.update(b["id"],status="in_progress") is None
-    execute(loop,"describe_dataset",{"name":"orders"})
-    assert manager.get(a["id"])["status"]=="completed" and manager.get(b["id"])["status"]=="in_progress"
-    assert snapshot_for_turn(loop).as_dict()["requirements"][0]["gap"]
-    execute(loop,"describe_dataset",{"name":"orders"})
-    assert manager.get(b["id"])["status"]=="completed"
-    assert snapshot_for_turn(loop).as_dict()["requirements"][0]["gap"] is None
+    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.contracts import encode
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.rendered_text import has_numeric_literal
+    loop,_=engine
+    state=loop.context.analysis_state
+    original_data=loop.context.workspace.get('orders').copy(deep=True)
+    original_request='计算记录数和均值'
+    # C17: one canonical question/root. Its independent rows12/mean15 oracle
+    # is checked in the existing review, never a second legacy goal owner.
+    loop._reset_turn_tracking()
+    loop.messages.append({'role':'user','request_id':'workflow-original','content':original_request})
+    loop._auto_save()
+    root=ensure_request_root(loop)
+    original_requirement_id=root['id']
+    assert len(state.answer_requirements)==1 and root['original_text']==original_request
+    assert not root.get('necessary_deliveries') and not root.get('confirmed_necessary_scope')
+
+    def dispatch(current,name,arguments,call_id):
+        current._publication_request_source=request_source_view(current)
+        frame=RequestFrame.capture(current,tools=current._tools_for_current_round())
+        current._active_request_frame=frame
+        before={r['id'] for r in current.context.analysis_state.tool_receipts}
+        events=current._invoke_tool(ToolCall(call_id,name,arguments),0,frame)
+        assert not [e for e in events if e.get('type') in {'error','tool_issue','suspended'}],events
+        new=[r for r in current.context.analysis_state.tool_receipts if r['id'] not in before]
+        return new[-1] if new else None
+
+    _record_trust_workflow(session_id=loop.session_id,state=state,dataset='orders',df=original_data,
+        applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    ensure_request_root(loop)
+    permission=authorize_existing_request(loop,permitted=('start_analysis','describe_dataset'))
+    assert permission.requests[0]['current_request']['text']==original_request
+    dispatch(loop,'start_analysis',{'datasets':['orders']},'workflow-business')
+    root=ensure_request_root(loop)
+    assert root['original_text']==original_request and root['business_requirement_id']==root['id']
+    assert root['source_data_identities']['orders']==loop.context.workspace._publication_data_identity('orders')
+    # These are the producer's execution declarations, not additional user
+    # obligations. The amount description also produces the independently
+    # checked mean; its declared sum must not become a new necessary goal.
+    raw_plan={'contract_version':STAGE3C0B_CONTRACT_VERSION,
+        'requirement_revision':state.requirement_revision,'goal':original_request,
+        'visualization_strategy':[],
+        'method_plan':[{
+            'step_id':step_id,'goal':goal,'dataset_inputs':['orders'],
+            'combination_mode':'independent','expected_output':goal,
+            'evidence_requirements':['原来源和真实回执'],
+            'required_evidence_step_ids':dependencies,
+            'required_deliveries':[{'requirement_id':root['id'],'kind':'measurement',
+                'label':'describe_dataset:0','scope':scope}],
+        } for step_id,goal,dependencies,scope in (
+            ('rows','记录数',[],{'datasets':['orders'],'quantity':'rows'}),
+            ('mean','amount均值',['rows'],{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}),
+        )]}
+    output=commit_analysis_plan(raw_plan)
+    assert 'error' not in output,output
+    assert len(state.answer_requirements)==1 and ensure_request_root(loop)['id']==original_requirement_id
+    assert not ensure_request_root(loop).get('necessary_deliveries')
+    initial=manager.list_active_for_scope(session_id=loop.session_id)
+    assert len(initial)==2
+    first=next(t for t in initial if t['step_id']=='rows')
+    second=next(t for t in initial if t['step_id']=='mean')
+    assert manager.complete_matching_tasks_from_evidence(loop.session_id,{'claim':'completed','confidence':'high'})==[]
+    assert manager.update(first['id'],status='completed') is None
+    assert manager.update(second['id'],status='in_progress') is None
+    actual_execute=registry.execute
+    producers=[]
+    def observe_producer(name,arguments):
+        if name=='describe_dataset':
+            task=deepcopy(manager.get(loop.context.workspace_scope.task_id))
+            producers.append(task)
+            assert task['status']=='in_progress'
+        return actual_execute(name,arguments)
+    monkeypatch.setattr(registry,'execute',observe_producer)
+    rows=dispatch(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]},'workflow-rows')
+    assert rows['task_id']==producers[0]['id'] and rows['step_id']==producers[0]['step_id']
+    assert manager.get(producers[0]['id'])['status']=='completed'
+    assert manager.get(first['id'])['status']=='superseded'
+    current_second=manager.get(second['id'])
+    assert current_second['status']=='in_progress' and current_second['required_evidence_step_ids']==[rows['step_id']]
+    first_snapshot=snapshot_for_turn(loop).as_dict()
+    assert [r['id'] for r in first_snapshot['requirements']]==[original_requirement_id]
+    assert not state.accepted_answers and not getattr(loop,'_publication_audit_used',False)
+    assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in first_snapshot['claims'])
+    assert not any(c['target'].get('statistic')=='mean' for c in first_snapshot['claims'])
+    mean=dispatch(loop,'describe_dataset',{'name':'orders','sum_columns':['amount']},'workflow-mean')
+    assert mean['task_id']==producers[1]['id'] and mean['step_id']==producers[1]['step_id']
+    assert producers[1]['required_evidence_step_ids']==[rows['step_id']]
+    assert manager.get(producers[1]['id'])['status']=='completed'
+    assert manager.get(second['id'])['status']=='superseded'
+    active=manager.list_active_for_scope(session_id=loop.session_id)
+    assert len(active)==2 and all(t['status']=='completed' for t in active)
+    final=snapshot_for_turn(loop).as_dict()
+    assert [r['id'] for r in final['requirements']]==[original_requirement_id]
+    assert {c['target']['statistic']:c['value'] for c in final['claims']
+        if c['target'].get('statistic') in {'rows','mean'}}=={'rows':12,'mean':15.0}
+    selected={statistic:next(c for c in final['claims'] if c['target'].get('statistic')==statistic
+        and (statistic=='rows' or c['target'].get('metric')=='amount')) for statistic in ('rows','mean')}
+    class CompleteWorkflowReview(_NativeProductModel):
+        def review_request_obligations(self,request,part,decision):
+            # This fixed author checks wiring against the original test oracle;
+            # it does not establish natural semantic quality or new method truth.
+            assert part['text']==original_request
+            assert [row['text'] for row in request['shared_user_requests']]==[original_request]
+            assert part['requirement_ids']==[original_requirement_id]
+            checks=[]
+            for phrase,statistic,value in (('记录数','rows',12),('均值','mean',15.0)):
+                start=original_request.index(phrase)
+                claim=next(c for c in request['claims'] if c['id']==selected[statistic]['id'])
+                assert claim['value']==value and claim['target']['statistic']==statistic
+                assert claim['id'] in part['support_refs']
+                checks.append({'source':{'start':start,'end':start+len(phrase)},
+                    'kind':'result','outcome':'satisfied','support_refs':[claim['id']],
+                    'reason':'Frozen original question oracle; actual same-source native measurement is retained.'})
+            self.coverage_checks=deepcopy(checks)
+            decision['obligation_checks']=checks
+            return decision
+    reviewer=CompleteWorkflowReview('',None,None,{},[],expected_root_kind='result',
+        expected_result_available=True,authorization_permissions='none')
+    loop.auxiliary_llm_client=reviewer
+    raw=encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[original_requirement_id],
+        'parts':[{'kind':'claim','ref':selected[statistic]['id']} for statistic in ('rows','mean')]}]})
+    body,error=publish(loop,raw)
+    assert error is None and len(reviewer.audit_requests)==1
+    assert not reviewer.authorization_requests
+    assert has_numeric_literal(body,12) and has_numeric_literal(body,15.0)
+    assert commit(loop,{'role':'assistant'},body) is None
+    assert len(state.accepted_answers)==1
+    answer=read_answer(loop.session_id,state.accepted_answers[0])
+    assert answer['body']==body and answer['audit_status']=='reviewed'
+    assert len(answer['requirement_outcomes'])==1
+    assert answer['requirement_outcomes'][0]['requirement_id']==original_requirement_id
+    assert answer['requirement_outcomes'][0]['status']=='answered'
+    retained_checks=[check for trace in answer['render_trace'] for check in trace.get('obligation_checks',[])]
+    assert retained_checks==reviewer.coverage_checks and len(retained_checks)==2
+    assert {trace['ref'] for trace in answer['render_trace']
+        if trace['kind']=='claim' and trace['disposition']=='accepted'}=={c['id'] for c in selected.values()}
+    assert len(state.answer_requirements)==1 and state.answer_requirements[0]['id']==original_requirement_id
+    assert not state.answer_requirements[0].get('necessary_deliveries')
+    assert not state.answer_requirements[0].get('confirmed_necessary_scope')
+
+
+def test_python_workflow_outputs_remain_replayable_without_professional_completion(engine):
+    """The original Python branch gets its own fresh, authoritative context."""
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.turns import RequestFrame, ensure_request_root, request_source_view
+    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.llm.client import ToolCall
+    from data_agent.tools.data_io import _record_trust_workflow
+    from data_agent.session.task_manager import task_manager as manager
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,_=engine
+    state=loop.context.analysis_state
+    original_request='计算记录数和均值'
+    original_data=loop.context.workspace.get('orders').copy(deep=True)
+    # The two original programs remain real, replayable outputs, without
+    # replacing a completed positive case's active synthesis context.
+    first_arguments={"inputs":["orders"],"outputs":[{"key":"record_count","kind":"table"}],"code":"result={'record_count':{'rows':int(len(get_dataset('orders')))}}"}
+    second_arguments={"inputs":["orders"],"outputs":[{"key":"mean_amount","kind":"table"}],"code":"result={'mean_amount':{'mean':float(get_dataset('orders')['amount'].mean())}}"}
+    _record_trust_workflow(session_id=loop.session_id,state=state,dataset='orders',df=original_data,
+        applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    loop._reset_turn_tracking()
+    loop.messages.append({'role':'user','request_id':'workflow-python-original','content':original_request})
+    loop._auto_save()
+    ensure_request_root(loop)
+    permission=authorize_existing_request(loop,permitted=('start_analysis','tool_search','run_python'))
+    assert permission.requests[0]['current_request']['text']==original_request
+    def dispatch(name,arguments,call_id):
+        loop._publication_request_source=request_source_view(loop)
+        frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+        loop._active_request_frame=frame
+        before={r['id'] for r in state.tool_receipts}
+        events=loop._invoke_tool(ToolCall(call_id,name,arguments),0,frame)
+        assert not [e for e in events if e.get('type') in {'error','tool_issue','suspended'}],events
+        new=[r for r in state.tool_receipts if r['id'] not in before]
+        return new[-1] if new else None
+    dispatch('start_analysis',{'datasets':['orders']},'python-business')
+    dispatch('tool_search',{'keyword':'run_python'},'python-discovery')
+    for arguments,expected,key in ((first_arguments,{'rows':12},'record_count'),
+                                   (second_arguments,{'mean':15.0},'mean_amount')):
+        receipt=dispatch('run_python',arguments,'python-'+key)
+        assert receipt and receipt['arguments']==arguments
+        _,_,raw,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
+        assert raw['result_data']=={key:expected}
+        assert raw['dataset_reads']==raw['inputs']==['orders'] and raw['outputs']==arguments['outputs']
+        assert raw['replay']['contract_version']=='sandbox_replay.v1' and raw['replay']['code']==arguments['code']
+        assert manager.get(receipt['task_id'])['status']!='completed'
+    claims,_,_,_,effects=collect_products(state,loop.session_id)
+    assert {c['basis_refs'][0]['result_path'][-1]:c['value'] for c in claims}=={
+        'record_count':{'rows':12},'mean_amount':{'mean':15.0}}
+    assert all(c['target']['completion_gap']['status']=='evidence_insufficient' for c in claims)
+    assert len([e for e in effects if e['action']=='run_python'])==2
+    assert not state.accepted_answers
 
 
 def test_projector_distinguishes_same_subject_steps_by_step_id(tmp_path):
@@ -241,7 +417,7 @@ def test_projector_translates_required_evidence_to_task_dependencies(tmp_path):
     assert banner["blocks"] == [synthesis["id"]]
 
 
-def test_projector_reuses_existing_tasks_for_same_stage3c0b_plan(tmp_path):
+def test_projector_reuses_existing_tasks_for_same_stage3c0b_plan(tmp_path, monkeypatch):
     manager = TaskManager(tasks_dir=tmp_path)
     plan = _validated_plan()
 
@@ -266,6 +442,30 @@ def test_projector_reuses_existing_tasks_for_same_stage3c0b_plan(tmp_path):
     tasks = manager.list_active_for_scope(session_id="s1", project_name="p1")
     assert len(tasks) == 1
     assert len([task for task in tasks if task["task_kind"] == "plan_task"]) == 1
+
+    # A projection failure must preserve the prior graph, the allocation
+    # cursor, ordinary reminders and another session's independent tasks.
+    manager.create("ordinary reminder", session_id="s1", project_name="p1")
+    manager.create("foreign task", session_id="other", project_name="p1")
+    before = {path.name: path.read_bytes() for path in tmp_path.glob("*.json")}
+    next_id = manager._next_id_val
+    changed = deepcopy(plan)
+    changed["method_plan"][0]["expected_output"] = "Same banner evidence, clarified presentation"
+    actual_save = manager._save
+    writes = []
+    def fail_after_first_write(task):
+        writes.append(task["id"])
+        if len(writes) == 2:
+            raise OSError("controlled graph persistence failure")
+        return actual_save(task)
+    import pytest
+    with monkeypatch.context() as patch:
+        patch.setattr(manager, "_save", fail_after_first_write)
+        with pytest.raises(OSError, match="controlled graph persistence failure"):
+            project_plan_to_workflow_tasks(manager, changed, session_id="s1", project_name="p1")
+    assert len(writes) == 2
+    assert {path.name: path.read_bytes() for path in tmp_path.glob("*.json")} == before
+    assert manager._next_id_val == next_id
 
 
 def test_projector_rejects_malformed_stage3c0b_without_superseding_active_plan(tmp_path):

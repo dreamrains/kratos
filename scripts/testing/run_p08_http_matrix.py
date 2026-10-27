@@ -12,9 +12,16 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+import uuid
 from typing import Any
 
 import requests
+
+_STREAM_READ_TIMEOUT_SECONDS = 190
+_HTTP_ORIGINALS_ROOT: Path | None = None
 
 
 class ScenarioFailure(RuntimeError):
@@ -30,8 +37,24 @@ def _sha(path: Path) -> str:
 
 def _json(method: str, url: str, **kwargs: Any) -> dict[str, Any]:
     response = requests.request(method, url, timeout=30, **kwargs)
+    _http_original(response, method, url)
     response.raise_for_status()
     return response.json()
+
+
+def _http_original(response, method, url):
+    """Preserve observed entity bytes before status/JSON errors discard them."""
+    if _HTTP_ORIGINALS_ROOT is None:return
+    directory = _HTTP_ORIGINALS_ROOT / 'http-originals'
+    directory.mkdir(exist_ok=True)
+    path = directory / (uuid.uuid4().hex + '.bin')
+    raw = response.content
+    path.write_bytes(raw)
+    _record(_HTTP_ORIGINALS_ROOT / 'http-matrix.jsonl', {
+        'action':'raw_http_response','method':method,'path':urlsplit(url).path,
+        'status_code':response.status_code,'bytes':len(raw),
+        'original':path.relative_to(_HTTP_ORIGINALS_ROOT).as_posix(),
+        'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()})
 
 
 def _record(path: Path, payload: dict[str, Any]) -> None:
@@ -52,24 +75,39 @@ def _upload(base: str, path: Path, digest: str) -> dict[str, Any]:
 
 
 def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
+    started = time.monotonic()
+    observations = []
     with requests.post(base + route, json=body, stream=True,
-                       timeout=(15, 190)) as response:
-        response.raise_for_status()
+                       timeout=(15, _STREAM_READ_TIMEOUT_SECONDS)) as response:
+        try:response.raise_for_status()
+        except requests.HTTPError:
+            _http_original(response, 'POST', base + route)
+            raise
         session_id = response.headers.get("X-Data-Agent-Session-Id") or body.get("session_id")
         if not session_id:
             raise RuntimeError("chat response omitted session id")
+        print(json.dumps({"observation": "session_started", "session_id": session_id,
+                          "url": f"{base}/?session_id={session_id}"}), flush=True)
         names: list[str] = []
         payloads: list[tuple[str, dict[str, Any]]] = []
         event = ""
-        for raw in response.iter_lines(decode_unicode=True):
+        for raw in response.iter_lines(decode_unicode=True, chunk_size=1):
             line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
             if not line:
                 event = ""
             elif line.startswith("event:"):
                 event = line[6:].strip()
                 names.append(event)
-            elif line.startswith("data:") and event in {"turn_start", "turn_end", "suspended", "error"}:
-                payloads.append((event, json.loads(line[5:])))
+            elif line.startswith("data:"):
+                value = json.loads(line[5:])
+                if event in {"turn_start", "turn_end", "suspended", "error"}:
+                    payloads.append((event, value))
+                if event in {"turn_start", "tool_call", "tool_result", "products_changed", "text_delta", "turn_end"}:
+                    observations.append({"event": event, "observed_ms": round((time.monotonic() - started) * 1000, 3),
+                        **({"tool_call_id": value.get("tool_call_id"), "tool": value.get("name"), "duration_ms": value.get("duration_ms")} if event in {"tool_call", "tool_result"} else {})})
+                if event == "products_changed":
+                    print(json.dumps({"observation": event, "session_id": session_id,
+                                      "observed_ms": observations[-1]["observed_ms"]}), flush=True)
     terminals = [value for name, value in payloads if name == "turn_end"]
     if names.count("turn_start") != 1 or names.count("turn_end") != 1 or len(terminals) != 1:
         raise RuntimeError(f"SSE terminal integrity failure: {session_id}")
@@ -86,7 +124,7 @@ def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
     if terminals[0].get("status") not in {"completed","suspended","failed","cancelled"}:
         raise RuntimeError(f"SSE terminal status is invalid: {session_id}")
     return {
-        "session_id": session_id, "events": names,
+        "session_id": session_id, "events": names, "client_observations": observations,
         "terminal": terminals[0].get("status"), "run_state": durable,
         "turn_id":terminals[0]["turn_id"],"terminal_payload":terminals[0],
         "suspended": next((value for name, value in payloads if name == "suspended"), None),
@@ -115,7 +153,7 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
             raise RuntimeError("accepted answer file identity mismatch")
         answer = json.loads(path.read_text(encoding="utf-8"))
         body_sha = "sha256:" + hashlib.sha256(answer["body"].encode("utf-8")).hexdigest()
-        if (answer.get("schema") != "answer_bindings.v2" or answer.get("session_id") != session_id
+        if (answer.get("schema") not in {"answer_bindings.v2", "answer_bindings.v3"} or answer.get("session_id") != session_id
                 or answer["answer_id"] != ref["answer_id"] or body_sha != ref["content_sha256"]
                 or answer["content_sha256"] != body_sha or answer["snapshot_digest"] != ref["snapshot_digest"]):
             raise RuntimeError("accepted answer binding mismatch")
@@ -158,11 +196,20 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
         raise RuntimeError("public projection contains an unowned answer identity")
     if projection_errors:
         raise ScenarioFailure("scenario_integrity_failure", "public projection differs from accepted answer: " + ",".join(projection_errors))
-    return {"session":session,"analysis":analysis,"accepted_answers":answers,
+    from data_agent.session.workspace import persisted_receipt_identity_matches
+    source_checks = []
+    for answer in answers.values():
+        for name, identity in answer['source_snapshot'].get('data_identities', {}).items():
+            row = {'dataset':name,'identity':identity}
+            if any(all(old.get(k)==v for k,v in row.items()) for old in source_checks):
+                continue
+            source_checks.append({**row, 'current':persisted_receipt_identity_matches(
+                session_id, name, identity, sessions_root=run_dir/'sessions')})
+    return {"session":session,"analysis":analysis,"accepted_answers":answers,'source_identity_checks':source_checks,
             "owned_file_digests":files,"canonical_message_count":canonical_count}
 
 
-def _check_turn_publication(result: dict, snapshot: dict) -> None:
+def _check_turn_publication(result: dict, snapshot: dict) -> dict | None:
     """Assess the owned current reply; SSE and publication turn IDs differ."""
     if result["terminal"] != "completed":
         return
@@ -182,12 +229,77 @@ def _check_turn_publication(result: dict, snapshot: dict) -> None:
         raise ScenarioFailure("scenario_integrity_failure", "current SSE reply differs from its owned original")
     failed = [r["id"] for r in answer["source_snapshot"]["requirements"]
               if not r["withdrawn"] and (r.get("gap") or {}).get("status") == "failed"]
-    if failed:
-        raise ScenarioFailure("session_execution_failure", "unrecovered host execution failure: " + ",".join(failed))
+    outcomes = answer.get('requirement_outcomes')
+    if not isinstance(outcomes,list) or {o['requirement_id'] for o in outcomes} != {
+            r['id'] for r in answer['source_snapshot']['requirements']}:
+        raise RuntimeError('current accepted answer lacks complete owned business outcomes')
+    unfinished = [o['requirement_id'] for o in outcomes if o['status'] not in {'answered','withdrawn'}]
+    return {'status': 'failed' if unfinished or failed else 'passed', 'unfinished': unfinished,
+            'host_execution_failures': failed, 'answer_id': message['answer_id'], 'reply_id': reply_id}
 
 
-def _export_evidence(base: str, run_dir: Path, session_id: str, snapshot: dict) -> dict:
-    exported = _json("GET", base + f"/api/sessions/{session_id}/export?format=markdown")
+def _dependency_problem(dependencies, snapshot, observed):
+    """Frozen object prerequisites, independent of prose and previous scores."""
+    state = snapshot.get('analysis', {}).get('state', {})
+    requirements = {r['id']: r for r in state.get('answer_requirements', [])}
+    for dependency in dependencies:
+        kind = dependency['kind']
+        if kind in {'accepted_answer', 'confirmation'}:
+            prior = observed.get(dependency['turn'], {})
+            answer = snapshot.get('accepted_answers', {}).get(prior.get('answer_id'))
+            if answer is None:
+                return 'missing exact accepted baseline for turn ' + str(dependency['turn'])
+            if dependency.get('current_sources', True):
+                checks = snapshot.get('source_identity_checks')
+                if checks is not None and any(not any(row['dataset']==name and row['identity']==identity and row['current']
+                        for row in checks) for name,identity in answer['source_snapshot'].get('data_identities', {}).items()):
+                    return 'baseline input or derived product version is no longer current'
+                for req in answer['source_snapshot']['requirements']:
+                    if req.get('withdrawn'):
+                        continue
+                    current = requirements.get(req['id'])
+                    if current is None or current.get('lifecycle_status') != 'active':
+                        return 'baseline original owner is unavailable or withdrawn'
+                    if current.get('source_binding', {}).get('stale_source_dependencies'):
+                        return 'baseline business still has stale derived dependencies'
+                    if req.get('answer_style') or req.get('answer_constraint'):
+                        continue
+                    inputs = req.get('business_context', {}).get('source_data_identities',
+                        answer['source_snapshot'].get('data_identities', {}))
+                    if any(current.get('source_data_identities', {}).get(n) != identity for n,identity in inputs.items()):
+                        return 'baseline source version no longer matches its original owner'
+            if kind == 'confirmation':
+                cid = prior.get('confirmation_id')
+                if not cid or not any(r['confirmation_id'] == cid and r['status'] == 'resolved'
+                                      for r in answer['source_snapshot'].get('confirmation_refs', [])):
+                    return 'missing exact resolved confirmation prerequisite'
+            count = dependency.get('charts', 0)
+            if count and len([a for a in answer.get('artifact_refs', []) if a.get('type') == 'chart']) < count:
+                return 'missing original chart identities for preservation action'
+        elif kind == 'business':
+            roots = [r for r in requirements.values() if r.get('request_root') and r.get('lifecycle_status') == 'active'
+                     and r.get('business_requirement_id') == r['id']
+                     and set(dependency['sources']).issubset(r.get('business_scope', {}).get('datasets', []))]
+            if len(roots) != 1:
+                return 'missing unique original business/source prerequisite'
+            if dependency.get('hypotheses') and not any(h.get('business_requirement_id') == roots[0]['id']
+                    and h.get('dataset') in dependency['sources'] for h in state.get('hypothesis_sets', [])):
+                return 'missing original candidate audit prerequisite'
+        else:
+            raise RuntimeError('unknown frozen dependency kind')
+    return None
+
+
+def _export_evidence(base: str, run_dir: Path, session_id: str, snapshot: dict, *, reply_id=None) -> dict:
+    if reply_id:
+        owners = [m for m in snapshot['session']['messages'] if m.get('reply_id') == reply_id and m.get('answer_id')]
+        if len(owners) != 1:
+            raise ScenarioFailure('scenario_integrity_failure', 'exact export reply has no unique accepted owner')
+        ids = [owners[0]['answer_id']]
+        exported = _json('POST', base + f'/api/sessions/{session_id}/export-reply', json={'reply_id':reply_id,'format':'markdown'})
+    else:
+        ids = list(snapshot['accepted_answers'])
+        exported = _json("GET", base + f"/api/sessions/{session_id}/export?format=markdown")
     if exported.get("status") != "exported":
         return {"response": exported, "content_verified":False}
     relative = Path(exported["artifact_path"])
@@ -208,9 +320,9 @@ def _export_evidence(base: str, run_dir: Path, session_id: str, snapshot: dict) 
     text=response.content.decode("utf-8")
     # Compare decoded content across platform line endings; the download byte digest stays exact.
     text=text.replace("\r\n","\n")
-    preserved=bool(snapshot["accepted_answers"]) and all(answer["body"].replace("\r\n","\n").strip() in text for answer in snapshot["accepted_answers"].values())
+    preserved=bool(ids) and all(snapshot['accepted_answers'][aid]['body'].replace("\r\n","\n") in text for aid in ids)
     return {"response":exported,"download_sha256":_sha(own),"download_bytes":len(response.content),
-            "content_verified":preserved,"accepted_answer_ids":list(snapshot["accepted_answers"])}
+            "content_verified":preserved,"accepted_answer_ids":ids, **({'reply_id':reply_id} if reply_id else {})}
 
 
 def _choice(suspension: dict[str, Any], frozen_action: str | dict) -> str | None:
@@ -252,24 +364,83 @@ def _choice(suspension: dict[str, Any], frozen_action: str | dict) -> str | None
     return selected.group(1)
 
 
-def _ledger_state(base: str, cap: int) -> dict[str, int]:
+def _closed_stream_proofs(events, run_dir):
+    owners = {}
+    starts = {r.get("call_number"):r for r in events if r.get("event") == "started"}
+    for row in events:
+        if row.get("event") != "stream_failed" or row.get("recoverable") is not True: continue
+        number = row.get("call_number"); start = starts.get(number, {})
+        if (run_dir is None or not row.get("session_id") or row.get("session_id") != start.get("session_id")
+                or row.get("reader_unwound") is not True or row.get("stream_closed") is not True
+                or row.get("transport_closed") is not True or row.get("response_complete") is not False
+                or type(row.get("received_chunks")) is not int):
+            raise RuntimeError("Closed stream isolation lacks owner/transport proof")
+        root = Path(run_dir).resolve()
+        for record, kind in ((start,"request"),(row,"response")):
+            name = f"provider-requests/{number:04d}-{kind}.json"
+            path = root / name
+            if (record.get(kind+"_path") != name or path.is_symlink()
+                    or not path.resolve().is_relative_to(root) or _sha(path) != record.get(kind+"_sha256")):
+                raise RuntimeError("Closed stream original SHA/path mismatch")
+        chunks = json.loads((root / row["response_path"]).read_text("utf-8"))
+        if not isinstance(chunks,list) or len(chunks) != row["received_chunks"]:
+            raise RuntimeError("Closed stream original chunks mismatch")
+        owners[number] = row["session_id"]
+    return owners
+
+
+def _current_failure_owners(ledger, new_failures, session_id):
+    owners = ledger.get("closed_stream_sessions", {})
+    if any(number in owners and owners[number] != session_id for number in new_failures):
+        raise RuntimeError("Closed stream failure belongs to another session")
+
+
+def _ledger_state(base: str, cap: int, run_dir: Path | None = None) -> dict[str, Any]:
     response = requests.get(base + "/p08-ledger", timeout=30)
     response.raise_for_status()
     events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
     started = [item.get("call_number") for item in events if item.get("event") == "started"]
     dispatched = [item.get("call_number") for item in events if item.get("event") == "dispatched"]
-    failed = [item.get("call_number") for item in events if item.get("event") == "failed"]
+    stream_owners = _closed_stream_proofs(events, run_dir)
+    failed = [item.get("call_number") for item in events if item.get("event") in {"failed","stream_failed"}]
+    closed = [item["call_number"] for item in events if item.get("event") == "failed"
+              and item.get("transport_closed") is True and item.get("recoverable") is True] + list(stream_owners)
+    resolved_deadlines = {item["call_number"] for item in events if item.get("event") == "failed"
+                          and item.get("deadline_resolved") is True and item.get("call_number") in closed}
     settled = [item.get("call_number") for item in events
                if item.get("event") in {"completed", "stream_exhausted"}]
-    interrupted = [item for item in events
-                   if item.get("event") in {"stream_failed", "stream_closed", "gate_fault"}]
+    interrupted = [item for item in events if item.get("event") in {"stream_failed", "stream_closed"} and item.get("call_number") not in stream_owners
+        or item.get("event") == "gate_fault" and not (
+            item.get("reason") == "host_deadline_exceeded" and item.get("call_numbers")
+            and set(item["call_numbers"]).issubset(resolved_deadlines))]
     denied = [item for item in events if item.get("event") == "denied"]
+    scenario_limits = {}
+    reached = []
+    for row in events:
+        if row.get('event')=='scenario_started':
+            name=row['scenario']
+            if name in scenario_limits or row.get('cap')!=20:
+                raise RuntimeError('invalid scenario budget identity')
+            scenario_limits[name]=[]
+        elif row.get('event')=='started' and scenario_limits:
+            name=row.get('scenario')
+            if name not in scenario_limits or row.get('scenario_call_number')!=len(scenario_limits[name])+1:
+                raise RuntimeError('Provider call has no sequential frozen scenario owner')
+            scenario_limits[name].append(row['call_number'])
+            if len(scenario_limits[name])>20:raise RuntimeError('scenario physical budget exceeded')
+        elif row.get('event')=='scenario_cap_reached':
+            if row.get('scenario') not in scenario_limits or len(scenario_limits[row['scenario']])!=20 or row.get('physical_calls')!=20:
+                raise RuntimeError('scenario cap stop has no exact physical-call proof')
+            reached.append(row['scenario'])
     if (len(started) > cap or started != list(range(1, len(started) + 1))
-            or sorted(dispatched) != started or sorted(settled) != started
-            or failed or denied or interrupted):
+            or sorted(dispatched) != sorted(settled + list(stream_owners)) or sorted(settled + closed) != started
+            or sorted(failed) != sorted(closed) or denied or interrupted):
         raise RuntimeError("Provider ledger has a missing, failed, denied or excess call")
     return {"started": len(started), "dispatched": len(dispatched),
-            "completed": len(settled), "failed": len(failed), "denied": len(denied)}
+            "completed": len(settled), "failed": len(failed), "denied": len(denied),
+            **({"scenario_cap_reached":sorted(set(reached)),"scenario_counts":{s:len(v) for s,v in scenario_limits.items()}} if scenario_limits else {}),
+            **({"closed_failure_calls": closed} if closed else {}),
+            **({"closed_stream_sessions": stream_owners} if stream_owners else {})}
 
 
 def _preflight(root: Path, run_dir: Path, base: str) -> dict[str, Any]:
@@ -288,13 +459,27 @@ def _preflight(root: Path, run_dir: Path, base: str) -> dict[str, Any]:
     spec = importlib.util.spec_from_file_location("p08_frozen_launcher", Path(__file__).with_name("run_p08_real_matrix.py"))
     launcher = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launcher)
-    launcher._require_clean_source(root)
+    diagnostic = freeze.get("batch_kind") == "diagnostic"
+    if diagnostic and freeze.get('scenario_call_caps') != {s:20 for s in freeze.get('execution_scope', [])}:
+        raise RuntimeError('diagnostic scenario physical budgets differ from freeze')
+    if diagnostic:
+        if freeze.get("call_cap", 0) > 20 * len(freeze.get("execution_scope", [])) or freeze.get("diagnostic_identity") != launcher._diagnostic_identity(root):
+            raise RuntimeError("diagnostic candidate/budget changed")
+        snapshot = freeze.get("source_snapshot", {})
+        archive = (root / snapshot.get("path", "")).resolve()
+        if not archive.is_relative_to(run_dir) or _sha(archive) != snapshot.get("sha256"):
+            raise RuntimeError("diagnostic source snapshot changed")
+        if any(not (root / name).is_file() or _sha(root / name) != sha for name, sha in snapshot.get("files", {}).items()):
+            raise RuntimeError("diagnostic complete candidate changed")
+    else:
+        launcher._require_clean_source(root)
     if freeze.get("source_inventory") != launcher._source_inventory(root) or freeze.get("runtime_environment") != launcher._runtime_environment():
         raise RuntimeError("frozen source/runtime changed before HTTP controls")
     scope = freeze.get("execution_scope", freeze.get("matrix"))
-    if scope != freeze.get("matrix") or scope != ["M01","M02","M03","M04","M05","M06"]:
+    expected_scope = ([s for s in freeze["matrix"] if s in freeze.get("diagnostic_selection", {})] if diagnostic else freeze.get("matrix"))
+    if (scope != expected_scope or not scope or not diagnostic and scope != ["M01","M02","M03","M04","M05","M06"]):
         raise RuntimeError("invalid frozen scenario scope")
-    if scope == ["M06"] and freeze.get("supplement_of", {}).get("scenario") != "M06":
+    if not diagnostic and scope == ["M06"] and (freeze.get("supplement_of") or {}).get("scenario") != "M06":
         raise RuntimeError("M06-only scope lacks a bound supplement")
     if base != f"http://127.0.0.1:{freeze['operator_protocol']['service_port']}":
         raise RuntimeError("base URL differs from frozen port")
@@ -316,11 +501,14 @@ def _visual_checkpoint(base: str, freeze: dict, evidence: Path, scenario: str, s
     if protocol.get("control_route") != "combined_http_api_browser":return
     if protocol.get("visual_checkpoint") != "closed_ledger_stdin_v2":
         raise RuntimeError("combined route lacks frozen visual checkpoint protocol")
-    ledger=_ledger_state(base,freeze["call_cap"])
+    ledger=_ledger_state(base,freeze["call_cap"],evidence.parent)
     _record(evidence,{"scenario":scenario,"session_id":session_id,"checkpoint":checkpoint,"action":"visual_checkpoint_ready","provider_calls":ledger})
     print(json.dumps({"visual_checkpoint":scenario,"session_id":session_id,"checkpoint":checkpoint,"url":f"{base}/?session_id={session_id}"}),flush=True)
     # Same process and ledger; no replay, restart or Provider dispatch occurs here.
-    reply=json.loads(input())
+    try:
+        reply=json.loads(input())
+    except EOFError as exc:
+        raise RuntimeError('visual checkpoint requires a retained interactive stdin; start the driver in a PTY') from exc
     if (set(reply)!={"scenario","session_id","checkpoint","visual_status","evidence_path","evidence_sha256"}
             or reply["scenario"]!=scenario or reply["session_id"]!=session_id
             or reply["checkpoint"]!=checkpoint
@@ -332,10 +520,21 @@ def _visual_checkpoint(base: str, freeze: dict, evidence: Path, scenario: str, s
     receipt=json.loads(path.read_text("utf-8"))
     if any(receipt.get(k)!=reply[k] for k in ("scenario","session_id","checkpoint")) or receipt.get("status")!=reply["visual_status"]:
         raise RuntimeError("visual receipt differs from its checkpoint identity")
+    checks=receipt.get("checks",{})
+    if not isinstance(checks,dict):
+        raise RuntimeError("visual receipt checks must be an object")
+    if receipt["status"]=="passed":
+        expected=list(protocol.get("visual_checks",{}).get("confirmation" if checkpoint.startswith("confirmation:") else "scenario_end",[]))
+        if checkpoint=="scenario_end" and set(freeze["scenario_inputs"][scenario].get("actions",[])) & {'export_markdown','export_reply_markdown'}:
+            expected.append("exports")
+        if not expected or any(checks.get(k)!="passed" for k in expected) or not receipt.get("evidence"):
+            raise RuntimeError("visual pass lacks frozen checks or actual evidence")
     _record(evidence,{"scenario":scenario,"session_id":session_id,"action":"visual_checkpoint_result",**reply})
 
 
 def main() -> None:
+    global _STREAM_READ_TIMEOUT_SECONDS, _HTTP_ORIGINALS_ROOT
+    _HTTP_ORIGINALS_ROOT = None
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--run-dir", type=Path, required=True)
@@ -344,9 +543,27 @@ def main() -> None:
     run_dir = args.run_dir.resolve()
     base = args.base_url.rstrip("/")
     freeze = _preflight(root, run_dir, base)
+    if freeze.get('operator_protocol', {}).get('control_route') == 'combined_http_api_browser' and not sys.stdin.isatty():
+        raise RuntimeError('combined visual route requires retained PTY stdin before any upload or Provider activity')
+    _STREAM_READ_TIMEOUT_SECONDS = freeze.get("operator_protocol", {}).get("http_stream_read_timeout_seconds", 190)
     evidence = run_dir / "http-matrix.jsonl"
+    _HTTP_ORIGINALS_ROOT = run_dir
     fixture_dir = run_dir / "fixtures"
     seen_sessions: set[str] = set()
+    seen_closed_failures: set[int] = set()
+
+    def reconcile_turn(scenario_id, session_id, turn):
+        ledger = _ledger_state(base, freeze["call_cap"], run_dir)
+        if scenario_id in ledger.get('scenario_cap_reached', []):
+            raise ScenarioFailure('scenario_call_limit','本场景已达到冻结的20次物理调用上限；不续调。')
+        failures = set(ledger.get("closed_failure_calls", []))
+        new = failures - seen_closed_failures
+        _current_failure_owners(ledger, new, session_id)
+        seen_closed_failures.update(failures)
+        _record(evidence, {"scenario": scenario_id, "session_id": session_id,
+                           "turn": turn, "action": "turn_ledger_reconciled", "provider_calls": ledger})
+        if new:
+            raise ScenarioFailure("closed_provider_failure", "closed Provider failure; dependent session stopped: " + str(sorted(new)))
 
     scope = freeze.get("execution_scope", freeze["matrix"])
     def stop(index, scenario_id, session_id, exc):
@@ -356,16 +573,47 @@ def main() -> None:
 
     for index, scenario_id in enumerate(scope):
         spec = freeze["scenario_inputs"][scenario_id]
+        if freeze.get('scenario_call_caps'):
+            selected = _json('POST',base+'/p08-scenario',json={'scenario':scenario_id})
+            if selected != {'scenario':scenario_id,'cap':20}:
+                raise RuntimeError('scenario budget activation differs from freeze')
         session_id: str | None = None
         errors: list[str] = []
+        observed = {}
+        last_snapshot = {}
+        def score_turn(turn, result, snapshot, confirmation_id=None):
+            score = _check_turn_publication(result, snapshot)
+            if score is not None:
+                observed[turn] = {**score, 'confirmation_id': confirmation_id}
+                _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
+                    'action': 'turn_publication_assessment', **score})
+                if score['status'] != 'passed':
+                    errors.append('turn ' + str(turn) + ': unfinished original business outcomes: ' + ','.join(score['unfinished']))
+        def action_allowed(action):
+            dependencies = spec.get('action_dependencies', {}).get(action, [])
+            problem = _dependency_problem(dependencies, last_snapshot, observed)
+            if problem:
+                errors.append(action + ': blocked: ' + problem)
+                _record(evidence, {'scenario': scenario_id, 'session_id': session_id,
+                    'action': action, 'classification': 'blocked_dependent_path', 'reason': problem})
+            return problem is None
         try:
             for number, prompt in enumerate(spec["prompts"], 1):
+                dependencies = spec.get('dependencies', {}).get(str(number), [])
+                problem = _dependency_problem(dependencies, last_snapshot, observed)
+                _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': number,
+                    'action': 'dependency_check', 'dependencies': dependencies, 'status': 'blocked' if problem else 'ready', 'reason': problem})
+                if problem:
+                    errors.append('turn ' + str(number) + ': blocked: ' + problem)
+                    _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': number,
+                        'classification': 'blocked_dependent_path', 'reason': problem})
+                    continue
                 stages = [stage for stage in spec.get("upload_stages", [])
                           if stage.get("before_prompt") == number]
                 if len(stages) > 1:
                     raise RuntimeError("duplicate frozen upload stage")
                 names = (stages[0]["fixtures"] if stages else
-                         spec["fixtures"] if number == 1 and not spec.get("upload_stages") else [])
+                         spec["fixtures"] if number == 1 and "upload_stages" not in spec else [])
                 tickets = [_upload(base, fixture_dir / name, freeze["fixtures"][name])
                            for name in names]
                 body: dict[str, Any] = {"message": prompt}
@@ -386,7 +634,9 @@ def main() -> None:
                 _record(evidence, {"scenario": scenario_id, "turn": number, "action": "current_publication_snapshot", "session_id": session_id, **snapshot})
                 if result["terminal"] not in {"completed", "suspended"}:
                     raise ScenarioFailure("session_execution_failure",f"turn {number}: {result['terminal']}")
-                _check_turn_publication(result, snapshot)
+                score_turn(number, result, snapshot)
+                last_snapshot = snapshot
+                reconcile_turn(scenario_id, session_id, number)
                 frozen_confirmation = spec.get("confirmations", {}).get(str(number))
                 if frozen_confirmation and result["terminal"] != "suspended":
                     raise ScenarioFailure("missing_confirmation",f"turn {number}: required business confirmation absent")
@@ -417,9 +667,11 @@ def main() -> None:
                             **resumed_snapshot})
                         if resumed["terminal"] != "completed":
                             raise ScenarioFailure("session_execution_failure",f"resume: {resumed['terminal']}")
-                        _check_turn_publication(resumed, resumed_snapshot)
+                        score_turn(number, resumed, resumed_snapshot, suspended['confirmation_id'])
+                        last_snapshot = resumed_snapshot
+                        reconcile_turn(scenario_id, session_id, f"{number}-resume")
             if session_id:
-                if "compact_context" in spec["actions"]:
+                if "compact_context" in spec["actions"] and action_allowed("compact_context"):
                     before = _snapshot(base, run_dir, session_id)
                     compacted = _json("POST", base + "/api/compact", json={"session_id": session_id})
                     after = _snapshot(base, run_dir, session_id)
@@ -430,13 +682,27 @@ def main() -> None:
                     _record(evidence, {"scenario": scenario_id, "action": "compact_context", "session_id":session_id,
                                        "response": compacted,"before":before,"after":after,
                                        "model_history_shortened":shortened,"public_originals_preserved":preserved})
-                if "export_markdown" in spec["actions"]:
+                if "export_markdown" in spec["actions"] and action_allowed("export_markdown"):
                     exported = _export_evidence(base, run_dir, session_id, _snapshot(base, run_dir, session_id))
                     _record(evidence, {"scenario": scenario_id, "action": "export_markdown", "session_id":session_id,
                                        **exported})
                     if not exported["content_verified"]:
                         raise ScenarioFailure("scenario_integrity_failure", "owned export does not retain all accepted original bodies")
+                for export_spec in spec.get('reply_exports', []):
+                    rows = [json.loads(line) for line in evidence.read_text('utf-8').splitlines()]
+                    owners = [r for r in rows if r.get('scenario') == scenario_id and r.get('session_id') == session_id
+                              and r.get('turn') == export_spec['turn'] and not r.get('action') and r.get('terminal') == 'completed']
+                    if len(owners) != 1 or export_spec['format'] != 'markdown':
+                        raise ScenarioFailure('scenario_integrity_failure', 'frozen reply export has no unique completed turn')
+                    exported = _export_evidence(base, run_dir, session_id, _snapshot(base, run_dir, session_id),
+                                               reply_id=owners[0]['terminal_payload']['reply_id'])
+                    _record(evidence, {'scenario':scenario_id, 'session_id':session_id, 'action':'export_reply_markdown',
+                                      'turn':export_spec['turn'], **exported})
+                    if not exported['content_verified']:
+                        raise ScenarioFailure('scenario_integrity_failure', 'exact reply export differs from accepted original')
                 state = _json("GET", base + f"/api/sessions/{session_id}")
+                if 'refresh' in spec['actions']:
+                    action_allowed('refresh')
                 _record(evidence, {"scenario": scenario_id, "action": "persisted_reload",
                                    "session_id": session_id, "run_state": state.get("run_state"),
                                    "message_count": len(state.get("messages") or []), "errors": errors})
@@ -446,13 +712,18 @@ def main() -> None:
             errors.append(str(exc))
             _record(evidence,{"scenario":scenario_id,"session_id":session_id,"classification":"scenario_failure",
                 "code":exc.code,"error":str(exc),"blocked_from_turn":number+1,"remaining_actions":"blocked_dependent_path"})
+            for blocked_turn in range(number + 1, len(spec['prompts']) + 1):
+                _record(evidence, {'scenario':scenario_id,'session_id':session_id,'turn':blocked_turn,
+                    'classification':'blocked_dependent_path','reason':'failed session cannot be resumed: '+str(exc)})
         except Exception as exc:
             stop(index, scenario_id, session_id, exc)
             raise
         if session_id:
             seen_sessions.add(session_id)
         try:
-            ledger = _ledger_state(base, freeze["call_cap"])
+            ledger = _ledger_state(base, freeze["call_cap"], run_dir)
+            _current_failure_owners(ledger, set(ledger.get("closed_failure_calls", [])) - seen_closed_failures, session_id)
+            seen_closed_failures.update(ledger.get("closed_failure_calls", []))
         except Exception as exc:
             stop(index, scenario_id, session_id, exc)
             raise

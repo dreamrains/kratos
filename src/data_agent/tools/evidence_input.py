@@ -85,6 +85,21 @@ EVIDENCE_INPUT_SCHEMA = {
     },
 }
 
+# Explicit executable identities already select this runtime contract. The
+# public definition must tell the model the same conditional required fields.
+from data_agent.agent.evidence_contracts import executable_evidence_schema
+_EXECUTABLE_SCHEMA = executable_evidence_schema()
+for _name, _schema in _EXECUTABLE_SCHEMA["properties"].items():
+    EVIDENCE_INPUT_SCHEMA["properties"].setdefault(_name, _schema)
+EVIDENCE_INPUT_SCHEMA["allOf"] = [{
+    "if": {"anyOf": [{"required": ["plan_id"]}, {"required": ["step_id"]}]},
+    "then": _EXECUTABLE_SCHEMA,
+}, {
+    "if": {"required": ["derived_measurements"]},
+    "then": {"required": ["measurements"], "properties": {
+        "measurements": _EXECUTABLE_SCHEMA["properties"]["measurements"]}},
+}]
+
 
 def validate_input(payload):
     from jsonschema import Draft7Validator
@@ -96,4 +111,5 @@ def validate_input(payload):
     only_confidence = all(list(e.path) == ["confidence"] for e in errors)
     return {"error": "EvidenceRecord 参数错误；请修正以下字段后重试同一证据，无需重新计算或请求用户确认。",
             "error_type": "invalid_confidence" if only_confidence else "invalid_evidence_arguments",
+            "phase": "admission", "fault_scope": "call", "recoverability": "correct_proposal",
             "details": details, "allowed": CONFIDENCE if only_confidence else None}

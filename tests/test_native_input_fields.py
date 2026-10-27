@@ -1,0 +1,253 @@
+"""Authored field-risk oracles, using actual producer originals and admission.
+
+The expected dependencies below are fixed from public method semantics before
+execution. They are never generated from the callback under test. These kernel
+routes supplement the original Q12 HTTP producer/resume/export scenario; they
+do not sign natural-model semantic or browser acceptance.
+"""
+import json
+
+import pandas as pd
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
+
+
+PERIODS = {'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'}
+RISK_CASES = [
+    ('compare_periods', {'date_col': 'day', 'metrics': 'profit', **PERIODS}, 'day'),
+    ('regression_analysis', {'target_col': 'profit', 'features': 'amount'}, 'amount'),
+    ('ab_test', {'group_col': 'group', 'metric_col': 'profit', 'unit_col': 'user_id'}, 'user_id'),
+    ('curve_fitting', {'x_col': 'amount', 'y_col': 'profit'}, 'amount'),
+    ('transform_data', {'operation': 'filter', 'condition': 'amount > 0'}, 'amount'),
+    ('derive_field', {'field_name': 'ratio', 'expression': 'profit / amount'}, 'amount'),
+    ('derive_features', {'feature_type': 'ratio_features', 'params': '{"numerator":"profit","denominator":"amount"}'}, 'amount'),
+    ('create_chart', {'chart_type': 'bar', 'data': 'field_source', 'x_col': 'group', 'y_col': 'profit', 'aggregation': 'sum'}, 'group'),
+]
+INVALID_INPUT_CASES = [
+    ('curve_fitting', {'name': 'field_source', 'x_col': 'absent', 'y_col': 'profit'}, 'column_missing'),
+    ('regression_analysis', {'name': 'field_source', 'target_col': 'profit', 'features': 'amount,absent'}, 'invalid_features'),
+    ('classification', {'name': 'field_source', 'target_col': 'group', 'features': 'amount,absent'}, 'invalid_features'),
+    ('create_chart', {'data': 'field_source', 'chart_type': 'bar', 'x_col': 'absent', 'y_col': 'amount'}, 'chart_validation'),
+]
+
+
+def _source(loop):
+    frame = pd.DataFrame({'day': pd.date_range('2026-09-01', periods=12),
+        'amount': [10] * 6 + [20] * 6, 'Amount': list(range(101, 113)),
+        'profit': list(range(1, 13)), 'group': ['A', 'B'] * 6,
+        'user_id': list(range(12))})
+    loop.context.workspace.add('field_source', frame)
+    loop.context.workspace.persist_dataset(loop.session_id, 'field_source')
+    loop.context.workspace.save_meta(loop.session_id)
+    return frame
+
+
+def _producer_risk(loop, frame, column, suggestion='ambiguous_numeric'):
+    # Invoke the retained production writer: no handcrafted compact state,
+    # fake artifact path, bypassed SHA, or fixture-generated confirmation.
+    from data_agent.tools.data_io import _record_trust_workflow
+    _record_trust_workflow(session_id=loop.session_id,
+        state=loop.context.analysis_state, dataset='field_source', df=frame,
+        applied=[], needs_confirm=[{'column': column, 'action': suggestion, 'suggested_type': suggestion,
+            'requires_confirmation': True, 'reason': 'Authored unresolved field interpretation.'}],
+        quality={}, interpretation_data={}, detail_path='')
+
+
+def _begin_business(loop, route):
+    receipt, result = native_tool_receipt(loop, route, 'start_analysis', {'datasets': ['field_source']})
+    assert receipt and result['status'] == 'started', result
+
+
+@pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
+@pytest.mark.parametrize('tool,arguments,risk_field', RISK_CASES)
+def test_real_producer_field_risk_suspends_before_execution(engine, route, tool, arguments, risk_field):
+    loop, _ = engine
+    frame = _source(loop)
+    kernel_request_frame(loop, ['start_analysis', tool], '执行明确字段方法，保留当前原来源及确认义务。')
+    _producer_risk(loop, frame, risk_field)
+    _begin_business(loop, route)
+    args = dict(arguments)
+    if tool != 'create_chart':
+        args['name'] = 'field_source'
+    before = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str)
+    receipt, result = native_tool_receipt(loop, route, tool, args)
+    assert receipt == '' and result['status'] == 'suspended', result
+    assert json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str) == before
+    assert risk_field in result['question']
+
+
+@pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
+@pytest.mark.parametrize('control', ['unrelated_profit', 'exact_case', 'rows'])
+def test_unrelated_field_and_exact_rows_keep_their_original_execution(engine, route, control):
+    loop, _ = engine
+    frame = _source(loop)
+    tool = 'compare_periods' if control == 'unrelated_profit' else 'describe_dataset'
+    kernel_request_frame(loop, ['start_analysis', tool], '仅交付明确选择的独立原结果。')
+    _producer_risk(loop, frame, 'amount')
+    _begin_business(loop, route)
+    args = ({'name': 'field_source', 'date_col': 'day', 'metrics': 'profit', **PERIODS}
+        if control == 'unrelated_profit' else {'name': 'field_source', 'sum_columns': ['Amount']}
+        if control == 'exact_case' else {'name': 'field_source', 'record_count': True, 'sum_columns': []})
+    receipt, result = native_tool_receipt(loop, route, tool, args)
+    assert receipt and result.get('status') != 'suspended', result
+    if control == 'unrelated_profit':
+        assert result['metrics']['profit']['exact_aggregates'] == {'period_a': 21.0, 'period_b': 57.0, 'diff': 36.0}
+    elif control == 'exact_case':
+        assert next(field for field in result['field_statistics'] if field['name'] == 'Amount')['stats']['sum'] == 1278
+    else:
+        assert result['shape']['rows'] == 12
+
+
+@pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
+@pytest.mark.parametrize('tool,arguments,error_code', INVALID_INPUT_CASES)
+def test_invalid_explicit_input_does_not_execute_or_poison_next_call(engine, route, tool, arguments, error_code):
+    loop, _ = engine
+    frame = _source(loop)
+    kernel_request_frame(loop, ['start_analysis', tool, 'compare_periods'])
+    _producer_risk(loop, frame, 'amount')
+    _begin_business(loop, route)
+    before = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str)
+    receipt, error = native_tool_receipt(loop, route, tool, arguments)
+    assert not receipt and error['code'] == error_code, error
+    assert error['fault_scope'] == 'call' and error['recoverability'] == 'correct_proposal', error
+    assert json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str) == before
+    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+    receipt, result = native_tool_receipt(loop, route, 'compare_periods',
+        {'name': 'field_source', 'date_col': 'day', 'metrics': 'profit', **PERIODS})
+    assert receipt and result['metrics']['profit']['exact_aggregates']['diff'] == 36.0, result
+
+
+@pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
+def test_cohort_optional_event_label_is_not_a_value_dependency(engine, route):
+    loop, _ = engine
+    frame = _source(loop)
+    kernel_request_frame(loop, ['start_analysis', 'cohort_analysis'],
+        '按user_id与day交付原逐月留存；group只作事件列声明，不筛事件值。')
+    _producer_risk(loop, frame, 'group')
+    _begin_business(loop, route)
+    receipt, result = native_tool_receipt(loop, route, 'cohort_analysis',
+        {'name': 'field_source', 'user_col': 'user_id', 'time_col': 'day', 'event_col': 'group'})
+    assert receipt and result.get('status') != 'suspended', result
+    assert result['parameters']['event_col'] == 'group'
+    assert result['cohorts'] == [{'cohort': '2026-09', 'size': 12,
+        'retention': {'month_0': 100.0}, 'user_counts': {'month_0': 12}}]
+    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+
+
+@pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
+def test_confirmed_original_field_decision_is_reused_by_a_different_method(engine, route):
+    loop, _ = engine
+    frame = _source(loop)
+    kernel_request_frame(loop, ['start_analysis', 'compare_periods', 'describe_dataset'],
+        '比较amount两期合计，再交付同一amount全表合计；沿同一原业务。')
+    _producer_risk(loop, frame, 'amount')
+    _begin_business(loop, route)
+    receipt, active = native_tool_receipt(loop, route, 'compare_periods',
+        {'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS})
+    assert not receipt and active['status'] == 'suspended', active
+    service = loop._confirmation_runtime()
+    resolved = service.respond(session_id=loop.session_id, confirmation_id=active['confirmation_id'],
+        expected_version=active['version'], idempotency_key='original_amount_once', answer='amount按元，保持当前数值')
+    receipt, result = native_tool_receipt(loop, route, 'describe_dataset',
+        {'name': 'field_source', 'sum_columns': ['amount']})
+    assert receipt and next(field for field in result['field_statistics'] if field['name'] == 'amount')['stats']['sum'] == 180
+    records = service._store(loop.session_id).load_records()
+    assert list(records) == [resolved.confirmation_id]
+
+
+def test_python_unknown_dependencies_are_not_a_closed_empty_field_proof(engine):
+    loop, _ = engine
+    from data_agent.tools.registry import registry
+    assert registry.get('run_python').input_fields(loop.context,
+        {'name': 'orders', 'code': 'result_data = df.copy()'}) is None
+
+
+def test_pending_card_does_not_refresh_away_a_pre_admission_scope_error(engine, monkeypatch):
+    from data_agent.session.task_manager import task_manager
+    loop, _ = engine
+    frame = _source(loop)
+    kernel_request_frame(loop, ['start_analysis', 'compare_periods'], '比较amount两期合计，沿原字段确认。')
+    _producer_risk(loop, frame, 'amount')
+    _begin_business(loop, 'automatic')
+    arguments = {'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS}
+    receipt, active = native_tool_receipt(loop, 'automatic', 'compare_periods', arguments)
+    assert not receipt and active['status'] == 'suspended', active
+    service = loop._confirmation_runtime()
+    original_card = service.get(loop.session_id, active['confirmation_id']).to_dict()
+    # The controller is intentionally read-only. Inject the fault at the real
+    # TaskManager I/O owner used by its captured authoritative resolver.
+    original = task_manager._read_active_plans
+    refreshes = []
+    def fail_first_read():
+        refreshes.append('active_plan_read')
+        if len(refreshes) == 1:
+            raise RuntimeError('sensitive resolver I/O detail must not escape 9876')
+        return original()
+    monkeypatch.setattr(task_manager, '_read_active_plans', fail_first_read)
+    receipt, error = native_tool_receipt(loop, 'automatic', 'compare_periods', arguments)
+    assert not receipt and error['error_type'] == 'workspace_scope_guard_error', error
+    assert len(refreshes) == 1 and loop.context.workspace_scope.phase == 'error'
+    assert '9876' not in json.dumps(error)
+    assert service.get(loop.session_id, active['confirmation_id']).to_dict() == original_card
+    assert not any(r['tool_name'] == 'compare_periods' for r in loop.context.analysis_state.tool_receipts)
+    monkeypatch.setattr(task_manager, '_read_active_plans', original)
+    receipt, still_pending = native_tool_receipt(loop, 'automatic', 'compare_periods', arguments)
+    assert not receipt and still_pending['confirmation_id'] == active['confirmation_id'], still_pending
+
+
+def test_field_selection_uses_protected_guard_before_callback_under_class_shadow(engine, monkeypatch):
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.session.task_manager import task_manager
+    from data_agent.tools.registry import registry
+    loop, _ = engine
+    frame = _source(loop)
+    kernel_request_frame(loop, ['start_analysis', 'compare_periods'], '先比较profit，再选择amount原指标；不扩大读取域。')
+    _producer_risk(loop, frame, 'amount')
+    _begin_business(loop, 'automatic')
+    receipt, result = native_tool_receipt(loop, 'automatic', 'compare_periods',
+        {'name': 'field_source', 'date_col': 'day', 'metrics': 'profit', **PERIODS})
+    assert receipt, result
+    definition = registry.get('compare_periods')
+    arguments = {'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS}
+    declarations = definition.declare(loop.context, arguments)
+    task = task_manager.get(loop.context.workspace_scope.task_id)
+    assert task and task['dataset_inputs'] == ['field_source']
+    # Real authority now narrows the task to evidence-only synthesis. Its
+    # source names remain visible as metadata, but callbacks may not read raw.
+    task.update(combination_mode='synthesis', status='in_progress')
+    task_manager._save(task)
+    callbacks, shadows = [], []
+    original_fields = definition.input_fields
+    def field_reader(context, args):
+        callbacks.append('field_source')
+        return original_fields(context, args)
+    monkeypatch.setattr(definition, 'input_fields', field_reader)
+    monkeypatch.setattr(AgentLoop, '_current_task_scope_guard', lambda *args: shadows.append('public_shadow') or '')
+    before = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str)
+    with pytest.raises(ContractError) as rejected:
+        loop._confirm_native_input_fields(definition, arguments, declarations)
+    assert rejected.value.code == 'synthesis_cannot_read_raw_dataset'
+    assert callbacks == [] and shadows == []
+    assert json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True, default=str) == before
+
+
+@pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
+@pytest.mark.parametrize('use', ['numeric_value', 'dimension'])
+def test_original_category_suggestion_applies_to_actual_use_not_every_read(engine, route, use):
+    loop, _ = engine
+    frame = _source(loop)
+    tool = 'compare_periods' if use == 'numeric_value' else 'ab_test'
+    kernel_request_frame(loop, ['start_analysis', tool], '执行明确所选原指标或分组，不替换字段业务用途。')
+    _producer_risk(loop, frame, 'amount' if use == 'numeric_value' else 'group', 'category_maybe')
+    _begin_business(loop, route)
+    arguments = ({'name': 'field_source', 'date_col': 'day', 'metrics': 'amount', **PERIODS}
+        if use == 'numeric_value' else {'name': 'field_source', 'group_col': 'group', 'metric_col': 'profit'})
+    receipt, result = native_tool_receipt(loop, route, tool, arguments)
+    if use == 'dimension':
+        assert not receipt and result['status'] == 'suspended' and 'group' in result['question'], result
+    else:
+        assert receipt and result['metrics']['amount']['exact_aggregates'] == {'period_a': 60.0, 'period_b': 120.0, 'diff': 60.0}
+        assert not loop._confirmation_runtime()._store(loop.session_id).load_records()

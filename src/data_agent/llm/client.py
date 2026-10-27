@@ -6,6 +6,7 @@ import contextvars
 import queue
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator, Optional
 
@@ -20,22 +21,52 @@ from data_agent.llm.routing import normalize_model_id
 
 logger = logging.getLogger(__name__)
 
+# Opaque host correlation stays local; it is never a Provider argument or a
+# model-generated identifier. A stream owns this binding until it is closed.
+_request_frame = contextvars.ContextVar("llm_request_frame", default=None)
+_request_purpose = contextvars.ContextVar("llm_request_purpose", default="main")
+
+
+@contextmanager
+def bind_request_purpose(purpose):
+    if purpose not in {"main", "execution_authorization", "publication_review", "auxiliary"}:
+        raise ValueError("Unknown local LLM purpose")
+    token = _request_purpose.set(purpose)
+    try:
+        yield
+    finally:
+        _request_purpose.reset(token)
+
+
+@contextmanager
+def bind_request_frame(frame):
+    token = _request_frame.set(frame)
+    try:
+        yield
+    finally:
+        _request_frame.reset(token)
+
 
 class HardRequestTimeout(TimeoutError):
     """Host wall-clock deadline; intentionally not retryable while work may still be in flight."""
 
 
-class ToolCall:
-    __slots__ = ("id", "name", "arguments")
+class AuxiliaryRequestError(RuntimeError):
+    """A managed auxiliary request failed; stop its owning user turn."""
 
-    def __init__(self, id: str, name: str, arguments: dict[str, Any]):
+
+class ToolCall:
+    __slots__ = ("id", "name", "arguments", "raw_arguments")
+
+    def __init__(self, id: str, name: str, arguments: dict[str, Any], *, raw_arguments: str | None = None):
         self.id = id
         self.name = name
         self.arguments = arguments
+        self.raw_arguments = raw_arguments
 
 
 class Response:
-    __slots__ = ("text", "tool_calls", "finish_reason", "reasoning_content", "completion_tokens", "prompt_tokens", "cached_tokens", "estimated_cost")
+    __slots__ = ("text", "tool_calls", "finish_reason", "reasoning_content", "completion_tokens", "prompt_tokens", "cached_tokens", "estimated_cost", "request_frame")
 
     def __init__(
         self,
@@ -55,6 +86,7 @@ class Response:
         self.prompt_tokens = prompt_tokens
         self.cached_tokens = cached_tokens
         self.estimated_cost = None
+        self.request_frame = _request_frame.get()
 
     @property
     def has_tool_calls(self) -> bool:
@@ -78,9 +110,16 @@ StreamEvent = StreamTextDelta | StreamComplete
 
 
 def _convert_tools(tool_defs: list[dict]) -> list[dict]:
-    """将内部工具定义转换为 LiteLLM 的 tools 格式。"""
+    """Validate the actual emitted contracts before any external transport."""
+    from jsonschema import Draft7Validator
     result = []
+    names = set()
     for t in tool_defs:
+        name = t.get('name')
+        if not isinstance(name, str) or not name.strip() or name in names:
+            raise ValueError('Actual request contains an invalid or duplicate tool name')
+        names.add(name)
+        Draft7Validator.check_schema(t['parameters'])
         result.append({"type": "function", "function": t})
     return result
 
@@ -117,13 +156,14 @@ def _parse_response(resp: Any) -> Response:
     if message.tool_calls:
         for tc in message.tool_calls:
             args = tc.function.arguments
+            original_args = args if isinstance(args, str) else None
             if isinstance(args, str):
                 args = _sanitize(args)
                 try:
                     args = json.loads(args)
                 except json.JSONDecodeError:
                     args = {"raw": args}
-            tool_calls.append(ToolCall(id=tc.id, name=tc.function.name, arguments=args))
+            tool_calls.append(ToolCall(id=tc.id, name=tc.function.name, arguments=args, raw_arguments=original_args))
 
     usage = getattr(resp, "usage", None)
     counters = _usage_fields(usage)
@@ -157,7 +197,7 @@ class LLMClient:
         self.max_tokens = max_tokens if max_tokens is not None else cfg.max_tokens
         self._budget_config = cfg
         self.last_request_budget = None
-        self.timeout = timeout or self._DEFAULT_TIMEOUT
+        self.timeout = timeout if timeout is not None else cfg.llm_timeout_seconds
         self.temperature = temperature
         self.transport = transport
         self.request_policy = request_policy or RequestPolicy()
@@ -208,7 +248,7 @@ class LLMClient:
             import math
             if math.isfinite(amount):
                 response.estimated_cost = {"amount": amount, "currency": currency, "basis": "provider_usage_and_configured_endpoint_rates"}
-        logger.info("LLM usage", extra={"extra_data": {"model": self.model_id,
+        logger.info("LLM usage", extra={"extra_data": {"model": self.model_id, "purpose": _request_purpose.get(),
                     "prompt_tokens": prompt, "completion_tokens": output, "cached_tokens": cached,
                     "estimated_cost": response.estimated_cost}})
         return response
@@ -216,7 +256,7 @@ class LLMClient:
     def _request(self, kwargs):
         # Disable nested SDK retries: every physical attempt traverses this seam.
         self._admit_request(kwargs)
-        logger.info("LLM request budget", extra={"extra_data": {"model": self.model_id, **self.last_request_budget}})
+        logger.info("LLM request budget", extra={"extra_data": {"model": self.model_id, "purpose": _request_purpose.get(), **self.last_request_budget}})
         if self._cancelled.is_set():
             raise RuntimeError("LLM request cancelled before admission")
         result_queue: queue.Queue = queue.Queue(maxsize=1)
@@ -291,8 +331,8 @@ class LLMClient:
     def _base_kwargs(self, messages, tools=None, system=None):
         # Persistence/UI identity is local metadata, not a Provider field.
         messages = [
-            {k: v for k, v in message.items() if k not in {"reply_id", "publication_rejected"}}
-            for message in messages
+            {k: v for k, v in message.items() if k not in {"reply_id", "publication_rejected", "execution_error", "confirmation_display"}}
+            for message in messages if message.get("execution_internal") is not True
         ]
         kwargs = {"model": self.model_id, "messages": messages, "timeout": self.timeout}
         if self.max_tokens is not None:
@@ -434,7 +474,7 @@ class LLMClient:
                 arguments = json.loads(raw) if raw else {}
             except json.JSONDecodeError:
                 arguments = {"raw": raw}
-            calls.append(ToolCall(entry["id"], entry["name"], arguments))
+            calls.append(ToolCall(entry["id"], entry["name"], arguments, raw_arguments=entry['arguments']))
         if finish_reason is None:
             raise RuntimeError("Provider stream ended without finish_reason")
         yield StreamComplete(self._observe_response(Response(text=full_text, tool_calls=calls, finish_reason=finish_reason,

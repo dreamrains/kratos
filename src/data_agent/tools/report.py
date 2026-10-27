@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from data_agent.agent.publication.native import operation_deliveries
+
 import json
 import hashlib
 import base64
@@ -330,7 +332,8 @@ def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = No
 
 @registry.register(
     name="export_conversation",
-    description="Export the persisted public conversation snapshot as markdown, html or pdf. A standalone request uses the existing operation delivery with exact title/format/include_charts arguments. PDF conversion failure discloses an HTML fallback as partial, never successful PDF. Unknown formats are rejected before writing.",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"export_conversation"),
+    description="会话导出（export conversation）：导出已持久化的公开会话快照为Markdown、HTML或PDF。独立操作绑定原目标和精确title/format/include_charts参数；当前答案导出绑定已保存的原回复。PDF转换失败时HTML备份为部分完成，未知格式拒绝；不重算或改写原答案。",
     output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"],"effect":"conversation_export_with_verified_snapshot"},
     schema_overrides={"reply_target":{"enum":["conversation","current_answer"], "description":"current_answer queues an exact current AcceptedAnswer export after reliable persistence; never exports earlier messages as the current report"}},
 )
@@ -409,7 +412,8 @@ def _conversation_source(session_id, include_charts, bound=None):
                 verify_archives(nested, seen)
     verify_archives(prefix, set())
     current_schema = stored.get("publication_schema", "")
-    messages = public_messages(prefix if current_schema == "answer_bindings.v2" else stored.get("messages", []), session_id)
+    from data_agent.agent.publication.contracts import READABLE_SCHEMAS
+    messages = public_messages(prefix if current_schema in READABLE_SCHEMAS else stored.get("messages", []), session_id)
     answers = []
     for message in messages:
         if message.get("answer_ref"):

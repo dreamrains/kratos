@@ -3,9 +3,16 @@ from __future__ import annotations
 import sqlite3
 import threading
 from collections import OrderedDict
-from contextlib import closing
 from pathlib import Path
 from typing import Iterable
+
+
+class _KnowledgeConnection(sqlite3.Connection):
+    def __exit__(self, *error):
+        try:
+            return super().__exit__(*error)
+        finally:
+            self.close()
 
 
 class KnowledgeDatabase:
@@ -20,11 +27,15 @@ class KnowledgeDatabase:
         self._initialize(force=False)
 
     def connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=5)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-        conn.execute("PRAGMA foreign_keys=ON")
+        conn = sqlite3.connect(self.path, timeout=5, factory=_KnowledgeConnection)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("PRAGMA foreign_keys=ON")
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _database_identity(self):
@@ -56,16 +67,15 @@ class KnowledgeDatabase:
         with self._initialization_lock:
             try:
                 before = self._database_identity()
-                with closing(self.connect()) as conn:
+                with self.connect() as conn:
                     identity = self._database_identity()
                     version = self._schema_version(conn)
                     key = (type(self), identity)
                     proven = (identity is not None and identity == before and version is not None
                               and self._initialized.get(key) == (version, SCHEMA))
                     if force or not proven:
-                        with conn:
-                            conn.executescript(SCHEMA)
-                            self._migrate(conn)
+                        conn.executescript(SCHEMA)
+                        self._migrate(conn)
                         version = self._schema_version(conn)
                     after = self._database_identity()
                     self._forget_initialization()

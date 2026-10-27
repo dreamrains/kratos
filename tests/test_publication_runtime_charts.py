@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import assert_native_failure, assert_native_call_refusal
 from tests.support.publication_runtime import audit_reasons
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: charts. Shared fixtures have one owner."""
@@ -83,12 +84,14 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
   if case=='result_json':args['data_json']='[{"x":1,"actual":999},{"x":2,"actual":888}]'
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
-   if self.step==3 and prep and system!='你是一个JSON输出器，只返回JSON，不要其他内容。':
-    last=next(m['content'] for m in reversed(messages) if m.get('role')=='tool');match=re.search(r'\[detail: (tool_outputs/[^\] ]+_detail\.json)\]',last);assert match,last;self.args['result_ref']=match.group(1)
+   from tests.support.execution_authorization import is_authorization_request
+   if is_authorization_request(kw.get('tools')):
+       return super().chat(messages,system=system,**kw)
+   if prep and self.actions and self.actions[0][0]=='create_chart' and not self.args.get('result_ref'):
+    last=next(m['content'] for m in reversed(messages) if m.get('role')=='tool' and m.get('name')=='curve_fitting');match=re.search(r'\[detail: (tool_outputs/[^\] ]+_detail\.json)\]',last);assert match,last;self.args['result_ref']=match.group(1)
    response=super().chat(messages,system=system,**kw)
-   if response.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return response
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r.get('artifact_ids',[])]} for r in view['requirements'] if not r['withdrawn']]}))
- model=Model(content,'experiment','create_chart',args,[{'kind':'chart','scope':{'datasets':['experiment']}}],prep);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_binding_'+case
+   return response
+ model=Model(content,'experiment','create_chart',args,[{'kind':'chart','scope':{'datasets':['experiment']}}],prep,expected_result_available=case not in {'result_mismatch','inline_only'});manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_binding_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;res=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in res.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(p.with_suffix('.json').read_text(encoding='utf-8')) for p in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
@@ -102,14 +105,18 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
   assert len(html)==1 and metadata[0]['dataset']=='experiment' and md['status']=='exported'
   figure=metadata[0]['figure'];assert figure['data'][0]['x']==([100,50,30,20,10] if case=='dataset_funnel' else [1.,2.,3.,4.,5.])
   assert metadata[0]['source_kind']==('dataset' if case=='dataset_funnel' else 'result_ref')
-  if prep:assert args['data']=='experiment' and metadata[0]['result_binding']['result_ref']==args['result_ref']
+  if prep:assert metadata[0]['result_binding']['result_ref']==model.args['result_ref']
+  if case=='result_omitted':assert 'data' not in model.args
+  if case=='result_same':assert model.args['data']=='experiment'
   assert answer['body']==saved['messages'][-1]['content']==ends[0]['reply_content']
  elif case=='inline_only':
   assert len(html)==1 and metadata[0]['data_identity']=={} and metadata[0]['source_kind']=='inline_json'
   assert answer['requirement_outcomes'][0]['status']!='answered' and not answer['artifact_refs']
   assert next(t for t in state['tool_receipts'] if t['tool_name']=='create_chart')['data_identities']=={}
+ elif case=='result_mismatch':
+  assert ends[0]['status']=='completed' and answer['requirement_outcomes'][0]['status']!='answered' and not html and not any(t['tool_name']=='create_chart' for t in state['tool_receipts'])
  else:
-  assert ends[0]['status']=='failed' and not html and not any(t['tool_name']=='create_chart' for t in state['tool_receipts'])
+  assert_native_failure(manager.get(sid),events,'create_chart',answer);assert not html
 
 
 AGG_E=Path(os.environ.get('DATA_AGENT_S3_CHART_AGGREGATION_EVIDENCE','tmp/s3-chart-aggregation-20261014-r3/evidence'));AGG_E.mkdir(exist_ok=True)
@@ -171,8 +178,7 @@ def test_normal_aggregation_user_chain_s3_chart_aggregation(engine,monkeypatch,c
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
+   return r
  model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_aggregate_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
@@ -182,9 +188,10 @@ def test_normal_aggregation_user_chain_s3_chart_aggregation(engine,monkeypatch,c
   if md['status']=='exported':(AGG_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
  with use_agent_context(manager.get(sid).context):actual_frame=manager.get(sid).context.workspace.get('experiment')
  _save_chart_aggregation_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'loaded_rows':actual_frame.to_dict('records') if actual_frame is not None else None,'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed','static_png':'controlled first failure'})
- assert len(ends)==1 and ends[0]['status']=='completed',events
+ assert len(ends)==1,events
  if case=='pie':
-  assert not html and answer['requirement_outcomes'][0]['status']!='answered' and not answer['artifact_refs'];assert md['status']=='exported';return
+  assert not html;assert_native_failure(manager.get(sid),events,'create_chart',answer);return
+ assert ends[0]['status']=='completed',events
  assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events
  t=metadata[0]['figure']['data'][0];actual=_chart_aggregation_values(t['values'] if case=='pie' else t['y']);expected=([0,0,0] if case=='count_empty' else [2,1,1]) if case.startswith('count') else [5,None,0]
  assert actual==expected,{'actual':actual,'expected':expected,'loaded':actual_frame.to_dict('records') if actual_frame is not None else None}
@@ -322,8 +329,7 @@ def test_normal_series_user_chain_s3_chart_series(engine,monkeypatch,case):
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
+   return r
  model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_series_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
@@ -441,9 +447,8 @@ def test_normal_modes_user_chain_s3_chart_modes(engine,monkeypatch,case):
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_modes_'+case
+   return r
+ model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],expected_result_available=case not in _S3_MODES_REFUSE and case!='heat_finite',authorization_permissions=('tool_search','load_data','start_analysis','create_chart'));manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_modes_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
@@ -451,8 +456,17 @@ def test_normal_modes_user_chain_s3_chart_modes(engine,monkeypatch,case):
   with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
   if md['status']=='exported':(MODES_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
  _save_chart_modes_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed','PNG':'controlled first failure'})
- assert len(ends)==1 and ends[0]['status']=='completed',events
- if case in _S3_MODES_REFUSE:assert not html and answer['requirement_outcomes'][0]['status']!='answered' and not answer['artifact_refs'];return
+ assert len(ends)==1,events
+ if case in _S3_MODES_REFUSE:
+  assert not html
+  code={'heat_dup':'invalid_heatmap_measures','heat_dup_y':'invalid_heatmap_measures',
+   'heat_color':'unsupported_heatmap_parameters','heat_aggregation':'unsupported_heatmap_parameters',
+   'histogram_multi':'single_chart_measure_required','box_multi':'single_chart_measure_required',
+   'pie_multi':'single_chart_measure_required','stacked_bar_multi':'single_chart_measure_required'}[case]
+  assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
+   code=code,arguments=p,original_request=content)
+  return
+ assert ends[0]['status']=='completed',events
  assert len(html)==1 and answer['requirement_outcomes'][0]['status']==('partial' if case=='heat_finite' else 'answered') and md['status']=='exported',events
  _check_chart_modes(case,metadata[0]);assert answer['body']==saved['messages'][-1]['content']==ends[0]['reply_content']
 
@@ -529,8 +543,7 @@ def test_normal_chart_write_failure_user_chain_s3_chart_write(engine,monkeypatch
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
+   return r
  model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_write_'+fault
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json();root=cfg.sessions_resolved/sid;downloads={q.name:h.get('/api/_chart_write_files/sessions/'+sid+'/charts/'+q.name).status_code for q in (root/'charts').glob('*.html')}
@@ -539,7 +552,7 @@ def test_normal_chart_write_failure_user_chain_s3_chart_write(engine,monkeypatch
   with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
   if md['status']=='exported':(WRITE_E/('normal_persist_'+fault+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
  _save_chart_write_probe('normal_persist_'+fault+'.json',{'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'state':state,'session_dir':str(root),'fired':fired,'files_after_chart_failure_before_md':before_md,'downloads':downloads,'catalogue':v.get_chart_entries(sid),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert fired and len(ends)==1 and ends[0]['status']=='completed',events;assert answer['requirement_outcomes'][0]['status']!='answered' and not answer['artifact_refs'];assert not any(k.startswith('charts/') for k in before_md) and not downloads,'Failed chart remains downloadable or enumerated';assert not v.get_chart_entries(sid)
+ assert fired;assert_native_failure(manager.get(sid),events,'create_chart',answer);assert not any(k.startswith('charts/') for k in before_md) and not downloads,'Failed chart remains downloadable or enumerated';assert not v.get_chart_entries(sid)
 
 
 @pytest.mark.parametrize('stage',['collection','commit'])
@@ -549,7 +562,7 @@ def test_heatmap_metadata_immutable_range_proof_s3_chart_modes(engine,stage):
  assert result['completion_gap'] and result['correlation_audit']['pairwise_counts']['a']['b']==4
  path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref'];raw=path.read_bytes();before=list(loop.context.analysis_state.accepted_answers)
  if stage=='commit':
-  snap=snapshot_for_turn(loop);host=snap.as_dict();proposal=encode({'schema':'answer_bindings.v2','snapshot_digest':snap.digest,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r['artifact_ids']]} for r in host['requirements'] if not r['withdrawn']]});body,error=publish(loop,proposal);assert error is None;assert host['artifacts'][0]['target']['completion_gap'];path.write_bytes(raw+b' ');error=commit(loop,{'role':'assistant'},body);assert error and loop.context.analysis_state.accepted_answers==before
+  snap=snapshot_for_turn(loop);host=snap.as_dict();proposal=encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r['artifact_ids']]} for r in host['requirements'] if not r['withdrawn']]});body,error=publish(loop,proposal);assert error is None;assert host['artifacts'][0]['target']['completion_gap'];path.write_bytes(raw+b' ');error=commit(loop,{'role':'assistant'},body);assert error and loop.context.analysis_state.accepted_answers==before
  else:
   path.write_bytes(raw+b' ');claims,artifacts,gaps,identities,effects=collect_products(loop.context.analysis_state,loop.session_id);assert not artifacts and any(g['code']=='chart_metadata' for g in gaps)
  _save_chart_modes_probe('metadata_tamper_'+stage+'.json',{'stage':stage,'result':result,'actual_metadata_path':str(path),'old_sha256':hashlib.sha256(raw).hexdigest(),'new_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'accepted_answers_unchanged':loop.context.analysis_state.accepted_answers==before,'provider_calls':0})
@@ -678,8 +691,7 @@ def test_normal_time_axis_user_chain_s3_line_time(engine,monkeypatch,case):
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
+   return r
  model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='line_time_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
@@ -688,8 +700,9 @@ def test_normal_time_axis_user_chain_s3_line_time(engine,monkeypatch,case):
   with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
   if md['status']=='exported':(LINE_TIME_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
  _save_line_time_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1 and ends[0]['status']=='completed',events
- if case=='exact_noagg':assert not html and answer['requirement_outcomes'][0]['status']!='answered';return
+ assert len(ends)==1,events
+ if case=='exact_noagg':assert not html;assert_native_failure(manager.get(sid),events,'create_chart',answer);return
+ assert ends[0]['status']=='completed',events
  assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered' and md['status']=='exported',events;_check_line_time(case,metadata[0])
 
 
@@ -767,8 +780,7 @@ def test_normal_stacked_groups_user_chain_s3_stacked_groups(engine,monkeypatch,c
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
+   return r
  model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='stacked_groups_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
@@ -777,8 +789,9 @@ def test_normal_stacked_groups_user_chain_s3_stacked_groups(engine,monkeypatch,c
   with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
   if md['status']=='exported':(STACKED_GROUPS_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
  _save_stacked_groups_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1 and ends[0]['status']=='completed',events
- if case=='exact_noagg':assert not html and answer['requirement_outcomes'][0]['status']!='answered';return
+ assert len(ends)==1,events
+ if case=='exact_noagg':assert not html;assert_native_failure(manager.get(sid),events,'create_chart',answer);return
+ assert ends[0]['status']=='completed',events
  assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered' and md['status']=='exported',events;_check_stacked_groups(case,metadata[0])
 
 
@@ -843,9 +856,8 @@ def test_normal_finite_chart_user_chain_s3_chart_finite(engine,monkeypatch,case)
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_finite_'+case
+   return r
+ model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],expected_result_available=not case.endswith('nonfinite'));manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_finite_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
@@ -853,8 +865,9 @@ def test_normal_finite_chart_user_chain_s3_chart_finite(engine,monkeypatch,case)
   with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
   if md['status']=='exported':(FINITE_CHART_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
  _save_finite_chart_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1 and ends[0]['status']=='completed',events
- if case=='exact_noagg':assert not html and answer['requirement_outcomes'][0]['status']!='answered';return
+ assert len(ends)==1,events
+ if case=='exact_noagg':assert not html;assert_native_failure(manager.get(sid),events,'create_chart',answer);return
+ assert ends[0]['status']=='completed',events
  assert len(html)==1 and answer['requirement_outcomes'][0]['status']==('partial' if case.endswith('nonfinite') else 'answered') and md['status']=='exported',events;_check_finite_chart(case,metadata[0])
 
 
@@ -888,7 +901,7 @@ def test_finite_chart_metadata_proof_s3_chart_finite(engine,monkeypatch,stage,ch
  def no_png(*a,**kw):raise RuntimeError('controlled original first PNG failure')
  monkeypatch.setattr(go.Figure,'to_image',no_png);loop,cfg=engine;case=chart_type+'_nonfinite';loop.context.workspace.add('orders',_finite_chart_frame(case));request(loop,'交付原范围图表',{'kind':'chart','scope':{'datasets':['orders']}});rid,result=execute(loop,'create_chart',_finite_chart_args(case,'orders'));assert result['completion_gap'] and result['observation_audit']['columns']['amount']['nonfinite_count']==1;path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref'];raw=path.read_bytes();before=list(loop.context.analysis_state.accepted_answers)
  if stage=='commit':
-  snap=snapshot_for_turn(loop);host=snap.as_dict();proposal=encode({'schema':'answer_bindings.v2','snapshot_digest':snap.digest,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r['artifact_ids']]} for r in host['requirements'] if not r['withdrawn']]});body,error=publish(loop,proposal);assert error is None;assert host['artifacts'][0]['target']['completion_gap'];path.write_bytes(raw+b' ');error=commit(loop,{'role':'assistant'},body);assert error and loop.context.analysis_state.accepted_answers==before
+  snap=snapshot_for_turn(loop);host=snap.as_dict();proposal=encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'artifact','ref':aid} for aid in r['artifact_ids']]} for r in host['requirements'] if not r['withdrawn']]});body,error=publish(loop,proposal);assert error is None;assert host['artifacts'][0]['target']['completion_gap'];path.write_bytes(raw+b' ');error=commit(loop,{'role':'assistant'},body);assert error and loop.context.analysis_state.accepted_answers==before
  else:
   path.write_bytes(raw+b' ');claims,artifacts,gaps,identities,effects=collect_products(loop.context.analysis_state,loop.session_id);assert not artifacts and any(g['code']=='chart_metadata' for g in gaps)
  _save_finite_chart_probe('tamper_'+chart_type+'_'+stage+'.json',{'input':_finite_chart_args(case,'orders'),'stage':stage,'result':result,'actual_metadata_path':str(path),'old_sha256':hashlib.sha256(raw).hexdigest(),'new_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'accepted_answers_unchanged':loop.context.analysis_state.accepted_answers==before,'provider_calls':0})
@@ -959,9 +972,8 @@ def test_normal_partial_selectors_user_chain_s3_chart_selectors(engine,monkeypat
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='partial_selector_'+case
+   return r
+ model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],authorization_permissions=('tool_search','load_data','start_analysis','create_chart'));manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='partial_selector_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
@@ -969,8 +981,14 @@ def test_normal_partial_selectors_user_chain_s3_chart_selectors(engine,monkeypat
   with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
   if md['status']=='exported':(PARTIAL_SELECTORS_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
  _save_partial_selectors_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1 and ends[0]['status']=='completed',events
- if case in {'scatter_xonly','scatter_yonly'}:assert not html and answer['requirement_outcomes'][0]['status']!='answered' and not answer['artifact_refs'];return
+ assert len(ends)==1,events
+ if case in {'scatter_xonly','scatter_yonly'}:
+  assert not html
+  assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
+   code='incomplete_scatter_axes',arguments=p,original_request=content)
+  assert len(model.audit_requests)==len(model.authorization_requests)==1
+  return
+ assert ends[0]['status']=='completed',events
  assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered' and md['status']=='exported',events;_check_partial_selectors(case,metadata[0])
 
 
@@ -1007,7 +1025,7 @@ def test_s3_chart_error_failed_producer_result_is_retained_with_binding(engine,r
  assert gap['status']=='failed' and structured['error'] in gap['reason'], 'Known typed rejection must survive in the existing necessary-delivery gap'
 
 
-@pytest.mark.parametrize('case',_S3_CHART_ERROR_CASES+['scatter_retry'])
+@pytest.mark.parametrize('case',_S3_CHART_ERROR_CASES+['scatter_independent'])
 def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
@@ -1020,28 +1038,50 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(engine,monk
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
  _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_chart_error_args(case,'experiment');p.update({'y_col':'b'} if case=='scatter_retry' else {});raw=_chart_error_frame(case).to_csv(index=False).encode()
+ monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_chart_error_args(case,'experiment');p.update({'y_col':'b'} if case=='scatter_independent' else {});raw=_chart_error_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],preparatory_calls=[('create_chart',_chart_error_args('scatter_incomplete','experiment'))] if case=='scatter_retry' else []);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
+   return r
+ first_arguments=_chart_error_args('scatter_incomplete','experiment') if case=='scatter_independent' else p
+ model=Model(content,'experiment','create_chart',first_arguments,[{'kind':'chart','scope':{'datasets':['experiment']}}],authorization_permissions=('tool_search','load_data','start_analysis','create_chart'));manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
  if ends and ends[0]['status']=='completed' and answer:
   with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
   if md['status']=='exported':(CHART_ERROR_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _save_chart_error_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1 and ends[0]['status']=='completed',events
- if case=='scatter_retry':
-  assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered' and model.calls==['describe_dataset','record_analysis_plan','create_chart','create_chart'],events
-  assert not state['answer_requirements'][0].get('source_binding',{}).get('delivery_failures')
-  return
- assert not html and answer['requirement_outcomes'][0]['status']!='answered',events
- failure=next(v['web']['data'] for k,v in events if k=='tool_result' and v['name']=='create_chart')
- assert failure['error'] in audit_reasons(answer) and failure['error'] not in answer['body'],'Known producer rejection must remain in diagnostics only'
+ _save_chart_error_probe('normal_'+case+'.json',{'case':case,'input':first_arguments,'independent_success_input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
+ assert not html
+ code={'scatter_incomplete':'incomplete_scatter_axes','scatter_independent':'incomplete_scatter_axes',
+  'heat_aggregation':'unsupported_heatmap_parameters','histogram_multi':'single_chart_measure_required'}[case]
+ assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
+  code=code,arguments=first_arguments,original_request=content)
+ assert len(model.audit_requests)==len(model.authorization_requests)==1
+ if case!='scatter_independent':return
+ failed_loop=manager.get(sid);failed_state=failed_loop.context.analysis_state.to_dict()
+ sid=sid+'_new';model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],authorization_permissions=('tool_search','load_data','start_analysis','create_chart'))
+ with app.test_client() as http:
+  ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket
+  reply=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]})
+  later=[(chunk.split('\n',1)[0][7:],json.loads(chunk.split('\ndata: ',1)[1])) for chunk in reply.get_data(as_text=True).split('\n\n') if chunk.startswith('event:')]
+  independent_refresh=http.get('/api/sessions/'+sid).get_json()
+ assert failed_loop.context.analysis_state.to_dict()==failed_state
+ root=cfg.sessions_resolved/sid;saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);html=list((root/'charts').glob('*.html'))
+ assert [value['status'] for kind,value in later if kind=='turn_end']==['completed'] and len(html)==1
+ assert answer['requirement_outcomes'][0]['status']=='answered' and model.calls.count('create_chart')==1
+ metadata=json.loads(html[0].with_suffix('.json').read_text('utf-8'));figure=metadata['figure'];assert len(figure['data'])==1 and figure['data'][0]['type']=='scatter'
+ assert answer['body']==saved['messages'][-1]['content']==independent_refresh['messages'][-1]['content']
+ trace=figure['data'][0]
+ def values(value):
+  if isinstance(value,list):return value
+  c={'i1':'b','i2':'h','i4':'i','i8':'q','f8':'d'}[value['dtype']];data=base64.b64decode(value['bdata'])
+  return list(struct.unpack('<'+c*(len(data)//struct.calcsize(c)),data))
+ assert values(trace['x'])==[100,200,300] and values(trace['y'])==[10,20,30]
+ assert len(model.audit_requests)==len(model.authorization_requests)==1
+ with use_agent_context(manager.get(sid).context):export=export_assistant_reply(sid,answer['body'],'md')
+ assert export['status']=='exported' and answer['body'] in (root/'reports'/export['artifact_path'].split('/')[-1]).read_text('utf-8')
+ _save_chart_error_probe('normal_independent_success.json',{'events':later,'saved':saved,'answer':answer,'metadata':metadata,'failed_state_unchanged':True,'Provider':0})
 
 
 def _chart_error_attempt(loop):
@@ -1143,9 +1183,8 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(engine
  class Model(_NativeProductModel):
   def chat(self,messages,system='',**kw):
    r=super().chat(messages,system=system,**kw)
-   if r.tool_calls or system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return r
-   view=ScriptedClient._current_host_snapshot(messages,system);return Response(text=encode({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[z['id']],'parts':[{'kind':'artifact','ref':aid} for aid in z.get('artifact_ids',[])]} for z in view['requirements'] if not z['withdrawn']]}))
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
+   return r
+ model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],authorization_permissions=('tool_search','load_data','start_analysis','create_chart'));manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
@@ -1153,10 +1192,12 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(engine
   with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
   if md['status']=='exported':(CHART_PARAMETERS_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
  _save_chart_parameters_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1 and ends[0]['status']=='completed',events
- if case.endswith('_control'):assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events;return
- assert not html and answer['requirement_outcomes'][0]['status']=='failed','Explicit unsupported parameter was ignored but goal was answered'
- error=next(v['web']['data'] for k,v in events if k=='tool_result' and v['name']=='create_chart');assert error['error'] in audit_reasons(answer) and error['error'] not in answer['body']
+ assert len(ends)==1,events
+ if case.endswith('_control'):assert ends[0]['status']=='completed' and len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events;return
+ assert not html
+ assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
+  code={'box_color':'unsupported_chart_color'}[case],arguments=p,original_request=content)
+ assert len(model.audit_requests)==len(model.authorization_requests)==1
 
 
 AXIS_SELECTION_E=Path(os.environ.get('DATA_AGENT_S3_AXIS_SELECTION_EVIDENCE','tmp/s3-chart-axis-selection-20261014-r2/evidence-promoted'));AXIS_SELECTION_E.mkdir(exist_ok=True)
@@ -1178,7 +1219,7 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
  path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');p=_chart_aggregation_args('count_empty','sales');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group',aggregation='sum' if fault=='sum' else 'count')
  if typ=='stacked_bar':p['color_col']='segment'
  if fault=='sum':p['y_col']='amount'
- request(loop,'按原指定列的非缺失记录数绘图，零计数也保留；不能据此声称人数去重、坏表可分析或方法就绪。',[dict(kind='chart',scope=dict(datasets=['sales'],parameters=dict(chart_type=typ))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'count_diagnostic')
+ request(loop,'按原指定列的非缺失记录数绘图，零计数也保留；不能据此声称人数去重、坏表可分析或方法就绪。',[dict(kind='chart',scope=dict(datasets=['sales'],metrics=['user_id'],parameters=dict(chart_type=typ))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'count_diagnostic')
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;actual HTML retained')
  monkeypatch.setattr(v.go.Figure,'to_image',no_png);save=v._save_chart
  def original_result(fig,title,metadata):
@@ -1200,7 +1241,7 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
   assert source.resolve().is_relative_to(tmp_path.resolve()) and destination.resolve().is_relative_to(tmp_path.resolve()) and not destination.exists();source.replace(destination)
  if fault=='metadata_bytes':(tmp_path/'metadata-before.json').write_bytes(original_meta);meta.write_bytes(original_meta+b'\n')
  snap=snapshot_for_turn(loop);host=snap.as_dict();parts=[dict(kind='claim',ref=cid) for q in host['requirements'] for cid in q['claim_ids']]+[dict(kind='artifact',ref=aid) for q in host['requirements'] for aid in q.get('artifact_ids',[])]
- body,error=publish(loop,encode(dict(schema='answer_bindings.v2',snapshot_digest=snap.digest,sections=[dict(requirement_ids=[goal],parts=parts)])));answer=loop._accepted_answer
+ body,error=publish(loop,encode(dict(schema='answer_bindings.v3',sections=[dict(requirement_ids=[goal],parts=parts)])));answer=loop._accepted_answer
  (tmp_path/'original-count-delivery.json').write_text(json.dumps(dict(route=route,type=typ,fault=fault,receipt=receipt,result=result,answer=answer,original_metadata=json.loads(original_meta),html_sha256=hashlib.sha256(original_html).hexdigest(),Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
  assert error is None
  assert any(c['value']==5 and c['target'].get('statistic')=='rows' for c in host['claims'])

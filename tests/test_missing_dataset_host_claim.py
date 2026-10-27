@@ -36,7 +36,8 @@ def test_missing_dataset_claim_rejects_existing_target_and_tampered_inventory(en
     execute(loop,"describe_dataset",{"name":"orders"})
     current=snapshot_for_turn(loop)
     payload=json.loads(draft(current));payload["available_datasets"]=["zeta"]
-    answer=PublicationService(current).publish(encode(payload)).as_dict()
+    from tests.test_trusted_publication_pipeline import accept_all
+    answer=PublicationService(current,auditor=accept_all).publish(encode(payload)).as_dict()
     assert answer["issues"] and next(c for c in current.as_dict()["claims"] if c["label"]=="记录数")["value"]==12
     assert answer["requirement_outcomes"][0]["status"]=="answered"
 

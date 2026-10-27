@@ -8,12 +8,69 @@ import numpy as np
 import pandas as pd
 
 from data_agent.session.workspace import workspace
-from data_agent.tools.registry import ToolResult, registry
+from data_agent.tools.registry import ToolResult, registry, field_uses
+
+
+def simulation_input_fields(context, arguments):
+    name = arguments['name']
+    mode = arguments.get('mode', 'sensitivity')
+    if mode == 'predict':
+        from data_agent.tools.ml import _trained_models, _trained_model_metadata, _model_key
+        key = _model_key(name, 'regression', arguments.get('target_col', ''))
+        metadata = _trained_model_metadata.get(key, {})
+        if key not in _trained_models or metadata.get('data_identity') != context.workspace.get_data_identity(name):
+            return {}
+        return {name: field_uses(numeric_value=[metadata['target_col'], *metadata.get('feature_cols', [])])}
+    metric = (arguments.get('target_metric') or arguments.get('metric', '')) if mode == 'optimize' else arguments.get('metric', '')
+    uses = field_uses(numeric_value=[metric], dimension=[arguments.get('dimension', '')])
+    if mode == 'sensitivity':
+        from data_agent.agent.artifact_refs import coded_mathematical_dimension_uses
+        proofs = coded_mathematical_dimension_uses(context, arguments, dataset=name,
+            columns=[arguments.get('dimension','')], partition=_sensitivity_group_observation,
+            producer=registry.get('what_if_simulation').input_fields,
+            purpose='literal_numeric_group_arithmetic')
+        for column, proof in proofs.items():
+            uses[column].remove('dimension')
+            uses[column].add(proof)
+    return {name: uses}
+
+
+def _sensitivity_group_observation(frame, arguments):
+    """Observe the existing arithmetic owner; no inferred business groups."""
+    from data_agent.agent.artifact_refs import CodedMathematicalObservation
+    dimension=arguments.get('dimension','')
+    if (arguments.get('mode','sensitivity')!='sensitivity' or dimension not in frame.columns
+            or not pd.api.types.is_numeric_dtype(frame[dimension])
+            or pd.api.types.is_bool_dtype(frame[dimension])):
+        return None
+    basis,baseline,error=_sensitivity_group_basis(frame,arguments.get('metric',''),dimension)
+    if error is not None:
+        return None
+    literal=arguments.get('dim_value','');target=arguments.get('target_value','')
+    if _sensitivity_selector_error(basis,literal,target) is not None:
+        return None
+    return CodedMathematicalObservation('literal_numeric_group_arithmetic',(dimension,),{
+        'basis_by_dimension':basis,'baseline_total':baseline,
+        'literal_selector':literal,'selection':'single_literal' if literal else 'all_actual_groups',
+        'meaning':'literal_group_arithmetic_only',
+        'business_identity':'unassessed'})
+
+
+def simulation_deliveries(context, arguments):
+    mode=arguments.get('mode','sensitivity')
+    if mode=='optimize':outputs=('breakdown',)
+    elif mode=='predict':outputs=('baseline','projected','impact')
+    elif arguments.get('target_value'):mode='sensitivity_reverse';outputs=('baseline_total','target','gap','required_total_pct','breakdown')
+    else:outputs=('baseline','projected','impact','breakdown')
+    return [{'kind':'scenario','scope':{'datasets':[arguments['name']],
+        'parameters':{'simulation_mode':mode,**({'simulation_output':output} if mode!='optimize' else {})}}} for output in outputs]
 
 
 @registry.register(
     name="what_if_simulation",
-    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["scenario"]},
+    input_fields=simulation_input_fields,
+    declare=simulation_deliveries,
+    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["scenario"]},
     description=(
         "情景模拟与影响分析。支持三种模式：\n"
         "- sensitivity（Level 1 参数敏感性）：指定 dimension + metric + change_pct，"
@@ -70,12 +127,9 @@ def what_if_simulation(
         return f"Error: 不支持的模式 '{mode}'。可用: sensitivity, predict, optimize"
 
 
-def _sensitivity(
-    df: pd.DataFrame, name: str, metric: str, dimension: str,
-    change_pct: float, target_value: str, dim_value: str,
-) -> str:
-    """Multiplicative arithmetic scenarios; no inferred allocation at zero base."""
-    def error(reason):return json.dumps({"error":reason},ensure_ascii=False,allow_nan=False)
+def _sensitivity_group_basis(df,metric,dimension):
+    """Original validated grouping/baseline owner; no scenario is executed."""
+    def error(reason):return None,None,reason
     if metric not in df.columns or dimension not in df.columns:return error("需要存在的 metric 和 dimension 列")
     if df.empty or not pd.api.types.is_numeric_dtype(df[metric]) or pd.api.types.is_bool_dtype(df[metric]) or df[metric].isna().any() or df[dimension].isna().any() or not np.isfinite(df[metric].to_numpy(dtype=float)).all():
         return error("指标必须全部为有限数值，维度不能缺失；不静默删除记录")
@@ -85,10 +139,30 @@ def _sensitivity(
     basis={str(k):float(v) for k,v in grouped.items()}
     baseline=sum(basis.values())
     if not np.isfinite(baseline) or not all(np.isfinite(v) for v in basis.values()):return error("聚合总量溢出")
+    return basis,baseline,None
+
+
+def _sensitivity_selector_error(basis,dim_value,target_value):
+    if target_value:
+        if dim_value:return "反向等比例推算不支持单维度选择；请明确全体分组目标"
+    elif dim_value and dim_value not in basis:
+        return "dim_value 没有唯一实际维度匹配"
+    return None
+
+
+def _sensitivity(
+    df: pd.DataFrame, name: str, metric: str, dimension: str,
+    change_pct: float, target_value: str, dim_value: str,
+) -> str:
+    """Multiplicative arithmetic scenarios; no inferred allocation at zero base."""
+    def error(reason):return json.dumps({"error":reason},ensure_ascii=False,allow_nan=False)
+    basis,baseline,basis_error=_sensitivity_group_basis(df,metric,dimension)
+    if basis_error is not None:return error(basis_error)
     limits=["仅乘法/等比例算术情景；不识别干预因果收益，不授予预测验证。", "零或负值的业务含义未由算术确认；分组不自动解释为可执行业务分配。"]
     parameters={"simulation_dimension":dimension}
     if target_value:
-        if dim_value:return error("反向等比例推算不支持单维度选择；请明确全体分组目标")
+        selection_error=_sensitivity_selector_error(basis,dim_value,target_value)
+        if selection_error is not None:return error(selection_error)
         try:target=float(target_value)
         except (TypeError,ValueError):return error("target_value 必须是有限数字")
         if not np.isfinite(target):return error("target_value 必须是有限数字")
@@ -110,7 +184,8 @@ def _sensitivity(
         summary=f"反向算术情景：{metric} 从 {baseline} 到目标 {target}；缺口 {gap}。"+("比例和分组所需变化未知。" if unknown else "已保留全部分组等比例变化。")
     else:
         if type(change_pct) not in (int,float) or not np.isfinite(change_pct) or change_pct==0:return error("change_pct 必须是非零有限数值")
-        if dim_value and dim_value not in basis:return error("dim_value 没有唯一实际维度匹配")
+        selection_error=_sensitivity_selector_error(basis,dim_value,target_value)
+        if selection_error is not None:return error(selection_error)
         rows=[]
         for key,value in basis.items():
             projected=value*(1+change_pct/100) if not dim_value or key==dim_value else value

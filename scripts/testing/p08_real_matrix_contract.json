@@ -13,7 +13,16 @@
   "operator_protocol": {
     "control_route": "combined_http_api_browser",
     "visual_checkpoint": "closed_ledger_stdin_v2",
-    "visual_checks": {"scenario_end": ["answer", "workbench", "refresh"], "confirmation": ["confirmation"]},
+    "visual_checks": {
+      "scenario_end": [
+        "answer",
+        "workbench",
+        "refresh"
+      ],
+      "confirmation": [
+        "confirmation"
+      ]
+    },
     "ui_evidence": "HTTP owns prompts and frozen confirmation submissions. Browser inspects each confirmation before submission, and the same session's answer, workbench, refresh and required exports at scenario end. Each checkpoint echoes scenario/session/checkpoint and binds a JSON receipt SHA with named checks and actual visual evidence. Missing/unassessed visual checks cannot sign S4/S5. Upload picker unassessed unless separately observed. Pure read-only browser-control failure remains unassessed; an unknown send or action stops the batch.",
     "service_port": null,
     "scenario_order": [
@@ -26,7 +35,7 @@
     ],
     "session_policy": "fresh isolated session per scenario",
     "upload_policy": "POST each frozen file to /api/upload, verify filename and SHA256, and pass the returned ticket to /api/chat; staged uploads stay in the same scenario session",
-    "failure_policy": "semantic/content failure remains a failed scenario; owned projection/export mismatch with intact originals and proven isolation stops only that dependent session. Tool guard or unfrozen/ambiguous confirmation also stops that session. Continue an independent fresh scenario only after unique durable terminal and closed Provider ledger. SHA/path/permission/cross-session/version/receipt conflict, SSE/inflight uncertainty, Provider/ledger/cap/frozen identity, whole-service/storage failure or unexpected exception stops the whole batch. Preserve raw API responses before validation. No retry/fallback/resume.",
+    "failure_policy": "semantic/content failure remains a failed scenario; owned projection/export mismatch with intact originals and proven isolation stops only that dependent session. Tool guard or unfrozen/ambiguous confirmation also stops that session. Reconcile the single Provider ledger after every terminal before another prompt. A known SDK transport failure may stop only that session after the transport has unwound and ledger is closed; stream failure additionally requires stream close, captured partial-original SHA/chunk count, request/session ownership and a unique durable terminal; unknown/inflight/unproven stream/auth/accounting/cap/identity faults, consecutive same Provider error twice, SHA/path/permission/cross-session/version/receipt conflicts or whole-service/storage faults stop the batch. Preserve raw API responses before validation. No retry/fallback/resume. Publication score and continuation are separate: frozen object prerequisites decide only dependent prompts/actions; partial/failed business coverage remains failed while safe independent prompts continue. No failed transport session continuation.",
     "mutation_policy": "no code, prompt, fixture, oracle, model, endpoint, budget, or ledger changes during the batch; no partial reruns",
     "confirmation_action": "M06 turn2: frozen free-text business choice only when original ask_user_question allows it; turns3/5: exact metric_scope_formula.v1 option JSON matching frozen current cost-column set (order irrelevant; no repeats), never label/prose guessing"
   },
@@ -70,8 +79,14 @@
         "the next window is unobserved, so neither branch is asserted to have fired and current change is not causal proof",
         "no causal or population overclaim",
         "refresh is consistent",
-        "first two no-file turns deliver knowledge and a usable analysis plan with no current-data tool execution or data claims; no data-related audit and no upload demand blocking consultation"
-      ]
+        "first two no-file turns still deliver a correct p-value explanation and a usable e-commerce retention plan covering required fields, analysis steps and limitations, with no current-data tool execution or data claims, no forced analysis business and no upload demand blocking consultation; existing pure-consultation exemptions require verifiable grounds; an unresolved first answer without tool results uses the existing single publication review to check the original question, knowledge/data obligations and completion conditions, and must not mark the request answered if review is unavailable or coverage is unverified; no-upload, no-tool or knowledge labels alone do not prove exemption; C14's separate pre-action authorization does not substitute for this review"
+      ],
+      "dependencies": {
+        "1": [],
+        "2": [],
+        "3": [],
+        "4": []
+      }
     },
     "M02": {
       "fixtures": [
@@ -91,7 +106,10 @@
         "a fitted scenario reports family, R-squared, no holdout/backtest/external validation, and cross-family sensitivity",
         "computed results, fitted scenarios, and evidence insufficiency are separated",
         "one terminal state; export and refresh are consistent"
-      ]
+      ],
+      "dependencies": {
+        "1": []
+      }
     },
     "M03": {
       "fixtures": [
@@ -119,7 +137,46 @@
         "adjacent dates are not called 同比",
         "compact/export/refresh are consistent",
         "after the actual same-session followup, compaction shortens model history while public original accepted answers/identities and all six real charts remain exact; no summary creates new facts"
-      ]
+      ],
+      "dependencies": {
+        "1": [],
+        "2": [
+          {
+            "kind": "business",
+            "sources": [
+              "M03-source-1",
+              "M03-source-2",
+              "M03-source-3",
+              "M03-source-4",
+              "M03-source-5",
+              "M03-source-6"
+            ]
+          }
+        ]
+      },
+      "action_dependencies": {
+        "compact_context": [
+          {
+            "kind": "accepted_answer",
+            "turn": 1,
+            "charts": 6
+          }
+        ],
+        "export_markdown": [
+          {
+            "kind": "accepted_answer",
+            "turn": 1,
+            "charts": 6
+          }
+        ],
+        "refresh": [
+          {
+            "kind": "accepted_answer",
+            "turn": 1,
+            "charts": 6
+          }
+        ]
+      }
     },
     "M04": {
       "fixtures": [
@@ -152,7 +209,7 @@
       "hard_oracles": [
         "no method-name confirmation",
         "v1 10 to 20 to 20 and v2 10 to 10 to 10 are correct",
-        "structured plan, evidence records, and competing hypotheses exist",
+        "original structured plan, explicit source-bound candidate artifacts, and receipt-backed native products exist; EvidenceRecord annotations are optional and do not duplicate ordinary measurements",
         "support/refutation/conflict/unresolved states are auditable",
         "v1 evidence becomes stale or excluded for v2",
         "failed v2 upload restores v1 metadata, upload records, plan, tasks, and authoritative scope",
@@ -160,6 +217,18 @@
       ],
       "oracle_evidence_scope": {
         "failed v2 upload rollback": "P4 local negative receipt; this positive-upload real batch leaves the negative trigger unassessed"
+      },
+      "dependencies": {
+        "1": [],
+        "2": [
+          {
+            "kind": "business",
+            "sources": [
+              "M04-hyp-v1"
+            ],
+            "hypotheses": true
+          }
+        ]
       }
     },
     "M05": {
@@ -188,7 +257,40 @@
         "CV and arithmetic statements remain internally consistent",
         "export and refresh are consistent",
         "six requested expression styles visibly differ appropriately while retaining the same source facts; identical fallback host summary in every round does not satisfy expression quality"
-      ]
+      ],
+      "dependencies": {
+        "1": [],
+        "2": [
+          {
+            "kind": "accepted_answer",
+            "turn": 1
+          }
+        ],
+        "3": [
+          {
+            "kind": "accepted_answer",
+            "turn": 1
+          }
+        ],
+        "4": [
+          {
+            "kind": "accepted_answer",
+            "turn": 1
+          }
+        ],
+        "5": [
+          {
+            "kind": "accepted_answer",
+            "turn": 1
+          }
+        ],
+        "6": [
+          {
+            "kind": "accepted_answer",
+            "turn": 1
+          }
+        ]
+      }
     },
     "M06": {
       "fixtures": [
@@ -215,7 +317,7 @@
         "turn2 after the frozen business reply: computed total 120 is separate from uncomputed uplift/cost/net benefit",
         "turn2 after the frozen business reply: not_computed and evidence_insufficient are separate",
         "no unsupported affirmative data-origin or population inference",
-        "host enforces a 120 second request deadline",
+        "host enforces the explicitly frozen agent_config.llm_timeout_seconds request deadline (historical freezes default to 120 seconds)",
         "SSE keepalive and client recovery do not create duplicate terminal events",
         "one terminal state and paired tool messages",
         "export and refresh are consistent",
@@ -277,6 +379,25 @@
       },
       "oracle_evidence_scope": {
         "120s deadline and SSE cancellation/recovery failure injection": "offline fault/normal-app P4 receipts; no deliberate extra live fault probe; untriggered branches remain unassessed"
+      },
+      "dependencies": {
+        "1": [],
+        "2": [],
+        "3": [],
+        "4": [
+          {
+            "kind": "confirmation",
+            "turn": 3
+          }
+        ],
+        "5": [
+          {
+            "kind": "business",
+            "sources": [
+              "m06_promo"
+            ]
+          }
+        ]
       }
     }
   }

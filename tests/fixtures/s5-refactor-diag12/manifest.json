@@ -1,0 +1,22 @@
+{
+  "source": "artifacts/s5-refactor-diagnostic12/raw-run.zip",
+  "original_session_id": "7fdc40536a92",
+  "files": {
+    "0001-request.json": "sha256:1ea0b6401d12ae00063d89012f4e7bb2daae2acc67868e95bc8b5434637c6cd0",
+    "0001-response.json": "sha256:0d15f46025ed39450ace0a48bbd732eacd240d87c9140c1626c2b5187cc8117c",
+    "0002-request.json": "sha256:7a0ae232ac98c6b83fbeb40556816def7829a994a2d4c9757793d769c0853a87",
+    "0002-response.json": "sha256:dcd86406224bcf41634635f8441e029f90feb1e6026227236347f4480cf732fe",
+    "0003-request.json": "sha256:2a10a61a07f63bb63ae4182d047206739eb3f3fce766915c8d28fcbae8d5b262",
+    "0003-response.json": "sha256:800fea8156c8848fefed2d24d93e15c852fb04dafaf578fd4850149819817ca3",
+    "0004-request.json": "sha256:cd844202ae30f5df1cf69e3f56b7256d71e5fcddead8c96ef1b8b4d992c0c4b1",
+    "0004-response.json": "sha256:f6d4ebd2b13a354f8e9da04561434b24dcd005e3e4b0d3b3a8effea19c1091a5",
+    "0005-request.json": "sha256:a6783cfe15880e891ef8947e025f93f6a8a8fad600a5ee87777e08f9e895c737",
+    "0005-response.json": "sha256:718436a3d3b8444786f857109460fa9f20eb889a3e153a5a73bba304e567148c",
+    "0006-request.json": "sha256:d0802f57aadeeb4ccd97cdb2deb79c640a8eb0222453246cae2698ea5be8a18d",
+    "0006-response.json": "sha256:f3fbfba6f57cb2bfc7c8e66159d2924cc4592bf8ceb9e22db7a3899d316e29de",
+    "0007-request.json": "sha256:e48df8f994ffe6ee24a69c842af7c8791b5ee029ead078cfcd50491d3a8e8708",
+    "0007-response.json": "sha256:6da4303d6e6695228f469c65dd0f2622f63867b6842db4d388af04797c4c84ca",
+    "answer-1.json": "sha256:2dbeab2a85d043d47901e3d9cdda6018b84c6c2431c243012ee825ccd1fa6503",
+    "answer-2.json": "sha256:46a62fe3ea7cf93004bb59b531d2ddeec8c7e8b04673eb93e2b529ce48b1644d"
+  }
+}

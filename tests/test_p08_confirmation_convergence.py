@@ -7,6 +7,7 @@ contract L01–L03.
 """
 
 import json
+from tests.test_trusted_publication_semantics import engine
 
 from data_agent.agent.analysis_entry import decide_analysis_entry
 from data_agent.agent.analysis_flow_controller import AnalysisFlowController
@@ -62,12 +63,26 @@ Q13_INPUT = (
 )
 
 
+class _FixedRetentionSelector:
+    """Finite auxiliary author for the existing selector compatibility unit."""
+    manages_request_timeout = True
+    def __init__(self):
+        self.calls = []
+    def chat(self, messages, **kwargs):
+        from types import SimpleNamespace
+        self.calls.append((messages, kwargs))
+        return SimpleNamespace(text=json.dumps({'primary':'retention_lifecycle','supporting':[],
+            'reason':'Original D7/D30 method background; no method approval is created.'}))
+
+
 class TestQ13RetentionBoundaryRequest:
 
     def test_q13_playbook_selection_requires_no_confirmation(self):
-        selection = choose_playbook(Q13_INPUT, _intent(), has_data=True)
+        client = _FixedRetentionSelector()
+        selection = choose_playbook(Q13_INPUT, _intent(), has_data=True, llm_client=client)
 
         assert selection.requires_confirmation is False
+        assert len(client.calls)==1 and Q13_INPUT.lower() in client.calls[0][0][-1]["content"]
 
     def test_q13_detector_does_not_gate_on_forecast_or_d30(self):
         gate = detect_question_need(Q13_INPUT, _intent(), _retention_state())
@@ -237,46 +252,72 @@ class TestLegacyRetirement:
         )]
         state.pending_confirmations[0].pop("state_updates")
 
+        client = _FixedRetentionSelector()
         controller = AnalysisFlowController("p08_l01_prepare")
         controller.prepare_turn(
             state,
             _intent(),
             user_input="analyze retention",
             dataset_profile="- retention: 7 rows x 2 cols",
+            llm_client=client,
         )
 
         assert state.pending_confirmations[0]["status"] == "retired"
+        assert len(client.calls)==1
+        assert state.pending_confirmations[0]["status"]!="approved"
 
 
 class TestP08NoDataRecovery:
 
-    def test_no_data_prompt_gets_short_recovery_instruction(self, tmp_path, monkeypatch):
-        """P08-05：无数据时提示词注入最短恢复约束（不列路线菜单、不追问背景）。"""
-        from data_agent.session.workspace import workspace as workspace_obj
-
-        # 全量套件中进程级 workspace 单例可能残留先前测试的数据集；
-        # 显式置空保证本用例与执行顺序无关。
-        monkeypatch.setattr(workspace_obj, "list_datasets", lambda: {})
-        from data_agent.agent.loop import AgentLoop
-
-        loop = AgentLoop(client=None, session_id="p08_no_data")
-        loop.messages = [{"role": "user", "content": "missing_orders"}]
-
-        prompt = loop._build_system_prompt()
-
-        assert "<no_data_recovery>" in prompt
-        assert "缺少数据" in prompt or "没有可分析的数据" in prompt
-        assert "不要列举未来分析路线菜单" in prompt
+    def test_no_data_prompt_gets_short_recovery_instruction(self, engine):
+        """Original no-data recovery is visible, source-backed and actionable."""
+        from tests.support.publication_runtime import _NativeProductModel
+        from data_agent.agent.publication.runtime import read_answer
+        loop, _ = engine
+        for name in list(loop.context.workspace.list_datasets()):
+            loop.context.workspace.remove(name)
+        assert not loop.context.workspace.list_datasets()
+        original = "missing_orders"
+        model = _NativeProductModel(original,None,'list_data',{},[],
+            expected_result_available=False,expected_root_kind='result',
+            terminal_content=[{'purpose':'limitation','text':'当前没有可分析的数据，缺少 missing_orders 原始文件。'},
+                              {'purpose':'conditional_action','text':'下一步：请上传 missing_orders 对应原始文件。'}])
+        loop.client=loop.auxiliary_llm_client=model
+        events=list(loop.stream_turn(original))
+        assert not [e for e in events if e['type'] in {'error','suspended'}],events
+        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert '缺少数据' in answer['body'] or '没有可分析的数据' in answer['body']
+        assert '请上传 missing_orders' in answer['body']
+        assert '路线菜单' not in answer['body']
+        assert len(model.audit_requests)==1
+        assert [r['text'] for r in model.audit_requests[0]['shared_user_requests']]==[original]
+        assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']!='tool_search']==['list_data']
+        assert any(c['target']['tool']=='list_data' and c['value'] in ({},[]) for c in answer['source_snapshot']['claims'])
+        assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
 
     def test_with_data_no_recovery_block(self, tmp_path, monkeypatch):
-        from data_agent.session.workspace import workspace as workspace_obj
-
-        monkeypatch.setattr(workspace_obj, "list_datasets", lambda: {"sales": {"rows": 5, "columns": 2, "column_names": []}})
+        import pandas as pd
+        from data_agent.config import get_config
+        from data_agent.agent.context import use_agent_context
         from data_agent.agent.loop import AgentLoop
+        from data_agent.session.task_manager import task_manager
+        from tests.support.publication_runtime import prepare_original_request
+        from tests.support.execution_authorization import authorize_existing_request
 
-        loop = AgentLoop(client=None, session_id="p08_with_data")
-        loop.messages = [{"role": "user", "content": "分析 sales"}]
-
-        prompt = loop._build_system_prompt()
+        cfg = get_config()
+        monkeypatch.setattr(cfg, 'sessions_dir', tmp_path / 'sessions')
+        monkeypatch.setattr(cfg, 'workspace_dir', tmp_path / 'workspace')
+        monkeypatch.setattr(task_manager, '_dir', cfg.workspace_resolved / 'tasks')
+        monkeypatch.setattr(task_manager, '_next_id_val', 0)
+        loop = AgentLoop(client=object(), session_id="p08_with_data")
+        with use_agent_context(loop.context):
+            loop.context.workspace.add('sales', pd.DataFrame({'amount': [1, 2, 3, 4, 5], 'orders': [1, 1, 1, 1, 1]}))
+            loop.context.workspace.persist_dataset(loop.session_id, 'sales')
+            loop.context.workspace.save_meta(loop.session_id)
+            assert loop.context.workspace.get('sales').shape == (5, 2)
+            root = prepare_original_request(loop, '分析 sales')
+            author = authorize_existing_request(loop, permitted=())
+            assert root['original_text'] == '分析 sales' and len(author.requests) == 1
+            prompt = loop._build_system_prompt()
 
         assert "<no_data_recovery>" not in prompt

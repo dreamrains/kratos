@@ -21,7 +21,7 @@ def test_registered_tool_surface_matches_reviewed_manifest_exactly():
     manifest = _tool_manifest()
     assert manifest["schema_version"] == "tool_surface_manifest.v1"
     assert set(registry.tool_names) == set(manifest["tools"])
-    assert len(registry.tool_names) == len(set(manifest["tools"])) == 77
+    assert len(registry.tool_names) == len(set(manifest["tools"])) == 80
 
 
 def test_static_tool_references_resolve_to_registered_tools():
@@ -33,7 +33,6 @@ def test_static_tool_references_resolve_to_registered_tools():
         | set(DEFAULT_TOOL_CAPABILITIES)
         | set(loop._SUBSTANTIVE_TOOLS)
         | set(execution_control._META_TOOLS)
-        | execution_control.TurnExecutionState._fallback_resolution_tools()
     )
     assert referenced - registered == set()
 

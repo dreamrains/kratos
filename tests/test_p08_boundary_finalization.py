@@ -1,10 +1,8 @@
 """P08-02: an evidenced boundary conclusion must finalize normally.
 
-M02 repro through the real streaming loop: D7 descriptive evidence, one
-run_python result, D30 beyond the observed range, and a final answer that
-publishes only D7 plus the missing-evidence boundary. The fallback-resolution
-guard must block further exploration but never trap the turn; an unbound D30
-value stays rejected (S02).
+M02 through the real streaming loop: explicit Python inputs/outputs or an
+original curve, D30 beyond observation, and one review of the retained boundary.
+Retired fallback prompts and fabricated claim selectors are not current owners.
 """
 
 import csv
@@ -54,120 +52,101 @@ UNBOUND_FINAL = "D7 留存为 10%。D30 留存大约是 5%。"
 
 def _run_boundary_turn(final_text, monkeypatch, substantive="run_python"):
     from data_agent.agent.loop import AgentLoop
-    from data_agent.llm.client import Response, ToolCall, StreamComplete
-
-    substantive_call = (
-        ToolCall(id="m2", name="run_python", arguments={
-            "code": "df = get_dataset('ret7')\nresult = df[df['day']==7]['retention_rate'].iloc[0]",
-            "purpose": "compute D7 retention",
-        })
-        if substantive == "run_python"
-        else ToolCall(id="m2", name="curve_fitting", arguments={
-            "name": "ret7", "x_col": "day", "y_col": "retention_rate",
-        })
-    )
-    responses = [
-        Response(tool_calls=[ToolCall(
-            id="m1", name="load_data",
-            arguments={"source": "RET7.csv", "name": "ret7"},
-        )]),
-        Response(tool_calls=[substantive_call]),
-        Response(tool_calls=[ToolCall(
-            id="m3", name="preview_data", arguments={"name": "ret7"},
-        )]),
-        Response(text=final_text),
-    ]
-    from data_agent.agent.intent import TurnIntent
+    from data_agent.llm.client import Response
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.audit_return import document,response
     request="请计算并解释 D7 留存；判断当前数据是否可以预测 D30。若不能，请明确说明缺失证据与下一步。"
-    intent=TurnIntent(intent_type="directed_analysis",clarity="clear",data_state="data_loaded",analysis_stage="execute",recommended_action="run_analysis",execution_readiness="ready",reason="frozen fixture",ambiguities=[],requested_outputs=[
-        {"kind":"result","exact_span":"计算并解释 D7 留存",'business_scope':{'datasets': ['ret7'], 'quantity': 'value'}},
-        {"kind":"result","exact_span":"预测 D30",'business_scope':{'datasets': ['ret7'], 'metrics': ['retention_rate']}},
-        {"kind":"conditional_action","exact_span":"下一步",'business_scope':{'datasets': ['ret7'], 'quantity': 'value'}}])
-    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent",lambda *a,**k:intent)
-    cursor = {"index": 0}
-
-    class ScriptedClient:
-        def stream_chat_structured(self, messages, tools=None, system=None):
-            index = cursor["index"]
-            cursor["index"] += 1
-            if index==1:
-                state=loop.context.analysis_state
-                factual=[r for r in state.answer_requirements if r["semantic_kind"]=="result"]
-                deliveries=[{"requirement_id":r["id"],"kind":("forecast" if r["original_text"]=="预测 D30" else "measurement" if substantive=="run_python" else "series"),"label":r["original_text"],"scope":dict(r["business_scope"])} for r in factual]
-                plan={"contract_version":"stage3c0b.v2","requirement_revision":state.requirement_revision,"goal":request,"method_plan":[{"step_id":"bounded","goal":"Current D7 and forecast boundary","dataset_inputs":["ret7"],"combination_mode":"independent","expected_output":"Original observations and explicit unknown forecast","evidence_requirements":["actual receipt"],"required_deliveries":deliveries}],"visualization_strategy":[]}
-                response=Response(tool_calls=[ToolCall("typed_plan","record_analysis_plan",{"plan_json":plan})])
-            elif index<4:
-                response=responses[index if index==0 else index-1]
-            else:
-                from data_agent.agent.publication.runtime import snapshot_for_turn
-                host=snapshot_for_turn(loop);data=host.as_dict()
-                result_req=next(r for r in data["requirements"] if r["text"]=="计算并解释 D7 留存")
-                limit_req=next(r for r in data["requirements"] if r["text"]=="下一步")
-                parts=[{"kind":"claim","ref":c} for c in result_req["claim_ids"]]
-                if final_text==UNBOUND_FINAL: parts.append({"kind":"claim","ref":"fabricated_d30_5_percent"})
-                response=Response(text=json.dumps({"schema":"answer_bindings.v2","snapshot_digest":host.digest,"sections":[
-                    {"requirement_ids":[result_req["id"]],"parts":parts},
-                    {"requirement_ids":[limit_req["id"]],"parts":[{"kind":"text","purpose":"conditional_action","text":"当前只观察到第7天；需补充第8至30天的真实观测与独立验证窗口。","claim_refs":result_req["claim_ids"]}]}]},ensure_ascii=False))
-            yield StreamComplete(response=response)
-        def chat(self,messages,**kwargs):
-            payload=json.loads(messages[0]["content"])
-            return Response(text=json.dumps({"schema":"publication_audit.v2","snapshot_digest":payload["snapshot_digest"],"draft_digest":payload["draft_digest"],"decisions":[{"part_id":p["part_id"],"disposition":"accept","reason":"Frozen boundary-only limitation; no invented forecast.","evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in payload["parts"]]}))
-
-    loop = AgentLoop(client=ScriptedClient(), session_id="p08_m02_repro")
-    events = list(loop.stream_turn(request))
-    return loop, events
-
-
-def test_m02_boundary_conclusion_finalizes_after_fallback_guard(isolated_env,monkeypatch):
-    loop, events = _run_boundary_turn(BOUNDARY_FINAL,monkeypatch)
-
-    # 观察点 3：探索性工具被 fallback-resolution 守卫阻止，但这是可恢复的
-    # 工具拒绝，不得污染最终 run_state 为 failed。
-    assert not any(
-        e.get("type") == "error" and "Fallback Python result" in str(e.get("message", ""))
-        for e in events
-    )
-    blocked_results = [
-        e for e in events
-        if e.get("type") == "tool_result"
-        and "Fallback Python result" in str((e.get("web") or {}).get("error", ""))
-    ]
-    assert blocked_results
-    budget_messages = [
-        m for m in loop.messages
-        if m.get("role") == "tool" and "Fallback Python result" in str(m.get("content", ""))
-    ]
-    assert budget_messages
-
-    # P08-02：阻止后必须给出可执行的继续指引，而不是听起来像终态的错误
-    assert any(
-        m.get("role") == "system" and "fallback_resolution_guidance" in str(m.get("content", ""))
-        for m in loop.messages
-    )
-
-    # 观察点 4/5：发布检查执行且最终答复发布成功；受验证终稿清除待解析状态
-    final_deltas = [e for e in events if e.get("type") == "text_delta"]
-    assert final_deltas and "0.2296" in final_deltas[-1]["text"]
-    assert "第8至30天" in final_deltas[-1]["text"]
-    assert "10%" not in final_deltas[-1]["text"]
-    turn_state = loop.context.turn_state
-    assert turn_state is not None
-    assert turn_state.pending_fallback_resolution is False
+    boundary="当前只观察到第7天；需补充第8至30天的真实观测与独立验证窗口。"
+    arguments=({'inputs':['ret7'],'outputs':[{'key':'D7_retention','kind':'table'}],
+        'code':"df = get_dataset('ret7')\nresult = {'D7_retention':[{'day':7,'retention_rate':float(df[df['day']==7]['retention_rate'].iloc[0])}]}",
+        'purpose':'compute D7 retention'} if substantive=='run_python' else
+        {'name':'ret7','x_col':'day','y_col':'retention_rate'})
+    class BoundaryModel(_NativeProductModel):
+        def chat(self,messages,system='',**kwargs):
+            if '审核数据相关开放片段' in system:
+                audit=json.loads(messages[-1]['content']);self.audit_requests.append(audit)
+                decisions=[]
+                for part in audit['parts']:
+                    bad=part['text']==UNBOUND_FINAL or part.get('request_root') and final_text==UNBOUND_FINAL
+                    row=dict(part_id=part['part_id'],disposition='reject' if bad else 'accept',
+                        reason='Fixed original boundary oracle: no D30 calculation or ordered validation exists.',
+                        evidence_refs=part.get('support_refs') or part['requirement_ids']+part.get('claim_refs',[]))
+                    if part.get('request_root'):
+                        cut=part['text'].index('；')
+                        source_refs=[c['id'] for c in audit['claims'] if c['id'] in part['claim_refs']
+                            and c['target'].get('tool')=='preview_data' and c['target'].get('dataset')=='ret7'
+                            and c['target'].get('business_product',{}).get('parameters',{}).get('preview_output')=='data'
+                            and not c['target'].get('completion_gap')]
+                        # The independent RET7 input oracle is visible here as
+                        # values and a public output target, never private proof.
+                        assert len(source_refs)==1
+                        source=next(c for c in audit['claims'] if c['id']==source_refs[0])
+                        assert source['value']==[
+                            {'day':1,'retention_rate':.5},{'day':2,'retention_rate':.3789},
+                            {'day':3,'retention_rate':.3222},{'day':4,'retention_rate':.2872},
+                            {'day':5,'retention_rate':.2627},{'day':6,'retention_rate':.2442},
+                            {'day':7,'retention_rate':.2296}]
+                        assert 'basis_refs' not in source
+                        explanation_refs=[p['part_id'] for p in audit['parts'] if p.get('kind')=='text'
+                            and p['part_id'] in part['support_refs']]
+                        row['obligation_checks']=[dict(source={'start':0,'end':cut},kind='result',
+                            outcome='missing' if final_text==UNBOUND_FINAL else 'satisfied',
+                            support_refs=source_refs,reason='Original day7 source row is retained, independently checked as .2296.'),
+                            dict(source={'start':cut+1,'end':len(part['text'])},kind='explanation',
+                            outcome='missing' if final_text==UNBOUND_FINAL else 'legitimate_unknown',
+                            support_refs=explanation_refs,reason='Original request explicitly permits an evidenced unknown prediction and next step.')]
+                    decisions.append(row)
+                return response(document(audit,decisions))
+            return super().chat(messages,system=system,**kwargs)
+    model=BoundaryModel(request,'ret7',substantive,arguments,[],
+        preparatory_calls=[('load_data',{'source':'RET7.csv','name':'ret7'})],
+        terminal_content=[{'purpose':'limitation','text':boundary}] if final_text==BOUNDARY_FINAL else
+            [{'purpose':'interpretation','text':UNBOUND_FINAL}])
+    # A real preview after the substantive calculation remains permitted. It
+    # neither supplies a forecast nor needs the retired fallback prompt guard.
+    model.actions.append(('preview_data',{'name':'ret7'}))
+    loop=AgentLoop(client=model,session_id='p08_m02_repro')
+    events=list(loop.stream_turn(request))
+    return loop,events
 
 
-def test_m02_unbound_d30_value_still_rejected(isolated_env,monkeypatch):
-    # 宿主可判范围来自 curve_fitting 的观测元数据（run_python 无范围元数据）
-    loop, events = _run_boundary_turn(UNBOUND_FINAL,monkeypatch,substantive="curve_fitting")
-
-    # S02 / R2：模型越界值不得发布，当前回执的独立观测仍可由宿主交付。
+def test_m02_boundary_conclusion_finalizes_from_original_python_output(isolated_env,monkeypatch):
+    loop,events=_run_boundary_turn(BOUNDARY_FINAL,monkeypatch)
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.session.history import load_session
-    saved=load_session(loop.session_id)
-    answer=read_answer(loop.session_id,saved["messages"][-1]["answer_ref"])
-    published="".join(e["text"] for e in events if e.get("type")=="text_delta")
-    assert published==answer["body"] and "大约是 5%" not in published
-    assert "0.2296" in published and "预测 D30" in published
-    assert any(issue["code"]=="unknown_claim_ref" for issue in answer["issues"])
-    forecast_req=next(r["id"] for r in answer["source_snapshot"]["requirements"] if r["text"]=="预测 D30")
-    assert next(o["status"] for o in answer["requirement_outcomes"] if o["requirement_id"]==forecast_req)=="not_computed"  # No forecast was executed; a curve is not a prediction.
-    assert not [e for e in events if e.get("type")=="error"]
+    saved=load_session(loop.session_id);answer=read_answer(loop.session_id,saved['messages'][-1]['answer_ref'])
+    body=''.join(e['text'] for e in events if e.get('type')=='text_delta')
+    assert body==answer['body'] and '0.2296' in body and '第8至30天' in body and '10%' not in body
+    # AgentLoop ends after committed text. HTTP owns turn_end/run_state.
+    assert events[-1]['type']=='text_delta' and saved['messages'][-1]['answer_ref']==loop.context.analysis_state.accepted_answers[-1]
+    assert not [e for e in events if e['type']=='error']
+    receipts=loop.context.analysis_state.tool_receipts
+    assert sum(r['tool_name']=='run_python' for r in receipts)==1
+    assert any(r['tool_name']=='preview_data' for r in receipts)
+    # Full originals belong to the answer observer, not the semantic author.
+    claims=answer['source_snapshot']['claims']
+    python_claim=next(c for c in claims if c['target'].get('tool')=='run_python')
+    assert python_claim['value']==[{'day':7,'retention_rate':.2296}]
+    assert python_claim['target'].get('completion_gap')
+    preview=next(c for c in claims if c['target'].get('tool')=='preview_data'
+        and c['basis_refs'][0]['result_path']==['data'])
+    assert preview['value'][-1]=={'day':7,'retention_rate':.2296}
+    assert preview['basis_refs'][0]['receipt_id'] in {r['id'] for r in receipts if r['tool_name']=='preview_data'}
+    assert len(loop.client.audit_requests)==1 and answer['audit_status']=='reviewed'
+    assert not any('fallback_resolution_guidance' in m.get('content','') for m in loop.messages)
+    assert answer['requirement_outcomes'][0]['status']=='answered'
+    assert not any(r['tool_name']=='forecast' for r in receipts)
+    assert not hasattr(loop.context.turn_state,"pending_fallback_resolution")
+
+
+def test_m02_unbound_d30_prose_is_rejected_while_original_curve_survives(isolated_env,monkeypatch):
+    loop,events=_run_boundary_turn(UNBOUND_FINAL,monkeypatch,substantive='curve_fitting')
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    saved=load_session(loop.session_id);answer=read_answer(loop.session_id,saved['messages'][-1]['answer_ref'])
+    body=''.join(e['text'] for e in events if e.get('type')=='text_delta')
+    assert body==answer['body'] and '大约是 5%' not in body and '0.2296' in body
+    assert any(p['disposition']=='reject' for p in answer['render_trace'] if p['kind']=='text')
+    assert answer['requirement_outcomes'][0]['status']!='answered'
+    assert not any(r['tool_name']=='forecast' for r in loop.context.analysis_state.tool_receipts)
+    assert len(loop.client.audit_requests)==1 and not [e for e in events if e['type']=='error']

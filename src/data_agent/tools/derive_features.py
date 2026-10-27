@@ -2,17 +2,59 @@
 
 from __future__ import annotations
 
+from data_agent.agent.publication.native import operation_deliveries
+
 import json
 
 import numpy as np
 import pandas as pd
 
 from data_agent.session.workspace import workspace
-from data_agent.tools.registry import registry
+from data_agent.tools.registry import registry, field_uses
+
+
+def _feature_columns(frame, columns):
+    return [c.strip() for c in columns.split(',') if c.strip()] if columns else list(frame.columns)
+
+
+def feature_input_fields(context, arguments):
+    name = arguments['name']
+    frame = context.workspace.get(name)
+    if frame is None:
+        return {}
+    try:
+        parameters = json.loads(arguments.get('params') or '{}')
+        if not isinstance(parameters, dict):
+            return {}
+        columns = _feature_columns(frame, arguments.get('columns', ''))
+        kind = arguments['feature_type']
+        if kind == 'ratio_features':
+            columns = [parameters.get('numerator'), parameters.get('denominator')]
+        elif kind in {'lag_features', 'rolling_features', 'bin_features'}:
+            columns = [c for c in columns if c in frame and pd.api.types.is_numeric_dtype(frame[c])]
+        elif kind == 'time_features':
+            selected = []
+            for column in columns:
+                if column not in frame:
+                    continue
+                try:
+                    pd.to_datetime(frame[column])
+                except (ValueError, TypeError):
+                    continue
+                selected.append(column)
+            columns = selected
+        elif kind != 'onehot_encoding':
+            return {}
+        role = 'time' if kind == 'time_features' else 'dimension' if kind == 'onehot_encoding' else 'numeric_value'
+        return {name: field_uses(**{role: [c for c in columns if c in frame]})}
+    except (ValueError, TypeError, KeyError):
+        return {}
 
 
 @registry.register(
     name="derive_features",
+    input_fields=feature_input_fields,
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"derive_features"),
     capability={"capability_id":"data.derive_features","category":"data_transform"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description=(
@@ -56,7 +98,7 @@ def derive_features(
     if not isinstance(p,dict):
         return json.dumps({"error":"params 必须是JSON对象"},ensure_ascii=False)
 
-    target_cols = [c.strip() for c in columns.split(",") if c.strip()] if columns else list(df.columns)
+    target_cols = _feature_columns(df, columns)
     if any(c not in df.columns for c in target_cols):
         return json.dumps({"error":"显式目标列不存在"},ensure_ascii=False)
     new_cols = []

@@ -704,7 +704,7 @@ class TestAnalysisFlowTools:
         """完整产物流水线：requirement → spec → plan → evidence。"""
         from data_agent.tools.analysis_flow import (
             record_data_requirement, record_analysis_spec,
-            record_analysis_plan, record_evidence_record,
+            commit_analysis_plan, record_evidence_record,
         )
 
         # 1. Requirement
@@ -758,9 +758,13 @@ class TestAnalysisFlowTools:
             "visualization_strategy": ["对比图"],
         })
         from tests.support.plan_inputs import bind_plan_fixture
-        r3 = record_analysis_plan(bind_plan_fixture(ctx.analysis_state, json.loads(plan)))
-        assert "saved" in r3 or "error" not in r3.lower()
-        plan_id = json.loads(r3)["analysis_plan_id"]
+        raw=json.loads(plan)
+        raw['method_plan'][0]['required_deliveries']=[d for d in raw['method_plan'][0]['required_deliveries'] if d['kind']!='limitation']
+        original=bind_plan_fixture(ctx.analysis_state,raw)
+        ctx.analysis_state.answer_requirements[0]['purposes']=['limitation']
+        r3=commit_analysis_plan(original)
+        plan_id=r3['plan']['id']
+        assert r3['plan']['method_plan'][0]['evidence_requirements']==['ARPU change','sample size','limitations']
 
         # 4. Evidence (with auto-limitations)
         evidence = json.dumps({

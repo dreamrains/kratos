@@ -199,8 +199,33 @@ def _assess_risk(code: str) -> str:
     return "low"
 
 
+def python_deliveries(context, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.deliveries import validate_business_scope
+    inputs,outputs=arguments.get('inputs'),arguments.get('outputs')
+    if (not isinstance(inputs,list) or not 0<=len(inputs)<=16 or any(not isinstance(n,str) or not n for n in inputs)
+            or len(set(inputs))!=len(inputs) or not isinstance(outputs,list) or not 1<=len(outputs)<=32):
+        raise ContractError('python_contract','Python需要0—16个明确输入和1—32个明确结果键；无数据程序显式使用空输入。',recoverability='correct_proposal')
+    keys=[]
+    for item in outputs:
+        if (not isinstance(item,dict) or set(item)!={'key','kind'} or not isinstance(item['key'],str)
+                or not 1<=len(item['key'])<=128 or item['kind'] not in {'measurement','table','series','fit','forecast','scenario'}):
+            raise ContractError('python_outputs','Python输出须明确原结果字典键与原产品类型。',recoverability='correct_proposal')
+        keys.append(item['key'])
+    if len(set(keys))!=len(keys):raise ContractError('python_outputs','Python结果键不能重复。',recoverability='correct_proposal')
+    parameters=arguments.get('business_parameters') or {}
+    if 'python_output' in parameters:raise ContractError('python_parameters','输出键由outputs单独拥有。',recoverability='correct_proposal')
+    from data_agent.agent.publication.native import operation_deliveries
+    effects=operation_deliveries(context,arguments,'run_python')
+    if not inputs:return effects
+    return effects+[{'kind':item['kind'],'scope':validate_business_scope({'datasets':list(inputs),'quantity':'value',
+        'parameters':dict(parameters,python_output=item['key'])},required=True)} for item in outputs]
+
+
 @registry.register(
     name="run_python",
+    input_fields=lambda context,arguments:None,
+    declare=python_deliveries,
     description=(
         "在受限沙盒中执行自定义 Python 分析代码。"
         "可用: pd (pandas), np (numpy), get_dataset(name) 获取工作区数据集。"
@@ -209,19 +234,25 @@ def _assess_risk(code: str) -> str:
         "timeout 仅接受 1—30 的整数秒，默认 30 秒；非法值在执行前拒绝。返回 stdout 和最后一个表达式的值。"
         "多语句请将结果赋给 result 字典（转换 np 标量为 int/float）；只有 print 的混合正文不会自动成为统计证据。"
         "配对用户前后比较优先用 ab_test(unit_col='user_id',unit_aggregation='sum'或'mean')，原生提供配对t及Wilcoxon；不要在沙盒手算p值。"
-        "带窗口、过滤或跨度的交付必须执行前提供 business_parameters，与当前计划的业务范围一致；参数声明不证明方法正确。"
+        "窗口、过滤或跨度使用本次 business_parameters 明确声明并随原调用冻结；参数声明不证明方法正确。"
         "适用于现有工具无法覆盖的自定义分析需求。"
     ),
-    schema_overrides={"timeout": {"minimum": 1, "maximum": 30}},
+    schema_overrides={"timeout": {"minimum": 1, "maximum": 30},
+        'inputs':{'type':'array','maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
+        'outputs':{'type':'array','minItems':1,'maxItems':32,'items':{'type':'object','additionalProperties':False,
+            'required':['key','kind'],'properties':{'key':{'type':'string','minLength':1,'maxLength':128},
+                'kind':{'type':'string','enum':['measurement','table','series','fit','forecast','scenario']}}}}},
     recovery_hint="请检查代码语法是否正确，确保只使用 pd/np/get_dataset 等安全接口。",
 )
-def run_python(code: str, timeout: int = 30, purpose: str = "", business_parameters: dict | None = None) -> str:
+def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int = 30, purpose: str = "", business_parameters: dict | None = None) -> str:
+    from data_agent.agent.context import get_current_context
     if not code.strip():
         return json.dumps({"error": "代码不能为空"}, ensure_ascii=False)
 
     if type(timeout) is not int or not 1 <= timeout <= 30:
         return json.dumps({"error": "timeout 必须是 1 到 30 的整数秒",
                            "error_type": "sandbox_timeout_parameter"}, ensure_ascii=False)
+    python_deliveries(get_current_context(),{'code':code,'inputs':inputs,'outputs':outputs,'timeout':timeout,'purpose':purpose,'business_parameters':business_parameters})
 
     from data_agent.agent.publication.deliveries import validate_business_scope
     from data_agent.agent.publication.contracts import encode
@@ -229,16 +260,10 @@ def run_python(code: str, timeout: int = 30, purpose: str = "", business_paramet
         if business_parameters is not None and not isinstance(business_parameters,dict): raise ValueError("business_parameters must be an object")
         parameters=validate_business_scope({"parameters":business_parameters or {}})["parameters"]
         if len(encode(parameters).encode("utf-8"))>4096: raise ValueError("business_parameters exceeds 4096 bytes")
-        if parameters:
-            from data_agent.agent.context import get_current_context
-            ctx=get_current_context();state=getattr(ctx,"analysis_state",None)
-            scope=getattr(ctx,"workspace_scope",None)
-            steps=(getattr(state,"analysis_plan",None) or {}).get("method_plan",[])
-            declarations=[d for step in steps if not scope or not scope.active or step.get("step_id")==scope.step_id for d in step.get("required_deliveries",[])]
-            if not any(all(d.get("scope",{}).get("parameters",{}).get(k)==v for k,v in parameters.items()) for d in declarations):
-                raise ValueError("business_parameters do not match the current predeclared execution scope")
     except (ValueError,TypeError,KeyError) as exc:
-        return json.dumps({"error":str(exc),"error_type":"sandbox_business_parameters"},ensure_ascii=False)
+        return json.dumps({"error":str(exc),"error_type":"sandbox_business_parameters",
+            "phase":"admission","fault_scope":"call","recoverability":"correct_proposal",
+            "path":["business_parameters"]},ensure_ascii=False)
 
     # AST 级别安全检查（替代字符串匹配，防绕过）
     from data_agent.tools._utils import validate_python_code
@@ -247,6 +272,8 @@ def run_python(code: str, timeout: int = 30, purpose: str = "", business_paramet
         return json.dumps({
             "error": f"安全检查: {ast_err}",
             "error_type": "sandbox_violation",
+            "phase": "admission", "fault_scope": "call", "recoverability": "correct_proposal",
+            "path": ["code"],
             "alternatives": ["describe_dataset", "preview_data", "list_data", "transform_data"],
         }, ensure_ascii=False)
     # 风险评估
@@ -257,7 +284,7 @@ def run_python(code: str, timeout: int = 30, purpose: str = "", business_paramet
         # permission guard. The child never inherits an unrestricted workspace.
         datasets = {}
         identities = {}
-        for name in workspace.list_datasets():
+        for name in inputs:
             try:
                 before = workspace.get_data_identity(name)
                 datasets[name] = _get_dataset(name)
@@ -271,6 +298,9 @@ def run_python(code: str, timeout: int = 30, purpose: str = "", business_paramet
                 # to the child or blocking an unrelated permitted read.
                 datasets[name] = PermissionError(str(exc))
         stdout, result, result_data, result_data_status, dataset_reads = _execute_isolated(code, timeout, datasets)
+        if not result.startswith('Error:') and (result_data_status!='available' or set(dataset_reads)!=set(inputs) or not isinstance(result_data,dict)
+                or any(item['key'] not in result_data or not _output_type_matches(result_data[item['key']],item['kind']) for item in outputs)):
+            return json.dumps({'error':'Python实际读取集合或声明结果键不符。','error_type':'sandbox_io_contract','local_execution_stopped':True},ensure_ascii=False)
         if any(not identities.get(name) or workspace.get_data_identity(name) != identities[name]
                for name in dataset_reads):
             return json.dumps({"error": "sandbox_source_version_changed",
@@ -299,6 +329,8 @@ def run_python(code: str, timeout: int = 30, purpose: str = "", business_paramet
         }, ensure_ascii=False)
 
     response = {
+        "inputs": list(inputs),
+        "outputs": outputs,
         "output": stdout if stdout else "",
         "dataset_reads": dataset_reads,
         "business_parameters": parameters,
@@ -324,3 +356,10 @@ def run_python(code: str, timeout: int = 30, purpose: str = "", business_paramet
         response["result_data"] = result_data
 
     return json.dumps(response, ensure_ascii=False, indent=2)
+
+
+def _output_type_matches(value,kind):
+    if kind=='measurement':return type(value) in {int,float} and math.isfinite(value)
+    if kind=='series':return isinstance(value,list)
+    if kind=='fit':return isinstance(value,dict)
+    return isinstance(value,(dict,list))

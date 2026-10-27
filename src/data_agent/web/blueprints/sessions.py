@@ -48,6 +48,7 @@ def get_session(session_id: str):
 
     from data_agent.agent.confirmation.runtime import (
         build_action_registry,
+        confirmation_ids_for_request,
         confirmation_session_state,
     )
     from data_agent.agent.confirmation.service import ConfirmationService
@@ -60,7 +61,11 @@ def get_session(session_id: str):
         # Preserve old event/snapshot bytes; no resumable card in another protocol.
         data.update(active_confirmation=None, queued_confirmation_count=0, failed_confirmation_count=0)
     else:
-        data.update(confirmation_session_state(service, session_id))
+        from data_agent.agent.analysis_state import load_analysis_state
+        state = loop.context.analysis_state if loop else load_analysis_state(session_id)
+        records = service._store(session_id).load_records()
+        eligible = confirmation_ids_for_request(state, data.get('messages', []), records)
+        data.update(confirmation_session_state(service, session_id, eligible_ids=eligible))
     runs = getattr(current_app.config["agent_manager"], "runs", None)
     data["run_state"] = runs.snapshot(session_id) if runs is not None else {}
     from data_agent.session.public_messages import public_messages

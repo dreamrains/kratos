@@ -79,7 +79,8 @@ def test_workbench_endpoint_does_not_project_scope_or_relationship_diagnostics(t
         assert payload["workbench"]["verified_conclusions"] == []
         assert payload["workbench"]["verified_total"] == 0
         assert payload["workbench"]["pending_findings"] == []
-        assert set(payload["workbench"]) == {"verified_conclusions", "verified_total", "pending_findings"}
+        assert payload["workbench"]["current_results"] == []
+        assert set(payload["workbench"]) == {"current_results", "verified_conclusions", "verified_total", "pending_findings"}
     finally:
         _restore_state(cfg, *previous)
 

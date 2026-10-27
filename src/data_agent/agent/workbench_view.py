@@ -69,11 +69,69 @@ def build_workbench_view(state):
     def identities_current(identities):
         return all(workspace._receipt_identity_matches(n, i) if ctx is not None and ctx.session_id == state.session_id
                    else persisted_receipt_identity_matches(state.session_id, n, i) for n, i in identities.items())
+    def business_product_current(claim):
+        """A preserved workspace object does not keep a retired task current."""
+        from data_agent.agent.publication.deliveries import catalogue,matches
+        by_id={r['id']:r for r in state.answer_requirements}
+        owners=[by_id[rid] for p in claim['basis_refs'] for receipt in receipts.get(p['receipt_id'],[])
+                for rid in receipt.get('requirement_ids',[]) if rid in by_id]
+        businesses={r['business_requirement_id'] for r in owners if r.get('business_requirement_id')}
+        if not businesses:return True  # Original host-only records retain their original proof boundary.
+        active={bid for bid in businesses if by_id.get(bid,{}).get('lifecycle_status')=='active'}
+        sources = {n:i for p in claim['basis_refs'] for n,i in p['data_identities'].items()}
+        for r in state.answer_requirements:
+            if not r.get('request_root') or r['id'] not in active:
+                continue
+            from data_agent.agent.publication.requirements import business_receipt_current
+            if not all(business_receipt_current(state, receipt) for p in claim['basis_refs']
+                       for receipt in receipts.get(p['receipt_id'], [])):
+                continue
+            withdrawn = [c['scope'] for c in r.get('business_changes', []) if c.get('operation') == 'withdraw' and c.get('scope')]
+            rows = catalogue([claim], state=state)
+            if any(matches({'id': next(iter(row['declared_delivery_ids']), ''), 'kind': row['kind'], 'scope': scope},
+                    row, r.get('source_data_identities', {}), explicit=True) for row in rows for scope in withdrawn):
+                continue
+            return True
+        rows=catalogue([claim],state=state)
+        return any(matches(d,row,r.get('source_data_identities',{}),explicit=True)
+            for r in state.answer_requirements if r.get('lifecycle_status')=='active'
+            and r.get('business_requirement_id') in active and not r.get('source_binding',{}).get('stale_source_dependencies')
+            for d in r.get('necessary_deliveries',[]) for row in rows)
     for reference in reversed(state.accepted_answers):
         try:
             answer = read_answer(state.session_id, reference)
             host = answer["source_snapshot"]
             accepted = {t["ref"]: t["rendered_text"] for t in answer["render_trace"] if t["kind"] == "claim" and t["disposition"] == "accepted"}
+            from data_agent.agent.hypotheses import candidate_evidence_snapshot
+            reviewed = {t['ref']: t for t in answer['render_trace'] if t.get('kind') == 'hypothesis'}
+            by_business = {r['id']: r for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
+            for part in host.get('hypotheses', []):
+                hid = part['hypothesis_id']
+                if hid in seen or hid not in reviewed:
+                    continue
+                seen.add(hid)
+                trace = reviewed[hid]
+                business = by_business.get(part['business_requirement_id'], {})
+                source = part['source_data_identity']
+                current = bool(business and business.get('source_data_identities', {}).get(part['dataset']) == source
+                    and identities_current({part['dataset']: source}) and artifact_identity_matches(state.session_id, part['source_artifact']))
+                fresh = candidate_evidence_snapshot(state, part) == part.get('evidence_snapshot')
+                semantic_accepted = trace.get('disposition') == 'accepted' and trace.get('semantic_reviewed') is True
+                support = [c for c in host['claims'] if c['id'] in trace.get('evidence_refs', [])]
+                current = current and all(all(original_receipt_matches(p) for p in c['basis_refs']) for c in support)
+                reviewed_current = current and fresh and semantic_accepted
+                if reviewed_current and trace['relation'] in {'supported', 'refuted'}:
+                    conclusions.append({'id': hid, 'claim': part['text'], 'summary': trace['rendered_text'],
+                        'confidence': 'semantic_reviewed', 'relation': trace['relation'], 'dataset': part['dataset'],
+                        'answer_id': answer['answer_id']})
+                else:
+                    pending.append({'id': hid, 'claim': part['text'],
+                        'status': 'stale' if not current else 'evidence_insufficient' if reviewed_current else 'unassessed',
+                        'status_label': ('失效历史候选关系' if not current else
+                            ('候选关系有争议' if trace['relation']=='contested' else '证据不足') if reviewed_current else '候选关系待审核'),
+                        'basis': trace.get('rendered_text', ''),
+                        'gap': trace['rendered_text'] if reviewed_current else '来源/业务已变化' if not current else '测量快照变化或原关系未审核',
+                        'relation': trace.get('relation'), 'answer_id': answer['answer_id'], 'next_step': ''})
             for claim in host["claims"]:
                 if claim["id"] in seen or claim["id"] not in accepted:
                     continue
@@ -85,6 +143,11 @@ def build_workbench_view(state):
                 if source: current=current and artifact_identity_matches(state.session_id,source)
                 if not current:
                     pending.append({"id": claim["id"], "claim": claim["label"], "status": "stale", "status_label": "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(claim), "gap": "数据版本、原回执或原假设产物身份已变化/无法核实", "next_step": "在当前数据范围重新计算"})
+                    continue
+                if not business_product_current(claim):
+                    pending.append({'id':claim['id'],'claim':claim['label'],'status':'stale',
+                        'status_label':'历史交付（已退出当前业务范围）','basis':'原已接受结果：'+_basis_text(claim),
+                        'gap':'原业务义务已换源、撤回或等待新源派生重建；原结果保留审计，不作为当前业务结论。','next_step':''})
                     continue
                 bases[claim["id"]] = _basis_text(claim)
                 conclusions.append({"id": claim["id"], "claim": claim["label"], "summary": accepted[claim["id"]], "confidence": "host_verified", "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
@@ -115,4 +178,28 @@ def build_workbench_view(state):
                         "next_step_status": "reviewed" if actions else "unassessed", "guidance_refs": guidance})
         except (ValueError, OSError, KeyError, TypeError):
             pending.append({"id": reference.get("answer_id", ""), "claim": "接受答案来源不可核实", "status": "unassessed", "status_label": "未核实", "basis": "", "gap": "原答案身份或产物不完整", "next_step": "保留历史正文，重新计算当前需求"})
-    return {"verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending}
+    # Before publication, real registered candidates remain visible as unassessed.
+    import hashlib, json
+    from pathlib import Path
+    from data_agent.config import get_config
+    own = (get_config().sessions_resolved / state.session_id).resolve()
+    for reference in state.hypothesis_sets:
+        try:
+            path = Path(reference['artifact_path']).resolve()
+            if not path.is_relative_to(own):
+                continue
+            raw = path.read_bytes()
+            if 'sha256:' + hashlib.sha256(raw).hexdigest() != reference['sha256']:
+                continue
+            candidate = json.loads(raw)
+            for item in candidate.get('hypotheses', []):
+                if item['id'] in seen:
+                    continue
+                seen.add(item['id'])
+                pending.append({'id': item['id'], 'claim': item.get('claim', ''), 'status': 'unassessed',
+                    'status_label': '候选关系待审核', 'basis': '实际候选登记；尚无当前接受对象中的语义裁决。',
+                    'gap': '未审核不等于证据不足后的未决', 'next_step': ''})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    from data_agent.agent.publication.products import current_results
+    return {"current_results": current_results(state), "verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending}

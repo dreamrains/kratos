@@ -8,6 +8,7 @@ import uuid
 
 
 _ACK_CONTENT = "好的，继续。"
+PUBLIC_EXECUTION_FAILURE = "本轮执行未完成。已保存的结论仍保留；内部诊断已记录，未完成项不代表有效结论。"
 _COMPACTED_MARKER = "[Context compressed at turn boundary"
 
 
@@ -97,10 +98,19 @@ def public_messages(messages: list[dict], session_id: str = "") -> list[dict]:
     accepted_replies = set()
     for index, message in enumerate(messages):
         item = dict(message)
-        if item.get("publication_rejected") is True:
+        if item.get("publication_rejected") is True or item.get("execution_internal") is True:
             continue
+        item.pop("execution_error", None)
+        if item.get('role') == 'tool' and item.get('tool_issue'):
+            item['content'] = item.get('public_summary') or '本次工具调用未完成；相关未完成项不代表有效结论。'
+            item.pop('tool_issue', None)
+            item.pop('resolves', None)
         if _is_compaction_ack(messages, index):
             continue
+        # Tool-round content belongs to provider execution history. Preserve
+        # its calls for existing UI progress grouping without publishing prose.
+        if item.get("role") == "assistant" and item.get("tool_calls"):
+            item["content"] = ""
         if item.get("role") == "user":
             current_reply = None
         elif item.get("role") == "assistant":
@@ -120,6 +130,9 @@ def public_messages(messages: list[dict], session_id: str = "") -> list[dict]:
                 start, end = value.rfind(marker), value.rfind("\n</confirmation_response>")
                 if start >= 0 and end > start:
                     item["content"] = value[start + len(marker):end].strip() or "已确认"
+                    display = item.get("confirmation_display")
+                    if isinstance(display, dict) and isinstance(display.get("answer"), str):
+                        item["content"] = "\n".join(filter(None, [display.get("question"), display["answer"]]))
                     item["is_confirmation_response"] = True
         projected.append(item)
         if item.get("role") == "assistant" and item.get("answer_ref"):
@@ -154,4 +167,4 @@ def assistant_replies(messages: list[dict], session_id: str = "") -> list[dict]:
                 current["content"] = message["content"]
         elif role == "tool" and current is not None and isinstance(content, str):
             current["chart_paths"].extend(re.findall(r"Chart saved:\s*(sessions/\S+\.html)", content))
-    return replies
+    return [reply for reply in replies if reply["content"].strip() or reply["chart_paths"]]

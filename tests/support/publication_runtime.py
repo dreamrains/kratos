@@ -2,14 +2,170 @@
 from copy import deepcopy
 from data_agent.agent.publication.contracts import encode
 from types import SimpleNamespace
+from data_agent.agent.loop import AgentLoop as _NativeScopeLoop
+_native_scope_guard = _NativeScopeLoop._current_task_scope_guard
+
+
+def public_request_original(view):
+    """Read the whole original span from the actual offered public catalogue."""
+    source = view['request_source']
+    original = [span['text'] for span in source['spans'] if span['ref'] == source['message_ref']]
+    assert len(original) == 1
+    return source['message_ref'], original[0]
+
+
+def kernel_request_frame(loop, tool_names, content='执行当前明确的测试操作；保持原来源、权限与确认约束。'):
+    """Canonical inputs for kernel tests; no model or execution bypass.
+
+    Normal SDK/app fixtures still exercise their own request construction.
+    This fixture deliberately does not refresh task scope: guard-race tests
+    must observe the real pre/guard/post checkpoints, without setup reads.
+    """
+    from data_agent.agent.analysis_state import AnalysisSessionState
+    from data_agent.agent.publication.turns import RequestFrame,ensure_request_root,request_source_view
+    from data_agent.session.history import save_session
+    from data_agent.tools.registry import tool_search
+    import json
+    if loop.context.analysis_state is None:
+        loop.context.analysis_state=AnalysisSessionState(loop.session_id)
+    if not any(m.get('role')=='user' and m.get('request_id') for m in loop.messages):
+        loop._reset_turn_tracking()
+        loop.messages.append({'role':'user','request_id':'kernel_original','content':content})
+    if loop.context.turn_state is None:
+        from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
+        loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
+    # The original canonical request must exist before any permission-aware
+    # tool view is built. Kernel tests exercise other owners with an explicit
+    # maximum-permission semantic oracle, through the same typed front call.
+    # Normal SDK/app authors retain their own independent purpose branch.
+    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v3"},merge_protect=False)
+    loop._last_jsonl_idx=len(loop.messages)
+    ensure_request_root(loop)
+    from data_agent.agent.execution_authorization import authorization_needed,authorize_once
+    if authorization_needed(loop):
+        from tests.support.execution_authorization import FixedAuthorizationClient
+        oracle=FixedAuthorizationClient(permitted='all')
+        auxiliary=loop.auxiliary_llm_client
+        try:
+            loop.auxiliary_llm_client=oracle
+            authorize_once(loop)
+        finally:
+            loop.auxiliary_llm_client=auxiliary
+        assert len(oracle.requests)==1
+    offered={t['name'] for t in loop._tools_for_current_round()}
+    for name in sorted(set(tool_names)-offered):
+        result=tool_search(name)
+        assert name in {t['name'] for t in json.loads(result)['tools']}
+        call_id='kernel_discovery_'+str(len(loop.messages))
+        loop.messages.extend([
+            {'role':'assistant','content':'','tool_calls':[{'id':call_id,'type':'function',
+                'function':{'name':'tool_search','arguments':json.dumps({'keyword':name})}}]},
+            {'role':'tool','tool_call_id':call_id,'name':'tool_search','content':result}])
+    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v3"},merge_protect=False)
+    loop._last_jsonl_idx=len(loop.messages)
+    ensure_request_root(loop)
+    loop._publication_request_source=request_source_view(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+    loop._active_request_frame=frame
+    return frame
+
+
+def kernel_response(loop, calls):
+    """Bind a controlled kernel response with the same local frame binder."""
+    from data_agent.llm.client import Response,bind_request_frame
+    frame=kernel_request_frame(loop,[call.name for call in calls])
+    with bind_request_frame(frame):
+        return Response(tool_calls=calls)
+
+def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope_guard):
+    """Cross-interface kernel fixture with real admission, never a fixture plan."""
+    import json
+    from data_agent.llm.client import ToolCall
+    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.turns import admit_native_call, bind_turn_owner
+    from data_agent.agent.publication.contracts import ContractError
+    frame=kernel_request_frame(loop,[name])
+    from uuid import uuid4
+    call=ToolCall('cross_interface_'+uuid4().hex,name,arguments)
+    before={r['id'] for r in loop.context.analysis_state.tool_receipts}
+    if route=='automatic':
+        loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
+            'function':{'name':name,'arguments':json.dumps(arguments,ensure_ascii=False)}}]})
+        events=loop._invoke_tool(call,0,frame)
+        message=next(m for m in reversed(loop.messages) if m.get('tool_call_id')==call.id)
+        receipt=next((r for r in loop.context.analysis_state.tool_receipts if r['id'] not in before),None)
+        if receipt:
+            from data_agent.config import get_config
+            import hashlib
+            path=get_config().sessions_resolved/loop.session_id/receipt['detail_ref']['path']
+            raw=path.read_bytes()
+            assert 'sha256:'+hashlib.sha256(raw).hexdigest()==receipt['detail_ref']['sha256']
+            data=json.loads(raw)
+        else:
+            suspension=next((event for event in events if event['type']=='suspended'),None)
+            data=({'status':'suspended',**suspension} if suspension is not None
+                  else json.JSONDecoder().raw_decode(message['content'])[0])
+        return receipt['id'] if receipt else '',data
+    try:
+        frame.validate_admission(loop)
+        from data_agent.agent.execution_authorization import require_tool_permission
+        require_tool_permission(loop,name)
+        admission=admit_native_call(loop,frame,call,registry.get(name),arguments)
+        from data_agent.agent.loop import SuspendedForConfirmation
+        if isinstance(admission,SuspendedForConfirmation):
+            return '',{'status':'suspended',**loop._suspended_event(admission)}
+        error=_scope_guard(loop,name,arguments)
+        if error:return '',json.loads(error)
+        definition = registry.get(name)
+        if admission is not True and definition.input_fields is not None:
+            declarations = admission.get('execution_deliveries', []) if isinstance(admission, dict) else []
+            suspension = loop._confirm_native_input_fields(definition, arguments, declarations,
+                guarded_scope=loop.context.workspace_scope)
+            if suspension is not None:
+                return '', {'status': 'suspended', **loop._suspended_event(suspension)}
+        binding=loop._capture_tool_execution_binding(name,arguments)
+        if isinstance(admission,dict):
+            binding.update(plan_id='',plan_sha256='',step_id='',task_id=0,task_plan_id='',**admission)
+        root=next(r for r in loop.context.analysis_state.answer_requirements
+            if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
+        binding['request_requirement_id']=root['id']
+        binding['requirement_ids']=list(dict.fromkeys([root['id']]+binding.get('requirement_ids',[])))
+        with bind_turn_owner(loop,frame):
+            result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
+        if isinstance(result,str):data=json.loads(result);summary=result
+        else:data=result.data or json.loads(result.summary);summary=result.summary
+        rid=loop._record_turn_tool_result(name,summary,arguments,call.id,data,execution_binding=binding)
+        return rid,data
+    except ContractError as error:
+        return '',error.as_tool_error(phase='admission')
+
+
+def native_operation_request(loop, content, tool_names):
+    """Original canonical operation for kernel effect tests; no fixture plan."""
+    from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
+    from data_agent.agent.publication.turns import ensure_request_root
+    loop._reset_turn_tracking()
+    loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
+    loop.messages.append({'role':'user','content':content,'request_id':'native_operation_'+str(len(loop.messages))})
+    frame=kernel_request_frame(loop,tool_names,content)
+    loop._publication_turn_id=frame.request_id
+    if type(loop.client) is object:
+        loop.client=_NativeProductModel('',None,None,{},[],expected_root_kind='operation')
+    return ensure_request_root(loop)
+
 
 def request(loop,content,delivery=None,kind="result",purposes=None,source_answer_id=None):
-    if not hasattr(loop,"_turn_tools_used"):loop._reset_turn_tracking()
+    # Every invocation appends a new canonical user message, hence owns a new
+    # turn and one new audit budget. Persisted receipts and goals remain intact.
+    loop._reset_turn_tracking()
+    from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
+    budget=deepcopy(loop.context.turn_state.budget) if loop.context.turn_state is not None else ToolExecutionBudget(profile='analysis')
+    loop.context.turn_state=TurnExecutionState(budget)
     from data_agent.session.history import save_session
     from data_agent.agent.publication.requirements import update_requirements
     from data_agent.session.history import load_canonical_history
     loop.messages.append({"role":"user","content":content,"request_id":"msg_runtime_"+str(len(loop.messages))})
-    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v2"},merge_protect=False)
+    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v3"},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
     proposed={"op":"add","start":0,"end":len(content),"kind":kind}
     if purposes: proposed["purposes"]=purposes
@@ -26,91 +182,281 @@ def request(loop,content,delivery=None,kind="result",purposes=None,source_answer
     loop.context.turn_intent=SimpleNamespace(intent_type="knowledge_qa" if kind=="knowledge" else "directed_analysis")
     loop._publication_turn_id="runtime_turn"
     loop.context.turn_requirement_ids=ids
+    if type(loop.client) is object:
+        # Isolated publication tests still use the same one typed review.
+        # Fixed transport accepts wiring; each test retains its own original
+        # numerical, scope, permission and missing-delivery oracle.
+        loop.client = _NativeProductModel('', None, None, None, [])
 
 
 def draft(snapshot):
     host=snapshot.as_dict()
-    return encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,"sections":[{"requirement_ids":[r["id"] for r in host["requirements"] if not r["withdrawn"]],"parts":[{"kind":"claim","ref":c["id"]} for c in [c for c in host["claims"] if any(c["id"] in r.get("claim_ids",[]) for r in host["requirements"] if not r["withdrawn"])][:64]]}]})
+    return encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[r["id"] for r in host["requirements"] if not r["withdrawn"]],"parts":[{"kind":"claim","ref":c["id"]} for c in host["claims"] if any(c["id"] in r.get("claim_ids",[]) for r in host["requirements"] if not r["withdrawn"])]}]})
 
 
 class AppClient:
-    def __init__(self,loop,tool=None,args=None):
-        self.loop,self.tool,self.args,self.called=loop,tool,args,0
-    def chat(self,messages,system="",tools=None,**kw):
-        from data_agent.llm.client import Response,ToolCall
-        from data_agent.agent.publication.runtime import snapshot_for_turn
-        if self.tool and not getattr(self,"planned",False):
-            self.planned=True
-            state=self.loop.context.analysis_state
-            from data_agent.tools.data_io import _record_trust_workflow
-            for name in self.loop.context.workspace.list_datasets():
-                if not any(c.get("dataset")==name for c in state.dataset_contracts):
-                    _record_trust_workflow(session_id=self.loop.session_id,state=state,dataset=name,df=self.loop.context.workspace.get(name),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")
-            steps=(state.analysis_plan or {}).get("method_plan",[])
-            if steps and set(self.loop.context.turn_requirement_ids).issubset({rid for step in steps for rid in step["requirement_ids"]}):
-                plan=deepcopy(state.analysis_plan);plan["requirement_revision"]=state.requirement_revision
-                for step in plan["method_plan"]:step["required_deliveries"]=[{"id":d["id"]} for d in step["required_deliveries"]]
-            else:
-                factual=[r for r in state.answer_requirements if r.get("lifecycle_status")=="active" and r["id"] in self.loop.context.turn_requirement_ids and r["semantic_kind"]=="result"]
-                declarations=[]
-                for r in factual:
-                    scope=deepcopy(r.get("business_scope",{}));scope.setdefault("datasets",["orders"]);scope.setdefault("quantity","rows")
-                    for name in scope["datasets"]:
-                        declarations.append({"requirement_id":r["id"],"kind":"measurement","label":r["original_text"]+" / "+name,"scope":dict(scope,datasets=[name])})
-                plan={"contract_version":"stage3c0b.v2","requirement_revision":state.requirement_revision,"goal":"App fixture declared goals","method_plan":[{"step_id":"app","goal":"Execute original goals","expected_output":"Declared products","dataset_inputs":sorted({n for d in declarations for n in d["scope"]["datasets"]}),"combination_mode":"independent","evidence_requirements":["receipt"],"required_deliveries":declarations}],"visualization_strategy":[]}
-            if plan["method_plan"][0]["required_deliveries"]:
-                return Response(tool_calls=[ToolCall("app_plan","record_analysis_plan",{"plan_json":plan})])
-        self.called+=1
-        if self.tool and self.called==1:
-            return Response(tool_calls=[ToolCall("app_native",self.tool,self.args)])
-        snapshot=snapshot_for_turn(self.loop)
-        host=snapshot.as_dict()
-        parts=[{"kind":"claim","ref":c["id"]} for c in host["claims"] if any(c["id"] in r.get("claim_ids",[]) for r in host["requirements"] if not r["withdrawn"])]+[{"kind":"artifact","ref":a["id"]} for a in host["artifacts"] if any(a["id"] in r.get("artifact_ids",[]) for r in host["requirements"] if not r["withdrawn"])]
-        if host["mode"]=="consultation":
-            parts=[{"kind":"text","purpose":"knowledge","text":"回归描述变量间的条件关系，不证明因果。","claim_refs":[]}]
-        return Response(text=encode({"schema":"answer_bindings.v2","snapshot_digest":snapshot.digest,"sections":[{"requirement_ids":[r["id"] for r in host["requirements"] if not r["withdrawn"]],"parts":parts}]}))
-    def stream_chat_structured(self,*args,**kwargs):
-        from data_agent.llm.client import StreamTextDelta,StreamComplete
-        response=self.chat(*args,**kwargs)
-        yield StreamTextDelta(response.text)
+    """Fixture setup plus public-native proposals; no retired plan tool."""
+    def __init__(self, loop, tool=None, args=None, *, authorization_permissions='all'):
+        self.loop, self.tool, self.args, self.called = loop, tool, args, 0
+        self.authorization_permissions=authorization_permissions
+        self._permission_bad_requests=set()
+        from data_agent.tools.data_io import _record_trust_workflow
+        state = loop.context.analysis_state
+        for name in loop.context.workspace.list_datasets():
+            if not any(c.get('dataset') == name for c in state.dataset_contracts):
+                _record_trust_workflow(session_id=loop.session_id, state=state, dataset=name,
+                    df=loop.context.workspace.get(name), applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+        if tool == 'describe_dataset' and args is not None:
+            args = dict(args, record_count=True, sum_columns=args.get('sum_columns', []))
+        self.native = _NativeProductModel('回归描述变量间的条件关系，不证明因果。', None, tool, args, [],
+            product_filters=([{'kind':'claim','tool':'describe_dataset','dataset':args['name'],'statistic':'rows'}]+[{'kind':'claim','tool':'describe_dataset','dataset':args['name'],'statistic':'sum','metric':metric} for metric in args.get('sum_columns',[])])
+                if tool == 'describe_dataset' else None,authorization_permissions=authorization_permissions)
+        if authorization_permissions=='none':
+            self.native.tool=None
+            self.native.actions=[]
+            self.native.expected_root_kind='explanation'
+            self.native.expected_result_available=True
+
+    def chat(self, *args, **kwargs):
+        import json
+        self.called += 1
+        from tests.support.execution_authorization import is_authorization_request
+        tools=kwargs.get('tools');system=kwargs.get('system') or ''
+        if (self.authorization_permissions=='none' and self.tool is not None
+                and not is_authorization_request(tools) and '审核数据相关开放片段' not in system):
+            from data_agent.llm.client import Response,ToolCall
+            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+            marker=public_request_original(view)[0]
+            if marker not in self._permission_bad_requests:
+                self._permission_bad_requests.add(marker)
+                self.native.calls.append(self.tool)
+                return Response(tool_calls=[ToolCall('original_bad_proposal',self.tool,deepcopy(self.args),
+                    raw_arguments=json.dumps(self.args,ensure_ascii=False))])
+            assert marker not in self.native.terminal_requests,'Fixed consultation terminal was rejected'
+            self.native.terminal_requests.add(marker)
+            return Response(tool_calls=[ToolCall('original_knowledge','submit_answer',
+                {'content':[{'purpose':'knowledge','text':self.native.content}],'products':[]})])
+        return self.native.chat(*args, **kwargs)
+
+    def stream_chat_structured(self, *args, **kwargs):
+        from data_agent.llm.client import StreamTextDelta, StreamComplete
+        response = self.chat(*args, **kwargs)
+        if response.text: yield StreamTextDelta(response.text)
         yield StreamComplete(response)
 
 
 def intent_for_app(monkeypatch,kind,content,scope=None):
     from data_agent.agent.intent import TurnIntent
     mode="knowledge_qa" if kind=="knowledge" else "data_operation"
-    result=TurnIntent(mode,"clear","data_loaded","execute","answer_directly" if kind=="knowledge" else "execute_operation",execution_readiness="ready",requested_outputs=[{"kind":kind,"exact_span":content,**({"business_scope":scope} if scope else {})}])
+    result=TurnIntent(mode,"clear","data_loaded","execute","answer_directly" if kind=="knowledge" else "execute_operation",execution_readiness="ready")
     import data_agent.agent.intent as intent
     monkeypatch.setattr(intent,"plan_turn_intent",lambda *a,**kw:result)
 
 
 class _NativeProductModel:
     """One public-only model fixture; never reads state, receipts or workspace."""
-    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=()):
+    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=False,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all'):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
+        self.terminal_content=deepcopy(terminal_content)
+        self.product_filters=deepcopy(product_filters)
+        self.necessary_scope_proposal=deepcopy(necessary_scope_proposal)
+        self.batch_actions=batch_actions
+        self.authorization_permissions=authorization_permissions
+        self.authorization_requests=[]
         self.preparatory_calls=list(preparatory_calls)
-        self.ticket=None;self.calls=[];self.step=0
+        # Explicit fixture declarations now travel through the producer's
+        # public arguments, rather than the retired public plan tool.
+        from data_agent.tools.registry import registry
+        def unit_args(name, arguments):
+            arguments = dict(arguments)
+            definition = registry.get(name)
+            allowed = definition.argument_schema().get('properties', {}) if definition else {}
+            dataset_name = arguments.get('name', arguments.get('data'))
+            if name == 'describe_dataset':
+                arguments.setdefault('record_count', True)
+                sums = [metric for spec in specs if spec['kind']=='measurement'
+                        and spec['scope'].get('datasets') == [dataset_name]
+                        and spec['scope'].get('quantity') == 'sum'
+                        for metric in spec['scope'].get('metrics', [])]
+                if sums:arguments.setdefault('sum_columns', list(dict.fromkeys(sums)))
+            for parameter in ('source_unit_columns', 'formula_unit_columns'):
+                if parameter not in allowed or parameter in arguments:continue
+                mapping = {}
+                for spec in specs:
+                    scope = spec['scope']
+                    if scope.get('datasets') == [dataset_name]:
+                        for metric, column in scope.get('parameters', {}).get(parameter, {}).items():
+                            assert metric not in mapping or mapping[metric] == column
+                            mapping[metric] = column
+                if name == 'describe_dataset':
+                    mapping = {m:c for m,c in mapping.items() if m in arguments.get('sum_columns', [])}
+                if mapping:arguments[parameter] = mapping
+            return arguments
+        if tool:self.args = unit_args(tool, args)
+        self.ticket=None;self.tickets={};self.calls=[];self.step=0
+        self.loaded=False
+        self.loaded_names = set()
+        self.business_datasets = business_datasets
+        self.actions=[(name, unit_args(name, arguments)) for name, arguments in self.preparatory_calls]
+        if tool:self.actions.append((tool, self.args))
+        self.audit_requests=[]
+        self.expected_result_available = expected_result_available
+        self.expected_root_outcome = expected_root_outcome
+        self.expected_root_kind = expected_root_kind or ('operation' if specs and all(d['kind']=='operation' for d in specs)
+            else 'result' if tool else 'explanation')
+        operations={s.get('scope',{}).get('operation',{}).get('action') for s in specs}
+        if self.product_filters is None and tool and self.expected_root_kind=='operation' and operations=={tool}:
+            self.product_filters=[{'kind':'effect','action':tool}]
+        standalone_operations = bool(specs) and all(d['kind']=='operation' and not d['scope'].get('datasets') for d in specs)
+        self.bind_new_business = not standalone_operations and not any(name in {'start_analysis','continue_analysis','replace_current_analysis_source','withdraw_current_analysis'} for name,_ in self.actions)
+        self.business_started = False
+        self.terminal_requests = set()
+        self.request_sources = []
+    def review_hypothesis_evidence(self, request, part):
+        """Authored fixture proof selection from the public current request."""
+        return list(part['claim_refs'])
+    def observe_loaded_uploads(self, view):
+        uploads = view.get('current_uploads', {}).get('uploads', [])
+        def loaded(name, ticket):
+            return bool(ticket) and any(u.get('dataset') == name and u.get('sha256') == ticket['sha256']
+                and u.get('upload_id') == ticket['upload_id'] for u in uploads)
+        if self.ticket and self.dataset and loaded(self.dataset, self.ticket):
+            self.loaded = True
+        for name, ticket in getattr(self, 'tickets', {}).items():
+            if loaded(name, ticket):
+                self.loaded_names.add(name)
+
+    def review_request_obligations(self, request, part, decision):
+        """Allow an original multi-turn fixture to author each request's oracle."""
+        return decision
+    def review_publication_part(self, request, part, decision):
+        """Explicit test-author decision in the same original audit, no extra call."""
+        return decision
     def chat(self,messages,system="",tools=None,**kw):
         from data_agent.llm.client import Response,ToolCall
-        from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-        if system=="你是一个JSON输出器，只返回JSON，不要其他内容。":
-            return Response(text=encode({"intent_type":"directed_analysis","requested_outputs":[{"kind":"result","exact_span":self.content,"business_scope":({"datasets":[self.dataset]} if self.dataset else {})}],"upload_bindings":[{"upload_id":self.ticket["upload_id"],"dataset":self.dataset,"relation":"new","exact_span":"将其命名为"+self.dataset}] if self.dataset else []}))
-        view=ScriptedClient._current_host_snapshot(messages,system)
-        if view.get("model_view_issue"):
-            return Response(text=encode({"schema":"answer_bindings.v2","snapshot_digest":view["snapshot_digest"],"sections":[]}))
+        import json
+        from tests.support.execution_authorization import is_authorization_request,authorization_response
+        if is_authorization_request(tools):
+            request=json.loads(messages[-1]['content'])
+            self.authorization_requests.append(deepcopy(request))
+            return authorization_response(request,permitted=self.authorization_permissions)
+        if '审核数据相关开放片段' in system:
+            request=json.loads(messages[-1]['content'])
+            self.audit_requests.append(request)
+            # Fixed transport decisions only. Numerical/method/source oracles
+            # belong to each test, never to this model or the host matcher.
+            has_products=any(n.get('kind') in {'claim','artifact','effect'}
+                             for n in request['answer_context']['nodes'])
+            decisions=[dict(part_id=p['part_id'],disposition='accept' if has_products or not self.tool else 'reject',
+                            reason='Fixed publication wiring; independent business assertions remain required.',
+                            evidence_refs=p.get('support_refs') or p['requirement_ids']+p.get('claim_refs',[]))
+                       for p in request['parts']]
+            for part, decision in zip(request['parts'], decisions):
+                if part.get('request_root'):
+                    missing = self.expected_result_available is False
+                    if self.expected_result_available is not None:
+                        decision['disposition'] = 'accept' if self.expected_result_available else 'reject'
+                    support=list(part['support_refs'])
+                    # Unavailable proof references explain a missing result;
+                    # they are not part of this fixture's successful result.
+                    unavailable={product['id'] for requirement in request['requirements']
+                        if requirement['id'] in part['requirement_ids']
+                        for product in requirement.get('gap_context',{}).get('products',[])}
+                    support=[ref for ref in support if ref not in unavailable]
+                    if self.expected_root_kind=='result' and self.expected_root_outcome=='satisfied':
+                        limited={c['id'] for c in request['claims'] if c.get('target',{}).get('completion_gap') or c['value'] is None}
+                        limited.update(a['id'] for a in request.get('answer_context',{}).get('artifacts',[]) if a.get('target',{}).get('completion_gap'))
+                        support=[ref for ref in support if ref not in limited]
+                    decision['obligation_checks'] = [{'source': {'start': 0, 'end': len(part['text'])},
+                        'kind': self.expected_root_kind,
+                        'outcome': 'missing' if missing else self.expected_root_outcome,
+                        'support_refs': [] if missing else support,
+                        'reason': 'Fixed transport coverage; independent original business oracle decides correctness.'}]
+                if part.get('kind') == 'hypothesis':
+                    relation = getattr(self, 'hypothesis_relations', {}).get(part['text'])
+                    decision.update(disposition='accept' if relation else 'unassessed',
+                        relation=relation or 'unresolved', limitations=['Fixed review transport; natural semantics untested.'],
+                        evidence_refs=self.review_hypothesis_evidence(request,part) or part['requirement_ids'])
+            decisions=[self.review_request_obligations(request,part,decision) if part.get('request_root') else decision
+                for part,decision in zip(request['parts'],decisions)]
+            decisions=[self.review_publication_part(request,part,decision) for part,decision in zip(request['parts'],decisions)]
+            from tests.support.audit_return import document
+            return Response(tool_calls=[ToolCall('native_review','submit_review',document(request, decisions))])
+        view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+        self.original_request_source=deepcopy(view['request_source'])
+        _, self.original_request=public_request_original(view)
+        self.request_sources.append(deepcopy(self.original_request_source))
+        self.observe_loaded_uploads(view)
         self.step+=1
-        ordinal=self.step if self.dataset else self.step+1
-        if ordinal<=3+len(self.preparatory_calls):
-            if ordinal==1:name,args="describe_dataset",{"name":self.dataset}
-            elif ordinal==2:
-                goal=next(r for r in view["execution_targets"] if r["semantic_kind"]=="result")
-                declarations=[dict(d,requirement_id=goal["id"],label="原工具业务产物 "+str(i)) for i,d in enumerate(self.specs)]
-                name,args="record_analysis_plan",{"plan_json":{"contract_version":"stage3c0b.v2","requirement_revision":view["requirement_revision"],"goal":self.content,"visualization_strategy":[],"method_plan":[{"step_id":"native_product","goal":self.content,"expected_output":"原方法、指标和来源的业务产物","dataset_inputs":[self.dataset] if self.dataset else [],"evidence_requirements":["original receipt"],"required_deliveries":declarations}]}}
-            elif ordinal<3+len(self.preparatory_calls):name,args=self.preparatory_calls[ordinal-3]
-            else:name,args=self.tool,self.args
-            self.calls.append(name)
-            return Response(tool_calls=[ToolCall("native_call_"+str(self.step),name,args)])
-        return Response(text=encode({"schema":"answer_bindings.v2","snapshot_digest":view["snapshot_digest"],"sections":[{"requirement_ids":[r["id"]],"parts":[{"kind":"claim","ref":cid} for cid in r["claim_ids"]]+[{"kind":"effect","ref":eid} for eid in r.get("effect_ids",[])]} for r in view["requirements"] if not r["withdrawn"]]}))
+        # Direct-client tests receive LLMClient's flat tool definitions; raw
+        # transport tests receive the actual SDK function envelope.
+        offered={(t['function'] if 'function' in t else t)['name'] for t in tools or []}
+        pending_uploads = [(name, ticket) for name, ticket in getattr(self, 'tickets', {}).items()
+            if name not in self.loaded_names and not any(
+                upload.get('dataset') == name and upload.get('sha256') == ticket['sha256']
+                and upload.get('upload_id') == ticket['upload_id']
+                for upload in view.get('current_uploads', {}).get('uploads', []))]
+        loading=bool(pending_uploads or self.ticket and self.dataset and not self.loaded)
+        if pending_uploads:
+            dataset_name, ticket = pending_uploads[0]
+            name,args='load_data',{'source':ticket['filename'],'name':dataset_name}
+        elif loading:
+            name,args='load_data',{'source':self.ticket['filename'],'name':self.dataset}
+        elif self.actions:
+            name,args=self.actions[0]
+        else:
+            marker=(self.original_request_source['message_ref'],self.original_request)
+            assert marker not in self.terminal_requests, 'Fixed native fixture terminal was rejected; no adaptive retry is configured.'
+            self.terminal_requests.add(marker)
+            content=(deepcopy(self.terminal_content) if self.terminal_content is not None else
+                     [] if self.tool or not self.content else [{'purpose':'knowledge','text':self.content}])
+            selected=public_product_slots(view,self.product_filters)
+            return Response(tool_calls=[ToolCall('native_terminal','submit_answer',{'content':content,'products':selected})])
+        if self.bind_new_business and not self.business_started and not loading and name not in {'load_data','reload_data','load_sql','list_data','ask_user_question'}:
+            names = self.business_datasets or ([args['name']] if isinstance(args.get('name'),str) else
+                     [args['data']] if isinstance(args.get('data'),str) else args.get('inputs',[]))
+            if names:
+                self.business_started = True
+                self.calls.append('start_analysis')
+                return Response(tool_calls=[ToolCall('native_start_'+str(self.step),'start_analysis',{'datasets':names})])
+        if name not in offered:
+            assert 'tool_search' in offered, (name,offered)
+            self.calls.append('tool_search')
+            return Response(tool_calls=[ToolCall('native_search_'+str(self.step),'tool_search',{'keyword':name})])
+        if loading:
+            self.loaded=True
+            self.loaded_names.add(args['name'])
+        else:self.actions.pop(0)
+        def scope_arguments(name,args):
+            if name!='ask_user_question':return args
+            authored=self.necessary_scope_proposal
+            if args.get('necessary_scope'):
+                try:authored=json.loads(args['necessary_scope'])
+                except (ValueError,TypeError):return args
+            if authored is None:return args
+            # Only a test-author's explicit proposal gets positional public
+            # references. Never derive intent from specs, tools or values.
+            proposal=deepcopy(authored)
+            source=view['request_source'];message_ref=source['message_ref']
+            assert next(s['text'] for s in source['spans'] if s['ref']==message_ref)==self.original_request
+            for part in proposal.get('choices',[proposal]):
+                for result in part['results']:
+                    if result['source_ref']=='$original_message':result['source_ref']=message_ref
+                part['explicit_limit_refs']=[message_ref if r=='$original_message' else r for r in part['explicit_limit_refs']]
+            self.necessary_scope_proposal=None
+            return dict(args,necessary_scope=json.dumps(proposal,ensure_ascii=False))
+        self.calls.append(name)
+        args=scope_arguments(name,args)
+        calls=[ToolCall('native_call_'+str(self.step),name,args)]
+        if self.batch_actions and not loading:
+            # An authored SDK response may carry several normal calls. The
+            # actual loop still admits every call and commits writes serially.
+            while self.actions and self.actions[0][0] in offered:
+                next_name,next_args=self.actions.pop(0)
+                next_args=scope_arguments(next_name,next_args)
+                self.calls.append(next_name)
+                calls.append(ToolCall('native_call_'+str(self.step)+'_'+str(len(calls)),next_name,next_args))
+        return Response(tool_calls=calls)
     def stream_chat_structured(self,*args,**kwargs):
         from data_agent.llm.client import StreamTextDelta,StreamComplete
         response=self.chat(*args,**kwargs)
@@ -118,7 +464,191 @@ class _NativeProductModel:
         yield StreamComplete(response)
 
 
+class NativeRewriteModel(_NativeProductModel):
+    """Select an exact offered baseline through the public terminal contract."""
+    def __init__(self, audience='plain'):
+        super().__init__('', None, None, None, [], expected_root_kind='presentation',authorization_permissions='none')
+        self.audience = audience
+
+    def chat(self, messages, system='', tools=None, **kwargs):
+        from tests.support.execution_authorization import is_authorization_request
+        if is_authorization_request(tools):
+            return super().chat(messages,system,tools,**kwargs)
+        if '审核数据相关开放片段' in system:
+            return super().chat(messages, system, tools, **kwargs)
+        import json
+        from data_agent.llm.client import Response, ToolCall
+        view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+        assert len(view['reusable_answers']) == 1, 'Fixture requires exactly its original baseline.'
+        return Response(tool_calls=[ToolCall('native_rewrite', 'rewrite_answer', {
+            'source_answer': next(iter(view['answer_slots'])),
+            'audience': self.audience, 'scope': 'turn', 'content': []})])
+
+
 
 def audit_reasons(answer):
     """Internal diagnostics stay inspectable without becoming public statements."""
     return "\n".join(str(item.get("reason", "")) for key in ("requirement_outcomes", "render_trace", "issues") for item in answer.get(key, []))
+
+
+def audit_execution_errors(messages):
+    """Original execution diagnostics, retained outside the public body."""
+    return "\n".join(str(error) for message in messages
+        for error in message.get("execution_error", {}).get("messages", []))
+
+
+def published_refs(answer, kind, requirement_id=None):
+    """Only the original renderer's retained objects, never mandatory targets."""
+    return [part['ref'] for part in answer['render_trace']
+        if part['kind']==kind and part['disposition']=='accepted'
+        and (requirement_id is None or requirement_id in part['requirement_ids'])]
+
+
+def assert_native_failure(loop,events,tool,answer):
+    """Original failed operation closes once; private error is never delivery."""
+    ends=[value for kind,value in events if kind=='turn_end']
+    assert len(ends)==1 and ends[0]['status']=='failed' and answer is None,events
+    assert not any(r['tool_name']==tool for r in loop.context.analysis_state.tool_receipts)
+    output=next(value['web'] for kind,value in events if kind=='tool_result' and value['name']==tool)
+    assert output['status']=='failed' and 'error' not in output and 'data' not in output
+    private=[error for message in loop.messages for error in message.get('execution_error',{}).get('messages',[])]
+    assert private and all(error not in ends[0]['execution_notice'] for error in private)
+
+
+def assert_native_call_refusal(loop,events,tool,answer,*,code,arguments,original_request):
+    """Exact invalid-argument refusal may persist a gap, never a tool product.
+
+    This observer is deliberately separate from assert_native_failure: it
+    cannot accept execution/permission/storage failures or arbitrary errors.
+    """
+    calls=[value for kind,value in events if kind=='tool_call' and value['name']==tool]
+    assert len(calls)==1 and calls[0]['arguments']==arguments,events
+    call_id=calls[0]['tool_call_id']
+    messages=[m for m in loop.messages if m.get('role')=='tool'
+        and m.get('tool_call_id')==call_id and m.get('name')==tool]
+    assert len(messages)==1
+    issue=messages[0]['tool_issue']
+    assert {k:issue[k] for k in ('code','phase','fault_scope','recoverability')}=={
+        'code':code,'phase':'admission','fault_scope':'call','recoverability':'correct_proposal'}
+    assert issue['tool_name']==tool and issue['path']==[]
+    public_issues=[value for kind,value in events if kind=='tool_issue' and value['name']==tool]
+    assert len(public_issues)==1 and public_issues[0]['tool_call_id']==call_id
+    assert public_issues[0]['code']==code
+    results=[value for kind,value in events if kind=='tool_result' and value['name']==tool]
+    assert len(results)==1 and results[0]['tool_call_id']==call_id
+    output=results[0]['web']
+    assert output['status']=='failed' and 'error' not in output and 'data' not in output
+    assert 'artifacts' not in output
+    assert not any(kind=='error' for kind,_ in events),events
+    assert not any(m.get('execution_error') for m in loop.messages)
+    assert not any(r['tool_name']==tool for r in loop.context.analysis_state.tool_receipts)
+    roots=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')
+        and r.get('original_text')==original_request and r.get('lifecycle_status')=='active']
+    assert len(roots)==1 and issue['requirement_ids']==[roots[0]['id']]
+    ends=[value for kind,value in events if kind=='turn_end']
+    assert len(ends)==1 and ends[0]['status']=='completed' and isinstance(answer,dict),events
+    assert answer['session_id']==loop.session_id==ends[0]['session_id']
+    # HTTP owns its public run id; AcceptedAnswer retains AgentLoop's turn id.
+    # Bind both actual owners through the same canonical reply and answer ref.
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    starts=[value for kind,value in events if kind=='turn_start']
+    assert len(starts)==1 and starts[0]['turn_id']==ends[0]['turn_id']
+    assert ends[0]['run_state']['turn_id']==ends[0]['turn_id']
+    assert answer['turn_id']==loop._publication_turn_id
+    assert answer['body']==ends[0]['reply_content']
+    with use_agent_context(loop.context):
+        saved=load_session(loop.session_id)
+        replies=[message for message in saved['messages'] if message.get('reply_id')==ends[0]['reply_id'] and message.get('answer_ref')]
+        assert len(replies)==1 and replies[0]['content']==answer['body']
+        assert replies[0]['answer_ref']['answer_id']==answer['answer_id']
+        assert read_answer(loop.session_id,replies[0]['answer_ref'])==answer
+    assert answer['audit_status']=='reviewed' and not answer['artifact_refs']
+    snapshot=answer['source_snapshot']
+    assert all(not snapshot[k] for k in ('claims','artifacts','effects'))
+    original=[r for r in snapshot['requirements'] if r.get('request_root')]
+    assert len(original)==1 and original[0]['id']==roots[0]['id']
+    assert original[0]['source_request']==original[0]['text']==original_request
+    outcomes=answer['requirement_outcomes']
+    assert len(outcomes)==1 and outcomes[0]['requirement_id']==roots[0]['id']
+    assert outcomes[0]['status'] in {'failed','not_computed'}
+    kept=[part for part in answer['render_trace'] if part['disposition']=='accepted']
+    assert kept and all(part['kind']=='gap' and part['requirement_ids']==[roots[0]['id']]
+        and answer['body'][part['start']:part['end']]==part['rendered_text'] for part in kept)
+
+
+def public_product_slots(view, filters=None):
+    """Author a fixed model's display using public metadata, separately from goals."""
+    if filters is None:return list(view.get('product_slots',{}))
+    allowed={'kind','tool','dataset','statistic','metric','quantity','parameters','product_kind','action'}
+    if any(set(wanted)-allowed for wanted in filters):raise ValueError('Unknown public product filter field')
+    effects={e['id']:e for e in view.get('effects',[])+view.get('reusable_effects',[])}
+    selected=[]
+    for slot,p in view.get('product_slots',{}).items():
+        target=p.get('target',{})
+        fields={'kind':p['kind'],'tool':target.get('tool'),'dataset':target.get('dataset'),
+            'statistic':target.get('statistic'),'metric':target.get('metric'),
+            'parameters':target.get('business_product',{}).get('parameters',{}),
+            'quantity':target.get('business_product',{}).get('quantity'),
+            'product_kind':target.get('business_product',{}).get('kind'),
+            'action':effects.get(p['ref'],{}).get('action')}
+        if any(all((isinstance(v,dict) and all(fields[k].get(key)==value for key,value in v.items()))
+                if k=='parameters' else fields[k]==v for k,v in wanted.items()) for wanted in filters):selected.append(slot)
+    return selected
+
+
+def fault_native_operation_binding(monkeypatch, session_id, action, fault, replacement=None):
+    """Inject loss/drift at the original guard after native SDK admission."""
+    from data_agent.agent.publication import turns
+    original=turns.admit_native_call;fired=[]
+    def admit(loop,frame,call,tool,arguments):
+        result=original(loop,frame,call,tool,arguments)
+        if loop.session_id==session_id and call.name==action and not fired:
+            fired.append({'fault':fault,'admitted_arguments':deepcopy(arguments)})
+            if fault=='missing_binding':loop._native_admission_state=None
+            elif fault=='argument_drift':arguments.clear();arguments.update(deepcopy(replacement))
+            else:raise AssertionError(fault)
+        return result
+    monkeypatch.setattr(turns,'admit_native_call',admit)
+    return fired
+
+
+def native_http_turn(model, session_id, content):
+    """One fixed-model turn through the real upload-free Flask/SSE endpoint."""
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.config import get_config
+    import json
+    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    app=create_app();app.config['agent_manager']=manager
+    with app.test_client() as http:
+        raw=http.post('/api/chat',json={'session_id':session_id,'message':content}).get_data(as_text=True)
+        events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in raw.split('\n\n') if b.startswith('event:')]
+        refreshed=http.get('/api/sessions/'+session_id).get_json()
+    loop=manager.get(session_id)
+    durable=json.loads((get_config().sessions_resolved/session_id/'run_state.json').read_text('utf-8'))
+    ends=[d for kind,d in events if kind=='turn_end']
+    assert len(ends)==1 and durable['turn_id']==ends[0]['turn_id'] and durable['status']==ends[0]['status']
+    return {'app':app,'loop':loop,'events':events,'end':ends[0],'refreshed':refreshed,
+        'saved':load_session(session_id),'answer':getattr(loop,'_accepted_answer',None),'durable':durable}
+
+
+def audit_execution_codes(messages, tool):
+    """Inspect actual scoped tool issues without parsing private error prose."""
+    return [m['tool_issue']['code'] for m in messages
+        if m.get('tool_issue',{}).get('tool_name')==tool]
+
+
+def prepare_original_request(loop,content):
+    """Exercise real host preparation with a canonical original user message.
+
+    No semantic decision, method plan or provider response is manufactured.
+    """
+    loop._reset_turn_tracking()
+    request_id='original_entry_'+str(len(loop.messages))
+    loop.messages.append({'role':'user','content':content,'request_id':request_id})
+    loop._prepare_analysis_turn(content)
+    return next(r for r in loop.context.analysis_state.answer_requirements
+        if r.get('request_root') and r.get('source_message_ref')==request_id)

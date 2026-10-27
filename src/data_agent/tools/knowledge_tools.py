@@ -6,6 +6,8 @@ organize work, but they are not a knowledge layer.
 
 from __future__ import annotations
 
+from data_agent.agent.publication.native import operation_deliveries
+
 from typing import Optional
 
 from data_agent.knowledge.domain import DomainKnowledge, get_domain_knowledge
@@ -146,6 +148,7 @@ def show_project_rules() -> str:
 
 @registry.register(
     name="update_project_rules",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"update_project_rules"),
     capability={"capability_id":"system.update_project_rules","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Update global project rules content.",
@@ -197,6 +200,7 @@ def confirm_experience(entry_id: str) -> str:
 
 @registry.register(
     name="create_knowledge_item",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"create_knowledge_item"),
     capability={"capability_id":"system.create_knowledge_item","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Create a user-confirmed formal knowledge item.",
@@ -227,6 +231,7 @@ def search_knowledge(query: str, domain: str = "", limit: int = 5) -> list[dict]
 
 @registry.register(
     name="create_memory_candidate",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"create_memory_candidate"),
     capability={"capability_id":"system.create_memory_candidate","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Create a reviewable memory candidate from conversation evidence.",
@@ -254,6 +259,7 @@ def create_memory_candidate(
 
 @registry.register(
     name="confirm_memory",
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"confirm_memory"),
     capability={"capability_id":"system.confirm_memory","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="Confirm a memory candidate so it may be used as a low-priority memory hint.",

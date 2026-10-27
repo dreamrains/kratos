@@ -149,7 +149,7 @@ def test_resolved_data_nature_answer_is_reused_before_downgrade():
 
 
 def test_loop_returns_guidance_response_instead_of_suspension(tmp_path, monkeypatch):
-    """端到端：真实 M01 载荷经 _execute_single_tool 得到指引文本而非挂起。"""
+    """端到端：真实 M01 载荷经当前请求帧/执行内核得到指引文本而非挂起。"""
     import data_agent.agent.loop as loop_module
     from data_agent.agent.loop import AgentLoop
 
@@ -171,10 +171,11 @@ def test_loop_returns_guidance_response_instead_of_suspension(tmp_path, monkeypa
         name = "ask_user_question"
         arguments = {"question": "这份 M01-sales 数据的性质是？"}
 
-    result = loop._execute_single_tool(_ToolCall(), [_ToolCall()], 0)
+    from tests.support.publication_runtime import kernel_request_frame
+    call=_ToolCall();events=loop._invoke_tool(call,0,kernel_request_frame(loop,[call.name]))
 
     # 非阻断分支返回 None = 续轮（挂起才会返回 SuspendedForConfirmation）
-    assert result is None
+    assert not any(e["type"]=="suspended" for e in events)
     guidance = loop.messages[-1]
     assert guidance["role"] == "tool"
     assert "该问题无需用户确认" in guidance["content"]

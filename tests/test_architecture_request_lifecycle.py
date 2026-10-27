@@ -76,7 +76,8 @@ def test_error_event_cannot_end_as_completed(tmp_path, monkeypatch):
     assert '"status": "failed"' in text and '"status": "completed"' not in text
     assert runs.snapshot("one")["status"] == "failed"
     assert loop.messages[-1]["content"] == runs.snapshot("one")["notice"]
-    assert "Provider failed" in loop.messages[-1]["content"]
+    assert "Provider failed" not in loop.messages[-1]["content"]
+    assert loop.messages[-2]["execution_error"]["messages"] == ["Provider failed"]
     assert saved
 
 
@@ -94,19 +95,19 @@ def test_cancelling_stays_busy_until_terminal_state(tmp_path, monkeypatch):
     assert run_state.RunStates().snapshot("one")["status"] == "unknown"
 
 
-def test_failed_evidence_does_not_resolve_python_and_corrected_arguments_can_recover():
+def test_failed_annotation_keeps_error_budget_and_corrected_arguments_can_recover():
     from data_agent.agent.execution_control import TurnExecutionState
     state = TurnExecutionState()
     state.record_tool_call("run_python", {})
     state.record_tool_success()
     state.record_tool_call("record_evidence_record", {"bad": 1})
     state.record_tool_error("record_evidence_record", {"bad": 1}, "invalid args")
-    assert state.pending_fallback_resolution
+    assert not hasattr(state,"pending_fallback_resolution")
     state.consecutive_errors = 3
     state.ensure_can_call("record_evidence_record", {"corrected": True})
     state.record_tool_call("record_evidence_record", {"corrected": True})
     state.record_tool_success()
-    assert not state.pending_fallback_resolution
+    assert not hasattr(state,"pending_fallback_resolution")
 
 
 def test_sandbox_timeout_leaves_no_running_child():

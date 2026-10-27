@@ -103,14 +103,23 @@ def test_m04_version_reload_turn_recovers_instead_of_provider_400():
 
     delivered = []
 
-    class RecordingClient:
-        def chat(self, messages, tools=None, system=None):
-            delivered.append(messages)
-            from data_agent.llm.client import Response
+    from copy import deepcopy
+    from tests.support.publication_runtime import _NativeProductModel
+    class RecordingClient(_NativeProductModel):
+        def __init__(self):
+            super().__init__('请提出并检验至少两种竞争性假设',None,None,None,[],
+                expected_result_available=False,expected_root_kind='result',
+                terminal_content=[{'purpose':'limitation','text':'当前没有完成竞争性假设分析，仅核原消息配对。'}])
+        def chat(self, messages, tools=None, system=None, **kwargs):
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(tools):
+                return super().chat(messages,tools=tools,system=system,**kwargs)
+            if '审核数据相关开放片段' not in str(system):delivered.append(deepcopy(messages))
+            return super().chat(messages,tools=tools,system=system,**kwargs)
 
-            return Response(text="v2 竞争性假设已处理。")
-
-    loop = AgentLoop(client=RecordingClient(), session_id="p08_m04_protocol")
+    client=RecordingClient()
+    loop = AgentLoop(client=client, session_id="p08_m04_protocol")
+    loop.auxiliary_llm_client=client
     loop._reset_turn_tracking()
     # 构造 v1 工具轮完成后的历史 + 版本重载后的孤立工具消息
     loop.messages = [
@@ -121,10 +130,7 @@ def test_m04_version_reload_turn_recovers_instead_of_provider_400():
         _tool_result("orphan_after_reload"),
         {"role": "user", "content": "请提出并检验至少两种竞争性假设"},
     ]
-    loop._prepare_analysis_turn = lambda _user_input: None
-    loop._maybe_auto_suspend_for_required_question = lambda: None
     loop._maybe_archive = lambda *_args: None
-    loop._auto_save = lambda: None
 
     result = loop.run_turn("请提出并检验至少两种竞争性假设")
 

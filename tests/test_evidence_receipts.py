@@ -11,7 +11,7 @@ from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.context import use_agent_context
 from data_agent.agent.execution_control import TurnExecutionState
 from data_agent.agent.loop import AgentLoop
-from data_agent.agent.publication.native import resolve_native_claims
+from data_agent.agent.publication.native import resolve_native_products
 from data_agent.agent.workbench_view import build_workbench_view
 from data_agent.tools.analysis_flow import record_evidence_record
 from data_agent.tools.result_reference import load_result_reference
@@ -74,10 +74,11 @@ def test_dynamic_python_reads_bind_executed_values_to_all_six_source_versions():
             "result = {'table': [{'source': name, 'value': int(get_dataset(name)['value'].sum())} "
             "for name in names]}"
         )
-        raw = run_python(code, purpose="six-source comparison")
+        args={"code":code,"inputs":names,"outputs":[{"key":"table","kind":"table"}],"purpose":"six-source comparison"}
+        raw = run_python(**args)
         data = json.loads(raw)
         receipt_id = loop._record_turn_tool_result(
-            "run_python", raw, {"code": code}, "dynamic-read-call", structured_data=data,
+            "run_python", raw, args, "dynamic-read-call", structured_data=data,
         )
 
     assert receipt_id
@@ -91,12 +92,12 @@ def test_dynamic_python_reads_bind_executed_values_to_all_six_source_versions():
     assert set(receipt["data_identities"]) == set(names)
     assert all(receipt["data_identities"][name]["version_id"] for name in names)
     with use_agent_context(loop.context):
-        claims=resolve_native_claims(session_id=loop.session_id,receipt_id=receipt_id)
-        table=next(c for c in claims if c["basis_refs"][0]["result_path"]==["result_data"])
-        assert table["value"]["table"]==[{"source":name,"value":index} for index,name in enumerate(names,1)]
+        claims=resolve_native_products(session_id=loop.session_id,receipt_id=receipt_id)[0]
+        table=next(c for c in claims if c["basis_refs"][0]["result_path"]==["result_data","table"])
+        assert table["value"]==[{"source":name,"value":index} for index,name in enumerate(names,1)]
         assert set(table["basis_refs"][0]["data_identities"])==set(names)
         loop.context.workspace.add("source_6",pd.DataFrame({"value":[99]}))
-        with pytest.raises(ValueError): resolve_native_claims(session_id=loop.session_id,receipt_id=receipt_id)
+        with pytest.raises(ValueError): resolve_native_products(session_id=loop.session_id,receipt_id=receipt_id)[0]
 
 
 def test_repeated_tool_call_id_keeps_each_structured_result_bound_to_its_receipt():
@@ -291,12 +292,13 @@ def test_publication_boundary_verifies_current_receipted_evidence():
         result = json.loads(record_evidence_record(json.dumps(payload)))
         assert result["evidence_id"] == "ev_publish"
         assert state.evidence_records[0]["tool_receipt_ids"] == [receipt_id]
-        loop._verify_before_publication("分析收入趋势")
+        from data_agent.agent.publication.runtime import collect_products
+        claims,_,_,_,_=collect_products(state,loop.session_id)
+        assert not claims
 
     # A model annotation linked to an empty result cannot grant Workbench fact authority.
     assert state.verification_reports == []
     assert build_workbench_view(state)["verified_total"] == 0
-
 
 def test_receipt_binding_and_plan_binding_survive_a_turn_state_replan():
     loop = AgentLoop(client=object(), session_id="receipt-survives-replan")
@@ -325,26 +327,28 @@ def test_receipt_binding_and_plan_binding_survive_a_turn_state_replan():
     assert record["tool_receipt_ids"] == [first_receipt, second_receipt]
 
 
-@pytest.mark.parametrize("route", ["single", "stream", "parallel"])
+@pytest.mark.parametrize("route", ["invoke", "process"])
 @pytest.mark.parametrize("next_dataset", ["sales", "other"])
 @pytest.mark.parametrize("change_source", [False, True])
-def test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tasks(tmp_path, monkeypatch, route, next_dataset, change_source):
+def test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tasks(tmp_path, monkeypatch, route, next_dataset, change_source, _upstream=False):
+    from copy import deepcopy
     from data_agent.config import get_config
-    from data_agent.session.task_manager import TaskManager
+    from data_agent.session.task_manager import task_manager as manager
     from data_agent.agent.analysis_plan_contracts import STAGE3C0B_CONTRACT_VERSION
-    from data_agent.tools.analysis_flow import record_analysis_plan
+    from data_agent.tools.analysis_flow import commit_analysis_plan
     from data_agent.tools.registry import registry
     from data_agent.llm.client import ToolCall, Response
     from data_agent.tools import discover_tools
     discover_tools()
-    from tests.support.plan_inputs import bind_plan_fixture
     monkeypatch.setattr(get_config(), "sessions_dir", tmp_path / "sessions")
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    monkeypatch.setattr("data_agent.session.task_manager.task_manager", manager)
-    monkeypatch.setattr("data_agent.tools.task_tools.task_manager", manager)
+    monkeypatch.setattr(manager,'_dir',tmp_path/'tasks')
+    monkeypatch.setattr(manager,'_next_id_val',0)
     loop = AgentLoop(client=object(), session_id="dispatch-step-" + route)
     loop.context.workspace.add("sales", pd.DataFrame({"amount": [2, 3]}))
     loop.context.workspace.add("other", pd.DataFrame({"amount": [40, 50]}))
+    loop.context.workspace.save_meta(loop.session_id)
+    for dataset in ('sales','other'):
+        loop.context.workspace.persist_dataset(loop.session_id,dataset)
     state = loop.context.analysis_state
     state.dataset_contracts = [{"dataset": "sales", "id": "c_sales"}, {"dataset": "other", "id": "c_other"}]
     raw_plan = {"contract_version": STAGE3C0B_CONTRACT_VERSION, "requirement_revision": 0,
@@ -352,42 +356,113 @@ def test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tas
         "method_plan": [{"step_id": name, "goal": name, "dataset_inputs": ["sales" if name == "measure" else next_dataset],
             "combination_mode": "independent", "expected_output": name,
             "evidence_requirements": [name], "required_evidence_step_ids": [] if name == "measure" else ["measure"],
-            "required_deliveries": [{"requirement_id": "rq_fixture", "kind": "measurement", "label": name, "scope": {"datasets": ['sales' if name == 'measure' else next_dataset], "quantity": "rows" if name == "measure" else "mean", **({"metrics":["amount"]} if name != "measure" else {})}}]}
+            "required_deliveries": [{"requirement_id": "rq_fixture", "kind": "measurement", "label": "describe_dataset:0" if name == "measure" else name, "scope": {"datasets": ['sales' if name == 'measure' else next_dataset], "quantity": "rows" if name == "measure" else "mean", **({"metrics":["amount"]} if name != "measure" else {})}}]}
             for name in ["measure", "explain"]]}
     with use_agent_context(loop.context):
-        plan_result = json.loads(record_analysis_plan(bind_plan_fixture(state, raw_plan)))
+        loop._reset_turn_tracking()
+        loop.messages.append({'role':'user','request_id':'receipt-original-'+route,'content':raw_plan['goal']})
+        loop._auto_save()
+        from data_agent.agent.publication.turns import ensure_request_root,RequestFrame,request_source_view
+        from tests.support.execution_authorization import authorize_existing_request
+        root=ensure_request_root(loop)
+        permission=authorize_existing_request(loop,permitted=('start_analysis','describe_dataset'))
+        assert permission.requests[0]['current_request']['text']==raw_plan['goal']
+        loop._publication_request_source=request_source_view(loop)
+        frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+        business=loop._invoke_tool(ToolCall('receipt-business','start_analysis',
+            {'datasets':sorted({'sales',next_dataset})}),0,frame)
+        assert not any(event.get('type') in {'error','tool_issue','suspended'} for event in business),business
+        root=ensure_request_root(loop)
+        assert root['business_requirement_id']==root['id']
+        bound_plan=deepcopy(raw_plan)
+        upstream_steps=[]
+        if _upstream:
+            # A real, independently checked other-source count is the prior producer. No
+            # completed task, dependency or receipt is fabricated by setup.
+            loop._publication_request_source=request_source_view(loop)
+            frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+            prior=loop._invoke_tool(ToolCall('prior-count','describe_dataset',
+                {'name':'other','record_count':True,'sum_columns':[]}),0,frame)
+            assert not any(event.get('type') in {'error','tool_issue','suspended'} for event in prior),prior
+            prior_receipt=state.tool_receipts[-1]
+            prior_task=manager.get(prior_receipt['task_id'])
+            assert prior_task['status']=='completed'
+            assert prior_task['analysis_plan_id']==state.analysis_plan['id']
+            prior_products=resolve_native_products(session_id=loop.session_id,receipt_id=prior_receipt['id'])[0]
+            assert any(product['value']==2 and product['target']['statistic']=='rows'
+                and product['target']['dataset']=='other' for product in prior_products)
+            upstream_steps=deepcopy(state.analysis_plan['method_plan'])
+            assert len(upstream_steps)==1
+            # Continue the original host plan. A new plan ID creates new tasks
+            # and cannot inherit completion merely from the same step name.
+            bound_plan['id']=state.analysis_plan['id']
+            bound_plan['method_plan'][0]['required_evidence_step_ids']=[upstream_steps[0]['step_id']]
+        for step in bound_plan['method_plan']:
+            for delivery in step['required_deliveries']:
+                delivery['requirement_id']=root['id']
+        bound_plan['method_plan']=upstream_steps+bound_plan['method_plan']
+        bound_plan['requirement_revision']=state.requirement_revision
+        plan_result = commit_analysis_plan(bound_plan)['plan']
     assert "error" not in plan_result, plan_result
-    producing = next(t for t in manager.list_active_for_scope(session_id=loop.session_id, project_name="") if t["step_id"] == "measure")
+    observed=[]
     original_execute = registry.execute
     def execute_and_advance(name, arguments):
+        if name == "describe_dataset":
+            # Observe the real host producer after admission, before execution;
+            # the normal native path may replace an old mechanical step ID.
+            producing=deepcopy(manager.get(loop.context.workspace_scope.task_id))
+            following=next(step for step in state.analysis_plan['method_plan'] if step['step_id']=='explain')
+            current_step=next(step for step in state.analysis_plan['method_plan'] if step['step_id']==producing['step_id'])
+            observed.append({'task':producing,'plan_sha256':state.analysis_plan['plan_sha256'],
+                             'dependencies':list(following['required_evidence_step_ids']),
+                             'upstream':list(current_step['required_evidence_step_ids'])})
         result = original_execute(name, arguments)
         if name == "describe_dataset":
             if change_source:
                 loop.context.workspace.add("sales", pd.DataFrame({"amount": [200, 300]}))
             assert manager.update(producing["id"], status="completed") is None
-            assert loop.context.workspace_scope.step_id == "measure"
+            assert loop.context.workspace_scope.step_id == producing['step_id']
         return result
     monkeypatch.setattr(registry, "execute", execute_and_advance)
-    call = ToolCall(id="step-call", name="describe_dataset", arguments={"name": "sales"})
+    # The independent original first-step oracle is rows, not a full profile
+    # that could also compute the later mean before its dependency is ready.
+    call = ToolCall(id="step-call", name="describe_dataset", arguments={"name": "sales",'record_count':True,'sum_columns':[]})
     with use_agent_context(loop.context):
-        if route == "single":
-            loop._execute_single_tool(call, [call], 0)
-        elif route == "stream":
-            list(loop._process_tool_calls(Response(tool_calls=[call]), round_num=1))
-        else:
-            rows = loop._execute_tools_parallel([call])
-            for tc, content, structured, binding in rows:
-                loop._AgentLoop__context_operation("refresh")
-                loop._record_turn_tool_result(tc.name, content, tc.arguments, tc.id, structured, execution_binding=binding)
+        from data_agent.agent.publication.contracts import ContractError
+        from data_agent.agent.publication.turns import RequestFrame,request_source_view
+        from data_agent.llm.client import bind_request_frame
+        # Dispatch owns the authoritative refresh after the real plan commit.
+        # A fixture must not expand its previous producer's immutable scope.
+        loop._publication_request_source=request_source_view(loop)
+        frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+        loop._active_request_frame=frame
+        with bind_request_frame(frame):response=Response(tool_calls=[call])
+        def dispatch():
+            if route=='invoke':return loop._invoke_tool(call,0,response.request_frame)
+            return list(loop._process_tool_calls(response,round_num=1))
+        if change_source:
+            with pytest.raises(ContractError,match='持久核验'):dispatch()
+        else:dispatch()
+        assert len(observed)==1,loop.messages
+        producing=observed[0]['task']
+        # A moved delivery must preserve the original producer→dependent edge;
+        # merely ending on explain would conceal a dropped prerequisite.
+        assert observed[0]['dependencies']==[producing['step_id']]
+        assert observed[0]['upstream']==[step['step_id'] for step in upstream_steps]
+        from data_agent.agent.publication.runtime import collect_products
+        dispatch_projection=manager._task_delivery_projection(producing)
+        dispatch_gaps=collect_products(state,loop.session_id)[2]
     assert state.tool_receipts, loop.messages
     receipt = state.tool_receipts[-1]
     assert receipt["tool_name"] == "describe_dataset", loop.messages
-    assert loop.context.workspace_scope.step_id == ("measure" if change_source else "explain")
-    assert receipt["step_id"] == "measure"
+    assert loop.context.workspace_scope.step_id == (producing['step_id'] if change_source else "explain"), (dispatch_projection,dispatch_gaps)
+    assert receipt["step_id"] == producing['step_id']
     assert receipt["task_id"] == producing["id"]
-    assert receipt["plan_sha256"] == plan_result["plan_sha256"]
+    assert receipt["plan_sha256"] == observed[0]['plan_sha256']
     assert receipt["required_delivery_ids"] == producing["required_delivery_ids"]
-    assert receipt["requirement_ids"] == [state.answer_requirements[0]["id"]]
+    root=next(r for r in state.answer_requirements if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
+    assert receipt['requirement_ids']==list(dict.fromkeys([root['id'],*producing['requirement_ids']]))
+    assert set(producing['requirement_ids']).issubset(receipt['requirement_ids'])
     assert (receipt["scope_fingerprint"] != loop.context.workspace_scope.fingerprint) == (not change_source)
     if next_dataset == "other" and not change_source:
         assert loop.context.workspace.get_data_identity("sales") == {}
@@ -395,7 +470,13 @@ def test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tas
         if change_source:
             assert "sales" not in receipt["data_identities"]
             with pytest.raises(ValueError):
-                resolve_native_claims(session_id=loop.session_id, receipt_id=receipt["id"])
+                resolve_native_products(session_id=loop.session_id, receipt_id=receipt["id"])[0]
         else:
             assert receipt["data_identities"]["sales"]["version_id"]
-            assert resolve_native_claims(session_id=loop.session_id, receipt_id=receipt["id"])
+            products=resolve_native_products(session_id=loop.session_id, receipt_id=receipt["id"])[0]
+            assert any(product['value']==2 and product['target']['statistic']=='rows' for product in products)
+
+
+def test_native_producer_transfer_keeps_a_real_completed_upstream_requirement(tmp_path,monkeypatch):
+    test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tasks(
+        tmp_path,monkeypatch,route='invoke',next_dataset='other',change_source=False,_upstream=True)

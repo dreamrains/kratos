@@ -7,10 +7,84 @@ from copy import deepcopy
 import hashlib
 
 from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
-from .contracts import ContractError, fields, text, encode
+from .contracts import ContractError, fields, text, encode, digest
 
-KINDS = {"result", "knowledge", "presentation", "conditional_action", "gap"}
+KINDS = {"result", "knowledge", "presentation", "conditional_action", "gap", "request"}
 ORIGIN = "canonical_requirement.v4"
+NECESSARY_SCOPE_SPEC = 'necessary_scope.v2'
+
+
+def scope_resolution_schema():
+    from .deliveries import business_scope_schema
+    return {"type": "array", "minItems": 1, "maxItems": 32, "items": {
+        "type": "object", "additionalProperties": False,
+        "required": ["requirement_id", "requirement_revision", "proposal_sha256", "source_message_ref", "source_start", "source_end", "scope"],
+        "properties": {"requirement_id": {"type": "string", "minLength": 1},
+            "requirement_revision": {"type": "integer", "minimum": 0},
+            "proposal_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+            "source_message_ref": {"type": "string", "minLength": 1},
+            "source_start": {"type": "integer", "minimum": 0}, "source_end": {"type": "integer", "minimum": 1},
+            "scope": business_scope_schema(required=True)}}}
+
+
+def scope_proposal_constraints(proposal):
+    """Retain independently valid fields without interpreting invalid ones."""
+    from jsonschema import Draft7Validator
+    from .deliveries import business_scope_schema
+    schema = business_scope_schema()
+    if not isinstance(proposal, dict):
+        return {}, False
+    errors = list(Draft7Validator(schema).iter_errors(proposal))
+    eligible = bool(errors) and all(e.validator in {"additionalProperties", "type", "required"} for e in errors)
+    retained = {}
+    for key, constraint in schema["properties"].items():
+        if key == "parameters" and isinstance(proposal.get(key), dict):
+            retained[key] = {k: deepcopy(v) for k, v in proposal[key].items()
+                if k in constraint["properties"] and Draft7Validator(constraint["properties"][k]).is_valid(v)}
+        elif key in proposal and Draft7Validator(constraint).is_valid(proposal[key]):
+            retained[key] = deepcopy(proposal[key])
+    return retained, eligible
+
+
+def resolve_scope_proposals(staged, resolutions, snapshot, revision):
+    """Resolve current malformed proposals in the existing plan transaction."""
+    from jsonschema import Draft7Validator
+    from .deliveries import validate_business_scope
+    if list(Draft7Validator(scope_resolution_schema()).iter_errors(resolutions)):
+        raise ContractError("scope_resolution", "范围修复不符合公开结构合同。")
+    latest = next((m.get("request_id") for m in reversed(_history(snapshot)) if m.get("role") == "user" and m.get("request_id")), None)
+    seen = set()
+    for resolution in resolutions:
+        rid = resolution["requirement_id"]
+        matches = [r for r in staged if r["id"] == rid and r.get("lifecycle_status") == "active" and r.get("origin") == ORIGIN]
+        if len(matches) != 1 or rid in seen or resolution["requirement_revision"] != revision:
+            raise ContractError("scope_resolution", "范围修复必须绑定唯一当前原需求及精确revision。")
+        seen.add(rid); req = matches[0]; issue = req.get("scope_issue", {})
+        proposal = issue.get("proposal")
+        retained, eligible = scope_proposal_constraints(proposal)
+        frozen = issue.get("source_data_identities", {})
+        if (not eligible or issue.get("code") != "unresolved_business_scope" or req.get("necessary_deliveries")
+                or resolution["proposal_sha256"] != digest(encode(proposal))
+                or issue.get("proposal_sha256") != resolution["proposal_sha256"]
+                or req.get("source_message_ref") != latest
+                or any(resolution[k] != req[k] for k in ("source_message_ref", "source_start", "source_end"))):
+            raise ContractError("scope_resolution", "范围修复原件、当前请求或协议错误身份不可核。")
+        original = _source(snapshot, latest)
+        if original[req["source_start"]:req["source_end"]] != req["original_text"]:
+            raise ContractError("scope_resolution", "范围修复没有原请求原文。")
+        scope = validate_business_scope(resolution["scope"], required=True)
+        names = retained.get("datasets", [])
+        if not names or set(names) != set(frozen) or not all(frozen.values()) or scope["datasets"] != names:
+            raise ContractError("scope_resolution_source", "范围修复不能扩大、替换或借用未核定的来源。")
+        if any(scope.get(k) != v for k, v in retained.items() if k != "parameters") or any(
+                scope.get("parameters", {}).get(k) != v for k, v in retained.get("parameters", {}).items()):
+            raise ContractError("scope_resolution_change", "范围修复不能更换或缩减已合法的业务范围。")
+        if "operation" in scope and scope["operation"] != retained.get("operation"):
+            raise ContractError("scope_resolution_change", "格式修复不能引入新的操作权限。")
+        req.setdefault("scope_resolutions", []).append({**deepcopy(resolution), "original_issue": deepcopy(issue)})
+        req["business_scope"] = scope
+        req["source_data_identities"] = deepcopy(frozen)
+        del req["scope_issue"]
 
 
 def _history(snapshot):
@@ -64,6 +138,528 @@ def target_datasets(requirement):
                   {n for d in requirement.get("necessary_deliveries",[]) for n in d["scope"].get("datasets",[])})
 
 
+def necessary_scope_schema():
+    """An intent proposal, never an execution plan or a producer declaration."""
+    from .deliveries import business_scope_schema
+    scope=business_scope_schema()
+    scope['properties']={k:v for k,v in scope['properties'].items() if k in {'datasets','metrics','quantity','parameters'}}
+    business_parameters={'period_a','period_b','start_date','end_date','filters','window_days','x_start','x_end',
+                         'comparison_formulas','source_unit_columns','formula_unit_columns'}
+    scope['properties']['parameters']['properties']={k:v for k,v in scope['properties']['parameters']['properties'].items()
+                                                    if k in business_parameters}
+    fixed={"type":"object", "additionalProperties":False,
+        "required":["results", "explicit_limit_refs"], "properties":{
+            "results":{"type":"array", "minItems":1, "maxItems":32, "items":{
+                "type":"object", "additionalProperties":False, "required":["source_ref","meaning","scope"],
+                "properties":{"source_ref":{"type":"string","minLength":1},
+                    "meaning":{"type":"string","minLength":1,"maxLength":512},
+                    "scope":scope,
+                    "replaces":{"type":"object","additionalProperties":False,
+                        "required":["confirmation_id","scope"],"properties":{
+                            "confirmation_id":{"type":"string","minLength":1,"maxLength":128},
+                            "scope":scope}}}}},
+            "explicit_limit_refs":{"type":"array", "maxItems":32, "uniqueItems":True,
+                "items":{"type":"string","minLength":1}}}}
+    choice=deepcopy(fixed)
+    choice['required']+=['value','label']
+    choice['properties'].update(value={'type':'string','minLength':1,'maxLength':128},
+                                label={'type':'string','minLength':1,'maxLength':512})
+    return {'oneOf':[fixed,{'type':'object','additionalProperties':False,'required':['choices'],
+        'properties':{'choices':{'type':'array','minItems':1,'maxItems':4,'items':choice},
+                      'multi_select':{'type':'boolean'}}}]}
+
+
+def necessary_scope_choices(payload):
+    return payload.get('choices') or [dict(value='confirm_scope',label='确认此完整范围',
+        results=payload['results'],explicit_limits=payload['explicit_limits'])]
+
+
+def selected_necessary_scope_choices(payload, record):
+    """Only the durable exact response selects dependencies from the old card."""
+    choices=necessary_scope_choices(payload)
+    responses=(record.response if payload.get('multi_select') and isinstance(record.response,list)
+               else [] if payload.get('multi_select') else [record.response])
+    if (not responses or any(not isinstance(v,str) for v in responses)
+            or len(set(responses))!=len(responses)
+            or not set(responses).issubset({o.value for o in record.options})):
+        return []
+    selected=[c for c in choices if c['value'] in responses]
+    return selected if len(selected)==len(responses) else []
+
+
+def _necessary_scope_owner(state, root, owner_id):
+    """The original request owns scope before any explicit business selection.
+
+    The existing v2 payload's owner identity may name that same request root.
+    This read-only resolution never creates a business or an execution grant.
+    Once a real business is selected, only that actual owner is applicable.
+    """
+    if not root or not root.get('request_root') or root.get('lifecycle_status')!='active':
+        return None, False
+    linked=root.get('business_requirement_id')
+    if linked:
+        owner=next((r for r in state.answer_requirements if r['id']==linked),None)
+        return (owner,False) if owner and owner['id']==owner_id and owner.get('lifecycle_status')=='active' else (None,False)
+    return (root,True) if owner_id==root['id'] else (None,False)
+
+
+def propose_necessary_scope(loop, frame, proposal):
+    """Resolve only the offered original spans; a valid proposal grants nothing."""
+    from jsonschema import Draft202012Validator
+    from .deliveries import validate_business_scope
+    from .turns import current_request_root
+    from data_agent.session.history import load_canonical_history
+    if isinstance(proposal, str):
+        from .contracts import strict_loads
+        proposal = strict_loads(proposal)
+    errors = list(Draft202012Validator(necessary_scope_schema()).iter_errors(proposal))
+    if errors:
+        raise ContractError('necessary_scope_proposal', '必要范围须给出有原文出处的完整必要结果与明确限制。',
+            path=['necessary_scope',*errors[0].path], fault_scope='call', recoverability='correct_proposal')
+    state = loop.context.analysis_state
+    root = current_request_root(state, loop.messages)
+    owners = selected_business_owners(state, [root['id']] if root else [])
+    if root is None or frame.request_id != root['source_message_ref'] or len(owners)>1:
+        raise ContractError('necessary_scope_owner', '必要范围须归属本规范原请求或实际已选原业务。',
+            fault_scope='call', recoverability='correct_proposal')
+    owner_id=next(iter(owners)) if owners else root['id']
+    owner,request_owned=_necessary_scope_owner(state,root,owner_id)
+    if owner is None:
+        raise ContractError('necessary_scope_owner','本原请求的实际业务归属不可核。',
+            fault_scope='call',recoverability='correct_proposal')
+    if request_owned:
+        # Bind the actual current response, not a prior active business cursor.
+        # The existing frame verifies canonical history, source versions and
+        # permission before a request-only proposal can become a visible card.
+        frame.validate_admission(loop)
+    def source(ref):
+        span = frame.source_span(ref)
+        return {'source_message_ref':frame.request_id, 'source_start':span['start'],
+                'source_end':span['end'], 'original_text':span['text']}
+    def resolve(part):
+        results=[]
+        for result in part['results']:
+            scope = validate_business_scope(result['scope'],required='quantity' in result['scope'],
+                                            measurement='quantity' in result['scope'])
+            resolved={'source':source(result['source_ref']), 'meaning':text(result['meaning'],limit=512),
+                      'scope':deepcopy(scope)}
+            if 'replaces' in result:
+                if request_owned:
+                    raise ContractError('necessary_scope_owner','具名更替须有同一实际业务；未选业务的原请求不能借旧业务更替范围。',
+                        fault_scope='call',recoverability='correct_proposal')
+                effective=load_confirmed_scope_requirements(state,load_canonical_history(loop.session_id))
+                resolved['replaces']=resolve_necessary_replacement(effective,owner_id,result['replaces'])
+            results.append(resolved)
+        return {'results':results,'explicit_limits':[source(ref) for ref in part['explicit_limit_refs']]}
+    payload = {'requirement_id':root['id'], 'business_requirement_id':owner_id,
+        'request_source':{k:root[k] for k in ('source_message_ref','source_start','source_end','original_text')}}
+    if 'choices' in proposal:
+        values=[text(c['value'],limit=128) for c in proposal['choices']]
+        if len(set(values))!=len(values) or 'revise_scope' in values or any(v!=v.strip() for v in values):
+            raise ContractError('necessary_scope_choices','必要范围选项值须唯一，修订选项由宿主提供。')
+        payload['choices']=[dict(value=c['value'],label=text(c['label'],limit=512),**resolve(c)) for c in proposal['choices']]
+        if proposal.get('multi_select'):
+            if (sum(len(c['results']) for c in payload['choices'])>32
+                    or len({encode(s) for c in payload['choices'] for s in c['explicit_limits']})>32):
+                raise ContractError('necessary_scope_choices','多选完整范围超出原必要结果或限制上限；不得截断。')
+            payload['multi_select']=True
+    else:payload.update(resolve(proposal))
+    choices=necessary_scope_choices(payload)
+    if any(r.get('replaces') for c in choices for r in c['results']):
+        effective=load_confirmed_scope_requirements(state,load_canonical_history(loop.session_id))
+        selections=([r for c in choices for r in c['results']] if payload.get('multi_select') else None)
+        for results in ([selections] if selections is not None else [c['results'] for c in choices]):
+            _validate_necessary_replacement_set(effective,results)
+    return payload
+
+
+def necessary_scope_binding_version(binding):
+    # The complete change prefix is replay provenance, not a grant that an
+    # unrelated object change can invalidate every decision in this business.
+    return digest(encode({k:v for k,v in binding.items() if k!='business_changes'}))
+
+
+def _scope_subset(container, wanted):
+    """Locate a typed subset; return its full existing constraints for display."""
+    def contains(actual, expected):
+        return (isinstance(actual,dict) and all(k in actual and contains(actual[k],v) for k,v in expected.items())
+                if isinstance(expected,dict) else actual==expected)
+    if any(not set(wanted.get(k,[])).issubset(container.get(k,[])) for k in ('datasets','metrics')):return None
+    if any(not contains(container.get(k),v) for k,v in wanted.items() if k not in {'datasets','metrics'}):return None
+    result=deepcopy(container)
+    for key in ('datasets','metrics'):
+        if key in wanted:result[key]=deepcopy(wanted[key])
+    if 'metrics' in result:
+        for key in ('source_unit_columns','formula_unit_columns','comparison_formulas'):
+            params=result.get('parameters',{})
+            if key in params:params[key]={k:v for k,v in params[key].items() if k in result['metrics']}
+    return result
+
+
+def _need_slice(result, wanted):
+    subset=_scope_subset(result['scope'],wanted)
+    if subset is None:return None
+    return {'need_id':result['need_id'],'owner_requirement_id':result['owner_requirement_id'],
+        'current_confirmation_id':result['current_confirmation_id'],
+        'source':deepcopy(result['source']),'scope':subset}
+
+
+def resolve_necessary_replacement(requirements, business_id, descriptor):
+    """A visible original choice and typed before, never a guessed goal graph."""
+    candidates=[]
+    for root in requirements:
+        if root.get('lifecycle_status')!='active' or root.get('business_requirement_id')!=business_id:continue
+        for result in root.get('confirmed_necessary_scope',{}).get('results',[]):
+            if (result.get('owner_requirement_id')!=root['id']
+                    or result.get('current_confirmation_id')!=descriptor['confirmation_id']):continue
+            baseline=_need_slice(result,descriptor['scope'])
+            if baseline is not None:candidates.append(baseline)
+    if len(candidates)!=1:
+        raise ContractError('necessary_scope_target','被替换项须是同业务仍有效的唯一原确认必要子范围；不能借旧卡、交集或相似文字定位。')
+    baseline=candidates[0]
+    return {**baseline,'baseline_sha256':digest(encode(baseline))}
+
+
+def subtract_necessary_results(results, wanted):
+    """Subtract only exact typed source/metric subsets, preserving siblings.
+
+    An arbitrary overlapping time predicate cannot be inferred or sliced here;
+    the original business transaction must reject that unresolved narrowing.
+    """
+    kept=[];changed=False
+    for original in results:
+        result=deepcopy(original);scope=result['scope']
+        if _scope_subset(scope,wanted) is None:
+            kept.append(result);continue
+        datasets=set(scope.get('datasets',[]));selected=datasets.intersection(wanted.get('datasets',datasets))
+        metrics=set(scope.get('metrics',[]));remove=set(wanted.get('metrics',metrics))
+        if wanted.get('metrics') and not metrics:kept.append(result);continue
+        changed=True
+        if datasets-selected:
+            other=deepcopy(result);other['scope']['datasets']=sorted(datasets-selected);kept.append(other)
+        if metrics-remove:
+            remaining=metrics-remove
+            result['scope']['datasets']=sorted(selected);result['scope']['metrics']=sorted(remaining)
+            parameters=result['scope'].get('parameters',{})
+            for key in ('source_unit_columns','formula_unit_columns','comparison_formulas'):
+                if key in parameters:parameters[key]={k:v for k,v in parameters[key].items() if k in remaining}
+            kept.append(result)
+    return kept,changed
+
+
+def _necessary_replacement_remainder(result, before_scopes):
+    """Subtract disjoint typed slices together, never in a changing ID space."""
+    for index,scope in enumerate(before_scopes):
+        if _scope_subset(result['scope'],scope) is None:
+            raise ContractError('necessary_scope_target','被替换子范围不属于当前原必要项。')
+        for prior in before_scopes[:index]:
+            if (set(scope['datasets']).intersection(prior['datasets'])
+                    and not (scope.get('metrics') and prior.get('metrics')
+                        and not set(scope['metrics']).intersection(prior['metrics']))):
+                raise ContractError('necessary_scope_overlap','不同替换子范围重叠；不能消费同一原必要部分两次。')
+    remaining=[deepcopy(result)]
+    for before in before_scopes:
+        kept=[]
+        for part in remaining:
+            names=[n for n in part['scope']['datasets'] if n in before['datasets']]
+            metrics=[m for m in part['scope'].get('metrics',[]) if m in before.get('metrics',part['scope'].get('metrics',[]))]
+            if not names or (part['scope'].get('metrics') and not metrics):
+                kept.append(part);continue
+            selector={'datasets':names}
+            if part['scope'].get('metrics'):selector['metrics']=metrics
+            narrowed=_scope_subset(part['scope'],selector)
+            pieces,changed=subtract_necessary_results([part],narrowed)
+            if not changed:raise ContractError('necessary_scope_target','原必要子范围无法精确更替。')
+            kept.extend(pieces)
+        remaining=kept
+    return remaining
+
+
+def _validate_necessary_replacement_set(requirements,results):
+    """Check a possible visible selection before recording any confirmation."""
+    targets={r['need_id']:r for root in requirements
+             for r in root.get('confirmed_necessary_scope',{}).get('results',[])
+             if r['owner_requirement_id']==root['id']}
+    grouped={}
+    for result in results:
+        if result.get('replaces'):
+            before=result['replaces']
+            grouped.setdefault(before['need_id'],{}).setdefault(encode(before),
+                {'before':before,'results':[]})['results'].append(result)
+    deltas={}
+    for nid,groups in grouped.items():
+        if nid not in targets:raise ContractError('necessary_scope_target','被替换原必要项已经失效。')
+        groups=list(groups.values())
+        kept=_necessary_replacement_remainder(targets[nid],[g['before']['scope'] for g in groups])
+        deltas[nid]=len(kept)+sum(len(g['results']) for g in groups)-1
+    for root in requirements:
+        current=root.get('confirmed_necessary_scope',{}).get('results',[])
+        if len(current)+sum(deltas.get(r['need_id'],0) for r in current)>32:
+            raise ContractError('necessary_scope_choices','更替后原必要范围超过32项；不得落卡后截断或丢弃兄弟项。')
+
+
+def necessary_scope_binding(context, scope, payload, *, history=None, current_request=True, choices=None):
+    """Freeze original request or selected-business ownership and read proof."""
+    from data_agent.session.history import load_canonical_history
+    from .turns import current_request_root
+    history = history or load_canonical_history(context.session_id)
+    state = context.analysis_state
+    by_id = {r['id']:r for r in state.answer_requirements}
+    root = by_id.get(payload['requirement_id'])
+    owner,request_owned=_necessary_scope_owner(state,root,payload['business_requirement_id'])
+    current=current_request_root(state,history.messages) if current_request else root
+    continuing=(not request_owned and current is not None
+                and current.get('business_request',{}).get('action')=='continue_analysis'
+                and current.get('business_requirement_id')==payload['business_requirement_id'])
+    if (root is None or owner is None
+            or (current_request and (current is None or (current!=root and not continuing)
+                or (not request_owned and owner['id'] not in selected_business_owners(state,[current['id']]))))):
+        return None
+    if any(root.get(k) != value for k,value in payload['request_source'].items()):return None
+    choices=necessary_scope_choices(payload) if choices is None else choices
+    for source in [payload['request_source'],*[r['source'] for c in choices for r in c['results']],
+                   *[s for c in choices for s in c['explicit_limits']]]:
+        original = _source(history,source['source_message_ref'])
+        a,b=source['source_start'],source['source_end']
+        if (source['source_message_ref'] != root['source_message_ref'] or type(a) is not int
+                or type(b) is not int or not 0<=a<b<=len(original) or original[a:b]!=source['original_text']):return None
+    names = sorted({n for c in choices for result in c['results'] for n in result['scope'].get('datasets',[])})
+    # Request-owned cards freeze only currently permission-visible real
+    # source metadata. They do not copy a previous business's identity map.
+    expected=(context.workspace._publication_source_identities() if request_owned
+              else owner.get('source_data_identities',{}))
+    if (scope is None or scope.phase=='error' or (scope.phase!='legacy' and not set(names).issubset(scope.allowed_datasets))
+            or not set(names).issubset(expected)):return None
+    objects = {n:context.workspace._publication_data_identity(n) for n in names}
+    if any(not i.get('version_id') or not i.get('fingerprint')
+           or not context.workspace._receipt_identity_matches(n,expected[n]) for n,i in objects.items()):return None
+    return {'session_id':context.session_id, 'project_name':context.project_name or '',
+        'proposal_sha256':digest(encode(payload)), 'objects':objects,
+        'business_changes':deepcopy(owner.get('business_changes',[]))}
+
+
+def confirmed_scope_requirements(state, history, records, *, resolution_order=None):
+    """Pure view of original requirements from durable, exact user choices.
+
+    The record-only action and this projection avoid a second state write or an
+    inferred cross-store transaction. Cached fields never authorize anything.
+    """
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+    staged = deepcopy(state.answer_requirements)
+    for requirement in staged:
+        if requirement.pop('confirmed_necessary_scope',None) is not None:
+            # A cached projection has no independent authority. Rebuild its
+            # derived denominator only from the durable original user choice.
+            requirement.pop('necessary_deliveries',None)
+        requirement.pop('necessary_delivery_refs',None)
+    by_id = {r['id']:r for r in staged}
+    chosen = {};groups={}
+    for record in records:
+        if (record.source != 'host_necessary_scope.v1' or record.status != ConfirmationStatus.RESOLVED
+                or not record.response_id
+                or record.resolution_action != 'record_confirmation_answer'):continue
+        if record.spec_version!=NECESSARY_SCOPE_SPEC:
+            raise ContractError('necessary_scope_protocol','旧范围确认只供查阅，不能按新范围协议继续。')
+        payload = record.resolution_params.get('necessary_scope',{})
+        selected=selected_necessary_scope_choices(payload,record)
+        if not selected:continue
+        binding = record.resolution_params.get('necessary_scope_binding',{})
+        if (record.session_id != state.session_id or binding.get('session_id') != state.session_id
+                or necessary_scope_binding_version(binding) != record.data_version
+                or digest(encode(payload)) != binding.get('proposal_sha256')):
+            raise ContractError('necessary_scope_identity','原范围确认身份不可核。')
+        root=by_id.get(payload.get('requirement_id'))
+        owner,request_owned=_necessary_scope_owner(state,root,payload.get('business_requirement_id'))
+        if owner is None:continue
+        if any(root.get(k)!=v for k,v in payload['request_source'].items()):
+            raise ContractError('necessary_scope_origin','原范围确认与规范原请求不一致。')
+        for source in [payload['request_source'],*[r['source'] for c in selected for r in c['results']],
+                       *[s for c in selected for s in c['explicit_limits']]]:
+            original=_source(history,source['source_message_ref'])
+            if original[source['source_start']:source['source_end']]!=source['original_text']:
+                raise ContractError('necessary_scope_origin','原范围确认的原文字节不可核。')
+        if root['id'] in chosen and chosen[root['id']] != binding['proposal_sha256']:
+            raise ContractError('necessary_scope_conflict','同一原请求有冲突的已确认必要范围。')
+        chosen[root['id']]=binding['proposal_sha256']
+        changes=owner.get('business_changes',[]);prefix=binding.get('business_changes',[])
+        if changes[:len(prefix)]!=prefix:
+            raise ContractError('necessary_scope_business','原业务变更历史与范围确认不一致。')
+        if any(r.get('replaces') for c in selected for r in c['results']) and (
+                resolution_order is None or record.confirmation_id not in resolution_order):
+            raise ContractError('necessary_scope_order','范围替换需要原RESOLVED事件的确切次序。')
+        position=(resolution_order or {}).get(record.confirmation_id,len(groups))
+        groups.setdefault(owner['id'],[]).append((len(prefix),position,record,payload,binding,selected))
+
+    # Local variables rebuild the existing requirements. They are not another
+    # stored goal graph, completion state, or approval ledger.
+    goals={};views={}
+    def need_id(*seed):return 'need_'+digest(encode(seed)).removeprefix('sha256:')[:24]
+    def propagate(old_id,new_ids):
+        for view in views.values():
+            if old_id in view['ids']:
+                index=view['ids'].index(old_id)
+                view['ids'][index:index+1]=list(dict.fromkeys(new_ids))
+    def apply_change(change, business):
+        for nid,goal in list(goals.items()):
+            owner=by_id[goal['owner']]
+            if owner.get('business_requirement_id',owner['id'])!=business:continue
+            if change.get('operation')=='replace_source':
+                old,new=change['data'],change['replacement'];scope=goal['result']['scope']
+                if old in scope.get('datasets',[]):
+                    names=[new if n==old else n for n in scope['datasets']]
+                    if len(set(names))!=len(names):
+                        raise ContractError('necessary_scope_source_roles','换源不能静默合并原必要项的两个来源角色。')
+                    scope['datasets']=names
+                if old in goal['identities']:
+                    goal['identities'].pop(old);goal['identities'][new]=deepcopy(change['new_identity'])
+            elif change.get('operation')=='withdraw' and change.get('scope') and not change.get('source_request'):
+                kept,changed=subtract_necessary_results([goal['result']],change['scope'])
+                if not changed:continue
+                del goals[nid];ids=[]
+                for index,result in enumerate(kept):
+                    kept_id=nid if index==0 else need_id(nid,'remaining',result['scope'])
+                    goals[kept_id]={**deepcopy(goal),'result':result};ids.append(kept_id)
+                propagate(nid,ids)
+
+    for business,decisions in groups.items():
+        changes=by_id[business].get('business_changes',[]);stage=0
+        for prefix,_,record,payload,binding,selected in sorted(decisions,key=lambda d:(d[0],d[1])):
+            for change in changes[stage:prefix]:apply_change(change,business)
+            stage=prefix
+            rid=payload['requirement_id']
+            views[rid]={'ids':[], 'base':{**{k:deepcopy(payload[k]) for k in
+                ('requirement_id','business_requirement_id','request_source')},
+                'confirmation_id':record.confirmation_id,'response_id':record.response_id,
+                'explicit_limits':list({encode(s):deepcopy(s) for c in selected for s in c['explicit_limits']}.values()),
+                'scope_changes':[]}}
+            selected_values={c['value'] for c in selected};replacements={}
+            for choice in choices_for_record(payload):
+                if choice['value'] not in selected_values:continue
+                for index,result in enumerate(choice['results']):
+                    result=deepcopy(result)
+                    replacement=result.pop('replaces',None)
+                    if replacement:
+                        key=encode(replacement)
+                        replacements.setdefault(key,{'before':replacement,'results':[]})['results'].append(result)
+                    else:
+                        nid=need_id(rid,record.confirmation_id,choice['value'],index)
+                        goals[nid]={'owner':rid,'result':result,'confirmation_id':record.confirmation_id,
+                            'response_id':record.response_id,'identities':deepcopy(binding['objects'])}
+                        views[rid]['ids'].append(nid)
+            by_need={}
+            for group in replacements.values():
+                by_need.setdefault(group['before']['need_id'],[]).append(group)
+            for nid,groups in by_need.items():
+                goal=goals.get(nid)
+                for group in groups:
+                    before=group['before']
+                    if goal is None or goal['owner']!=before['owner_requirement_id']:
+                        raise ContractError('necessary_scope_target','被替换原必要项已撤回或改变。')
+                    current=_need_slice({**goal['result'],'need_id':nid,'owner_requirement_id':goal['owner'],
+                        'current_confirmation_id':goal['confirmation_id']},before['scope'])
+                    if current is None or digest(encode(current))!=before['baseline_sha256']:
+                        raise ContractError('necessary_scope_target','被替换原必要子范围不再等于冻结before。')
+                kept=_necessary_replacement_remainder(goal['result'],[g['before']['scope'] for g in groups])
+                del goals[nid];remaining=[]
+                for index,result in enumerate(kept):
+                    kept_id=nid if index==0 else need_id(nid,'remaining',result['scope'])
+                    goals[kept_id]={**deepcopy(goal),'result':result};remaining.append(kept_id)
+                new_ids=[]
+                for group in groups:
+                    for index,result in enumerate(group['results']):
+                        changed_id=(nid if not kept and not new_ids else
+                            need_id(nid,'change',record.confirmation_id,group['before']['scope'],index))
+                        goals[changed_id]={'owner':goal['owner'],'result':result,'confirmation_id':record.confirmation_id,
+                            'response_id':record.response_id,'identities':deepcopy(binding['objects'])}
+                        new_ids.append(changed_id)
+                propagate(nid,remaining+new_ids)
+                views[rid]['ids'].extend(new_ids)
+                for group in groups:
+                    change={'confirmation_id':record.confirmation_id,'response_id':record.response_id,
+                        'request_source':deepcopy(payload['request_source']),'before':deepcopy(group['before']['scope']),
+                        'after':[deepcopy(r['scope']) for r in group['results']]}
+                    views[goal['owner']]['base']['scope_changes'].append(change)
+        for change in changes[stage:]:apply_change(change,business)
+
+    for rid,view in views.items():
+        root=by_id[rid];ids=list(dict.fromkeys(view['ids']))
+        results=[];identities={};owned=[];refs=[]
+        for nid in ids:
+            if nid not in goals:raise ContractError('necessary_scope_reference','必要项引用悬空。')
+            goal=goals[nid]
+            result={**deepcopy(goal['result']),'need_id':nid,'owner_requirement_id':goal['owner'],
+                    'current_confirmation_id':goal['confirmation_id']}
+            results.append(result)
+            names=set(result['scope'].get('datasets',[]))
+            identities.update({n:deepcopy(i) for n,i in goal['identities'].items() if n in names})
+            if 'quantity' in result['scope']:
+                if goal['owner']==rid:
+                    owned.append({'id':nid,'requirement_id':rid,'kind':'measurement',
+                        'label':result['meaning'],'scope':deepcopy(result['scope'])})
+                else:refs.append(nid)
+        root['confirmed_necessary_scope']={**view['base'],'results':results}
+        root['necessary_deliveries']=owned;root['necessary_delivery_refs']=refs
+        root['source_data_identities']=identities
+        names=sorted({n for r in results for n in r['scope'].get('datasets',[])})
+        if names:root['business_scope']={**root.get('business_scope',{}),'datasets':names}
+    return staged
+
+
+def choices_for_record(payload):
+    """Stable original choice/result positions, independent of later selection."""
+    return necessary_scope_choices(payload)
+
+
+def load_confirmed_scope_requirements(state, history, *, exclude_confirmation_id=None):
+    from data_agent.agent.confirmation.store import ConfirmationStore
+    from data_agent.config import get_config
+    loaded=ConfirmationStore(get_config().sessions_resolved,state.session_id).read_only()
+    if loaded.integrity_status!='ok':
+        raise ContractError('necessary_scope_store','原确认记录完整性不可核；不能推定必要范围已确认。')
+    order={event.confirmation_id:index for index,event_id in enumerate(loaded.event_ids)
+        for event in [loaded.events_by_id[event_id]] if event.event_type=='resolved'}
+    return confirmed_scope_requirements(state,history,
+        [r for r in loaded.records.values() if r.confirmation_id!=exclude_confirmation_id],resolution_order=order)
+
+
+def validate_confirmed_necessary_scope(value):
+    from .deliveries import validate_business_scope
+    fields(value,{'requirement_id','business_requirement_id','request_source','results','explicit_limits',
+                  'confirmation_id','response_id','scope_changes'})
+    for key in ('requirement_id','business_requirement_id','confirmation_id','response_id'):text(value[key])
+    if not isinstance(value['results'],list) or len(value['results'])>32:
+        raise ContractError('necessary_scope_shape','已确认必要结果必须有界。')
+    if not isinstance(value['explicit_limits'],list) or len(value['explicit_limits'])>32:
+        raise ContractError('necessary_scope_shape','已确认明确限制必须有界。')
+    sources=[value['request_source'],*value['explicit_limits']]
+    need_ids=set()
+    for result in value['results']:
+        fields(result,{'source','meaning','scope','need_id','owner_requirement_id','current_confirmation_id'})
+        text(result['meaning'],limit=512)
+        for key in ('need_id','owner_requirement_id','current_confirmation_id'):text(result[key],limit=128)
+        if result['need_id'] in need_ids:
+            raise ContractError('necessary_scope_shape','同一范围投影不能重复必要项身份。')
+        need_ids.add(result['need_id'])
+        validate_business_scope(result['scope']);sources.append(result['source'])
+    if not isinstance(value['scope_changes'],list):
+        raise ContractError('necessary_scope_shape','范围变更必须保留原确认的有序记录。')
+    for change in value['scope_changes']:
+        fields(change,{'confirmation_id','response_id','request_source','before','after'})
+        for key in ('confirmation_id','response_id'):text(change[key],limit=128)
+        validate_business_scope(change['before'])
+        if not isinstance(change['after'],list) or not 1<=len(change['after'])<=32:
+            raise ContractError('necessary_scope_shape','范围变更必须保留完整有界的新必要结果。')
+        for scope in change['after']:validate_business_scope(scope)
+        sources.append(change['request_source'])
+    for source in sources:
+        fields(source,{'source_message_ref','source_start','source_end','original_text'})
+        text(source['source_message_ref']);text(source['original_text'],limit=128000)
+        if (type(source['source_start']) is not int or type(source['source_end']) is not int
+                or not 0<=source['source_start']<source['source_end']
+                or source['source_end']-source['source_start']!=len(source['original_text'])):
+            raise ContractError('necessary_scope_shape','已确认范围原文位置无效。')
+
+
 def update_requirements(state, snapshot, source_message_ref, changes, *, expected_revision):
     if type(expected_revision) is not int or expected_revision != state.requirement_revision:
         raise ContractError("requirement_revision", "需求 revision 已变化。")
@@ -76,8 +672,14 @@ def update_requirements(state, snapshot, source_message_ref, changes, *, expecte
     original = encode(staged)
     ids, touched = [], set()
     for proposal in changes:
-        fields(proposal, {"op", "start", "end", "kind"}, {"target_id","business_scope","source_answer_id","presentation_style","presentation_role","presentation_scope","purposes"})
+        fields(proposal, {"op", "start", "end", "kind"}, {"target_id","business_scope","source_answer_id","presentation_style","presentation_role","presentation_scope","purposes","change_axis"})
         op, start, end, kind = (proposal[k] for k in ("op", "start", "end", "kind"))
+        if op == "replace":
+            axis = proposal.get("change_axis")
+            if axis not in {"goal", "source", "presentation"} or (kind == "presentation") != (axis == "presentation"):
+                raise ContractError("requirement_change_axis", "替换必须明确目标、来源或表达轴，且与目标类型相容。")
+        elif "change_axis" in proposal:
+            raise ContractError("requirement_change_axis", "只有replace可以声明change_axis。")
         if (not isinstance(op,str) or op not in {"add", "replace", "withdraw", "reuse"}
                 or not isinstance(kind,str) or kind not in KINDS
                 or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(content)):
@@ -90,11 +692,14 @@ def update_requirements(state, snapshot, source_message_ref, changes, *, expecte
             except (ContractError,TypeError) as exc:
                 if op!="add" or any(p.get("op","add")!="add" for p in changes):
                     raise ContractError("unresolved_business_scope", str(exc)) from exc
-                scope_issue={"code":"unresolved_business_scope","field":"business_scope","reason":str(exc),"proposal":deepcopy(proposal["business_scope"])}
+                scope_issue={"code":"unresolved_business_scope","field":"business_scope","reason":str(exc),"proposal":deepcopy(proposal["business_scope"]),"proposal_sha256":digest(encode(proposal["business_scope"]))}
         if "presentation_style" in proposal and proposal["presentation_style"] not in {"business","analyst","manager","plain","technical"}:
             raise ContractError("requirement_style", "表达偏好无效。")
-        if "presentation_role" in proposal and (kind!="presentation" or proposal["presentation_role"] not in {"style","delivery","explanation"}):
+        if "presentation_role" in proposal and (kind!="presentation" or proposal["presentation_role"] not in {"style","delivery","explanation","constraint"}):
             raise ContractError("requirement_role", "表达需求职责无效。")
+        if proposal.get("presentation_role") == "constraint" and any(k in proposal for k in (
+                "business_scope", "purposes", "source_answer_id", "presentation_style", "presentation_scope")):
+            raise ContractError("constraint_binding", "全篇约束不能引入事实、开放片段或原答案交付绑定。")
         if "presentation_scope" in proposal and (
                 kind != "presentation" or proposal.get("presentation_role") != "style"
                 or not proposal.get("presentation_style")
@@ -114,6 +719,8 @@ def update_requirements(state, snapshot, source_message_ref, changes, *, expecte
             if len(found) != 1 or target in touched:
                 raise ContractError("requirement_target", "需求目标未知、已撤回或在同批重复修改。")
             touched.add(target)
+            if op == "replace" and kind != found[0]["semantic_kind"]:
+                raise ContractError("requirement_change_axis", "表达替换不能撤回业务目标；替换须保持目标类型。")
             if op == "reuse":
                 if kind != found[0]["semantic_kind"] or set(proposal) - {"op", "start", "end", "kind", "target_id"}:
                     raise ContractError("requirement_reuse", "等价复用必须引用同类原目标，不能改变执行范围或身份。")
@@ -148,7 +755,7 @@ def update_requirements(state, snapshot, source_message_ref, changes, *, expecte
             else: req["business_scope"]=deepcopy(proposal["business_scope"])
         if "source_answer_id" in proposal: next(r for r in staged if r["id"]==rid)["source_answer_id"]=proposal["source_answer_id"]
         req=next(r for r in staged if r["id"]==rid)
-        if op=="replace" and not temporary_override:
+        if op=="replace" and proposal["change_axis"]=="source" and not temporary_override:
             req["source_binding"]={"status":"pending","replaces_requirement_id":target}
         for key in ("presentation_style","presentation_role","presentation_scope","purposes"):
             if key in proposal: req[key]=deepcopy(proposal[key])
@@ -180,7 +787,7 @@ def project_requirements(state, snapshot, bindings):
         if req.get("origin") != ORIGIN:
             raise ContractError("legacy_requirements", "旧需求不转换为当前运行协议。")
         binding = deepcopy(bindings.get(req["id"], {}))
-        fields(binding, set(), {"claim_ids","context_claim_ids","artifact_ids","effect_ids","open_purposes","gap"})
+        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","artifact_ids","effect_ids","open_purposes","gap","gap_context"})
         try:
             source = _source(snapshot, req["source_message_ref"])
             if source[req["source_start"]:req["source_end"]] != req["original_text"]:
@@ -196,18 +803,66 @@ def project_requirements(state, snapshot, bindings):
         if req.get("scope_issue"):
             result.append(dict(id=req["id"],text=req["original_text"],source_turn=req["source_message_ref"],claim_ids=[],artifact_ids=[],open_purposes=[],withdrawn=req["lifecycle_status"]=="withdrawn",gap={"status":"failed","reason":"unresolved_business_scope: "+req["scope_issue"]["reason"]}))
             continue
+        if req.get("presentation_role") == "constraint":
+            if binding: raise ContractError("constraint_binding", "全篇约束没有独立交付绑定。")
+            result.append(dict(id=req["id"],text=req["original_text"],source_turn=req["source_message_ref"],
+                source_request=source,claim_ids=[],artifact_ids=[],open_purposes=[],gap=None,
+                withdrawn=req["lifecycle_status"]=="withdrawn",answer_constraint=True))
+            continue
         purposes = binding.get("open_purposes", [])
         if not binding and req["semantic_kind"] == "knowledge": purposes = ["knowledge"]
-        if not binding and req["semantic_kind"] in {"presentation", "conditional_action"}:
+        if not binding and req["semantic_kind"] in {"presentation", "conditional_action"} and req.get('presentation_role')!='style':
             purposes = ["interpretation" if req["semantic_kind"] == "presentation" else "conditional_action"]
         gap = binding.get("gap")
-        if not (binding.get("claim_ids") or binding.get("artifact_ids") or binding.get("effect_ids") or purposes or gap):
+        is_style = req.get('presentation_role')=='style'
+        if not (req.get('request_root') or is_style or binding.get("claim_ids") or binding.get("artifact_ids") or binding.get("effect_ids") or binding.get("context_claim_ids") or purposes or gap):
             gap = ({"status":"evidence_insufficient","reason":"该判断尚无对应的当前可核证据。"} if req["semantic_kind"]=="gap"
                    else {"status":"not_computed","reason":"该需求尚无对应的成功计算或宿主交付绑定。"})
-        result.append(dict(id=req["id"],text=req["original_text"],source_turn=req["source_message_ref"],
+        projected=dict(id=req["id"],text=req["original_text"],source_turn=req["source_message_ref"],
             source_request=source,
             claim_ids=binding.get("claim_ids",[]),context_claim_ids=binding.get("context_claim_ids",[]),artifact_ids=binding.get("artifact_ids",[]),effect_ids=binding.get("effect_ids",[]),open_purposes=purposes,
-            gap=gap,withdrawn=req["lifecycle_status"] == "withdrawn"))
+            gap=gap,withdrawn=req["lifecycle_status"] == "withdrawn")
+        business_id=req.get('business_requirement_id')
+        transition=req.get('business_request')
+        if transition:
+            projected['business_request']=deepcopy(transition)
+            if transition['action'] in {'replace_current_analysis_source','withdraw_current_analysis'}:
+                projected['required_business_effects']=[deepcopy(transition)]
+        if req.get('request_root') and business_id:
+            business=next((r for r in state.answer_requirements if r['id']==business_id),None)
+            if business:
+                originals=[business['original_text']]
+                for change in business.get('business_changes',[]):
+                    originals.append(_source(snapshot,change['source_message_ref']))
+                if req['id']!=business_id:originals.append(source)
+                projected['business_context']={'original_request':business['original_text'],
+                    'owner_id':business['id'],
+                    'source_data_identities':deepcopy(business.get('source_data_identities', {})),
+                    'effective_changes':list(dict.fromkeys(originals[1:-1] if req['id']!=business_id else originals[1:])),
+                    'current_request':source,
+                    'hypothesis_sets':[{k:deepcopy(ref[k]) for k in ('id','dataset','sha256','source_data_identity')}
+                        for ref in state.hypothesis_sets if ref.get('business_requirement_id')==business_id],
+                    'source_changes':[deepcopy(change) for change in business.get('business_changes',[])
+                        if change.get('operation')=='replace_source']}
+                # This is provenance, not a semantic choice or an active-pointer
+                # guess. The current first producer cannot erase prior tasks.
+                projected['business_context']['prior_tasks']=[{
+                    'original_request':r['original_text'],'source_message_ref':r['source_message_ref'],
+                    'source_data_identities':deepcopy(r.get('source_data_identities',{}))}
+                    for r in getattr(state,'business_roots',state.answer_requirements)
+                    if r.get('request_root') and r.get('business_requirement_id')==r['id']
+                    and r.get('lifecycle_status')=='active' and r['source_message_ref']!=req['source_message_ref']]
+        if req.get('request_root'): projected['request_root'] = True
+        if req.get('confirmed_necessary_scope'):
+            projected['necessary_scope']=deepcopy(req['confirmed_necessary_scope'])
+        for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','gap_context'):
+            if binding.get(key):projected[key] = binding[key]
+        if is_style:
+            projected['answer_style']={'style':req.get('presentation_style','plain'),
+                'scope':req.get('presentation_scope','turn'),
+                'source_requirement_ids':[r['requirement_id'] for r in req.get('context_sources',[])]}
+            if req.get('source_answer_id'): projected['answer_style']['source_answer_id']=req['source_answer_id']
+        result.append(projected)
     return result
 
 
@@ -222,7 +877,7 @@ def resolve_confirmation(current_request):
     if (not isinstance(current_request, ConfirmationRequest) or ctx is None
             or current_request.session_id != ctx.session_id or not current_request.data_version or not current_request.spec_version):
         raise ContractError("confirmation_context", "确认没有当前宿主请求和精确范围版本。")
-    loaded = ConfirmationStore(get_config().sessions_resolved, ctx.session_id).load()
+    loaded = ConfirmationStore(get_config().sessions_resolved, ctx.session_id).read_only()
     record = loaded.records.get(current_request.confirmation_id)
     if (loaded.integrity_status != "ok" or record is None or record.status != ConfirmationStatus.RESOLVED
             or record.answer_mode != AnswerMode.SINGLE_SELECT or not record.response_id
@@ -239,6 +894,33 @@ def resolve_confirmation(current_request):
             "response":record.response,"record_version":record.version}
 
 
+def business_task_binding(context, *, unfinished=False, data=None):
+    """Fresh original task/versions for host-produced business choice cards."""
+    from data_agent.session.history import load_canonical_history
+    from .runtime import read_answer
+    state=context.analysis_state
+    history=load_canonical_history(context.session_id)
+    outcomes={}
+    if unfinished:
+        for reference in state.accepted_answers:
+            answer=read_answer(context.session_id,reference)
+            outcomes.update({r['requirement_id']:r['status'] for r in answer['requirement_outcomes']})
+    roots=[r for r in state.answer_requirements if r.get('request_root') and r.get('lifecycle_status')=='active'
+        and r.get('business_requirement_id')==r['id'] and (not unfinished or outcomes.get(r['id'])!='answered')]
+    if data is not None:
+        roots=[r for r in roots if any(m.get('lifecycle_status')=='active'
+            and m.get('business_requirement_id')==r['id']
+            and data in target_datasets(m) for m in state.answer_requirements)]
+    for root in roots:
+        original=_source(history,root['source_message_ref'])
+        if original[root['source_start']:root['source_end']]!=root['original_text']:
+            raise ContractError('business_origin','原业务任务的规范原文不可核。')
+    return {'session_id':context.session_id,'unfinished':unfinished,**({'data':data} if data is not None else {}),'task_ids':sorted(r['id'] for r in roots),
+        'tasks':[{k:deepcopy(r.get(k)) for k in ('id','original_text','source_message_ref','source_data_identities','business_changes')}
+            for r in sorted(roots,key=lambda r:r['id'])],
+        'sources':{n:context.workspace._publication_data_identity(n) for n in sorted({n for r in roots for n in target_datasets(r)})}}
+
+
 def record_execution_targets(state, history, workspace, payload):
     """Bind existing delivery IDs to freshly verified host catalogue IDs."""
     from .deliveries import catalogue, matches
@@ -252,23 +934,23 @@ def record_execution_targets(state, history, workspace, payload):
     claims,artifacts,_,_,effects=collect_products(state,state.session_id)
     products={r["id"]:r for r in catalogue(claims,artifacts,effects)}
     staged=deepcopy(state.answer_requirements); seen=set()
-    for row in rows:
+    for index, row in enumerate(rows):
         fields(row,{"delivery_id","catalogue_ids"})
         did=text(row["delivery_id"],limit=128)
         owners=[(req,d) for req in staged if req.get("lifecycle_status")=="active" for d in req.get("necessary_deliveries",[]) if d["id"]==did]
-        if len(owners)!=1 or did in seen: raise ContractError("delivery_identity","交付未知、重复或已撤回。")
+        if len(owners)!=1 or did in seen: raise ContractError("delivery_identity","交付未知、重复或已撤回。",path=['bindings',index,'delivery_id'],fault_scope='call',recoverability='correct_proposal')
         req,delivery=owners[0];seen.add(did)
         original=_source(history,req["source_message_ref"])
         if original[req["source_start"]:req["source_end"]]!=req["original_text"]:
             raise ContractError("requirement_origin","原需求来源已变化。")
         ids=row["catalogue_ids"]
         if not isinstance(ids,list) or not 1<=len(ids)<=128 or len(set(encode(i) for i in ids))!=len(ids):
-            raise ContractError("catalogue_ids","引用必须是唯一的有界宿主目录ID。")
+            raise ContractError("catalogue_ids","引用必须是唯一的有界宿主目录ID。",path=['bindings',index,'catalogue_ids'],fault_scope='call',recoverability='correct_proposal')
         expected=req.get("source_data_identities",{})
         if any(not workspace._receipt_identity_matches(n,i) for n,i in expected.items()):
             raise ContractError("requirement_version","原业务来源版本已变化。")
         if any(not isinstance(i,str) or i not in products or products[i].get("source_message_ref") not in {None,req["source_message_ref"]} or not matches(delivery,products[i],expected,explicit=True) for i in ids):
-            raise ContractError("delivery_mismatch","目录产品不符合原交付的来源、指标、窗口或类型。")
+            raise ContractError("delivery_mismatch","目录产品不符合原交付的来源、指标、窗口或类型。",path=['bindings',index,'catalogue_ids'],fault_scope='call',recoverability='correct_proposal')
         req.setdefault("catalogue_bindings",{})[did]=list(ids)
     before=deepcopy(vars(state))
     try:
@@ -302,6 +984,88 @@ def _context_claim_ids(requirement, claims, owned, prior_ids):
     return allowed
 
 
+def receipt_input_identities(receipt):
+    """Read the original pre-execution input binding, not produced objects."""
+    operation = receipt.get('operation_binding', {})
+    if 'source_data_identities' in operation:
+        return operation['source_data_identities']
+    spec = operation.get('operation', {})
+    from .native import INPUT_OPERATIONS
+    if spec.get('action') in INPUT_OPERATIONS:
+        target = spec.get('arguments', {}).get('name')
+        if target in receipt.get('data_identities', {}):
+            return {target: receipt['data_identities'][target]}
+    return receipt.get('data_identities', {})
+
+
+def selected_business_owners(state, requirement_ids):
+    """Current canonical request selection, not the last execution cursor."""
+    selected = set(requirement_ids)
+    active_id = getattr(state, 'active_business_requirement_id', None)
+    by_id = {r['id']:r for r in state.answer_requirements}
+    return {active_id:by_id[active_id]} if (active_id in by_id
+        and by_id[active_id].get('lifecycle_status') == 'active'
+        and any(r['id'] in selected and r.get('request_root')
+                and r.get('lifecycle_status') == 'active'
+                and r.get('business_requirement_id') == active_id
+                for r in state.answer_requirements)) else {}
+
+
+def business_receipt_current(state, receipt, _seen=frozenset()):
+    """Current business/source membership, separate from product-byte proof."""
+    if receipt.get('exploration_only') or receipt.get('id') in _seen or len(_seen)>=64:return False
+    seen=_seen | {receipt.get('id')}
+    by_id = {r['id']: r for r in getattr(state, 'business_roots', state.answer_requirements)}
+    original=receipt.get('request_requirement_id')
+    if original:
+        request=by_id.get(original)
+        if (request is None or not request.get('request_root') or request.get('lifecycle_status')!='active'
+                or original not in receipt.get('requirement_ids',[])):
+            return False
+    owners = [by_id[rid] for rid in receipt.get('requirement_ids', []) if rid in by_id]
+    if not owners:
+        return True  # Host-only isolated receipts retain their original proof boundary.
+    for owner in owners:
+        if owner.get('lifecycle_status') != 'active':
+            continue
+        business = by_id.get(owner.get('business_requirement_id', owner['id']), owner)
+        if business.get('lifecycle_status') != 'active':
+            continue
+        expected = business.get('source_data_identities', {})
+        sources = receipt_input_identities(receipt)
+        stale = business.get('source_binding', {}).get('stale_source_dependencies', {}).get('datasets', [])
+        if not set(stale).intersection(receipt.get('data_identities', {})) and (not expected or all(
+                business_input_current(state,business,n,identity,_seen=seen) for n,identity in sources.items())):
+            return True
+    return False
+
+
+def business_input_current(state, business, name, identity, _seen=frozenset()):
+    """Original sources or proved products of this same business, never a new source grant."""
+    expected=business.get('source_data_identities', {}).get(name)
+    if expected and identity and all(expected.get(k)==identity.get(k) for k in ('version_id','fingerprint')):
+        return True
+    members = {r['id'] for r in state.answer_requirements
+        if r.get('business_requirement_id') == business['id']}
+    return any(identity and receipt.get('data_identities', {}).get(name) == identity
+        and receipt_input_identities(receipt).get(name) != identity
+        and members.intersection(receipt.get('requirement_ids', []))
+        and business_receipt_current(state, receipt, _seen) for receipt in state.tool_receipts)
+
+
+def require_business_effects(requirement, effects):
+    """Validate only effects fixed by the original request transaction."""
+    from data_agent.tools import analysis_flow  # register original domain contracts
+    from .native import operation_spec
+    for transition in requirement.get('required_business_effects', []):
+        spec = operation_spec(transition['action'], transition['arguments'])
+        if not any(all(effect.get(k)==v for k,v in spec.items())
+                and effect.get('object',{}).get('identity',{}).get('business_requirement_id')==transition['owner_id']
+                and effect.get('details',{}).get('source_message_ref')==transition['source_message_ref']
+                for effect in effects):
+            raise ContractError('business_effect_missing','原请求必要业务状态变更缺少本轮同业务、精确参数的已核效果。')
+
+
 def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=()):
     from .deliveries import project_deliveries, OPEN_KINDS
     _,projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,product_gaps=product_gaps)
@@ -309,7 +1073,69 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
     for req in state.answer_requirements:
         if req.get("lifecycle_status")!="active": continue
         binding={};bindings[req["id"]]=binding;prior_ids=None
+        if req.get("presentation_role") == "constraint": continue
+        if req.get('request_root') and not req.get('source_answer_id'):
+            business = req.get('business_requirement_id', req['id'])
+            owners = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'
+                      and (r['id'] == req['id'] or r.get('business_requirement_id') == business)}
+            original = next((r for r in state.answer_requirements if r['id'] == business), req)
+            expected = original.get('source_data_identities', {})
+            stale = original.get('source_binding', {}).get('stale_source_dependencies', {}).get('datasets', [])
+            owned = {r['id'] for r in getattr(state, 'tool_receipts', [])
+                     if owners.intersection(r.get('requirement_ids', [])) and business_receipt_current(state, r)}
+            unavailable = [g for g in product_gaps if g.get('code') == 'source_trust' and g.get('receipt_id') in owned]
+            if unavailable:
+                # Provenance of an attempted product is context, never a new
+                # necessary delivery or a reason to reject an otherwise complete answer.
+                binding['gap_context'] = {'code':'source_trust_unavailable',
+                    'datasets':sorted({name for gap in unavailable for name in gap.get('datasets', [])})}
+                from .contracts import source_gap_id
+                products={}
+                for gap in unavailable:
+                    if not isinstance(gap.get('scope'),dict) or not gap['scope']:continue
+                    identity=source_gap_id(gap['receipt_id'],gap['scope'])
+                    products[identity]={'id':identity,'receipt_id':gap['receipt_id'],'scope':deepcopy(gap['scope'])}
+                if products:binding['gap_context']['products']=list(products.values())
+            binding['context_claim_ids'] = [c['id'] for c in claims if c['basis_refs']
+                and all(p['receipt_id'] in owned for p in c['basis_refs'])]
+            from .deliveries import catalogue, matches
+            withdrawn = [change['scope'] for change in original.get('business_changes', [])
+                         if change.get('operation') == 'withdraw' and change.get('scope') and not change.get('source_request')]
+            if withdrawn:
+                excluded = {row['id'] for row in catalogue(claims) for scope in withdrawn
+                    if matches({'id': next(iter(row['declared_delivery_ids']), ''), 'kind': row['kind'], 'scope': scope}, row, expected, explicit=True)}
+                binding['context_claim_ids'] = [cid for cid in binding['context_claim_ids'] if cid not in excluded]
+            binding['product_artifact_ids'] = [a['id'] for a in artifacts if a.get('target', {}).get('receipt_id') in owned]
+            binding['product_effect_ids'] = [e['id'] for e in effects if e['receipt_id'] in owned
+                and e['action'] not in {'start_analysis','continue_analysis'}]
+            # Only pre-existing explicit requirements participate in completion.
+            explicit = [projection[d['id']] for d in req.get('necessary_deliveries', []) if d['kind'] not in OPEN_KINDS]
+            binding['claim_ids'] = list(dict.fromkeys(cid for p in explicit for cid in p['claim_ids']))
+            binding['artifact_ids'] = list(dict.fromkeys(aid for p in explicit for aid in p['artifact_ids']))
+            binding['effect_ids'] = list(dict.fromkeys(eid for p in explicit for eid in p['effect_ids']))
+            # Same-owner verified products may be selected for the body even
+            # when a producer declared a larger compound output. Neither step
+            # deliveries nor the original necessary denominator filters these
+            # choices. Scope/source/withdrawal checks above remain authoritative;
+            # the same one review judges what the retained body actually covers.
+            allowed = set(binding['context_claim_ids'])
+            binding['product_claim_ids'] = list(dict.fromkeys(cid
+                for row in catalogue(claims, state=state)
+                for cid in row['claim_ids'] if cid in allowed))
+            gaps = [p['gap'] for p in explicit if p['gap']]
+            if gaps:
+                binding['gap'] = {'status': 'evidence_insufficient', 'reason': '；'.join(g['reason'] for g in gaps)}
+            # Available products cannot create either a mandatory knowledge
+            # paragraph or an unconditional requirement to compute. The
+            # original request's one review judges conditional unknowns too.
+            dependency = req.get('source_binding', {}).get('stale_source_dependencies')
+            if dependency:
+                binding['gap'] = {'status': 'evidence_insufficient', 'reason': '原业务所需派生对象仍依赖旧版来源，须在新来源重建。'}
+            continue
         pending = req.get("source_binding", {})
+        if pending.get('stale_source_dependencies'):
+            binding['gap']={'status':'evidence_insufficient','reason':'当前分析已换源；旧派生对象仍依赖原版本，须在新来源上重建并显式绑定，历史结果不代替当前义务。'}
+            continue
         load_failures = [v for name, v in pending.get("load_failures", {}).items() if name in target_datasets(req)]
         if load_failures:
             binding["gap"] = {"status": "failed", "reason": "；".join(dict.fromkeys(v["reason"] for v in load_failures))}
@@ -323,6 +1149,10 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 binding["gap"]={"status":"evidence_insufficient","reason":"指定原接受答案无法核实，不能猜测最新结果。"};continue
             prior_ids={t["ref"] for t in prior["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
             binding["claim_ids"]=[c["id"] for c in claims if c["id"] in prior_ids]
+            prior_artifacts = {t['ref'] for t in prior['render_trace'] if t['kind'] == 'artifact' and t['disposition'] == 'accepted'}
+            binding['artifact_ids'] = [a['id'] for a in artifacts if a['id'] in prior_artifacts]
+            if prior_artifacts - set(binding['artifact_ids']):
+                binding['gap'] = {'status': 'evidence_insufficient', 'reason': '原答案的精确产物已不可用，不能以其他图表代替。'}
             prior_effects={t["ref"] for t in prior["render_trace"] if t["kind"]=="effect" and t["disposition"]=="accepted"}
             binding["effect_ids"]=[e["id"] for e in effects if e["id"] in prior_effects]
             effect_gaps=[e["completion_gap"] for e in effects if e["id"] in prior_effects and e.get("completion_gap")]
@@ -350,4 +1180,46 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
         if purposes: binding["open_purposes"]=list(dict.fromkeys(purposes))
         contextual=_context_claim_ids(req,claims,binding.get("claim_ids",[]),prior_ids)
         if contextual: binding["context_claim_ids"]=contextual
+        if req.get('presentation_role')=='style':
+            # Style describes the whole answer. Explicit extra content belongs
+            # to its original separate goal, never four synthetic deliveries.
+            binding['open_purposes']=[]
+            binding['claim_ids']=[]
+            binding['artifact_ids']=[]
+            binding['effect_ids']=[]
+    # Presentation context follows explicit accepted reuse, not whichever
+    # answer/receipt happens to be newest. Rebuild from current verified source
+    # bindings and the same exact execution proofs; no old prose is inherited.
+    requirements={r['id']:r for r in state.answer_requirements}
+    by_id={c['id']:c for c in claims}
+    for req in state.answer_requirements:
+        sources=req.get('context_sources')
+        if not sources or req.get('lifecycle_status')!='active': continue
+        binding=bindings[req['id']]
+        inherited=[]; has_context=False
+        for relation in sources:
+            source=requirements.get(relation['requirement_id'])
+            if (not source or source.get('lifecycle_status')!='active'
+                    or not (source.get('semantic_kind')=='result' or source.get('request_root'))
+                    or any(source.get(k,{})!=relation.get(k,{}) for k in ('source_message_ref','business_scope','source_data_identities'))):
+                continue
+            origin=bindings.get(source['id'],{})
+            if origin.get('gap') and req.get('source_answer_id') not in (source_answers or {}):continue
+            has_context = has_context or bool(origin.get('context_claim_ids') or origin.get('claim_ids')
+                or origin.get('artifact_ids') or origin.get('effect_ids')
+                or origin.get('product_artifact_ids') or origin.get('product_effect_ids'))
+            # result_path differs across facts, but all proof identity fields
+            # (including method, result SHA and source versions) must agree.
+            anchors={encode({k:v for k,v in p.items() if k!='result_path'})
+                for cid in origin.get('context_claim_ids', origin.get('claim_ids', [])) for p in by_id[cid]['basis_refs']}
+            inherited.extend(cid for cid in origin.get('context_claim_ids',origin.get('claim_ids',[]))
+                if cid in by_id and by_id[cid]['basis_refs'] and all(
+                    encode({k:v for k,v in p.items() if k!='result_path'}) in anchors for p in by_id[cid]['basis_refs']))
+        allowed=list(dict.fromkeys(inherited))
+        binding['context_claim_ids']=allowed
+        # A prior multi-goal answer cannot import unrelated mandatory facts.
+        binding['claim_ids']=[cid for cid in binding.get('claim_ids',[]) if cid in allowed]
+        if not (allowed or binding.get('artifact_ids') or binding.get('effect_ids') or has_context):
+            binding['gap']={'status':'evidence_insufficient','reason':'明确复用的原目标尚无当前同来源、范围和执行身份的核验上下文。'}
+    # Tool steps and auxiliary gaps never manufacture parent obligations.
     return bindings

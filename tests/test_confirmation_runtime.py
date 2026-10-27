@@ -799,10 +799,22 @@ def test_runtime_rejects_unsafe_state_update_action():
     assert candidate.resolution_params["state_updates"] == {}
 
 
+def _request_runtime_question(loop):
+    from tests.support.publication_runtime import kernel_request_frame
+    call=_ToolCall()
+    frame=kernel_request_frame(loop,[call.name],content='Which metric should be used for the requested calculation?')
+    events=loop._invoke_tool(call,0,frame)
+    suspended=[e for e in events if e['type']=='suspended']
+    assert len(suspended)==1,events
+    checkpoint=loop._confirmation_runtime().checkpoint(loop.session_id)
+    assert checkpoint is not None and checkpoint.confirmation_id==suspended[0]['confirmation_id']
+    return loop._load_confirmation_for_resume(checkpoint.confirmation_id)
+
+
 class _ToolCall:
     id = "tc_confirm"
     name = "ask_user_question"
-    arguments = {"question": "Which metric?", "options": ["Revenue", "Orders"]}
+    arguments = {"question": "Which metric?", "options": [{"label":"Revenue","value":"revenue"},{"label":"Orders","value":"orders"}]}
 
 
 class _ToolResponse:
@@ -837,7 +849,7 @@ def test_agent_loop_direct_question_uses_confirmation_runtime(tmp_path, monkeypa
     _patch_direct_question_tool(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="loop_direct_question")
 
-    result = loop._execute_single_tool(_ToolCall(), [_ToolCall()], 0)
+    result = _request_runtime_question(loop)
 
     assert result.confirmation_id == result.suspension_id
     assert result.version >= 2
@@ -855,7 +867,8 @@ def test_streaming_direct_question_event_exposes_confirmation_identity(tmp_path,
     _patch_direct_question_tool(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="stream_direct_question")
 
-    events = list(loop._process_tool_calls(_ToolResponse(), round_num=1))
+    from tests.support.publication_runtime import kernel_response
+    events = list(loop._process_tool_calls(kernel_response(loop,[_ToolCall()]), round_num=1))
     suspended = [event for event in events if event["type"] == "suspended"][0]
 
     assert suspended["confirmation_id"] == suspended["suspension_id"]
@@ -870,25 +883,18 @@ def test_streaming_direct_question_event_exposes_confirmation_identity(tmp_path,
     assert list(tmp_path.glob("suspension_*.json")) == []
 
 
-def test_direct_question_does_not_write_legacy_pending_confirmation(tmp_path, monkeypatch):
-    _patch_direct_question_tool(monkeypatch, tmp_path)
-    loop = AgentLoop(client=None, session_id="loop_no_legacy_pending")
-
-    class _LegacyState:
-        pending_confirmations = []
-
-        def add_confirmation(self, _payload):
-            raise AssertionError("direct questions must not use legacy pending_confirmations")
-
-        def save(self):
-            raise AssertionError("direct questions must not save legacy confirmation state")
-
-    loop.context.analysis_state = _LegacyState()
-
-    result = loop._execute_single_tool(_ToolCall(), [_ToolCall()], 0)
-
-    assert result.confirmation_id
-    assert loop.context.analysis_state.pending_confirmations == []
+def test_direct_question_does_not_write_legacy_pending_confirmation(tmp_path,monkeypatch):
+    from tests.support.publication_runtime import kernel_request_frame
+    _patch_direct_question_tool(monkeypatch,tmp_path)
+    loop=AgentLoop(client=None,session_id="loop_no_legacy_pending")
+    call=_ToolCall();frame=kernel_request_frame(loop,[call.name],content='Which metric should be used?')
+    state=loop.context.analysis_state
+    def reject_legacy(payload):raise AssertionError('Direct questions must not write legacy pending_confirmations')
+    monkeypatch.setattr(state,'add_confirmation',reject_legacy)
+    events=loop._invoke_tool(call,0,frame)
+    assert len([e for e in events if e['type']=='suspended'])==1
+    assert loop._confirmation_runtime().checkpoint(loop.session_id).confirmation_id
+    assert state.pending_confirmations==[]
 
 
 def test_resume_turn_answers_runtime_confirmation(tmp_path, monkeypatch):
@@ -896,7 +902,7 @@ def test_resume_turn_answers_runtime_confirmation(tmp_path, monkeypatch):
 
     _patch_direct_question_tool(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_runtime_question")
-    suspended = loop._execute_single_tool(_ToolCall(), [_ToolCall()], 0)
+    suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
     result = loop.resume_turn(
@@ -919,7 +925,7 @@ def test_resume_turn_answers_runtime_confirmation(tmp_path, monkeypatch):
 def test_resume_turn_is_idempotent_for_same_runtime_answer(tmp_path, monkeypatch):
     _patch_direct_question_tool(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_runtime_idempotent")
-    suspended = loop._execute_single_tool(_ToolCall(), [_ToolCall()], 0)
+    suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
     loop.resume_turn(
@@ -959,20 +965,11 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
     with use_agent_context(loop.context): request(loop,"Which metric should be used?",kind="knowledge")
     # This fixture tests a genuine goal-selection continuation, not pure knowledge consultation.
     loop.context.turn_intent.intent_type="intent_negotiation"
-    suspended = loop._execute_single_tool(_ToolCall(), [_ToolCall()], 0)
+    suspended = _request_runtime_question(loop)
 
-    def _stream_done(_round_num):
-        import json
-        from data_agent.agent.publication.runtime import snapshot_for_turn
-        snap=snapshot_for_turn(loop)
-        raw=json.dumps({"schema":"answer_bindings.v2","snapshot_digest":snap.digest,"sections":[{"requirement_ids":[r["id"] for r in snap.as_dict()["requirements"]],"parts":[{"kind":"text","purpose":"knowledge","text":"done","claim_refs":[]}]}]})
-        yield {
-            "type": "_response",
-            "response": Response(text=raw),
-            "streamed_text": "unaccepted draft",
-        }
-
-    loop._stream_llm_round = _stream_done
+    from tests.support.publication_runtime import _NativeProductModel
+    model=_NativeProductModel('done',None,None,None,[])
+    loop.client=loop.auxiliary_llm_client=model
     requirements_before = list(loop.context.analysis_state.answer_requirements)
     revision_before = loop.context.analysis_state.requirement_revision
 
@@ -999,7 +996,7 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
 def test_resume_turn_uses_client_idempotency_key(tmp_path, monkeypatch):
     _patch_direct_question_tool(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_runtime_client_key")
-    suspended = loop._execute_single_tool(_ToolCall(), [_ToolCall()], 0)
+    suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
     loop.resume_turn(
@@ -1041,7 +1038,7 @@ def test_resume_turn_rejects_legacy_suspension_file(tmp_path, monkeypatch):
 def test_resume_turn_requires_runtime_idempotency_key(tmp_path, monkeypatch):
     _patch_direct_question_tool(monkeypatch, tmp_path)
     loop = AgentLoop(client=None, session_id="resume_requires_key")
-    suspended = loop._execute_single_tool(_ToolCall(), [_ToolCall()], 0)
+    suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
     result = loop.resume_turn(
@@ -1121,13 +1118,13 @@ def test_stream_loop_blocks_final_response_when_runtime_confirmation_pending(tmp
     )
     loop._confirmation_runtime().request(candidate)
 
-    loop._stream_llm_round = lambda _round_num: iter([{
-        "type": "_response",
-        "response": Response(text="stream final should not bypass"),
-        "streamed_text": "stream final should not bypass",
-    }])
+    class NeverCalled:
+        def stream_chat_structured(self,**kwargs):
+            raise AssertionError('Pending confirmation must suspend before a model request.')
+    loop.client=NeverCalled()
 
-    events = list(loop.stream_turn("analyze data"))
+    # Low-level pending guard; normal request ownership is tested by native sync/stream chains.
+    events = list(loop._run_events("analyze data", streaming=True))
     suspended = [event for event in events if event["type"] == "suspended"][0]
 
     assert suspended["confirmation_id"] == suspended["suspension_id"]
@@ -1237,6 +1234,7 @@ def test_s3_multi_question_only_unresolved_item_is_displayed_and_answer_reuses(t
     resolved=service.respond(loop.session_id,active.confirmation_id,submitted,active.version,"window_once")
     saved=json.loads(resolved.response)
     assert saved[0]["answer"]=="include" and saved[-1]["answer"]=="window7"
+    assert [row['status'] for row in saved]==(['reused','advisory','resolved'] if include_method else ['reused','resolved'])
     assert len(saved)==len(bindings) and len({r["question_id"] for r in saved})==len(saved)
     replay=service.respond(loop.session_id,active.confirmation_id,submitted,active.version,"window_once")
     assert replay==resolved
@@ -1271,6 +1269,10 @@ def test_s3_confirmed_state_action_has_one_owner_on_resume(tmp_path,monkeypatch)
     from data_agent.agent.analysis_state import AnalysisSessionState
     cfg=module.get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions");monkeypatch.setattr(cfg,"mcp_enabled",False);monkeypatch.setattr(cfg,"skill_auto_discover",False)
     loop=AgentLoop(client=None,session_id="single_action")
+    loop._reset_turn_tracking()
+    text='选择业务范围，确认后应用原状态操作一次。'
+    loop.messages.append({'role':'user','content':text,'request_id':'original_single_action'})
+    loop._prepare_analysis_turn(text)
     calls=[];original=AnalysisSessionState.apply_state_updates
     def observed(self,*args,**kwargs):calls.append((self.session_id,args));return original(self,*args,**kwargs)
     monkeypatch.setattr(AnalysisSessionState,"apply_state_updates",observed)
@@ -1536,7 +1538,7 @@ def test_s3_pending_question_request_domain_preserves_bound_open_and_expires_onl
         requirements=deepcopy(loop.context.analysis_state.answer_requirements)
         if new_request:
             loop.messages.append({"role":"user","content":"本轮继续确认当前统计窗口。","request_id":"msg_open_new_request"})
-            save_session(loop.messages,loop.session_id,merge_protect=False,extra_meta={"publication_schema":"answer_bindings.v2"})
+            save_session(loop.messages,loop.session_id,merge_protect=False,extra_meta={"publication_schema":"answer_bindings.v3"})
             loop._publication_turn_id="request_two"
         second=invoke();assert isinstance(second,SuspendedForConfirmation)
         assert loop.context.analysis_state.answer_requirements==requirements
@@ -1660,13 +1662,13 @@ def test_s3_r07_loop_explicit_invalid_version_is_not_a_default(tmp_path,monkeypa
     from pathlib import Path
     _patch_direct_question_tool(monkeypatch,tmp_path)
     loop=AgentLoop(client=None,session_id="r07_invalid_version")
-    suspended=loop._execute_single_tool(_ToolCall(),[_ToolCall()],0)
+    suspended=_request_runtime_question(loop)
     service=loop._confirmation_runtime();record=service.get(loop.session_id,suspended.confirmation_id)
     version={"zero":0,"old":record.version-1,"future":record.version+1}[version_kind]
     calls=[]
     loop._loop=lambda value:calls.append(value) or FinalResponse(content="should not continue")
-    def stream(value):calls.append(value);yield {"type":"text_delta","text":"should not continue"}
-    monkeypatch.setattr(loop,"_stream_analysis_loop",stream)
+    def stream(value,*,streaming):calls.append(value);yield {"type":"text_delta","text":"should not continue"}
+    monkeypatch.setattr(loop,"_run_events",stream)
     if streaming:result=list(loop.resume_turn_streaming(record.confirmation_id,"revenue",expected_version=version,idempotency_key="invalid_once"))
     else:result=loop.resume_turn(record.confirmation_id,"revenue",expected_version=version,idempotency_key="invalid_once")
     after=service.get(loop.session_id,record.confirmation_id)
@@ -1925,3 +1927,74 @@ def test_s3_p3_group_reuse_keeps_original_question_identity(tmp_path, monkeypatc
         if reference_kind == "child": assert "Original later window?" not in result and '"7"' in result
         assert service._store(loop.session_id).events_path.read_bytes() == original_events
         assert len(service._store(loop.session_id).load_records()) == 1
+
+
+
+def test_pending_confirmation_keeps_first_checkpoint_but_rejects_counter_or_owner_drift(tmp_path):
+    from data_agent.agent.confirmation.runtime import build_direct_question_candidate,build_action_registry
+    from data_agent.agent.confirmation.service import ConfirmationService,ConfirmationVersionConflict
+    from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
+    from copy import deepcopy
+    state=TurnExecutionState(ToolExecutionBudget(max_tool_calls=2,max_fallback_calls=1))
+    candidate=build_direct_question_candidate(session_id='first_checkpoint',turn_id='original_turn',message_version=1,
+        request=UserConfirmationRequired(question='原统计采用哪个日期范围？',options=[{'label':'7日','value':'seven'}],
+            confirmation_type='time_window',blocking_reason='日期范围会改变原统计值。'))
+    context={'turn_id':'original_turn','requirement_ids':['original_request'],'receipt_ids':[],
+        'tracking':{'_turn_finalization_recovery_used':True},'execution':state.checkpoint()}
+    candidate=replace(candidate,continuation_context=context)
+    service=ConfirmationService(tmp_path,action_registry=build_action_registry())
+    first=service.request(candidate).record
+    assert first is not None
+    raw=service._store(candidate.session_id).events_path.read_bytes()
+    later=deepcopy(context);later['execution']['captured_at']+=10;later['execution']['elapsed_seconds']+=10
+    repeated=service.request(replace(candidate,continuation_context=later)).record
+    assert repeated==first and service._store(candidate.session_id).events_path.read_bytes()==raw
+    for fault in ('counter','owner','budget','recovery'):
+        changed=deepcopy(later)
+        if fault=='counter':changed['execution']['state']['tool_calls']=1
+        elif fault=='owner':changed['turn_id']='other_turn'
+        elif fault=='budget':changed['execution']['state']['budget']['max_tool_calls']=200
+        else:changed['tracking']['_turn_finalization_recovery_used']=False
+        with pytest.raises(ConfirmationVersionConflict):service.request(replace(candidate,continuation_context=changed))
+        assert service._store(candidate.session_id).events_path.read_bytes()==raw
+
+
+@pytest.mark.parametrize('route',['direct','registry','automatic'])
+@pytest.mark.parametrize('fault',['same','changed_source','wrong_permission'])
+def test_measurement_mapping_record_rechecks_actual_current_source_and_permission(tmp_path,monkeypatch,route,fault):
+    import json,os
+    import pandas as pd
+    from pathlib import Path
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
+    from data_agent.tools.interaction import ask_user_question
+    from data_agent.tools.registry import registry
+    from tests.test_stage3c0b_execution_scope import _scoped_task
+    loop,manager=_s3_bound_question_fixture(tmp_path,monkeypatch,session_id='mapping_current_'+route+'_'+fault)
+    target={'exact_span':'金额合计','dataset':'orders','column':'amount'}
+    args={'question':'请确认原金额字段的尺度。','measurement_mapping':json.dumps(target,ensure_ascii=False)}
+    with use_agent_context(loop.context):
+        if route=='automatic':
+            from types import SimpleNamespace
+            loop.context.turn_intent=SimpleNamespace(measurement_mappings=[target],intent_type='directed_analysis')
+            result=loop._auto_measurement_question()
+        else:
+            try:ask_user_question(**args) if route=='direct' else registry.execute('ask_user_question',args)
+            except UserConfirmationRequired as question:result=loop._suspend_for_confirmation_request(question,turn_id='mapping_current')
+            else:raise AssertionError('Expected original typed question signal.')
+        service=loop._confirmation_runtime();record=service.checkpoint(loop.session_id)
+        assert record is not None and record.source=='host_measurement_mapping.v1',result
+        before=record.to_dict();identity=loop.context.workspace.get_data_identity('orders')
+        assert confirmation_binding_is_current(record,context=loop.context,scope=loop.context.workspace._scope())
+        if fault=='changed_source':
+            frame=pd.DataFrame({'day':pd.date_range('2026-10-01',periods=7),'amount':[99]*7})
+            assert not loop.context.workspace.add('orders',frame).startswith('Error:')
+            assert loop.context.workspace.get_data_identity('orders')['version_id']!=identity['version_id']
+        elif fault=='wrong_permission':
+            _scoped_task(manager,session_id=loop.session_id,datasets=['not_orders'],contracts=[])
+            loop._current_task_scope_guard('describe_dataset',{'name':'not_orders'})
+        current=confirmation_binding_is_current(record,context=loop.context,scope=loop.context.workspace._scope())
+    out=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE']);out.mkdir(parents=True,exist_ok=True)
+    (out/('mapping_current_'+route+'_'+fault+'.json')).write_text(json.dumps({'record':before,'original_identity':identity,'current':current,'provider_calls':0},ensure_ascii=False,indent=2),encoding='utf-8')
+    assert service.get(loop.session_id,record.confirmation_id).to_dict()==before
+    assert current is (fault=='same')

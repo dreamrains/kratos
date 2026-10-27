@@ -1,3 +1,4 @@
+from tests.test_trusted_publication_semantics import engine
 import json
 from unittest.mock import patch
 
@@ -315,43 +316,25 @@ def test_changed_high_risk_request_replaces_spec_and_requires_new_confirmation()
 
 
 @patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
-def test_selector_maps_common_questions_to_playbooks():
-    cases = [
-        ("review dataset structure and suggest useful analysis paths", "intent_negotiation", "data_understanding"),
-        ("why did revenue decline", "directed_analysis", "driver_decomposition"),
-        ("analyze where the conversion funnel loses the most users", "directed_analysis", "funnel_conversion"),
-        ("will users keep purchasing after the first order", "directed_analysis", "retention_lifecycle"),
-        ("forecast next month revenue and estimate ROI", "directed_analysis", "forecast_decision_simulation"),
-        ("evaluate whether the savings card is worth long-term operation; include retention and cost", "directed_analysis", {"evaluation_causal", "retention_lifecycle"}),
-    ]
-
-    for user_input, expected_intent, expected_playbook in cases:
-        intent = plan_turn_intent(user_input, _loaded_context())
-        if expected_intent == "directed_analysis":
-            intent.intent_type = "directed_analysis"
-            intent.data_state = "data_loaded"
-        selection = select_playbooks(user_input, intent, AnalysisSessionState(session_id="s"), _loaded_context())
-        if isinstance(expected_playbook, set):
-            assert selection.primary_playbook_id in expected_playbook, f"Expected one of {expected_playbook}, got {selection.primary_playbook_id}"
-        else:
-            assert selection.primary_playbook_id == expected_playbook
-        assert selection.recommended_paths
-        if expected_intent == "directed_analysis":
-            assert selection.analysis_spec is not None
-            capabilities = {
-                step["required_capability"]
-                for step in selection.analysis_spec["method_plan"]
-                if step.get("required_capability")
-            }
-            assert capabilities
-
+def test_selector_maps_common_questions_to_playbooks(engine,monkeypatch):
+    from tests.support.publication_runtime import prepare_original_request
+    loop,_=engine;called=[]
+    def forbidden(*a,**kw):called.append(True);raise AssertionError('No eager intent/playbook model owns the original request.')
+    monkeypatch.setattr('data_agent.agent.intent.plan_turn_intent',forbidden)
+    monkeypatch.setattr('data_agent.agent.method_playbooks.select_playbooks',forbidden)
+    cases=['review dataset structure and suggest useful analysis paths','why did revenue decline',
+        'analyze where the conversion funnel loses the most users','will users keep purchasing after the first order',
+        'forecast next month revenue and estimate ROI','evaluate whether the savings card is worth long-term operation; include retention and cost']
+    for original in cases:
+        root=prepare_original_request(loop,original)
+        assert root['original_text']==original and not root.get('necessary_deliveries')
+        assert not loop.context.analysis_state.analysis_spec and not loop.context.analysis_state.analysis_plan
+    assert not called and not loop.context.analysis_state.pending_confirmations
 
 def test_business_playbook_analysis_spec_contains_visualization_strategy_and_stats():
-    ctx = _loaded_context("user_id, revenue, pay_time, feature_type, period")
-    intent = plan_turn_intent("分析功能效果和收益", ctx)
-    selection = select_playbooks("分析功能效果和收益", intent, AnalysisSessionState(session_id="business_spec"), ctx)
-
-    spec = selection.analysis_spec
+    from data_agent.agent.method_playbooks import _build_analysis_spec
+    # Library metadata is not a normal method/goal/permission authority.
+    spec=_build_analysis_spec(PLAYBOOKS['effect_evaluation'],'分析功能效果和收益',[])
 
     assert spec is not None
     assert "visualization_strategy" in spec
@@ -359,7 +342,6 @@ def test_business_playbook_analysis_spec_contains_visualization_strategy_and_sta
     assert "statistical_requirements" in spec
     assert "effect_size" in spec["statistical_requirements"]
     assert any(item.get("chart_name") == "before_after_comparison" for item in spec["visualization_strategy"])
-
 
 @patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_selector_handles_no_data_business_question_as_requirement():
@@ -389,27 +371,17 @@ def test_directed_analysis_keeps_goal_identity_while_data_is_pending():
     assert selection.analysis_spec["id"]
 
 
-def test_controller_writes_playbook_selection_to_state_and_activates_capability():
-    state = AnalysisSessionState(session_id="controller_playbook", project_name=None)
-    intent = plan_turn_intent("why did revenue decline", _loaded_context())
-    intent.intent_type = "directed_analysis"
-    intent.data_state = "data_loaded"
-
-    controller = AnalysisFlowController("controller_playbook")
-    controller.prepare_turn(state, intent, user_input="why did revenue decline", dataset_profile=_loaded_context())
-    controller.activate_tool_groups(registry, intent, state, "why did revenue decline")
-
-    assert state.analysis_spec is not None
-    assert state.analysis_spec["playbook_id"] == "driver_decomposition"
-    assert state.last_recommended_paths
-    capabilities = {
-        step["required_capability"]
-        for step in state.analysis_spec["method_plan"]
-        if step.get("required_capability")
-    }
-    assert "analysis.dimension_decomposition" in capabilities
-    assert "eda" in registry._get_active_groups()
-
+def test_controller_writes_playbook_selection_to_state_and_activates_capability(engine,monkeypatch):
+    from tests.support.publication_runtime import prepare_original_request
+    from data_agent.tools.registry import tool_search
+    loop,_=engine
+    def forbidden(*a,**kw):raise AssertionError('Retired controller must not choose the normal method or scope.')
+    monkeypatch.setattr(AnalysisFlowController,'prepare_turn',forbidden)
+    original='why did revenue decline'
+    root=prepare_original_request(loop,original)
+    assert root['original_text']==original and not root.get('necessary_deliveries')
+    assert loop.context.analysis_state.analysis_spec is None
+    assert 'contribute_decomposition' in {t['name'] for t in json.loads(tool_search('contribute_decomposition'))['tools']}
 
 @patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_english_business_requests_are_direct_analysis():

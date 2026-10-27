@@ -529,8 +529,7 @@ def test_registered_conditional_goal_and_style_control_guidance_without_fact_aut
     state.analysis_plan={"depth":"comprehensive"}
     policy=_policy(intent=_intent(),state=state,user_input="random prose without advice words")
     assert policy.answer_mode=="advisory" and policy.insight_depth=="detailed" and policy.wording_style=="plain"
-    from data_agent.agent.synthesis_policy import build_synthesis_instruction
-    instruction=build_synthesis_instruction(policy)
-    assert "current host catalogue and claim IDs" in instruction and "trigger and stop" in instruction
+    assert policy.risk_boundary=="host_claims"
+    assert policy.to_dict()["wording_style"]=="plain"
     state.answer_requirements[0]["lifecycle_status"]="withdrawn"
     assert _policy(intent=_intent(),state=state).answer_mode=="analytical"

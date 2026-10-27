@@ -1,0 +1,5 @@
+{
+  "role": "user",
+  "content": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。\n分析文件: M01-sales.csv",
+  "request_id": "msg_12774f0ab41c44b5a50d0fb051f0aa20"
+}

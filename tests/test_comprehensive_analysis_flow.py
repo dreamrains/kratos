@@ -29,6 +29,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tests.support.publication_runtime import public_request_original
 from tests.support.real_data_manifest import (
     REFERENCE_DATA_AVAILABLE,
     REFERENCE_DATA_DIR,
@@ -344,30 +345,23 @@ class TestMultiTurnConversation:
         return loop
 
     def test_turn1_load_data_turn2_analyze(self, tmp_path, clean_workspace):
-        """第一轮加载，第二轮分析。"""
-        from data_agent.llm.client import Response, ToolCall
-        from data_agent.session.workspace import workspace
-
-        # 准备数据
-        df = _make_df(50)
-        csv_path = tmp_path / "sales.csv"
-        df.to_csv(csv_path, index=False, encoding="utf-8-sig")
-
-        tc1 = ToolCall(id="tc1", name="load_data", arguments={
-            "source": str(csv_path), "name": "sales"
-        })
-        tc2 = ToolCall(id="tc2", name="describe_dataset", arguments={"name": "sales"})
-
-        responses = [
-            Response(text="", tool_calls=[tc1]),
-            Response(text="数据已加载，让我看看概览", tool_calls=[tc2]),
-            Response(text="数据包含50行销售记录，包含金额、渠道等字段。有什么想深入了解的吗？"),
-        ]
-        loop = self._make_loop(responses, tmp_path)
-
-        # Turn 1
-        r1 = loop.run_turn("帮我加载这个数据看看")
-        assert "Error" not in r1 or "50" in r1 or "sales" in r1
+        """Keep the original load/overview request and50-row oracle on the real current frame."""
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.session.history import load_session
+        from tests.support.publication_runtime import _NativeProductModel
+        df=_make_df(50);csv_path=tmp_path/'sales.csv';df.to_csv(csv_path,index=False,encoding='utf-8-sig')
+        original='帮我加载这个数据看看'
+        model=_NativeProductModel('数据包含50行销售记录，包含金额、渠道等字段。有什么想深入了解的吗？',
+            'sales','describe_dataset',{'name':'sales','record_count':True},[],
+            [('load_data',{'source':str(csv_path),'name':'sales'})])
+        loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id='original_load_overview')
+        r1=loop.run_turn(original)
+        assert 'Error' not in r1 or '50' in r1 or 'sales' in r1
+        stored=load_session(loop.session_id);accepted=read_answer(loop.session_id,stored['messages'][-1]['answer_ref'])
+        assert any(c['label']=='记录数' and c['value']==50 for c in accepted['source_snapshot']['claims'])
+        assert model.request_sources and all(public_request_original({'request_source':v})[1]==original for v in model.request_sources)
+        assert sum(name=='load_data' for name in model.calls)==1
 
     def test_follow_up_question_flow(self, tmp_path, clean_workspace):
         """追问流程：已有结果后追问。"""
@@ -400,6 +394,21 @@ class TestMultiTurnConversation:
 # 四、ask_user_question 悬挂/恢复
 # ============================================================
 
+def _original_profile_only_model(csv_path):
+    """Authored original bad proposal; the same once audit rejects it, not a hidden tool retry."""
+    from tests.support.publication_runtime import _NativeProductModel
+    profile='The dataset has 50 rows. Suggested next analyses: trend and channel comparison.'
+    class Model(_NativeProductModel):
+        def review_publication_part(self,request,part,decision):
+            if part.get('kind')=='text' and part.get('text')==profile:
+                return dict(decision,disposition='reject',reason='Original requested revenue/channel decline was not analyzed by a row profile; independent real50-row measurement remains.')
+            return decision
+    model=Model(profile,'sales','describe_dataset',{'name':'sales','record_count':True},[],
+        [('load_data',{'source':str(csv_path),'name':'sales'})],expected_result_available=False,
+        expected_root_kind='result',terminal_content=[{'purpose':'interpretation','text':profile}])
+    return model,profile
+
+
 class TestConversationFlow:
     def _assert_final_guard_history_is_not_user_visible(self, loop):
         profile_only = "Suggested next analyses"
@@ -413,130 +422,79 @@ class TestConversationFlow:
         )
 
     def test_tool_content_is_error_detects_plain_error_prefix(self, clean_workspace):
-        from data_agent.agent.loop import AgentLoop
+        """The public legacy adapter owns prefix normalization; the retired loop parser stays absent."""
+        from data_agent.tools.registry import ToolResult
+        for original in ['Error loading data: file not found','  Error: unsupported format']:
+            result=ToolResult.from_str(original)
+            assert result.is_error and result.data['error']==original
+        assert not ToolResult.from_str("Loaded dataset 'sales' with 50 rows").is_error
 
-        loop = AgentLoop(session_id="error_detection")
-
-        assert loop._tool_content_is_error("Error loading data: file not found")
-        assert loop._tool_content_is_error("  Error: unsupported format")
-        assert not loop._tool_content_is_error("Loaded dataset 'sales' with 50 rows")
-
-    def test_failed_load_result_does_not_mark_turn_loaded_data(self, clean_workspace):
-        from data_agent.agent.loop import AgentLoop
-
-        loop = AgentLoop(session_id="failed_load_tracking")
-        loop._reset_turn_tracking()
-
-        loop._record_turn_tool_result("load_data", "Error loading data: file not found")
-
-        assert loop._turn_tools_used == ["load_data"]
-        assert loop._turn_loaded_data is False
-
-    def test_same_turn_file_plus_analysis_does_not_end_after_profile(self, tmp_path, clean_workspace):
+    def test_failed_load_result_does_not_mark_turn_loaded_data(self, tmp_path, clean_workspace):
         from data_agent.agent.loop import AgentLoop
         from data_agent.agent.context import use_agent_context
-        from data_agent.llm.client import Response, ToolCall
+        from data_agent.tools.registry import ToolResult,registry
+        from data_agent.tools import data_io  # register the original producer
+        loop=AgentLoop(session_id='failed_load_tracking');loop._reset_turn_tracking()
+        legacy=ToolResult.from_str('Error loading data: file not found')
+        loop._record_turn_tool_result('load_data',legacy.summary,structured_data=legacy.data)
+        assert loop._turn_tools_used==['load_data'] and loop._turn_loaded_data is False
+        loop._reset_turn_tracking()
+        args={'source':str(tmp_path/'never_created.csv'),'name':'sales'}
+        with use_agent_context(loop.context):result=registry.execute('load_data',args)
+        assert result.is_error and result.data['error_type']=='file_not_found'
+        loop._record_turn_tool_result('load_data',result.summary,args,'actual_failed_load',result.data)
+        assert loop._turn_tools_used==['load_data']
+        assert loop._turn_loaded_data is False
+        assert not loop.context.workspace.list_datasets()
 
-        df = _make_df(50)
-        csv_path = tmp_path / "sales.csv"
-        df.to_csv(csv_path, index=False, encoding="utf-8-sig")
-
-        class FakeClient:
-            def __init__(self):
-                self.calls = 0
-
-            def chat(self, messages, tools=None, system=""):
-                self.calls += 1
-                if self.calls == 1:
-                    return Response(tool_calls=[
-                        ToolCall(id="tc_load", name="load_data", arguments={
-                            "source": str(csv_path),
-                            "name": "sales",
-                        })
-                    ])
-                if self.calls == 2:
-                    return Response(tool_calls=[
-                        ToolCall(id="tc_desc", name="describe_dataset", arguments={"name": "sales"})
-                    ])
-                if self.calls == 3:
-                    return Response(
-                        text="The dataset has 50 rows. Suggested next analyses: trend and channel comparison."
-                    )
-                return Response(text="Final analysis with evidence.")
-
-        loop = AgentLoop(client=FakeClient(), session_id="same_turn_load_analyze")
-        loop._get_system_prompt = lambda: ""
-        loop.context.user_quality_requirements = "already extracted"
-
-        reply = loop.run_turn(f"Analyze revenue decline by channel using {csv_path}. Include limitations.")
-
-        assert "Suggested next analyses" not in reply
-        from data_agent.session.history import load_session
-        from data_agent.agent.publication.runtime import read_answer
-        terminal=load_session(loop.session_id)["messages"][-1]
-        accepted=read_answer(loop.session_id,terminal["answer_ref"])
-        assert any(c["label"]=="记录数" and c["value"]==50 for c in accepted["source_snapshot"]["claims"])
-        assert accepted["requirement_outcomes"][0]["status"]!="answered"
-        assert "Final analysis" not in accepted["body"]
-        with use_agent_context(loop.context):
-            assert loop.context.workspace.list_datasets()
-        self._assert_final_guard_history_is_not_user_visible(loop)
-
-    def test_streaming_guard_does_not_emit_profile_only_text(self, tmp_path, clean_workspace):
+    def test_same_turn_file_plus_analysis_does_not_end_after_profile(self,tmp_path,clean_workspace):
         from data_agent.agent.loop import AgentLoop
-        from data_agent.llm.client import Response, StreamComplete, StreamTextDelta, ToolCall
-
-        df = _make_df(50)
-        csv_path = tmp_path / "sales.csv"
-        df.to_csv(csv_path, index=False, encoding="utf-8-sig")
-
-        class FakeStreamingClient:
-            def __init__(self):
-                self.calls = 0
-
-            def stream_chat_structured(self, messages, tools=None, system=""):
-                self.calls += 1
-                if self.calls == 1:
-                    yield StreamComplete(Response(tool_calls=[
-                        ToolCall(id="tc_load", name="load_data", arguments={
-                            "source": str(csv_path),
-                            "name": "sales",
-                        })
-                    ]))
-                    return
-                if self.calls == 2:
-                    yield StreamComplete(Response(tool_calls=[
-                        ToolCall(id="tc_desc", name="describe_dataset", arguments={"name": "sales"})
-                    ]))
-                    return
-                if self.calls == 3:
-                    text = "The dataset has 50 rows. Suggested next analyses: trend and channel comparison."
-                    yield StreamTextDelta(text)
-                    yield StreamComplete(Response(text=text))
-                    return
-                text = "Final analysis with evidence."
-                yield StreamTextDelta(text)
-                yield StreamComplete(Response(text=text))
-
-            def chat(self, messages, tools=None, system=""):
-                raise AssertionError("streaming test should not fall back to chat")
-
-        loop = AgentLoop(client=FakeStreamingClient(), session_id="same_turn_stream_load_analyze")
-        loop._get_system_prompt = lambda: ""
-        loop.context.user_quality_requirements = "already extracted"
-
-        events = list(loop.stream_turn(f"Analyze revenue decline by channel using {csv_path}. Include limitations."))
-        streamed_text = "".join(ev["text"] for ev in events if ev.get("type") == "text_delta")
-
-        assert "Suggested next analyses" not in streamed_text
+        from data_agent.agent.context import use_agent_context
         from data_agent.session.history import load_session
         from data_agent.agent.publication.runtime import read_answer
-        terminal=load_session(loop.session_id)["messages"][-1]
-        accepted=read_answer(loop.session_id,terminal["answer_ref"])
-        assert any(c["label"]=="记录数" and c["value"]==50 for c in accepted["source_snapshot"]["claims"])
-        assert accepted["requirement_outcomes"][0]["status"]!="answered"
-        assert "Final analysis" not in accepted["body"]
+        df=_make_df(50);csv_path=tmp_path/'sales.csv';df.to_csv(csv_path,index=False,encoding='utf-8-sig')
+        model,profile=_original_profile_only_model(csv_path)
+        loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id='same_turn_load_analyze')
+        loop.context.user_quality_requirements='already extracted'
+        original=f'Analyze revenue decline by channel using {csv_path}. Include limitations.'
+        reply=loop.run_turn(original)
+        assert 'Suggested next analyses' not in reply
+        terminal=load_session(loop.session_id)['messages'][-1];accepted=read_answer(loop.session_id,terminal['answer_ref'])
+        assert any(c['label']=='记录数' and c['value']==50 for c in accepted['source_snapshot']['claims'])
+        assert accepted['requirement_outcomes'][0]['status']!='answered'
+        assert 'Final analysis' not in accepted['body']
+        with use_agent_context(loop.context):
+            assert loop.context.workspace._publication_source_identities().get("sales",{}).get("version_id")
+            assert loop.context.workspace.list_datasets()=={}
         self._assert_final_guard_history_is_not_user_visible(loop)
+        assert len(model.audit_requests)==1 and all(public_request_original({'request_source':v})[1]==original for v in model.request_sources)
+        assert not any(name in model.calls for name in ['analyze_time_series','compare_periods','create_chart'])
+
+    def test_streaming_guard_does_not_emit_profile_only_text(self,tmp_path,clean_workspace):
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.llm.client import StreamComplete,StreamTextDelta
+        from data_agent.session.history import load_session
+        from data_agent.agent.publication.runtime import read_answer
+        df=_make_df(50);csv_path=tmp_path/'sales.csv';df.to_csv(csv_path,index=False,encoding='utf-8-sig')
+        model,profile=_original_profile_only_model(csv_path)
+        class Streaming:
+            def stream_chat_structured(self,messages,tools=None,system=''):
+                response=model.chat(messages,tools=tools,system=system)
+                if any(c.name=='submit_answer' for c in response.tool_calls or []):yield StreamTextDelta(profile)
+                yield StreamComplete(response)
+            def chat(self,*args,**kwargs):raise AssertionError('streaming test should not fall back to chat')
+        loop=AgentLoop(client=Streaming(),auxiliary_llm_client=model,session_id='same_turn_stream_load_analyze')
+        loop.context.user_quality_requirements='already extracted'
+        original=f'Analyze revenue decline by channel using {csv_path}. Include limitations.'
+        events=list(loop.stream_turn(original));streamed_text=''.join(e['text'] for e in events if e.get('type')=='text_delta')
+        assert 'Suggested next analyses' not in streamed_text
+        terminal=load_session(loop.session_id)['messages'][-1];accepted=read_answer(loop.session_id,terminal['answer_ref'])
+        assert any(c['label']=='记录数' and c['value']==50 for c in accepted['source_snapshot']['claims'])
+        assert accepted['requirement_outcomes'][0]['status']!='answered'
+        assert 'Final analysis' not in accepted['body']
+        self._assert_final_guard_history_is_not_user_visible(loop)
+        assert len(model.audit_requests)==1 and all(public_request_original({'request_source':v})[1]==original for v in model.request_sources)
+        assert not [e for e in events if e['type'] in {'error','suspended'}]
 
     def test_streaming_without_guard_buffers_final_text_until_completion(self, clean_workspace):
         from data_agent.agent.loop import AgentLoop
@@ -547,32 +505,31 @@ class TestConversationFlow:
                 self.completed = False
 
             def stream_chat_structured(self, messages, tools=None, system=""):
-                from data_agent.agent.publication.runtime import snapshot_for_turn
-                from data_agent.agent.publication.contracts import encode
-                snap=snapshot_for_turn(loop)
-                raw=encode({"schema":"answer_bindings.v2","snapshot_digest":snap.digest,"sections":[{"requirement_ids":[r["id"] for r in snap.as_dict()["requirements"]],"parts":[{"kind":"text","purpose":"knowledge","text":"Hello, world","claim_refs":[]}]}]})
-                yield StreamTextDelta(raw)
+                from data_agent.llm.client import ToolCall
+                yield StreamTextDelta('Hello, world')
                 self.completed = True
-                yield StreamComplete(Response(text=raw))
+                yield StreamComplete(Response(tool_calls=[ToolCall('hello_terminal','submit_answer',{
+                    'content':[{'purpose':'knowledge','text':'Hello, world'}]})]))
 
             def chat(self, messages, tools=None, system=""):
                 raise AssertionError("streaming test should not fall back to chat")
 
         fake = FakeStreamingClient()
-        loop = AgentLoop(client=fake, session_id="normal_streaming")
-        loop._get_system_prompt = lambda: ""
+        from tests.support.publication_runtime import _NativeProductModel
+        auxiliary = _NativeProductModel("Hello, world",None,None,None,[],authorization_permissions="none")
+        loop = AgentLoop(client=fake, auxiliary_llm_client=auxiliary, session_id="normal_streaming")
 
         events = loop.stream_turn("hello")
 
         try:
             first = next(events)
             assert first["type"] == "llm_call_start"
-            second = next(events)
-            assert second == {"type": "text_delta", "text": "Hello, world", "turn_id": None}
-            assert fake.completed is True
-
-            remaining = list(events)
-            assert not [ev for ev in remaining if ev.get("type") == "text_delta"]
+            deltas=[]
+            for event in events:
+                if event['type']=='text_delta':
+                    assert fake.completed is True
+                    deltas.append(event['text'])
+            assert ''.join(deltas)=='Hello, world' and len(deltas)==1
         finally:
             events.close()
 
@@ -658,7 +615,8 @@ class TestSuspensionFlow:
         ])
         # 让 execute ask_user_question 抛出 UserConfirmationRequired
         # 需要注入一个能触发 suspension 的场景
-        loop = AgentLoop(client=fake, session_id="web_susp_test")
+        from tests.support.execution_authorization import FixedAuthorizationClient
+        loop = AgentLoop(client=fake, auxiliary_llm_client=FixedAuthorizationClient(permitted="all"), session_id="web_susp_test")
         loop._get_system_prompt = lambda: ""
 
         result = loop.run_turn_structured("帮我分析数据")
@@ -930,38 +888,35 @@ class TestSessionPersistence:
         assert restored is not None
         assert restored.shape[0] == 25
 
-    def test_agent_manager_auto_restore(self, tmp_path, clean_workspace):
-        """AgentManager.get_or_create 自动恢复磁盘会话。"""
+    def test_agent_manager_auto_restore(self,tmp_path,clean_workspace):
+        """Restore a real current accepted session; never upgrade the original legacy fixture to writable."""
         from data_agent.web.agent_manager import AgentManager
-        from data_agent.session.history import save_session
-
-        session_id = "auto_restore_test"
-
-        # 先保存一个有消息的会话
-        msgs = [
-            {"role": "user", "content": "你好"},
-            {"role": "assistant", "content": "你好！有什么可以帮你的？"},
-        ]
-        sdir = tmp_path / "sessions" / session_id
-        sdir.mkdir(parents=True, exist_ok=True)
-        (sdir / "meta.json").write_text(json.dumps({"session_id": session_id}), encoding="utf-8")
-
+        from data_agent.session.history import save_session,load_session,load_canonical_history
+        from data_agent.agent.loop import AgentLoop
+        from data_agent.agent.publication.runtime import ReadOnlySessionError,read_answer
+        from tests.support.publication_runtime import _NativeProductModel
         from data_agent import config
         from data_agent.config import AgentConfig
-        old_cfg = config._config
-        config._config = AgentConfig(
-            PROJECT_DIR=tmp_path / "project",
-            SESSIONS_DIR=tmp_path / "sessions",
-        )
-
+        old_cfg=config._config
+        config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
-            save_session(msgs, session_id,extra_meta={"publication_schema":"answer_bindings.v2"})
-
-            mgr = AgentManager()
-            loop = mgr.get_or_create(session_id=session_id)
-            assert len(loop.messages) >= 2, f"应恢复2条消息，实际{len(loop.messages)}"
-        finally:
-            config._config = old_cfg
+            legacy='auto_restore_test';msgs=[{'role':'user','content':'你好'},{'role':'assistant','content':'你好！有什么可以帮你的？'}]
+            save_session(msgs,legacy,extra_meta={'publication_schema':'answer_bindings.v2'})
+            prior=load_canonical_history(legacy)
+            mgr=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object())
+            with pytest.raises(ReadOnlySessionError):mgr.get_or_create(session_id=legacy)
+            assert [m['content'] for m in load_session(legacy)['messages']]==[m['content'] for m in msgs]
+            assert load_canonical_history(legacy)==prior
+            current='auto_restore_current';model=_NativeProductModel(msgs[1]['content'],None,None,None,[])
+            original=AgentLoop(client=model,auxiliary_llm_client=model,session_id=current)
+            reply=original.run_turn(msgs[0]['content'])
+            saved=load_session(current);accepted=read_answer(current,saved['messages'][-1]['answer_ref'])
+            assert reply==accepted['body']==msgs[1]['content']
+            restored=mgr.get_or_create(session_id=current)
+            assert len(restored.messages)>=2,f'应恢复2条消息，实际{len(restored.messages)}'
+            assert all(any(m.get('role')==wanted['role'] and m.get('content')==wanted['content'] for m in restored.messages) for wanted in msgs)
+            assert read_answer(current,saved['messages'][-1]['answer_ref'])==accepted
+        finally:config._config=old_cfg
 
     def test_history_merge_protection(self, tmp_path, clean_workspace):
         """save_session 合并保护：磁盘数据更多时不会覆盖。
@@ -1174,6 +1129,8 @@ class TestDataFeaturesAndDomain:
         """<data_features> 块出现在系统提示词中。"""
         from data_agent.agent.loop import AgentLoop
         loop = AgentLoop(session_id="features_test")
+        from tests.support.publication_runtime import kernel_request_frame
+        kernel_request_frame(loop,[],"查看当前字段提示，保持原数据与权限。")
         loop._prompt_cache_dirty = True
         prompt = loop._build_system_prompt()
         # 可能因无 tool 注册而不同，检查 data_features 标签

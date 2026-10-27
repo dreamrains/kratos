@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import published_refs
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: inference. Shared fixtures have one owner."""
 from data_agent.agent.publication.contracts import encode
@@ -19,7 +20,7 @@ def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(engi
     scope={"datasets":["experiment"],"metrics":["outcome"],"parameters":{"causal_method":"did"}}
     specs=[{"kind":"measurement","scope":dict(scope,quantity="value",parameters={"causal_method":"did","causal_output":"effect"})},
            {"kind":"table","scope":dict(scope,parameters={"causal_method":"did","causal_output":"confidence_interval"})}]
-    script=_NativeProductModel(content,"experiment","causal_analysis",{"name":"experiment","treatment_col":"treat","outcome_col":"outcome","time_col":"period"},specs)
+    script=_NativeProductModel(content,"experiment","causal_analysis",{"name":"experiment","treatment_col":"treat","outcome_col":"outcome","time_col":"period"},specs,expected_result_available=case=='complete')
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
     app=create_app();app.config['agent_manager']=manager
     data=_did_frame(missing=(1,1) if case=="missing_cell" else None,singleton=case=="singletons").to_csv(index=False).encode('utf-8')
@@ -34,15 +35,15 @@ def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(engi
         refreshed=http.get('/api/sessions/'+sid).get_json()
     saved=load_session(sid)['messages'][-1];answer=read_answer(sid,saved['answer_ref'])
     assert answer['body']==saved['content']==ends[0]['reply_content']
-    assert answer['requirement_outcomes'][0]['status']=={'complete':'answered','singletons':'partial','missing_cell':'evidence_insufficient'}[case]
+    assert answer['requirement_outcomes'][0]['status']=={'complete':'answered','singletons':'partial','missing_cell':'partial'}[case]
     req=answer['source_snapshot']['requirements'][0]
-    facts={c['basis_refs'][0]['result_path'][0]:c for c in answer['source_snapshot']['claims'] if c['id'] in req['claim_ids']}
+    facts={c['basis_refs'][0]['result_path'][0]:c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')}
     assert facts['did_effect']['value']==(None if case=='missing_cell' else 4)
     assert facts['ci_95']['value']==([.08,7.92] if case=='complete' else None)
-    assert script.calls==['describe_dataset','record_analysis_plan','causal_analysis']
+    assert [name for name in script.calls if name!="tool_search"]==["start_analysis",'causal_analysis']
     assert any(m.get('answer_ref')==saved['answer_ref'] for m in refreshed['messages'])
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name']=='causal_analysis')
-    assert receipt['step_id']=='native_product' and len(receipt['required_delivery_ids'])==2
+    assert receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
 
 
 @pytest.mark.parametrize("case",["auto","ttest","mannwhitneyu","chi2","paired","one_pair","degenerate"])
@@ -66,7 +67,7 @@ def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(
     specs.append({"kind":"table","scope":dict(scope,parameters=dict(params,ab_output="contingency"))} if case=="chi2" else {"kind":"measurement","scope":dict(scope,quantity="difference",parameters=dict(params,ab_output="difference"))})
     args={"name":"experiment","group_col":"group","metric_col":"amount","method":method}
     if case in {"paired","one_pair"}:args["unit_col"]="unit"
-    script=_NativeProductModel(content,"experiment","ab_test",args,specs)
+    script=_NativeProductModel(content,"experiment","ab_test",args,specs,expected_result_available=case not in {'one_pair','degenerate'})
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
     app=create_app();app.config["agent_manager"]=manager
     data=frame.to_csv(index=False).encode("utf-8");sid="s3_ab_"+case
@@ -83,7 +84,7 @@ def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(
     status="partial" if case in {"one_pair","degenerate"} else "answered"
     assert answer["requirement_outcomes"][0]["status"]==status
     req=answer["source_snapshot"]["requirements"][0]
-    claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     pvalue=next(c for c in claims if c["basis_refs"][0]["result_path"]==["test","p_value"])
     assert pvalue["unit"]=="无量纲"
     if status=="partial":assert pvalue["value"] is None and "未知" in answer["body"]
@@ -94,9 +95,9 @@ def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(
     if case!="chi2":
         effect=next(c for c in claims if c["basis_refs"][0]["result_path"]==["difference","absolute"])
         assert effect["value"]==(1 if status=="partial" else 3)
-    assert script.calls==["describe_dataset","record_analysis_plan","ab_test"]
+    assert [name for name in script.calls if name!="tool_search"]==["start_analysis","ab_test"]
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="ab_test")
-    assert receipt["step_id"]=="native_product" and len(receipt["required_delivery_ids"])==2
+    assert receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert exported["status"]=="exported"
@@ -124,8 +125,8 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
     train_args={"name":"experiment","target_col":"target","features":"x,z","method":method}
     if is_shap:
         specs.extend({"kind":"table","scope":dict(scope,parameters={"model_kind":kind,"shap_output":output})} for output in (["overall","per_class"] if classification else ["overall"]))
-        script=_NativeProductModel(content,"experiment","shap_analysis",{"name":"experiment","target_col":"target","model_kind":kind},specs,[(trainer,train_args)])
-    else:script=_NativeProductModel(content,"experiment",trainer,train_args,specs)
+        script=_NativeProductModel(content,"experiment","shap_analysis",{"name":"experiment","target_col":"target","model_kind":kind},specs,[(trainer,train_args)],expected_result_available=case!='shap_single_output')
+    else:script=_NativeProductModel(content,"experiment",trainer,train_args,specs,expected_result_available=case!='shap_single_output')
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
     app=create_app();app.config["agent_manager"]=manager
     data=frame.to_csv(index=False).encode("utf-8");sid="s3_ml_"+case
@@ -155,7 +156,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
         n=len(truth);mean=sum(truth)/n;sse=sum((t-p)**2 for t,p in zip(truth,pred));sst=sum((t-mean)**2 for t in truth)
         assert raw["metrics"]=={"r2":round(1-sse/sst,4),"rmse":round(math.sqrt(sse/n),4),"mae":round(sum(abs(t-p) for t,p in zip(truth,pred))/n,4)}
     req=answer["source_snapshot"]["requirements"][0]
-    claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     metric=next(c for c in claims if c["basis_refs"][0]["result_path"]==["metrics"])
     assert metric["value"]==raw["metrics"] and metric["target"]["metric"]=="target"
     if is_shap:
@@ -168,8 +169,8 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
                 vectors=[{r["feature"]:r["mean_abs_shap"] for r in row["importance"]} for row in by_class["value"]]
                 assert [row["label"] for row in by_class["value"]]==([2,3,4] if case=="shap_multiclass" else [2,3])
                 assert all(abs(row["mean_abs_shap"]-sum(v[row["feature"]] for v in vectors)/len(vectors))<=1.000001e-6 for row in overall["value"])
-    assert script.calls==["describe_dataset","record_analysis_plan",trainer]+(["shap_analysis"] if is_shap else [])
-    assert trained["step_id"]=="native_product" and trained["required_delivery_ids"]
+    assert [name for name in script.calls if name!="tool_search"]==["start_analysis",trainer]+(["shap_analysis"] if is_shap else [])
+    assert trained["step_id"].startswith("step_") and trained["required_delivery_ids"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md");assert exported["status"]=="exported"
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
@@ -236,12 +237,12 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
     assert answer["requirement_outcomes"][0]["status"]==("evidence_insufficient" if case=="optimize_not_found" else "answered"),answer
     req=answer["source_snapshot"]["requirements"][0]
     if case.startswith("optimize"):
-        c=next(c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"])
+        c=next(c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim'))
         if case=="optimize_not_found":assert c["value"] is None and "数学不可行" in answer["body"]
         else:assert sum(r["required_change"] for r in c["value"])==pytest.approx(20)
     else:
-        assert req["effect_ids"] and not req["claim_ids"]
-        effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==req["effect_ids"][0])
+        assert published_refs(answer,'effect') and not req["claim_ids"]
+        effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==published_refs(answer,'effect')[0])
         assert effect["action"]==tool and effect["session_id"]==sid and "操作完成" in answer["body"]
         if case=="write":assert (cfg.sessions_resolved/sid/"output/result.txt").read_text(encoding="utf-8")==args["content"]
         elif case=="edit":assert (cfg.sessions_resolved/sid/"output/result.txt").read_text(encoding="utf-8")=="after"
@@ -252,7 +253,13 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]==tool)
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and receipt["required_delivery_ids"]
+    from data_agent.agent.publication.native import direct_operation
+    assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
+    assert receipt['required_delivery_ids'] and receipt['request_requirement_id'] in receipt['requirement_ids']
+    if direct_operation(tool,args):
+        assert not receipt['plan_id'] and not receipt['step_id'] and receipt['operation_binding']['session_id']==sid
+    else:
+        assert receipt['plan_id'] and receipt['step_id'].startswith('step_')
 
 
 def test_normal_app_skill_session_loading_global_admin_and_visible_effects(engine,tmp_path,monkeypatch):
@@ -270,7 +277,10 @@ def test_normal_app_skill_session_loading_global_admin_and_visible_effects(engin
     monkeypatch.setattr(resolver,"resolve_skills_dirs",lambda:[file.parent.parent])
     class Observe(_NativeProductModel):
         def __init__(self,*a):super().__init__(*a);self.systems=[]
-        def chat(self,*a,**kw):self.systems.append(kw.get("system",""));return super().chat(*a,**kw)
+        def chat(self,*a,**kw):
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(kw.get('tools')):return super().chat(*a,**kw)
+            self.systems.append(kw.get("system",""));return super().chat(*a,**kw)
     specs=[("load_skill",{"name":"fixture"}),("write_file",{"path":"separate.txt","content":"session B"})]
     models=[Observe("只完成指定操作", "",tool,args,[_operation_spec(tool,args)]) for tool,args in specs]
     pending=iter(models);current=[]
@@ -318,7 +328,7 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     outputs=["baseline_total" if reverse else "baseline","breakdown"]
     specs=[{"kind":"scenario","scope":{"datasets":["experiment"],"metrics":["amount"],"parameters":dict(params,simulation_output=output)}} for output in outputs]
     content="处理上传数据，将其命名为experiment；按指定敏感性算术情景保留基线与全部分组，不能反推的结果显示未知。"
-    model=_NativeProductModel(content,"experiment","what_if_simulation",args,specs)
+    model=_NativeProductModel(content,"experiment","what_if_simulation",args,specs,expected_result_available=case!='zero_reverse')
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_sensitivity_"+case
     data=frame.to_csv(index=False).encode("utf-8")
@@ -333,14 +343,14 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]==("partial" if case=="zero_reverse" else "answered"),answer
     req=answer["source_snapshot"]["requirements"][0]
-    claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     rows=next(c["value"] for c in claims if c["basis_refs"][0]["result_path"]==["breakdown"])
     assert len(rows)==len(frame)
     if case=="zero_reverse":assert all(r["required_change"] is None for r in rows) and "未知" in answer["body"]
     elif reverse:assert sum(r["required_change"] for r in rows)==pytest.approx(300)
     elif case=="numeric":assert sum(r["change"] for r in rows)==pytest.approx(10)
     else:assert sum(r["change"] for r in rows)==pytest.approx(110)
-    assert model.calls==["describe_dataset","record_analysis_plan","what_if_simulation"]
+    assert [name for name in model.calls if name!="tool_search"]==["start_analysis","what_if_simulation"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
@@ -379,7 +389,7 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     n=raw["effective_rows"];pred=raw["scenario_predictions"]
     assert raw["baseline"]==round(sum(pred["baseline"])/n,4) and raw["projected"]==round(sum(pred["projected"])/n,4)
     assert raw["model_identity"]["kind"]=="regression" and raw["model_reused"] is True
-    assert model.calls==["describe_dataset","record_analysis_plan","regression_analysis","what_if_simulation"]
+    assert [name for name in model.calls if name!="tool_search"]==["start_analysis","regression_analysis","what_if_simulation"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
@@ -397,7 +407,7 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(engine
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;args={"name":"experiment","missing_strategy":strategy,"fill_value":"0"}
     content="处理上传数据，将其命名为experiment；按指定缺失策略清洗全部列，保留新表和未解决缺失。"
-    model=_NativeProductModel(content,"experiment","clean_data",args,[_operation_spec("clean_data",args,["experiment"])])
+    model=_NativeProductModel(content,"experiment","clean_data",args,[_operation_spec("clean_data",args,["experiment"])],expected_result_available=strategy not in {"fill_mean","fill_median"})
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_cleaning_"+strategy
     frame=pd.DataFrame({"amount":[1.,None],"text":["a",None]});data=frame.to_csv(index=False).encode("utf-8")
@@ -412,8 +422,8 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(engine
     partial=strategy in {"fill_mean","fill_median"}
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]==("partial" if partial else "answered"),answer
-    req=answer["source_snapshot"]["requirements"][0];assert req["effect_ids"] and not req["claim_ids"]
-    effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==req["effect_ids"][0])
+    req=answer["source_snapshot"]["requirements"][0];assert published_refs(answer,'effect') and not req["claim_ids"]
+    effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==published_refs(answer,'effect')[0])
     handling=effect["details"]["missing_handling"]
     assert handling["filled"]==(0 if strategy in {"keep","drop"} else 1 if partial else 2)
     assert handling["remaining"]==(2 if strategy=="keep" else 1 if partial else 0)
@@ -430,7 +440,7 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(engine
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="clean_data")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and receipt["required_delivery_ids"]
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]
 
 
 @pytest.mark.parametrize("kind",["numeric","datetime","bool","numeric_with_suffix","category"])
@@ -445,7 +455,7 @@ def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export
     from data_agent.tools.report import export_assistant_reply
     _,cfg=engine;args={"name":"experiment","column":"value","target_type":kind}
     content="处理上传数据，将其命名为experiment；按指定类型转换，保留新表并报告未转换坏值。"
-    model=_NativeProductModel(content,"experiment","apply_type_conversion",args,[_operation_spec("apply_type_conversion",args,["experiment"])])
+    model=_NativeProductModel(content,"experiment","apply_type_conversion",args,[_operation_spec("apply_type_conversion",args,["experiment"])],expected_result_available=kind=="category")
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_conversion_"+kind
     values={"numeric":["1","bad"],"datetime":["2026-10-10","bad"],"bool":["yes","unknown"],"numeric_with_suffix":["1元","bad"],"category":["a","b"]}[kind]
@@ -461,8 +471,8 @@ def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export
     partial=kind!="category"
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]==("partial" if partial else "answered"),answer
-    req=answer["source_snapshot"]["requirements"][0];assert req["effect_ids"] and not req["claim_ids"]
-    effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==req["effect_ids"][0])
+    req=answer["source_snapshot"]["requirements"][0];assert published_refs(answer,'effect') and not req["claim_ids"]
+    effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==published_refs(answer,'effect')[0])
     audit=effect["details"]["conversion_audit"][0]
     assert audit["converted_values"]==(1 if partial else 2) and audit["conversion_failures"]==(1 if partial else 0)
     assert audit["original_missing"]==0 and audit["new_missing"]==(1 if kind in {"numeric","datetime"} else 0)
@@ -478,7 +488,7 @@ def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="apply_type_conversion")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and receipt["required_delivery_ids"]
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]
 
 
 @pytest.mark.parametrize("wire",["structured","legacy"])
@@ -496,15 +506,7 @@ def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(e
     if wire=="legacy":args["params"]='{"other_name":"second","on":"key","how":"outer"}'
     else:args.update(other_name="second",merge_on="key",merge_how="outer")
     content="加载两份输入，分别将其命名为experiment和将其命名为second；仅按key外连接并保留真实新表。"
-    class MergeModel(_NativeProductModel):
-        def chat(self,messages,system="",**kw):
-            if system=="你是一个JSON输出器，只返回JSON，不要其他内容。":
-                return Response(text=encode({"intent_type":"directed_analysis","requested_outputs":[{"kind":"result","exact_span":content,"business_scope":{"datasets":["experiment","second"]}}],"upload_bindings":[{"upload_id":ticket["upload_id"],"dataset":name,"relation":"new","exact_span":"将其命名为"+name} for name,ticket in self.tickets.items()]}))
-            response=super().chat(messages,system=system,**kw)
-            for call in response.tool_calls:
-                if call.name=="record_analysis_plan":call.arguments["plan_json"]["method_plan"][0]["dataset_inputs"]=["experiment","second"]
-            return response
-    model=MergeModel(content,"experiment","transform_data",args,[_operation_spec("transform_data",args,["experiment","second"])]);model.tickets={}
+    model=_NativeProductModel(content,"experiment","transform_data",args,[_operation_spec("transform_data",args,["experiment","second"])],business_datasets=["experiment","second"]);model.tickets={}
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_transform_merge_"+wire
     with app.test_client() as http:
@@ -517,8 +519,8 @@ def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(e
         refreshed=http.get("/api/sessions/"+sid).get_json()
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
     assert answer["body"]==saved["content"]==ends[0]["reply_content"] and answer["requirement_outcomes"][0]["status"]=="answered",answer
-    req=answer["source_snapshot"]["requirements"][0];assert req["effect_ids"] and not req["claim_ids"]
-    effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==req["effect_ids"][0])
+    req=answer["source_snapshot"]["requirements"][0];assert published_refs(answer,'effect') and not req["claim_ids"]
+    effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==published_refs(answer,'effect')[0])
     assert set(effect["before"]["source_data_identities"])=={"experiment","second"}
     assert len(effect["object"]["identity"]["parent_version_ids"])==2
     from data_agent.agent.context import use_agent_context
@@ -544,7 +546,7 @@ def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_ex
     _,cfg=engine;args={"name":"experiment","operation":"resample","date_col":"day","freq":"D","resample_agg":{"amount":"sum"}}
     content="处理上传数据，将其命名为experiment；按日重采样，保留真实零、未知值、新表与未覆盖的原范围。"
     specs=[_operation_spec("transform_data",args,["experiment"])] if delivery=="operation" else [{"kind":"table","scope":{"datasets":["experiment"]}}]
-    model=_NativeProductModel(content,"experiment","transform_data",args,specs)
+    model=_NativeProductModel(content,"experiment","transform_data",args,specs,expected_result_available=False)
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_resample_"+delivery
     frame=pd.DataFrame({"day":["2026-10-01","2026-10-01","2026-10-03","2026-10-04","bad"],"amount":[1.,None,None,0.,100.]});data=frame.to_csv(index=False).encode("utf-8")
@@ -562,9 +564,9 @@ def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_ex
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="transform_data")
     effect=next(e for e in answer["source_snapshot"]["effects"] if e["receipt_id"]==receipt["id"])
     assert effect["details"]["resample_audit"]=={"source_rows":5,"effective_rows":4,"excluded_rows":1,"missing_date_rows":0,"invalid_date_rows":1}
-    if delivery=="operation":assert req["effect_ids"] and not req["claim_ids"] and "操作部分完成" in answer["body"]
+    if delivery=="operation":assert published_refs(answer,'effect') and not req["claim_ids"] and "操作部分完成" in answer["body"]
     else:
-        claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+        claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
         table=next(c for c in claims if c["basis_refs"][0]["result_path"]==["measurement_records"])
         assert [r["amount"] for r in table["value"]]==[1.,None,None,0.] and "未知" in answer["body"]
     from data_agent.agent.context import use_agent_context
@@ -575,7 +577,7 @@ def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_ex
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and receipt["required_delivery_ids"]
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]
 
 
 @pytest.mark.parametrize("case",["regular","constant","two","single","missing","nonfinite"])
@@ -591,7 +593,7 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     content="处理上传数据，将其命名为experiment；交付amount均值和完整分布统计，保留未知推断与排除范围。"
     scope={"datasets":["experiment"],"metrics":["amount"]}
     specs=[{"kind":"measurement","scope":dict(scope,quantity="mean")},{"kind":"table","scope":scope}]
-    model=_NativeProductModel(content,"experiment","distribution_analysis",args,specs)
+    model=_NativeProductModel(content,"experiment","distribution_analysis",args,specs,expected_result_available=case=='regular')
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_distribution_"+case
     values={"regular":[1.,2.,3.,4.],"constant":[5.,5.,5.],"two":[1.,3.],"single":[7.],"missing":[None,None],"nonfinite":[1.,float("inf"),3.]}[case]
@@ -607,7 +609,7 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]==("answered" if case=="regular" else "partial"),answer
-    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     table=next(c for c in claims if c["basis_refs"][0]["result_path"]==["amount"])
     mean=next(c for c in claims if c["basis_refs"][0]["result_path"]==["amount","mean"])
     expected={"regular":2.5,"constant":5.,"two":2.,"single":7.,"missing":None,"nonfinite":2.}[case]
@@ -624,7 +626,7 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="distribution_analysis")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and len(receipt["required_delivery_ids"])==2
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
 
     html_body=(cfg.sessions_resolved.parent/html_export["artifact_path"]).read_text(encoding="utf-8")
     assert "quantile_interpolation" not in answer["body"] and '"normality_test"' not in answer["body"]
@@ -666,7 +668,7 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     specs=[{"kind":"table","scope":dict(scope,parameters=dict(params,funnel_output="steps"))},
            {"kind":"measurement","scope":dict(scope,quantity="value",parameters=dict(params,funnel_output="overall_conversion"))}]
     if args.get("dimension"):specs.append({"kind":"table","scope":dict(scope,parameters=dict(params,funnel_output="dimension_funnels"))})
-    model=_NativeProductModel(content,"experiment","funnel_analysis",dict(name="experiment",**args),specs)
+    model=_NativeProductModel(content,"experiment","funnel_analysis",dict(name="experiment",**args),specs,expected_result_available=case not in {'missing','zero'})
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_funnel_"+case
     data=frame.to_csv(index=False).encode("utf-8")
@@ -680,7 +682,7 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]==("partial" if case in {"missing","zero"} else "answered"),answer
-    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     values={c["basis_refs"][0]["result_path"][0]:c["value"] for c in claims}
     assert [s["count"] for s in values["steps"]]==expected and values["overall_conversion"]==overall
     if args.get("dimension"):assert set(values["dimension_funnels"])=={"X","Y"}
@@ -692,7 +694,7 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="funnel_analysis")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and len(receipt["required_delivery_ids"])==len(specs)
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
 
 
 @pytest.mark.parametrize("case",["regular","excluded","month_end","event_column","duplicate","single_month"])
@@ -714,7 +716,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     content="分析上传数据，将其命名为experiment；按user和day报告首次观测月的完整去重用户留存矩阵与真实排除范围。"
     params={"cohort_user_col":"user","cohort_time_col":"day","cohort_event_col":args["event_col"]}
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"parameters":dict(params,cohort_output=output)}} for output in ["cohorts","observation"]]
-    model=_NativeProductModel(content,"experiment","cohort_analysis",args,specs)
+    model=_NativeProductModel(content,"experiment","cohort_analysis",args,specs,expected_result_available=case!='excluded')
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_cohort_"+case
     data=frame.to_csv(index=False).encode("utf-8")
@@ -728,7 +730,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]==("partial" if case=="excluded" else "answered"),answer
-    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     values={c["basis_refs"][0]["result_path"][0]:c["value"] for c in claims}
     rows=values["cohorts"];assert rows[0]["size"]==2 and rows[0]["retention"]["month_0"]==100.
     if case=="single_month":assert len(rows)==1 and rows[0]["retention"]=={"month_0":100.}
@@ -744,7 +746,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="cohort_analysis")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and len(receipt["required_delivery_ids"])==2
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
 
 
 @pytest.mark.parametrize("case",["regular","constant","singletons","missing","duplicate","single_cluster"])
@@ -767,7 +769,7 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     params={"segmentation_features":["x","y"],"segmentation_n_clusters":requested}
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"metrics":["x","y"],"parameters":dict(params,segmentation_output=output)}} for output in ["clusters","observation"]]
     specs += [{"kind":"measurement","scope":{"datasets":["experiment"],"metrics":["x","y"],"quantity":"count","parameters":dict(params,segmentation_output=output)}} for output in ["requested_n_clusters","n_clusters"]]
-    model=_NativeProductModel(content,"experiment","segmentation_analysis",args,specs)
+    model=_NativeProductModel(content,"experiment","segmentation_analysis",args,specs,expected_result_available=case not in {'constant','singletons','missing'})
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_seg_"+case
     data=frame.to_csv(index=False).encode("utf-8")
@@ -781,7 +783,7 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]==("partial" if case in {"constant","singletons","missing"} else "answered"),answer
-    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     values={c["basis_refs"][0]["result_path"][0]:c["value"] for c in claims}
     assert values["requested_n_clusters"]==requested and values["n_clusters"]==expected==len(values["clusters"])
     assert all(c["size"]>0 for c in values["clusters"])
@@ -798,7 +800,7 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="segmentation_analysis")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and len(receipt["required_delivery_ids"])==4
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
 
 
 @pytest.mark.parametrize("case",["descending","ascending","columns","oversized","save","operation_only"])
@@ -814,7 +816,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     _,cfg=engine;frame=pd.DataFrame({"id":["A","B","C","D"],"amount":[.123456789012345,.223456789012345,.323456789012345,.423456789012345]})
     ascending=case=="ascending";columns="id" if case=="columns" else "";n=10 if case=="oversized" else 2
     content="分析上传数据，将其命名为experiment；按amount交付指定记录排行，保留原值与真实范围，并按指定参数保存新表。"
-    args={"name":"experiment","n":n,"ascending":ascending,"columns":columns}
+    args={"name":"experiment","sort_by":"amount","n":n,"ascending":ascending,"columns":columns}
     selected=["id"] if columns else ["id","amount"]
     params={"topn_sort_by":"amount","topn_ascending":ascending,"topn_n":n,"topn_columns":selected}
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"metrics":selected,"parameters":dict(params,topn_output=output)}} for output in ["records","observation"]]
@@ -824,18 +826,29 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
         if case=="operation_only":specs=[]
         specs.append(_operation_spec("top_n",args,["experiment"]))
     class RankingModel(_NativeProductModel):
+        def __init__(self,*a,**kw):
+            super().__init__(*a,**kw)
+            if case=="save":
+                # The second read observes the completed write in a fresh
+                # actual request frame, never an old response's source snapshot.
+                self.actions.append(("top_n",{k:v for k,v in args.items() if k!="save_as"}))
         def chat(self,*a,**kw):
             response=super().chat(*a,**kw)
-            if case=="save" and response.tool_calls and response.tool_calls[0].name=="top_n":
-                from data_agent.llm.client import ToolCall
-                response.tool_calls.append(ToolCall("rank_read_after_save","top_n",{k:v for k,v in args.items() if k!="save_as"}))
+            if any(c.name=="top_n" for c in response.tool_calls):request_threads.append(get_ident())
             return response
     model=RankingModel(content,"experiment","top_n",args,specs)
-    from data_agent.agent.loop import AgentLoop
-    parallel_batches=[];parallel=AgentLoop._execute_tools_parallel
-    def observe_parallel(self,calls):
-        parallel_batches.append([c.name for c in calls]);return parallel(self,calls)
-    monkeypatch.setattr(AgentLoop,"_execute_tools_parallel",observe_parallel)
+    from threading import get_ident
+    from functools import wraps
+    from data_agent.tools.registry import registry
+    execution_threads=[];request_threads=[]
+    from data_agent.tools.registry import get_read_only_tools
+    assert "top_n" not in get_read_only_tools(registry,for_parallel=True)
+    original_execute=registry.execute
+    @wraps(original_execute)
+    def observe_execute(name,params):
+        if name=="top_n":execution_threads.append(get_ident())
+        return original_execute(name,params)
+    monkeypatch.setattr(registry,"execute",observe_execute)
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_tn_"+case;data=frame.to_csv(index=False).encode("utf-8")
     with app.test_client() as http:
@@ -845,21 +858,22 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
         events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
         ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
         refreshed=http.get("/api/sessions/"+sid).get_json()
-    assert not any("top_n" in batch for batch in parallel_batches)
+    assert len(execution_threads)==(2 if case=="save" else 1)
+    assert execution_threads==request_threads
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]=="answered",answer
-    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req["claim_ids"]]
+    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
     if case!="operation_only":
         values={c["basis_refs"][0]["result_path"][0]:c["value"] for c in claims}
         assert [r["id"] for r in values["records"]]==(["A","B"] if ascending else ["D","C","B","A"] if n==10 else ["D","C"])
         assert values["n"]==min(n,4) and values["observation"]=={"source_rows":4,"returned_rows":min(n,4)}
         if not columns:assert values["records"][0]["amount"]==(.123456789012345 if ascending else .423456789012345)
         assert "输入记录" in answer["body"] and "不预先舍入" in answer["body"]
-    else:assert claims==[]
+    else:assert req["claim_ids"]==[]
     if case in {"save","operation_only"}:
-        assert len(req["effect_ids"])==1 and "操作完成" in answer["body"]
-        effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==req["effect_ids"][0])
+        assert len(published_refs(answer,'effect'))==1 and "操作完成" in answer["body"]
+        effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==published_refs(answer,'effect')[0])
         assert effect["object"]["name"]=="ranked" and effect["object"]["identity"]["parent_version_ids"]==[effect["before"]["source_data_identities"]["experiment"]["version_id"]]
         from data_agent.agent.context import use_agent_context
         context=manager.get(sid).context
@@ -871,10 +885,10 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
                 stored=context.workspace._publication_top_n_result(args)
                 assert [r["amount"] for r in stored["records"]]==[.423456789012345,.323456789012345]
                 assert context.workspace.get("ranked") is None
-    else:assert req["effect_ids"]==[]
+    else:assert published_refs(answer,'effect')==[]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="top_n")
-    assert receipt["plan_id"] and receipt["step_id"]=="native_product" and len(receipt["required_delivery_ids"])==len(specs)
+    assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
 

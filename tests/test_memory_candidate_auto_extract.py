@@ -140,3 +140,41 @@ def test_candidate_extraction_failure_does_not_break_save_session(tmp_path, monk
     assert session_id == "extract_failure_save"
     assert calls == ["extract_failure_save"]
     assert [record.session_id for record in records] == ["extract_failure_save"]
+
+
+def test_unchanged_evidence_retries_a_previously_failed_auto_extraction(tmp_path, monkeypatch):
+    from data_agent.knowledge.candidates import MemoryCandidateExtractor
+    from data_agent.session import history
+
+    cfg = _test_config(tmp_path)
+    monkeypatch.setattr(config_module, "_config", cfg)
+    clock = {"value": "2026-10-25 12:00:00"}
+    monkeypatch.setattr(history, "_now_str", lambda: clock["value"])
+    original = MemoryCandidateExtractor.extract_for_session
+    calls = []
+
+    def fail_once(extractor, session_id):
+        calls.append(session_id)
+        if len(calls) == 1:
+            raise RuntimeError("Original first extraction failed after evidence commit")
+        return original(extractor, session_id)
+
+    monkeypatch.setattr(MemoryCandidateExtractor, "extract_for_session", fail_once)
+    messages = [{"role": "user", "content": "请记住：GMV 需要排除取消订单。"}]
+    sid = "retry_unchanged_evidence"
+    save_session(messages, sid, extra_meta={"project_name": "ecommerce"})
+    store = MemoryStore(cfg.knowledge_dir)
+    assert store.list(status="candidate") == []
+    with store.db.connect() as conn:
+        before = [dict(row) for row in conn.execute("SELECT * FROM evidence_records ORDER BY id")]
+
+    clock["value"] = "2026-10-25 12:00:01"
+    save_session(messages, sid, extra_meta={"project_name": "ecommerce"})
+    with store.db.connect() as conn:
+        after = [dict(row) for row in conn.execute("SELECT * FROM evidence_records ORDER BY id")]
+    candidates = store.list(status="candidate")
+    assert calls == [sid, sid]
+    assert after == before and before[0]["created_at"] == "2026-10-25 12:00:00"
+    assert len(candidates) == 1 and candidates[0].source_session_id == sid
+    assert candidates[0].source_evidence_ids == ["ev_retry_unchanged_evidence_0"]
+    assert EvidenceStore(cfg.knowledge_dir, cfg.sessions_resolved).get("ev_retry_unchanged_evidence_0").content == messages[0]["content"]

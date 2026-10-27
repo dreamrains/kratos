@@ -7,13 +7,13 @@ from data_agent.agent.confirmation.runtime import build_action_registry,build_me
 from data_agent.agent.confirmation.service import ConfirmationService
 from data_agent.session.history import load_canonical_history
 from data_agent.agent.publication.runtime import snapshot_for_turn,publish
-from data_agent.agent.publication.native import resolve_native_claims
+from data_agent.agent.publication.native import resolve_native_products
 
 
 def scenario(engine,response):
     loop,cfg=engine
     loop.context.workspace.add("sales",pd.DataFrame({"channel":["all","all"],"amount":[10,10]}))
-    request(loop,"请汇总当前销售额，先让我确认它与 amount 列的关系",{'kind': 'table', 'scope': {'datasets': ['sales'], 'metrics': ['销售额']}})
+    request(loop,"请汇总当前销售额，先让我确认它与 amount 列的关系",{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'metrics': ['销售额'], 'quantity': 'value'}})
     history=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=history,
         source_message_ref=history.messages[-1]["request_id"],exact_span="销售额",dataset="sales",column="amount")
@@ -28,7 +28,7 @@ def scenario(engine,response):
 @pytest.mark.parametrize("response,confirmed",[("raw",True),("skipped",False),("unconfirmed",False),("fraction",False),("percentage_points",False)])
 def test_current_user_choice_controls_aggregate_business_name(engine,response,confirmed):
     loop,rid,result,candidate=scenario(engine,response)
-    facts=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     native=next(c for c in facts if c["basis_refs"][0]["result_path"]==["measurement_records"])
     assert native["value"]==result["measurement_records"]==[{"channel":"all","amount_sum":20,"amount_count":2}]
     mapped=[c for c in facts if c.get("target",{}).get("statistic")=="business_sum"]
@@ -55,9 +55,9 @@ def test_current_user_choice_controls_aggregate_business_name(engine,response,co
 def test_source_version_change_invalidates_prior_business_mapping(engine):
     loop,rid,_,_=scenario(engine,"raw")
     loop.context.workspace.add("sales",pd.DataFrame({"channel":["all"],"amount":[99]}))
-    with pytest.raises(ValueError):resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     fresh,_=execute(loop,"transform_data",{"name":"sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count"]}]})
-    facts=resolve_native_claims(session_id=loop.session_id,receipt_id=fresh)
+    facts=resolve_native_products(session_id=loop.session_id,receipt_id=fresh)[0]
     assert not any(c.get("target",{}).get("statistic")=="business_sum" for c in facts)
     assert next(c for c in facts if c["basis_refs"][0]["result_path"]==["measurement_records"])["value"]==[{"channel":"all","amount_sum":99,"amount_count":1}]
 

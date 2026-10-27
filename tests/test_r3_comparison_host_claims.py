@@ -1,3 +1,4 @@
+from tests.support.plan_inputs import comparison_goal_deliveries
 """Comparison rows keep independent receipt values and actual row counts."""
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
 
@@ -28,14 +29,14 @@ def _dimensional(loop):
     import pandas as pd
     loop.context.workspace.add("paid",pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),
         "channel":["paid"]*7,"revenue":[500,500,750,300,300,300,420]}))
-    _v2_request(loop,"比较paid收入",[{'kind': 'measurement', 'scope': {'datasets': ['paid'], 'metrics': ['revenue'], 'quantity': 'sum'}}, {'kind': 'measurement', 'scope': {'datasets': ['paid'], 'metrics': ['revenue'], 'quantity': 'difference'}}, {'kind': 'measurement', 'scope': {'datasets': ['paid'], 'metrics': ['revenue'], 'quantity': 'relative_change'}}, {'kind': 'measurement', 'scope': {'datasets': ['paid'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['paid'], 'quantity': 'calendar_days'}}])
+    _v2_request(loop,"比较paid收入",comparison_goal_deliveries('paid',['revenue'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
     return _v2_execute(loop,"compare_periods",{"name":"paid","date_col":"date","metrics":"revenue","dimensions":"channel",
         "period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
 
 
 def test_dimensional_comparison_uses_current_fact_refs_and_rejects_wrong_delta(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     loop,cfg=engine;rid,result=_dimensional(loop)
     host=snapshot_for_turn(loop);values=_values(host,"paid")
     assert values["revenue / paid：前期"]==1750 and values["revenue / paid：后期"]==1320
@@ -44,10 +45,10 @@ def test_dimensional_comparison_uses_current_fact_refs_and_rejects_wrong_delta(e
     body,error=publish(loop,_v2_draft(host));assert error is None and "-430" in body
     wrong=deepcopy(result);wrong["comparisons"][0]["revenue"]["exact_aggregates"]["diff"]=-420
     _tamper(loop,cfg,rid,wrong)
-    with pytest.raises(ValueError,match="相减"):resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError,match="相减"):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     _tamper(loop,cfg,rid,result)
     loop.context.workspace.add("paid",loop.context.workspace.get("paid").assign(revenue=0))
-    with pytest.raises(ValueError):resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 
@@ -115,8 +116,11 @@ def test_terminal_host_comparison_does_not_depend_on_prose_gate(engine,monkeypat
     loop,_=_actual_comparisons(engine)
     monkeypatch.setitem(sys.modules,"data_agent.agent.publication_synthesis",None)
     unsafe="立即加预算。"
-    assert publish(loop,unsafe)[1]
-    body,error=publish(loop,unsafe);assert error is None
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError) as refused:
+        publish(loop,unsafe)
+    assert refused.value.code=='request_terminal_draft'
+    body,error=publish(loop,_v2_draft(snapshot_for_turn(loop)));assert error is None
     assert unsafe not in body and has_number(body, 'amount：前期', 10) and has_number(body, 'amount：后期', 11) and has_number(body, 'amount：差值', 1)
     claims=snapshot_for_turn(loop).as_dict()["claims"]
     assert {c["scope"]["dataset"] for c in claims}=={"src_1","src_2"}
@@ -141,7 +145,7 @@ def test_result_links_require_current_requirement_receipt_fields_and_version(eng
     import pandas as pd
     loop,_=_actual_comparisons(engine)
     _v2_request(loop,"F-SALES 原值合计",{'kind': 'measurement', 'scope': {'datasets': ['F-SALES'], 'metrics': ['amount'], 'quantity': 'sum'}})
-    _v2_execute(loop,"describe_dataset",{"name":"F-SALES"})
+    _v2_execute(loop,"describe_dataset",{"name":"F-SALES","sum_columns":["amount"]})
     first=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(first));assert error is None
     assert all(o["status"]=="answered" for o in loop._accepted_answer["requirement_outcomes"])
     loop.context.workspace.add("F-SALES",pd.DataFrame({"amount":[999]}))
@@ -157,11 +161,14 @@ def test_result_links_require_current_requirement_receipt_fields_and_version(eng
 
 
 def test_missing_intent_outputs_do_not_publish_unsafe_comparison_prose(engine):
-    from data_agent.agent.publication.runtime import publish
+    from data_agent.agent.publication.runtime import publish,snapshot_for_turn
     loop,_=_actual_comparisons(engine)
     prose="本期已经满足下一窗口条件，请立即加预算。"
-    assert publish(loop,prose)[1]
-    body,error=publish(loop,prose);assert error is None
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError) as refused:
+        publish(loop,prose)
+    assert refused.value.code=='request_terminal_draft'
+    body,error=publish(loop,_v2_draft(snapshot_for_turn(loop)));assert error is None
     assert has_number(body, 'amount：前期', 10) and has_number(body, 'amount：后期', 11) and prose not in body
     assert not any(t["kind"]=="text" and t["disposition"]=="accepted" for t in loop._accepted_answer["render_trace"])
 
@@ -181,7 +188,7 @@ def test_evidence_records_do_not_hide_distinct_comparison_windows_or_duplicate_r
     assert sum(row==['amount：前期','10.0（单位未知）'] for table in table_rows(body) for row in table)==1
     assert "amount is 999" not in body
     # A different exact window remains a distinct result even if totals match.
-    _v2_request(loop,"比较src_1的扩展窗口",[{'kind': 'measurement', 'scope': {'datasets': ['src_1'], 'quantity': 'sum', 'parameters': {'period_a': '2026-08-31~2026-09-01'}}}, {'kind': 'measurement', 'scope': {'datasets': ['src_1'], 'quantity': 'difference', 'parameters': {'period_a': '2026-08-31~2026-09-01'}}}, {'kind': 'measurement', 'scope': {'datasets': ['src_1'], 'quantity': 'relative_change', 'parameters': {'period_a': '2026-08-31~2026-09-01'}}}, {'kind': 'measurement', 'scope': {'datasets': ['src_1'], 'quantity': 'rows', 'parameters': {'period_a': '2026-08-31~2026-09-01'}}}, {'kind': 'measurement', 'scope': {'datasets': ['src_1'], 'quantity': 'calendar_days', 'parameters': {'period_a': '2026-08-31~2026-09-01'}}}])
+    _v2_request(loop,"比较src_1的扩展窗口",comparison_goal_deliveries('src_1',['amount'],'2026-08-31~2026-09-01','2026-09-02~2026-09-02'))
     _v2_execute(loop,"compare_periods",{**args,"period_a":"2026-08-31~2026-09-01"})
     changed=snapshot_for_turn(loop)
     assert len([c for c in changed.as_dict()["claims"] if c["scope"]["dataset"]=="src_1" and c["target"]["business_product"]["kind"]=="measurement"])==30
@@ -197,10 +204,10 @@ def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine)
     for i in range(3,7):
         name="src_"+str(i)
         loop.context.workspace.add(name,pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),"amount":[2*i,3*i,5*i,2*i,3*i,5*i,i]}))
-        _v2_request(loop,"比较 "+name,[{'kind':'measurement','scope':{'datasets':[name],'quantity':q}} for q in ['sum','difference','relative_change','rows','calendar_days']])
+        _v2_request(loop,"比较 "+name,comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
         _v2_execute(loop,"compare_periods",{"name":name,"date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
     _v2_request(loop,"保留独立Python结果",{'kind': 'table', 'scope': {'datasets': ['src_1']}})
-    python,_=_v2_execute(loop,"run_python",{"code":"df=get_dataset('src_1'); result={'rows':len(df)}","purpose":"original rows"})
+    python,_=_v2_execute(loop,"run_python",{"code":"df=get_dataset('src_1'); result={'rows':len(df)}","purpose":"original rows",'inputs':['src_1'],'outputs':[{'key':'rows','kind':'measurement'}]})
     host=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(host));assert error is None
     for i in range(1,7):assert _values(host,"src_"+str(i))["amount：后期"]==11*i
     assert len([c for c in host.as_dict()["claims"] if c["target"]["tool"]=="compare_periods" and c["target"]["business_product"]["kind"]=="measurement"])==60
@@ -223,12 +230,12 @@ def test_one_broken_source_only_loses_its_own_rows(engine):
 
 def test_forged_difference_or_binding_does_not_publish(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     loop,cfg=_actual_comparisons(engine);receipt=loop.context.analysis_state.tool_receipts[0]
     path=cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]
     result=json.loads(path.read_text(encoding="utf-8"));result["metrics"]["amount"]["diff"]=99
     _tamper(loop,cfg,receipt["id"],result)
-    with pytest.raises(ValueError,match="显示值"):resolve_native_claims(session_id=loop.session_id,receipt_id=receipt["id"])
+    with pytest.raises(ValueError,match="显示值"):resolve_native_products(session_id=loop.session_id,receipt_id=receipt["id"])[0]
     host=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(host));assert error is None
     assert has_number(body, 'amount：后期', 22) and "比较 src_1：证据不足" in body
     wrong=json.loads(_v2_draft(host));wrong["sections"][0]={"requirement_ids":[host.as_dict()["requirements"][0]["id"]],"parts":[{"kind":"claim","ref":host.as_dict()["requirements"][1]["claim_ids"][0]}]}
@@ -254,7 +261,7 @@ def test_zero_denominator_keeps_absolute_result_and_other_source(engine):
 def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engine):
     import pandas as pd
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
-    from data_agent.agent.publication.native import resolve_native_claims
+    from data_agent.agent.publication.native import resolve_native_products
     frames={i:pd.DataFrame({"date":pd.to_datetime(["2026-09-01","2026-09-02"]),"amount":[a,b]}) for i,(a,b) in enumerate(((21,25),(-21,-17)),1)}
     loop,cfg=_actual_comparisons(engine,frames=frames)
     host=snapshot_for_turn(loop)
@@ -263,7 +270,7 @@ def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engi
     receipt=loop.context.analysis_state.tool_receipts[-1]
     result=json.loads((cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]).read_text(encoding="utf-8"))
     result["metrics"]["amount"]["change_pct"]=19.04;_tamper(loop,cfg,receipt["id"],result)
-    with pytest.raises(ValueError,match="相对变化"):resolve_native_claims(session_id=loop.session_id,receipt_id=receipt["id"])
+    with pytest.raises(ValueError,match="相对变化"):resolve_native_products(session_id=loop.session_id,receipt_id=receipt["id"])[0]
     changed=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(changed));assert error is None
     assert has_number(body, 'amount：后期', 25) and "比较 src_2：证据不足" in body
 
@@ -301,7 +308,7 @@ def _actual_comparisons(engine,frames=None):
         name="src_"+str(n)
         loop.context.workspace.add(name,pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),"amount":[2*n,3*n,5*n,2*n,3*n,5*n,n]}))
         if frames and n in frames: loop.context.workspace.add(name,frames[n])
-        _v2_request(loop,"比较 "+name,[{'kind':'measurement','scope':{'datasets':[name],'quantity':q}} for q in ['sum','difference','relative_change','rows','calendar_days']])
+        _v2_request(loop,"比较 "+name,comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
         _,result=_v2_execute(loop,"compare_periods",{"name":name,"date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
         if not frames or n not in frames: assert result["period_a"]["rows"]==3 and result["period_b"]["rows"]==4
         else: assert result["period_a"]["rows"]+result["period_b"]["rows"]==len(frames[n])

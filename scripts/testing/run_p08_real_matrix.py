@@ -2,8 +2,9 @@
 
 The frozen HTTP driver drives M01-M06 through the normal app APIs.  This launcher only
 creates fresh fixtures, freezes non-secret batch identity, and records each
-physical Provider admission.  It deliberately has no retry, resume, or
-scenario-selection feature.
+physical Provider admission. Formal acceptance always runs the complete matrix;
+bounded development diagnostics may select original scenario prefixes. Neither
+mode retries or resumes a previous run.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from pathlib import Path
 import subprocess
 import threading
 import time
+import zipfile
 from typing import Any
 
 
@@ -26,6 +28,9 @@ MATRIX_IDS = ["M01", "M02", "M03", "M04", "M05", "M06"]
 MATRIX_SCHEMA_VERSION = "p08.real_matrix.v3"
 MATRIX_CONTRACT_PATH = Path("scripts/testing/p08_real_matrix_contract.json")
 HTTP_DRIVER_PATH = Path("scripts/testing/run_p08_http_matrix.py")
+PROVIDER_FAILURE_POLICY = {"version": "closed_transport_v2", "continue_closed_transport_failure": True,
+                           "continue_proven_closed_stream_failure": True,
+                           "consecutive_same_error_stop": 2, "unknown_inflight_stop": True}
 
 
 def _semantic_review_mode() -> str:
@@ -34,7 +39,7 @@ def _semantic_review_mode() -> str:
     return "bounded_once"
 
 
-def _frozen_matrix_contract(root: Path, port: int) -> dict[str, Any]:
+def _frozen_matrix_contract(root: Path, port: int, diagnostic_turns=None) -> dict[str, Any]:
     contract_path = (root / MATRIX_CONTRACT_PATH).resolve()
     contract = json.loads(contract_path.read_text(encoding="utf-8"))
     if contract.get("matrix") != MATRIX_IDS or set(contract.get("scenario_inputs", {})) != set(MATRIX_IDS):
@@ -52,6 +57,30 @@ def _frozen_matrix_contract(root: Path, port: int) -> dict[str, Any]:
     }
     contract["http_driver_digest"] = _sha256((root / HTTP_DRIVER_PATH).resolve())
     contract["operator_protocol"]["service_port"] = port
+    from data_agent.config import get_config
+    contract["operator_protocol"]["http_stream_read_timeout_seconds"] = max(190, get_config().llm_timeout_seconds + 70)
+    if diagnostic_turns is not None:
+        if (not isinstance(diagnostic_turns, dict) or not diagnostic_turns
+                or set(diagnostic_turns) - set(MATRIX_IDS)):
+            raise SystemExit("diagnostic selection must name original matrix scenarios")
+        original_counts = {s: len(spec["prompts"]) for s, spec in contract["scenario_inputs"].items()}
+        for scenario, count in diagnostic_turns.items():
+            spec = contract["scenario_inputs"][scenario]
+            total = len(spec["prompts"])
+            if type(count) is not int or not 1 <= count <= total:
+                raise SystemExit("diagnostic turns must be a non-empty original prefix")
+            spec["prompts"] = spec["prompts"][:count]
+            if "upload_stages" in spec:
+                spec["upload_stages"] = [stage for stage in spec["upload_stages"] if stage["before_prompt"] <= count]
+            spec["confirmations"] = {n: action for n, action in spec.get("confirmations", {}).items() if int(n) <= count}
+            if count < total:
+                spec["actions"] = ["refresh"]
+                if scenario == 'M05' and count >= 2:
+                    spec['actions'].append('export_reply_markdown')
+                    spec['reply_exports'] = [{'turn': 2, 'format': 'markdown'}]
+        contract["diagnostic_selection"] = diagnostic_turns
+        contract["diagnostic_unexecuted_turns"] = [{"scenario": s, "turn": n}
+            for s in MATRIX_IDS for n in range(diagnostic_turns.get(s, 0) + 1, original_counts[s] + 1)]
     return contract
 
 
@@ -168,7 +197,84 @@ def _require_clean_source(root: Path) -> None:
         raise SystemExit("real Provider freeze requires a clean committed source tree")
 
 
-def _configure_isolation(run_dir: Path, *, network_enabled: bool = False) -> None:
+def _diagnostic_identity(root: Path) -> dict:
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, env=env)
+    index = Path(git("rev-parse", "--git-path", "index").decode().strip())
+    if not index.is_absolute(): index = root / index
+    return {"status": git("status", "--porcelain", "--untracked-files=all").decode("utf-8"),
+            "patch_sha256": "sha256:" + hashlib.sha256(git("diff", "--binary", "--no-ext-diff")).hexdigest(),
+            "index_sha256": _sha256(index),
+            "env_sha256": _sha256(root / ".env") if (root / ".env").exists() else None}
+
+
+def _diagnostic_source_snapshot(root: Path, run_dir: Path) -> dict:
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    names = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root, env=env).decode("utf-8").split("\0")
+    names = sorted(set(names) | set(_source_inventory(root)))
+    files = {}
+    patch = run_dir / "candidate.patch"
+    patch.write_bytes(subprocess.check_output(["git", "diff", "--binary", "--no-ext-diff"], cwd=root, env=env))
+    target = run_dir / "source-snapshot.zip"
+    with zipfile.ZipFile(target, "x", zipfile.ZIP_DEFLATED) as archive:
+        for name in names:
+            if not name: continue
+            path = root / name
+            if name == ".env" or path.name.startswith(".env.") and name != ".env.example":
+                continue
+            if not path.exists(): continue  # Deletions remain in the exact patch identity.
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
+                raise SystemExit("diagnostic snapshot contains an external/symlink source")
+            if not path.is_file(): continue
+            files[name] = _sha256(path)
+            archive.write(path, name)
+    return {"path": target.relative_to(root).as_posix(), "sha256": _sha256(target), "files": files,
+            "patch_path": patch.relative_to(root).as_posix(), "patch_sha256": _sha256(patch)}
+
+
+def _configure_isolation(run_dir: Path, *, network_enabled: bool = False,
+                         frozen: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Bind all evidence paths before config import; never repair a frozen run."""
+    os.environ["DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED"] = "0"
+    import sys
+    source_root = str(Path(__file__).resolve().parents[2])
+    if source_root not in sys.path:
+        sys.path.insert(0, source_root)
+    from scripts.testing.run_regression import EVIDENCE_ENVIRONMENT_NAMES
+
+    run_dir = run_dir.resolve()
+    evidence_env = {name: str(run_dir / "evidence" / f"e{i:02}")
+                    for i, name in enumerate(EVIDENCE_ENVIRONMENT_NAMES)}
+    directories = [Path(value) for value in evidence_env.values()]
+    manifest_path = run_dir / "evidence-env.json"
+    if any(path.resolve() != path for path in [manifest_path, *directories]):
+        raise SystemExit("evidence isolation paths must not be redirected")
+    if frozen is not None and (not manifest_path.is_file()
+                               or any(not path.is_dir() for path in directories)):
+        raise SystemExit("frozen evidence isolation files or directories are missing")
+    if manifest_path.exists():
+        try:
+            saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise SystemExit("evidence isolation manifest cannot be read") from None
+        if saved != evidence_env:
+            raise SystemExit("evidence isolation manifest differs from this run")
+    elif frozen is None:
+        for path in directories:
+            path.mkdir(parents=True, exist_ok=True)
+        with manifest_path.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(evidence_env, indent=2))
+    if frozen is None:
+        for path in directories:
+            path.mkdir(parents=True, exist_ok=True)
+    isolation = {"variables": evidence_env, "manifest_path": "evidence-env.json",
+                 "manifest_sha256": _sha256(manifest_path)}
+    if frozen is not None and frozen.get("evidence_environment") != isolation:
+        raise SystemExit("frozen evidence isolation identity changed")
+    os.environ.update(evidence_env, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
+                      GIT_OPTIONAL_LOCKS="0")
     os.environ.update({
         "WORKSPACE_DIR": str(run_dir / "workspace"),
         "SESSIONS_DIR": str(run_dir / "sessions"),
@@ -177,6 +283,7 @@ def _configure_isolation(run_dir: Path, *, network_enabled: bool = False) -> Non
         "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED": "1" if network_enabled else "0",
         "MAX_TOKENS": str(P08_OUTPUT_MAX_TOKENS),
     })
+    return isolation
 
 
 def _source_inventory(root: Path) -> dict[str, str]:
@@ -199,12 +306,15 @@ def _public_config(cfg: Any) -> dict[str, Any]:
 
 
 def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
-             prior_run: Path | None = None) -> dict[str, Any]:
+             prior_run: Path | None = None, diagnostic_turns=None) -> dict[str, Any]:
     if prior_run is not None:
         raise SystemExit("Current acceptance requires the complete M01-M06 matrix; historical supplements are read-only")
     if not 0 < call_cap <= DEFAULT_CALL_CAP:
         raise SystemExit("Current acceptance call cap must be between 1 and 800")
-    _require_clean_source(root)
+    diagnostic = diagnostic_turns is not None
+    if diagnostic and call_cap > 20 * len(diagnostic_turns):
+        raise SystemExit("diagnostic cap cannot exceed 20 physical calls per selected scenario")
+    if not diagnostic: _require_clean_source(root)
     tmp_root = (root / "tmp").resolve()
     if not run_dir.is_relative_to(tmp_root) or run_dir.exists():
         raise SystemExit("run directory must be a fresh path inside repository tmp")
@@ -217,7 +327,7 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
     sessions.mkdir()
     _write_fixtures(fixtures)
 
-    _configure_isolation(run_dir)
+    evidence_isolation = _configure_isolation(run_dir)
     from data_agent.config import get_config
     cfg = get_config()
     if not cfg.api_base or not cfg.api_key:
@@ -226,22 +336,28 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
         "schema_version": MATRIX_SCHEMA_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source_commit": _git_head(root),
+        "batch_kind": "diagnostic" if diagnostic else "acceptance",
+        **({"diagnostic_identity": _diagnostic_identity(root),
+            "source_snapshot": _diagnostic_source_snapshot(root, run_dir)} if diagnostic else {}),
         "source_inventory": _source_inventory(root),
         "agent_config": _public_config(cfg),
         "runtime_environment": _runtime_environment(),
+        "evidence_environment": evidence_isolation,
         "request_capture": "full non-secret request JSON and response/chunks; request/response SHA in the same authoritative ledger",
-        "failure_policy": "serial admission; latch on first Provider/stream/accounting failure or unresolved in-flight call; no retry/fallback/resume",
+        "failure_policy": "serial admission; isolate known closed SDK failures; streams also require captured partial SHA, close/unwind and session proofs; consecutive same error twice or unknown/inflight/unproven stream/auth/accounting faults stop batch; no retry/fallback/resume",
         "launcher_digest": _sha256(Path(__file__).resolve()),
         "request_policy": "one_shot",
+        "provider_failure_policy": PROVIDER_FAILURE_POLICY,
         "semantic_review_mode": _semantic_review_mode(),
         "model": cfg.model_id,
         "provider_endpoint": cfg.api_base,
         "max_tokens_per_call": cfg.max_tokens,
         "call_cap": call_cap,
-        "execution_scope": ["M06"] if supplement else MATRIX_IDS,
+        **({"scenario_call_caps": {name:20 for name in MATRIX_IDS if name in diagnostic_turns}} if diagnostic else {}),
+        "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
         "supplement_of": supplement,
         "fixtures": {path.name: _sha256(path) for path in sorted(fixtures.glob("*.csv"))},
-        **_frozen_matrix_contract(root, port),
+        **_frozen_matrix_contract(root, port, diagnostic_turns),
         "workspace_dir": str(workspace.relative_to(root)),
         "sessions_dir": str(sessions.relative_to(root)),
         "provider_ledger": str((run_dir / "provider-calls.jsonl").relative_to(root)),
@@ -262,27 +378,38 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
 
 
 def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
-                           prior_run: Path | None = None) -> dict[str, Any]:
+                           prior_run: Path | None = None, diagnostic_turns=None) -> dict[str, Any]:
     """Revalidate one preflight before serving it; never regenerate its inputs."""
     if prior_run is not None or not 0 < call_cap <= DEFAULT_CALL_CAP:
         raise SystemExit("Current acceptance requires a full matrix and a call cap no greater than 800")
-    _require_clean_source(root)
+    diagnostic = diagnostic_turns is not None
+    if diagnostic and call_cap > 20 * len(diagnostic_turns):
+        raise SystemExit("diagnostic cap cannot exceed 20 physical calls per selected scenario")
+    if not diagnostic: _require_clean_source(root)
     freeze_path = run_dir / "freeze.json"
     if not freeze_path.is_file():
         raise SystemExit("authorized serving requires a completed preflight freeze.json")
     if (run_dir / "provider-calls.jsonl").exists():
         raise SystemExit("authorized serving refuses a run directory with an existing Provider ledger")
     manifest = json.loads(freeze_path.read_text(encoding="utf-8"))
+    # _frozen_matrix_contract reads get_config. Set storage isolation before
+    # that first cached read; Provider admission remains disabled until checks.
+    evidence_isolation = _configure_isolation(run_dir, frozen=manifest)
     expected = {
         "schema_version": MATRIX_SCHEMA_VERSION,
         "source_commit": _git_head(root),
+        "evidence_environment": evidence_isolation,
+        "batch_kind": "diagnostic" if diagnostic else "acceptance",
+        **({"diagnostic_identity": _diagnostic_identity(root)} if diagnostic else {}),
         "launcher_digest": _sha256(Path(__file__).resolve()),
         "request_policy": "one_shot",
+        "provider_failure_policy": PROVIDER_FAILURE_POLICY,
         "semantic_review_mode": _semantic_review_mode(),
         "call_cap": call_cap,
-        "execution_scope": ["M06"] if prior_run else MATRIX_IDS,
+        **({"scenario_call_caps": {name:20 for name in MATRIX_IDS if name in diagnostic_turns}} if diagnostic else {}),
+        "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
         "supplement_of": _supplement_identity(root, prior_run),
-        **_frozen_matrix_contract(root, port),
+        **_frozen_matrix_contract(root, port, diagnostic_turns),
     }
     for key, value in expected.items():
         if manifest.get(key) != value:
@@ -291,13 +418,23 @@ def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
         raise SystemExit("frozen Python/runtime dependency environment changed")
     if manifest.get("source_inventory") != _source_inventory(root):
         raise SystemExit("frozen source inventory changed, including ignored runtime assets")
+    if diagnostic:
+        snapshot = manifest["source_snapshot"]
+        archive = (root / snapshot["path"]).resolve()
+        if not archive.is_relative_to(run_dir) or _sha256(archive) != snapshot["sha256"]:
+            raise SystemExit("diagnostic source snapshot changed")
+        patch = (root / snapshot["patch_path"]).resolve()
+        if (not patch.is_relative_to(run_dir) or _sha256(patch) != snapshot["patch_sha256"]
+                or snapshot["patch_sha256"] != manifest["diagnostic_identity"]["patch_sha256"]):
+            raise SystemExit("diagnostic source patch changed")
+        if any(not (root / name).is_file() or _sha256(root / name) != sha for name, sha in snapshot["files"].items()):
+            raise SystemExit("diagnostic complete candidate changed")
     fixtures = run_dir / "fixtures"
     actual_fixtures = {path.name: _sha256(path) for path in sorted(fixtures.glob("*.csv"))}
     if actual_fixtures != manifest.get("fixtures"):
         raise SystemExit("frozen preflight fixture digest mismatch")
     if not (run_dir / "workspace").is_dir() or not (run_dir / "sessions").is_dir():
         raise SystemExit("frozen preflight isolation directories are missing")
-    _configure_isolation(run_dir, network_enabled=True)
     from data_agent.config import get_config
     cfg = get_config()
     if not cfg.api_base or not cfg.api_key:
@@ -309,6 +446,7 @@ def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
             or cfg.max_tokens != manifest.get("max_tokens_per_call")
             or cfg.max_tokens != P08_OUTPUT_MAX_TOKENS):
         raise SystemExit("frozen preflight Provider configuration mismatch")
+    _configure_isolation(run_dir, network_enabled=True, frozen=manifest)
     return manifest
 
 
@@ -325,7 +463,11 @@ def _install_one_shot_request_policy(client_module: Any, ledger=None) -> None:
             except client_module.HardRequestTimeout:
                 with ledger._lock:
                     ledger._provider_fault = True
-                    ledger._record_locked("gate_fault", reason="host_deadline_exceeded")
+                    pending = sorted(ledger._pending)
+                    ledger._deadline_calls.update(pending)
+                    if not ledger.allow_closed_failures or not pending:
+                        ledger._fatal_provider_fault = True
+                    ledger._record_locked("gate_fault", reason="host_deadline_exceeded", call_numbers=pending)
                 raise
         client_class._request = deadline_accounted_request
     original_init = client_class.__init__
@@ -339,22 +481,91 @@ def _install_one_shot_request_policy(client_module: Any, ledger=None) -> None:
     client_class._p08_one_shot_init_installed = True
 
 
+def _known_transport_failure(error):
+    """Typed SDK/transport failures only; auth/config/rate errors stay global."""
+    import litellm
+    import httpx
+    import openai
+    known = (litellm.Timeout, litellm.APIConnectionError, litellm.ServiceUnavailableError,
+             litellm.InternalServerError, httpx.TransportError, openai.APIConnectionError,
+             openai.InternalServerError)
+    seen = set()
+    while error is not None:
+        if id(error) in seen or len(seen) >= 5 or not isinstance(error, known): return False
+        seen.add(id(error))
+        status = getattr(error,"status_code",None)
+        if status is not None and (type(status) is not int or status not in {408,500,502,503,504}): return False
+        error = getattr(error,"original_exception",None)
+    return True
+
+
 class ProviderLedger:
     def __init__(self, path: Path, cap: int, *, model: str | None = None,
-                 endpoint: str | None = None) -> None:
+                 endpoint: str | None = None, allow_closed_failures: bool = False,
+                 allow_closed_stream_failures: bool = False, scenario_caps: dict[str,int] | None = None) -> None:
         self.path, self.cap, self.count = path, cap, 0
         self.model, self.endpoint = model, endpoint
+        self.scenario_caps = dict(scenario_caps or {})
+        if any(name not in MATRIX_IDS or type(value) is not int or value != 20 for name,value in self.scenario_caps.items()):
+            raise ValueError('diagnostic scenarios require frozen 20-call caps')
+        self._active_scenario = None
+        self._scenario_counts = {name:0 for name in self.scenario_caps}
+        self._scenario_sessions = {}
+        self._begun_scenarios = []
         self._lock = threading.Lock()
         self._fault: BaseException | None = None
         self._provider_fault = False
         self._pending: set[int] = set()
+        self.allow_closed_failures = allow_closed_failures
+        self.allow_closed_stream_failures = allow_closed_stream_failures
+        self._session_owners: dict[int, str] = {}
+        self._failed_stream_sessions: set[str] = set()
+        self._fatal_provider_fault = False
+        self._deadline_calls: set[int] = set()
+        self._last_closed_failure = None
+        self._consecutive_closed_failures = 0
+
+    def begin_scenario(self, name: str) -> None:
+        """Select the next frozen partition in the same physical-call ledger."""
+        with self._lock:
+            remaining = [s for s in self.scenario_caps if s not in self._begun_scenarios]
+            if self._fault or self._provider_fault or self._pending or not remaining or name != remaining[0]:
+                raise RuntimeError('scenario admission requires the next frozen scenario and a closed healthy ledger')
+            self._record_locked('scenario_started',scenario=name,cap=self.scenario_caps[name])
+            self._active_scenario = name
+            self._begun_scenarios.append(name)
 
     def _finish(self, event: str, call_number: int, **payload: Any) -> None:
         with self._lock:
+            stream_proven = (event == "stream_failed" and self.allow_closed_stream_failures
+                and payload.get("transport_closed") is True and payload.get("reader_unwound") is True
+                and payload.get("stream_closed") is True and payload.get("response_complete") is False
+                and payload.get("session_id") == self._session_owners.get(call_number)
+                and bool(payload.get("session_id")) and payload.get("response_path") and payload.get("response_sha256")
+                and type(payload.get("received_chunks")) is int)
+            closed_failure = ((event == "failed" and self.allow_closed_failures
+                              and payload.get("transport_closed") is True) or stream_proven)
+            if closed_failure:
+                error_type = payload["error_type"]
+                self._consecutive_closed_failures = (self._consecutive_closed_failures + 1
+                    if error_type == self._last_closed_failure else 1)
+                self._last_closed_failure = error_type
+                payload["deadline_resolved"] = event == "failed" and call_number in self._deadline_calls
+                if event == "failed": self._deadline_calls.discard(call_number)
+                if stream_proven: self._failed_stream_sessions.add(payload["session_id"])
+                payload["recoverable"] = (not self._fatal_provider_fault and not self._deadline_calls
+                                           and self._consecutive_closed_failures < 2)
+                self._provider_fault = not payload["recoverable"]
+            elif event in {"completed", "stream_exhausted"}:
+                if call_number in self._deadline_calls:
+                    # A late success is not proof the timed-out caller consumed it.
+                    self._fatal_provider_fault = self._provider_fault = True
+                self._last_closed_failure = None
+                self._consecutive_closed_failures = 0
+            else:
+                self._fatal_provider_fault = self._provider_fault = True
             self._record_locked(event, call_number=call_number, **payload)
             self._pending.discard(call_number)
-            if event not in {"completed", "stream_exhausted"}:
-                self._provider_fault = True
 
     def _capture(self, call_number: int, kind: str, payload: Any) -> tuple[str, str]:
         directory = self.path.parent / "provider-requests"
@@ -386,6 +597,9 @@ class ProviderLedger:
 
     def wrap(self, completion):
         def audited_completion(*args, **kwargs):
+            from data_agent.agent.context import get_current_context
+            context = get_current_context()
+            session_id = context.session_id if context is not None else None
             with self._lock:
                 if self._fault is not None:
                     raise RuntimeError("P08 Provider ledger is unavailable") from self._fault
@@ -393,7 +607,12 @@ class ProviderLedger:
                     reason = "provider_failure_latched" if self._provider_fault else "in_flight_or_unknown"
                     self._record_locked("denied", reason=reason)
                     self._provider_fault = True
+                    self._fatal_provider_fault = True
                     raise RuntimeError("P08 Provider admission blocked: " + reason)
+                if session_id in self._failed_stream_sessions:
+                    self._fatal_provider_fault = self._provider_fault = True
+                    self._record_locked("denied", reason="failed_stream_session_reused")
+                    raise RuntimeError("P08 Provider admission blocked: failed stream session reused")
                 if ((self.model is not None and kwargs.get("model") != self.model)
                         or (self.endpoint is not None and kwargs.get("api_base") != self.endpoint)
                         or kwargs.get("num_retries", 0) != 0
@@ -402,7 +621,18 @@ class ProviderLedger:
                         or bool(args)):
                     self._record_locked("denied", reason="frozen_request_mismatch")
                     self._provider_fault = True
+                    self._fatal_provider_fault = True
                     raise RuntimeError("P08 frozen Provider request mismatch")
+                scenario = self._active_scenario
+                if self.scenario_caps:
+                    if scenario not in self.scenario_caps or not session_id or (session_id in self._scenario_sessions and self._scenario_sessions[session_id] != scenario):
+                        self._record_locked('denied',reason='scenario_request_identity')
+                        self._fatal_provider_fault = self._provider_fault = True
+                        raise RuntimeError('Provider request has no frozen scenario/session owner')
+                    if self._scenario_counts[scenario] >= self.scenario_caps[scenario]:
+                        self._record_locked('scenario_cap_reached',scenario=scenario,session_id=session_id,
+                            cap=self.scenario_caps[scenario],physical_calls=self._scenario_counts[scenario])
+                        raise RuntimeError('P08 scenario physical call cap reached')
                 if self.count >= self.cap:
                     self._record_locked("denied", reason="call_cap_reached", cap=self.cap)
                     raise RuntimeError("P08 Provider call cap reached")
@@ -414,12 +644,23 @@ class ProviderLedger:
                 except BaseException as exc:
                     self._fault = exc
                     raise RuntimeError("P08 Provider request capture failed before transport") from exc
-                self._record_locked("started", call_number=call_number, model=str(kwargs.get("model") or ""), stream=bool(kwargs.get("stream")), request_path=request_path, request_sha256=request_sha)
+                if session_id: self._session_owners[call_number] = session_id
+                if self.scenario_caps:
+                    self._scenario_counts[scenario] += 1
+                    self._scenario_sessions[session_id] = scenario
+                self._record_locked("started", call_number=call_number, model=str(kwargs.get("model") or ""), stream=bool(kwargs.get("stream")), request_path=request_path, request_sha256=request_sha,
+                                    **({"session_id":session_id} if session_id else {}),
+                                    **({"scenario":scenario,"scenario_call_number":self._scenario_counts[scenario]} if self.scenario_caps else {}))
                 self._pending.add(call_number)
             try:
                 result = completion(*args, **kwargs)
             except BaseException as exc:
-                self._finish("failed", call_number, error_type=type(exc).__name__)
+                # The wrapped transport has unwound. Only known SDK transport
+                # failures can be treated as closed; unknown/auth/rate/storage
+                # errors and incomplete streams remain batch faults.
+                closed = _known_transport_failure(exc)
+                self._finish("failed", call_number, error_type=type(exc).__name__,
+                             **({"transport_closed": True} if closed else {}))
                 raise
             try:
                 self._record("dispatched", call_number=call_number)
@@ -455,6 +696,7 @@ class _LedgerStream:
         self.call_number = call_number
         self._lock = threading.Lock()
         self._settled = False
+        self._source_closed = False
         self.chunks = []
 
     def __iter__(self):
@@ -465,13 +707,15 @@ class _LedgerStream:
             if self._settled:
                 return
             self._settled = True
-        if event == "stream_exhausted":
-            try:
-                path, sha = self.ledger._capture(self.call_number, "response", self.chunks)
-                payload.update(response_path=path, response_sha256=sha)
-            except BaseException as exc:
-                self.ledger._finish("stream_failed", self.call_number, reason="response_capture_failed", error_type=type(exc).__name__)
-                raise
+        # Preserve received chunks even when the stream fails or is closed.
+        # This is an incomplete original, never evidence of successful delivery.
+        try:
+            path, sha = self.ledger._capture(self.call_number, "response", self.chunks)
+            payload.update(response_path=path, response_sha256=sha,
+                           received_chunks=len(self.chunks), response_complete=event == "stream_exhausted")
+        except BaseException as exc:
+            self.ledger._finish("stream_failed", self.call_number, reason="response_capture_failed", error_type=type(exc).__name__)
+            raise
         self.ledger._finish(event, self.call_number, **payload)
 
     def __next__(self):
@@ -483,10 +727,33 @@ class _LedgerStream:
             self._settle("stream_exhausted")
             raise
         except BaseException as exc:
-            self._settle("stream_failed", error_type=type(exc).__name__)
+            # Allow only typed SDK metadata; exception text/headers can contain
+            # credentials and remain outside the Provider ledger.
+            metadata = {}
+            before_first = getattr(exc, "is_pre_first_chunk", None)
+            if type(before_first) is bool:
+                metadata["sdk_is_pre_first_chunk"] = before_first
+            status = getattr(exc, "status_code", None)
+            if type(status) is int and 100 <= status <= 599:
+                metadata["status_code"] = status
+            cause = getattr(exc, "original_exception", None)
+            if cause is not None:
+                metadata["cause_type"] = type(cause).__name__
+            known = _known_transport_failure(exc)
+            closed = False
+            if known:
+                from data_agent.llm.request_policy import close_stream
+                try: closed = close_stream(self.source)
+                except BaseException as close_error:
+                    metadata["close_error_type"] = type(close_error).__name__
+            self._source_closed = closed
+            metadata.update(reader_unwound=True, stream_closed=closed, transport_closed=bool(known and closed),
+                            session_id=self.ledger._session_owners.get(self.call_number))
+            self._settle("stream_failed", error_type=type(exc).__name__, **metadata)
             raise
 
     def close(self) -> bool:
+        if self._source_closed: return True
         try:
             self._settle("stream_closed")
         finally:
@@ -502,6 +769,8 @@ def main() -> None:
     parser.add_argument("--call-cap", type=int, default=DEFAULT_CALL_CAP)
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--authorized", action="store_true")
+    parser.add_argument("--diagnostic-turns", type=json.loads,
+                        help='original scenario prefixes, e.g. {"M01":2}; 20 calls per scenario, snapshot identity, never S5 acceptance')
     parser.add_argument("--supplement-of", type=Path,
                         help="prior complete matrix stopped at the Provider cap; run M06 only")
     args = parser.parse_args()
@@ -510,21 +779,34 @@ def main() -> None:
     root = Path(__file__).resolve().parents[2]
     run_dir = args.run_dir.resolve()
     if args.preflight:
-        manifest = _prepare(root, run_dir, args.call_cap, args.port, args.supplement_of)
+        manifest = _prepare(root, run_dir, args.call_cap, args.port, args.supplement_of, args.diagnostic_turns)
         print(_stdout_manifest("passed", manifest))
         return
     if not args.authorized:
         raise SystemExit("real Provider serving requires --authorized")
-    manifest = _load_frozen_preflight(root, run_dir, args.call_cap, args.port, args.supplement_of)
+    manifest = _load_frozen_preflight(root, run_dir, args.call_cap, args.port, args.supplement_of, args.diagnostic_turns)
     print(_stdout_manifest("revalidated", manifest))
 
     import data_agent.llm.client as client_module
     ledger = ProviderLedger(run_dir / "provider-calls.jsonl", args.call_cap,
-                            model=manifest["model"], endpoint=manifest["provider_endpoint"])
+                            model=manifest["model"], endpoint=manifest["provider_endpoint"],
+                            allow_closed_failures=manifest["provider_failure_policy"]["continue_closed_transport_failure"],
+                            allow_closed_stream_failures=manifest["provider_failure_policy"]["continue_proven_closed_stream_failure"],
+                            scenario_caps=manifest.get("scenario_call_caps"))
     _install_one_shot_request_policy(client_module, ledger=ledger)
     client_module.completion = ledger.wrap(client_module.completion)
     from data_agent.web.app import create_app
     app = create_app()
+
+    @app.post('/p08-scenario')
+    def p08_scenario():
+        from flask import request
+        value=request.get_json()
+        if not isinstance(value,dict) or set(value)!={'scenario'}:
+            return {'error':'invalid scenario selection'},400
+        try:ledger.begin_scenario(value['scenario'])
+        except (RuntimeError,TypeError):return {'error':'scenario admission rejected'},409
+        return {'scenario':value['scenario'],'cap':ledger.scenario_caps[value['scenario']]}
 
     @app.get("/p08-freeze")
     def p08_freeze():

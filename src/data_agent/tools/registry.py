@@ -34,6 +34,29 @@ class ToolResult:
     artifacts: list[ArtifactRef] | None = None
     suggested_next: str | None = None
 
+    def __post_init__(self):
+        # Normalize once: consumers never classify display prose separately.
+        if self.data is None:
+            try:
+                value = json.loads(self.summary)
+            except (TypeError, ValueError):
+                value = None
+            if isinstance(value, dict):
+                self.data = value
+        if self.is_error:
+            self.data = dict(self.data)
+            self.data.setdefault("code", self.data.get("error_type") or "tool_execution_error")
+            self.data.setdefault("error_type", self.data["code"])
+            self.data.setdefault("phase", "execution")
+            self.data.setdefault("fault_scope", "turn")
+            self.data.setdefault("recoverability", "stop")
+            self.data.setdefault("path", [])
+            self.summary = json.dumps(self.data, ensure_ascii=False)
+
+    @property
+    def is_error(self) -> bool:
+        return isinstance(self.data, dict) and bool(self.data.get("error") or self.data.get("error_type"))
+
     @staticmethod
     def from_str(s: str) -> "ToolResult":
         # Most legacy tools return their analytic payload as JSON text.  Keep
@@ -46,7 +69,7 @@ class ToolResult:
             parsed = json.loads(s)
         except (TypeError, ValueError, json.JSONDecodeError):
             parsed = None
-        if parsed is None and re.match(r"^Error(?:\b|:)", s, re.I):
+        if parsed is None and re.match(r"^Error(?:\b|:)", s.lstrip(), re.I):
             parsed = {"error": s, "error_type": "tool_execution_error"}
             s = json.dumps(parsed, ensure_ascii=False)
         return ToolResult(summary=s, data=parsed if isinstance(parsed, dict) else None)
@@ -55,6 +78,10 @@ class ToolResult:
         return self.summary
 
     def to_web(self) -> dict[str, Any]:
+        if self.is_error:
+            correction = self.data["recoverability"] == "correct_proposal"
+            return {"summary": "本次工具参数需要校正，尚未完成相关执行。" if correction else "本次工具调用未完成；已核结果仍保留，未完成项不代表有效结论。",
+                    "status": "failed"}
         result: dict[str, Any] = {"summary": self.summary}
         if self.data is not None:
             result["data"] = self.data
@@ -148,81 +175,6 @@ class ToolTimeoutError(Exception):
 
 # === Default error recovery hint ===
 
-_DEFAULT_RECOVERY_HINT = (
-    "\n[恢复建议] 工具执行失败。请检查参数正确性或尝试替代方法。"
-)
-
-
-def _classify_error(error_json: str) -> str:
-    """Classify error JSON into a category for targeted recovery hints."""
-    msg = error_json.lower()
-    try:
-        data = json.loads(error_json)
-        msg = data.get("error", "").lower()
-        if data.get("error_type") in {"invalid_evidence_arguments", "invalid_confidence"}:
-            return "invalid_parameter"
-    except (json.JSONDecodeError, ValueError):
-        pass
-
-    if any(kw in msg for kw in ("列", "column")) and ("not" in msg or "不" in msg or "不存在" in msg):
-        return "missing_column"
-    if "not found" in msg or "file not found" in msg:
-        return "missing_data"
-    if "不存在" in msg:
-        return "missing_data"
-    if any(kw in msg for kw in ("type", "类型", "cannot", "无法转换", "dtype")):
-        return "type_mismatch"
-    if any(kw in msg for kw in ("timeout", "超时", "timed out", "exceeded")):
-        return "timeout"
-    if any(kw in msg for kw in ("parameter", "参数", "invalid", "无效")):
-        return "invalid_parameter"
-    if any(kw in msg for kw in ("安全", "sandbox", "not allowed", "不允许")):
-        return "sandbox_violation"
-    if any(kw in msg for kw in ("太少", "too few", "insufficient", "不足", "数据点")):
-        return "insufficient_data"
-    return "unknown"
-
-
-_ERROR_HINTS: dict[str, str] = {
-    "missing_data": (
-        "\n[恢复建议] 数据或文件不存在。"
-        "请用 list_data 查看已加载数据集，或检查文件路径是否正确。"
-    ),
-    "missing_column": (
-        "\n[恢复建议] 列名不存在。"
-        "请用 preview_data 或 describe_dataset 查看实际列名，注意列名拼写和大小写。"
-    ),
-    "type_mismatch": (
-        "\n[恢复建议] 数据类型不匹配。"
-        "请用 describe_dataset 检查列类型，或用 suggest_column_types 获取类型转换建议。"
-    ),
-    "timeout": (
-        "\n[恢复建议] 操作超时，数据量可能过大。"
-        "建议先通过 transform_data(filter) 缩小数据范围后再操作。"
-    ),
-    "invalid_parameter": (
-        "\n[恢复建议] 参数无效。"
-        "请检查参数格式和取值范围，参考工具描述中的参数说明。"
-    ),
-    "sandbox_violation": (
-        "\n[恢复建议] 代码执行被安全策略阻止。"
-        "请优先使用结构化工具（transform_data, describe_dataset 等）替代自由代码。"
-    ),
-    "insufficient_data": (
-        "\n[恢复建议] 数据不足以执行此分析。"
-        "请记录此限制，选择对数据量要求更低的分析方法。"
-    ),
-    "unknown": (
-        "\n[恢复建议] 工具执行失败。"
-        "请检查参数正确性，或使用 ask_user_question 请求用户提供更多上下文。"
-    ),
-}
-
-
-def _build_recovery_hint(error_json: str) -> str:
-    """Build a recovery hint based on error type classification."""
-    category = _classify_error(error_json)
-    return _ERROR_HINTS.get(category, _DEFAULT_RECOVERY_HINT)
 
 
 # === Tool groups and phases ===
@@ -231,7 +183,7 @@ def _build_recovery_hint(error_json: str) -> str:
 _WRITE_CATEGORIES: frozenset[str] = frozenset({
     "data_transform", "data_write", "artifact", "evidence",
     "report", "visualization", "fallback", "confirmation",
-    "workflow", "interaction.confirmation", "analysis_artifact",
+    "workflow", "interaction.confirmation", "analysis_artifact", "analysis_control",
 })
 
 
@@ -244,6 +196,10 @@ def _is_read_only(tool_def) -> bool:
     """
     cap = tool_def.capability
     if cap is not None:
+        # A producer that may return a real operation effect mutates shared
+        # state even when its descriptive category also supports reads.
+        if 'operation' in (cap.output_contract or {}).get('kinds', []):
+            return False
         if cap.risk_level != "low":
             return False
         if cap.category in _WRITE_CATEGORIES:
@@ -255,11 +211,12 @@ def _is_read_only(tool_def) -> bool:
 
     # Fallback: no capability metadata — check against known write-tools
     known_write = {
-        "load_data", "load_sql", "export_data", "export_output",
+        "load_data", "reload_data", "load_sql", "export_data", "export_output",
         "transform_data", "derive_field", "run_python",
         "ask_user_question", "create_chart",
-        "record_data_requirement", "record_analysis_spec", "record_analysis_plan", "record_answer_targets",
+        "record_data_requirement", "record_analysis_spec",
         "record_evidence_record",
+        "start_analysis", "continue_analysis", "withdraw_current_analysis", "replace_current_analysis_source", "propose_hypotheses",
         "export_conversation",
         "clean_data", "apply_type_conversion",
         "load_skill", "update_project_rules",
@@ -268,12 +225,12 @@ def _is_read_only(tool_def) -> bool:
     return tool_def.name not in known_write
 
 
-def get_read_only_tools(registry_instance: ToolRegistry) -> frozenset[str]:
+def get_read_only_tools(registry_instance: ToolRegistry, *, for_parallel: bool = False) -> frozenset[str]:
     """Compute the set of read-only tool names from registry metadata."""
     registry_instance._ensure_discovered()
     return frozenset(
         name for name, tool in registry_instance._tools.items()
-        if _is_read_only(tool)
+        if _is_read_only(tool) and (not for_parallel or tool.capability is not None and tool.declare is None)
     )
 
 
@@ -286,8 +243,9 @@ TOOL_GROUPS: dict[str, set[str]] = {
         "load_data", "load_sql", "list_data", "export_output",
         "transform_data", "derive_field",
         "run_python", "ask_user_question", "create_chart",
+        "start_analysis", "continue_analysis", "withdraw_current_analysis", "replace_current_analysis_source", "propose_hypotheses",
         "tool_search",
-        "record_data_requirement", "record_analysis_spec", "record_analysis_plan",
+        "record_data_requirement", "record_analysis_spec",
         "record_evidence_record",
     },
     "eda": {
@@ -332,8 +290,9 @@ TOOL_GROUPS: dict[str, set[str]] = {
 # Existing knowledge/planning controls remain available without data execution.
 CONSULTATION_TOOLS = frozenset(TOOL_GROUPS["knowledge"] | {
     "tool_search", "record_data_requirement", "record_analysis_spec",
-    "record_analysis_plan", "task_get", "task_list", "get_analysis_summary",
+    "task_get", "task_list", "get_analysis_summary",
     "ask_user_question", "task_create", "task_update",
+    "start_analysis", "continue_analysis", "withdraw_current_analysis", "replace_current_analysis_source", "propose_hypotheses",
 })
 
 
@@ -376,18 +335,16 @@ DEFAULT_TOOL_CAPABILITIES: dict[str, ToolCapability] = {
     "cohort_analysis": _cap("analysis.cohort", "retention", ["retention", "lifecycle"], evidence_fields=["cohort", "retention_rate"]),
     "correlation_analysis": _cap("analysis.correlation", "relationship", ["drivers", "relationship"], evidence_fields=["correlation_matrix", "pairwise_counts", "method"]),
     "synthesize_time_series": _cap("analysis.multi_file_time_synthesis", "data_transform", ["trend", "relationship", "multi_file"], evidence_fields=["source_identities", "coverage", "missing_aligned_dates"], input_contract={"dataset_argument_separators": {"datasets": ","}}),
-    "ab_test": _cap("analysis.experiment", "experiment", ["evaluation", "causal"], evidence_fields=["groups", "test", "method"], risk_level="medium", requires_confirmation=True),
-    "causal_analysis": _cap("analysis.causal", "causal", ["causal", "evaluation"], evidence_fields=["did_effect", "assumptions", "cell_counts"], risk_level="high", requires_confirmation=True),
+    "ab_test": _cap("analysis.experiment", "experiment", ["evaluation", "causal"], evidence_fields=["groups", "test", "method"], risk_level="medium"),
+    "causal_analysis": _cap("analysis.causal", "causal", ["causal", "evaluation"], evidence_fields=["did_effect", "assumptions", "cell_counts"], risk_level="high"),
     "attribution_analysis": _cap("analysis.attribution", "attribution", ["attribution", "diagnosis"], evidence_fields=["estimates", "bivariate_associations", "observation", "limitations"]),
-    "forecast": _cap("analysis.forecast", "prediction", ["prediction", "monitoring"], evidence_fields=["forecast", "backtest", "interval", "observation"], risk_level="medium", requires_confirmation=True),
+    "forecast": _cap("analysis.forecast", "prediction", ["prediction", "monitoring"], evidence_fields=["forecast", "backtest", "interval", "observation"], risk_level="medium"),
     "regression_analysis": _cap("analysis.regression", "modeling", ["drivers", "prediction"], evidence_fields=["metrics", "feature_importance", "method", "validation"]),
-    "classification": _cap("analysis.classification", "modeling", ["prediction", "segmentation"], evidence_fields=["metrics", "class_metrics", "label_mapping", "method", "validation"], risk_level="medium", requires_confirmation=True),
+    "classification": _cap("analysis.classification", "modeling", ["prediction", "segmentation"], evidence_fields=["metrics", "class_metrics", "label_mapping", "method", "validation"], risk_level="medium"),
     "run_python": _cap("fallback.python", "fallback", ["custom"], risk_level="medium"),
     "ask_user_question": _cap("interaction.confirmation", "confirmation", ["confirmation"], risk_level="low"),
     "record_data_requirement": _cap("artifact.data_requirement", "analysis_artifact", ["planning"], evidence_fields=["required_data", "limitations"]),
     "record_analysis_spec": _cap("artifact.analysis_spec", "analysis_artifact", ["planning"], evidence_fields=["method_plan", "limitations"]),
-    "record_answer_targets": _cap("artifact.answer_targets", "analysis_artifact", ["planning"], evidence_fields=["delivery_id", "catalogue_ids"]),
-    "record_analysis_plan": _cap("artifact.analysis_plan", "analysis_artifact", ["planning"], evidence_fields=["method_plan", "visualization_strategy", "statistical_validation_plan"]),
     "record_evidence_record": _cap("artifact.evidence_record", "evidence", ["evidence"], evidence_fields=["claim", "method", "confidence"]),
     "task_create": _cap("workflow.task_create", "workflow", ["planning", "execution"]),
     "task_update": _cap("workflow.task_update", "workflow", ["execution"]),
@@ -428,8 +385,18 @@ def infer_groups_from_text(text: str) -> set[str]:
     return groups
 
 
+def field_uses(**roles):
+    """Combine fields already selected by a producer, without inferring roles."""
+    result = {}
+    for role, columns in roles.items():
+        for column in columns:
+            if column:
+                result.setdefault(column, set()).add(role)
+    return result
+
+
 class ToolDefinition:
-    __slots__ = ("name", "description", "func", "parameters", "origin", "recovery_hint", "requires", "capability")
+    __slots__ = ("name", "description", "func", "parameters", "origin", "recovery_hint", "requires", "capability", "declare", "input_fields")
 
     def __init__(
         self,
@@ -450,16 +417,79 @@ class ToolDefinition:
         self.recovery_hint = recovery_hint
         self.requires = requires or []
         self.capability = ToolCapability.from_dict(capability) if isinstance(capability, dict) else capability
+        self.declare = None
+        self.input_fields = None
 
-    def to_llm_schema(self) -> dict:
-        desc = self.description
+    def argument_schema(self) -> dict:
+        """One executable schema, constrained by the actual callable signature."""
+        from copy import deepcopy
+        import inspect
+        schema = deepcopy(self.parameters)
+        signature = inspect.signature(self.func)
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values()):
+            schema["additionalProperties"] = False
+        return schema
+
+    def argument_errors(self, params, *, partial=False) -> list[dict]:
+        from jsonschema import Draft7Validator, validators
+        import inspect
+        schema = self.argument_schema()
+        if partial:
+            schema.pop("required", None)
+        errors = []
+        # Executable integer arguments must match the Python callable contract.
+        # JSON Schema otherwise accepts 1.0, which reaches tools as a float.
+        validator = validators.extend(Draft7Validator, type_checker=
+            Draft7Validator.TYPE_CHECKER.redefine('integer', lambda checker, value: type(value) is int))
+        for error in validator(schema).iter_errors(params):
+            if error.validator == 'additionalProperties' and isinstance(error.instance, dict):
+                unknown = sorted(k for k in error.instance if k not in error.schema.get('properties', {})
+                    and not any(re.search(pattern,k) for pattern in error.schema.get('patternProperties', {})))
+                if unknown:
+                    errors.extend({'path':list(error.absolute_path)+[key], 'message':'Undeclared argument field.'} for key in unknown)
+                    continue
+            errors.append({'path':list(error.absolute_path), 'message':error.message})
+        if isinstance(params, dict):
+            signature = inspect.signature(self.func)
+            try:
+                (signature.bind_partial if partial else signature.bind)(**params)
+            except TypeError as exc:
+                errors.append({"path": [], "message": str(exc)})
+        return errors
+
+    def to_llm_schema(self, *, bound_parameters=None) -> dict:
+        from copy import deepcopy
+        desc = self.explanation()
         if self.origin != "native":
             desc = f"[{self.origin}] {desc}"
+        schema = self.argument_schema()
+        if bound_parameters:
+            errors = self.argument_errors(bound_parameters, partial=True)
+            if errors:
+                raise ValueError("Invalid accepted method parameters: " + json.dumps(errors, ensure_ascii=False))
+            # Accepted parameters are host-owned. Omission is legal; an explicit
+            # conflicting value cannot silently replace the accepted choice.
+            schema["required"] = [k for k in schema.get("required", []) if k not in bound_parameters]
+            for key, value in bound_parameters.items():
+                schema.setdefault("properties", {}).setdefault(key, {})["const"] = deepcopy(value)
         return {
             "name": self.name,
             "description": desc,
-            "parameters": self.parameters,
+            "parameters": schema,
         }
+
+    def explanation(self) -> str:
+        """One description source for SDK and discovery, with existing metadata."""
+        desc = self.description
+        cap = self.capability
+        if cap:
+            meaning = {k: v for k, v in {
+                'problem_types': cap.problem_types, 'input_contract': cap.input_contract,
+                'output_contract': cap.output_contract, 'evidence_fields': cap.evidence_fields,
+                'dependencies': cap.dependencies}.items() if v}
+            meaning.update(requires_confirmation=cap.requires_confirmation, risk_level=cap.risk_level)
+            desc += '\n能力与前提：' + json.dumps(meaning,ensure_ascii=False,separators=(',',':'))
+        return desc
 
 
 def _python_type_to_json(py_type: type) -> str:
@@ -644,6 +674,8 @@ class ToolRegistry:
         requires: Optional[list[str]] = None,
         capability: ToolCapability | dict[str, Any] | None = None,
         output_contract: dict[str, Any] | None = None,
+        declare: Callable | None = None,
+        input_fields: Callable | None = None,
     ) -> Callable:
         """装饰器，注册一个工具函数。
 
@@ -673,6 +705,8 @@ class ToolRegistry:
                 requires=requires or [],
                 capability=capability or DEFAULT_TOOL_CAPABILITIES.get(tool_name),
             )
+            self._tools[tool_name].declare = declare
+            self._tools[tool_name].input_fields = input_fields
             if output_contract is not None:
                 from copy import deepcopy
                 cap=deepcopy(self._tools[tool_name].capability) or ToolCapability(capability_id="analysis."+tool_name)
@@ -756,13 +790,13 @@ class ToolRegistry:
         """执行指定工具，返回 ToolResult。带前置条件检查、超时保护和中间件钩子。"""
         tool = self._tools.get(name)
         if tool is None:
-            return ToolResult(summary=json.dumps({"error": f"Unknown tool: {name}"}, ensure_ascii=False))
+            return ToolResult.from_str(json.dumps({"error": f"Unknown tool: {name}", "error_type": "unknown_tool",
+                "phase": "admission", "fault_scope": "call", "recoverability": "correct_proposal"}, ensure_ascii=False))
 
         # Validate the same contract sent to the model before invoking a tool.
         # In particular, JSON strings "false"/"20" must not silently become
         # truthy booleans or fail inside pandas after execution has begun.
-        from jsonschema import Draft7Validator
-        errors = list(Draft7Validator(tool.parameters).iter_errors(params))
+        errors = tool.argument_errors(params)
         if errors:
             if name == "record_evidence_record" and isinstance(params.get("record_json"), dict):
                 from data_agent.tools.evidence_input import validate_input
@@ -770,7 +804,9 @@ class ToolRegistry:
                 if evidence_error:
                     return ToolResult.from_str(json.dumps(evidence_error, ensure_ascii=False))
             return ToolResult.from_str(json.dumps({"error": "Invalid tool arguments; correct the listed fields without recomputing prior results.",
-                "error_type": "invalid_tool_arguments", "details": [{"path": list(e.path), "message": e.message} for e in errors]}, ensure_ascii=False))
+                "error_type": "invalid_tool_arguments", "code": "invalid_tool_arguments", "phase": "proposal",
+                "fault_scope": "call", "recoverability": "correct_proposal",
+                "details": errors}, ensure_ascii=False))
 
         # 前置条件检查
         if tool.requires:
@@ -780,6 +816,8 @@ class ToolRegistry:
                 return ToolResult(
                     summary=json.dumps({
                         "error": f"前置条件未满足: 需要先执行 {missing}",
+                        "error_type": "tool_prerequisite", "phase": "admission",
+                        "fault_scope": "call", "recoverability": "correct_proposal",
                         "requires": tool.requires,
                         "missing": missing,
                     }, ensure_ascii=False),
@@ -789,7 +827,8 @@ class ToolRegistry:
         # Before hooks
         for hook in self._before_hooks:
             try:
-                hook(name, params)
+                from copy import deepcopy
+                hook(name, deepcopy(params))
             except Exception:
                 pass
 
@@ -803,12 +842,14 @@ class ToolRegistry:
                 result = tool.func(**params)
 
             tool_result = _to_tool_result(result)
-            self._get_executed_tools().add(name)
+            if not tool_result.is_error:
+                self._get_executed_tools().add(name)
 
         except ToolTimeoutError:
             tool_result = ToolResult(
                 summary=json.dumps(
-                    {"error": f"Tool '{name}' timed out after {timeout}s"},
+                    {"error": f"Tool '{name}' timed out after {timeout}s", "error_type": "tool_timeout",
+                     "phase": "execution", "fault_scope": "turn", "recoverability": "stop"},
                     ensure_ascii=False,
                 )
             )
@@ -817,42 +858,28 @@ class ToolRegistry:
             from data_agent.agent.loop import UserConfirmationRequired as _UCC
             if isinstance(e, _UCC):
                 raise
-            tool_result = ToolResult(
-                summary=json.dumps({"error": str(e)}, ensure_ascii=False)
-            )
+            from data_agent.agent.publication.contracts import ContractError
+            if isinstance(e, ContractError):
+                tool_result = ToolResult.from_str(json.dumps(e.as_tool_error(), ensure_ascii=False))
+            else:
+                tool_result = ToolResult.from_str(json.dumps({"error": str(e), "error_type": getattr(e,'code',None) or "execution_failed",
+                    "phase": "execution", "fault_scope": "turn", "recoverability": "stop"}, ensure_ascii=False))
 
         duration_ms = (time.monotonic() - t0) * 1000
 
         # After hooks
         for hook in self._after_hooks:
             try:
-                hook(name, params, tool_result, duration_ms)
+                from copy import deepcopy
+                hook(name, deepcopy(params), deepcopy(tool_result), duration_ms)
             except Exception:
                 pass
 
         return tool_result
 
     def format_result(self, name: str, result: ToolResult) -> str:
-        """Format a tool result for LLM consumption, appending context-aware recovery hints."""
-        output = result.to_cli()
-        if not (output.startswith('{"error":') or output.startswith('{"error": ')):
-            return output
-
-        tool = self._tools.get(name)
-
-        # Priority 1: tool-specific recovery_hint
-        if tool and tool.recovery_hint:
-            hint = f"\n[恢复建议] {tool.recovery_hint}"
-        else:
-            # Priority 2: exception-type based hint
-            hint = _build_recovery_hint(output)
-
-        # Append fallback tool recommendations
-        if tool and tool.capability and tool.capability.fallback_tools:
-            fallbacks = ", ".join(tool.capability.fallback_tools)
-            hint += f"\n替代工具: {fallbacks}"
-
-        return f"{output}{hint}"
+        """The original result owns meaning and policy; no prose repair hints."""
+        return result.to_cli()
 
     def _run_with_timeout(self, func: Callable, params: dict, timeout: int) -> Any:
         """在线程池中运行工具函数，超时则取消。Windows 兼容。"""
@@ -893,7 +920,7 @@ def _tool_search_haystack(tool) -> str:
     fields (e.g. ``competing_hypotheses``) are the only English anchor for tools
     whose descriptions are Chinese.
     """
-    parts: list[str] = [tool.name, tool.description or ""]
+    parts: list[str] = [tool.name, tool.explanation()]
     for attr in ("parameters", "parameters_schema", "schema", "schema_overrides"):
         value = getattr(tool, attr, None)
         if isinstance(value, dict):
@@ -909,8 +936,8 @@ def _tool_search_haystack(tool) -> str:
     description=(
         "搜索可用工具。当当前工具列表中没有需要的工具时，"
         "用关键词搜索所有已注册工具的名称和描述，返回匹配结果。"
-        "返回全部匹配工具、总数与返回数；摘要最多200字符，截短会标明。"
-        "返回的工具会自动激活其所在分组。"
+        "返回全部匹配工具、总数与返回数，以及同源完整说明和真实参数合同。"
+        "下次请求可提供发现的工具；搜索本身不授予执行权限。"
     ),
     schema_overrides={
         "keyword": {"description": "搜索关键词（中文或英文）"},
@@ -927,11 +954,9 @@ def tool_search(keyword: str) -> str:
     registry._ensure_discovered()
 
     kw = keyword.lower().strip()
-    # Token coverage: every keyword token must appear in the normalized
-    # haystack. The historical whole-substring match could never hit
-    # snake_case identifiers from a spaced English phrase ("analysis plan"
-    # vs record_analysis_plan), which stranded the model without the plan
-    # tool (R21 GLM M04).
+    # A query contains independent search terms, not conjunctive execution
+    # requirements. Rank exact names and token coverage; one missing synonym
+    # must not hide an otherwise matching real capability.
     tokens = [token for token in re.split(r"[\s,;/]+", kw.replace("_", " ")) if token]
     matches = []
     for tool in registry._tools.values():
@@ -942,14 +967,15 @@ def tool_search(keyword: str) -> str:
         if kw and kw in tool.name.lower():
             score += 4  # exact whole-keyword hit on the name ranks first
         hit_tokens = sum(1 for token in tokens if token in haystack)
-        if tokens and hit_tokens == len(tokens):
+        if hit_tokens:
             score += 2 * hit_tokens
             score += 1 if kw in (tool.description or "").lower() else 0
         if score > 0:
             matches.append({
                 "name": tool.name,
-                "description": tool.description[:200],
-                "description_truncated": len(tool.description) > 200,
+                "description": tool.explanation(),
+                "description_truncated": False,
+                "tool_parameters": tool.argument_schema(),
                 "relevance": score,
             })
 

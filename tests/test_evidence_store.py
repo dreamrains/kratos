@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from data_agent.knowledge.evidence import EvidenceStore
 from data_agent.knowledge.models import EvidenceKind
 
@@ -100,6 +102,84 @@ def test_content_ref_cannot_escape_sessions_dir(tmp_path: Path):
 
     assert record is not None
     assert record.content == ""
+
+
+def test_reindex_unchanged_projection_keeps_original_rows_and_database_bytes(tmp_path: Path):
+    sessions = tmp_path / "sessions"
+    session = sessions / "unchanged"
+    session.mkdir(parents=True)
+    metadata = {"project_name": "sales", "saved_at": "2026-10-25 12:00:00"}
+    messages = [{"role": "user", "content": "Report the uploaded file records."}]
+    _write_json(session / "meta.json", metadata)
+    _write_json(session / "conversation.json", messages)
+    store = EvidenceStore(tmp_path / "knowledge", sessions_dir=sessions)
+    assert store.index_session("unchanged") == 1
+    with store.db.connect() as conn:
+        before = [dict(row) for row in conn.execute("SELECT * FROM evidence_records ORDER BY id")]
+    original_bytes = store.db.path.read_bytes()
+    (tmp_path / "index-before.sqlite3").write_bytes(original_bytes)
+
+    _write_json(session / "meta.json", dict(metadata, saved_at="2026-10-25 12:00:01"))
+    assert store.index_session("unchanged") == 1
+    with store.db.connect() as conn:
+        after = [dict(row) for row in conn.execute("SELECT * FROM evidence_records ORDER BY id")]
+    current_bytes = store.db.path.read_bytes()
+    (tmp_path / "index-after.sqlite3").write_bytes(current_bytes)
+    _write_json(tmp_path / "index-projections.json", {"before": before, "after": after})
+
+    assert before == after
+    assert before[0]["created_at"] == "2026-10-25 12:00:00"
+    assert current_bytes == original_bytes
+    assert store.get("ev_unchanged_0").content == messages[0]["content"]
+
+
+@pytest.mark.parametrize("change", ["content", "position", "rejected", "deleted"])
+def test_reindex_real_source_changes_replace_only_current_session_evidence(tmp_path: Path, change):
+    sessions = tmp_path / "sessions"
+    session = sessions / "changed"
+    other = sessions / "other"
+    session.mkdir(parents=True)
+    other.mkdir()
+    metadata = {"project_name": "sales", "saved_at": "2026-10-25 12:00:00"}
+    messages = [{"role": "user", "content": "fresh metric"},
+        {"role": "assistant", "content": "stable original"}]
+    _write_json(session / "meta.json", metadata)
+    _write_json(session / "conversation.json", messages)
+    _write_json(other / "conversation.json", [{"role": "user", "content": "other session original"}])
+    store = EvidenceStore(tmp_path / "knowledge", sessions_dir=sessions)
+    assert store.index_session("other") == 1 and store.index_session("changed") == 2
+    with store.db.connect() as conn:
+        before = {row["id"]: dict(row) for row in conn.execute("SELECT * FROM evidence_records")}
+    if change == "content":
+        messages[0]["content"] = "updated metric"
+    elif change == "position":
+        messages.insert(0, {"role": "assistant", "content": "new original position"})
+    elif change == "rejected":
+        messages[0]["publication_rejected"] = True
+    else:
+        messages.pop(0)
+    _write_json(session / "conversation.json", messages)
+    _write_json(session / "meta.json", dict(metadata, saved_at="2026-10-25 12:00:01"))
+
+    assert store.index_session("changed") == {"content": 2, "position": 3, "rejected": 1, "deleted": 1}[change]
+    with store.db.connect() as conn:
+        after = {row["id"]: dict(row) for row in conn.execute("SELECT * FROM evidence_records")}
+    assert after["ev_other_0"] == before["ev_other_0"]
+    if change in {"content", "rejected"}:
+        assert after["ev_changed_1"] == before["ev_changed_1"]
+    if change == "content":
+        assert store.get("ev_changed_0").content == "updated metric"
+        assert after["ev_changed_0"]["summary"] == "updated metric"
+        assert after["ev_changed_0"]["created_at"] == "2026-10-25 12:00:01"
+    elif change == "position":
+        assert store.get("ev_changed_1").content == "fresh metric"
+        assert after["ev_changed_1"]["content_ref"] == "changed:message:1"
+        assert store.get("ev_changed_2").content == "stable original"
+    elif change == "rejected":
+        assert store.get("ev_changed_0") is None
+    else:
+        assert store.get("ev_changed_1") is None
+        assert store.get("ev_changed_0").content == "stable original"
 
 
 def test_search_limit_and_missing_or_invalid_refs(tmp_path: Path):

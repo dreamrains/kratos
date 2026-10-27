@@ -1,0 +1,46 @@
+{
+  "status": "historical pre-edit originals; not an execution plan",
+  "head": "883297dad3fb1197b403c558516f6d4a74162ecb",
+  "documents": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 7828,
+      "sha256": "b6f76b6dcf0b73b148f6791c32ac07a4d0b8973f3a39e3d0b44b9ad6c4e4863d"
+    },
+    {
+      "path": "docs/product/trusted-answer-publication-requirements.md",
+      "bytes": 22738,
+      "sha256": "23958671a3df1229d50c61ecc5839139815787ffe529b8c76f1ccfcce92a34d0"
+    },
+    {
+      "path": "docs/product/data-agent-product-requirements.md",
+      "bytes": 40686,
+      "sha256": "f82d3dba7ae4e4baf24b972780aba5e65ebabd911560aa05180e27f5be9a4cdc"
+    },
+    {
+      "path": "docs/superpowers/specs/2026-09-30-trusted-answer-pipeline-redesign.md",
+      "bytes": 72273,
+      "sha256": "a0a1c30f5fbdbf4f3438da49a99516f953a35c9a12476c200ebda9500a647eed"
+    },
+    {
+      "path": "docs/superpowers/validation/2026-09-30-trusted-answer-pipeline-acceptance.md",
+      "bytes": 87982,
+      "sha256": "a71dac7276aec5c58669c3a06bf2c321527488129139801734d2e1a58c6b9b2e"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-09-22-analysis-agent-trust-reset-plan.md",
+      "bytes": 145448,
+      "sha256": "933b38931d7909d3d4cc313936385e7901c5c2c0442050a89955f99e83d98d3d"
+    },
+    {
+      "path": "docs/testing/acceptance-control-routes.md",
+      "bytes": 43569,
+      "sha256": "9a62a416fa131caec066286e815f2e408846e0be81a98ca631b22702e44c8b63"
+    },
+    {
+      "path": "docs/audit/2026-10-21-s5-refactor-handoff.md",
+      "bytes": 9177,
+      "sha256": "23ce1fa87b9242d03a96f640748a913c4d5e02a448b16b96f269a3138c93ba7c"
+    }
+  ]
+}

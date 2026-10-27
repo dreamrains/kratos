@@ -15,6 +15,10 @@ QUANTITIES = frozenset({"value", "rows", "count", "sum", "mean", "std", "min", "
 BUSINESS_PARAMETERS = frozenset({"formula_unit_columns","source_unit_columns","period_a", "period_b", "start_date", "end_date", "filters", "horizon", "forecast_periods", "forecast_date_col", "forecast_method", "forecast_output", "profile_compact", "readiness_intent", "diagnostic_output", "quality_output", "type_advice_output", "interpret_output", "comparison_date_col", "comparison_dimensions", "comparison_output", "comparison_formulas", "x_start", "x_end", "window_days", "chart_type", "scenario_points", "zero_values", "curve_weight_col", "curve_mature_through_col", "curve_value_scale", "curve_compare_weights", "curve_output", "correlation_method", "causal_method", "causal_output", "ab_method", "ab_design", "ab_unit", "ab_output", "unit_aggregation", "classification_method", "regression_method", "cv_folds", "model_algorithm", "model_output", "model_kind", "shap_aggregation", "shap_output", "simulation_mode", "goal_pct", "allocation_constraints", "simulation_dimension", "simulation_change_pct", "simulation_target", "simulation_dimension_value", "simulation_output", "simulation_feature_changes","funnel_mode","funnel_steps","funnel_dimension","funnel_window_hours","funnel_user_col","funnel_event_col","funnel_time_col","funnel_step_col","funnel_count_col","funnel_rate_cols","funnel_output","cohort_user_col","cohort_time_col","cohort_event_col","cohort_output","segmentation_features","segmentation_n_clusters","segmentation_output","topn_sort_by","topn_ascending","topn_n","preview_n","preview_output","topn_columns","topn_output","decomposition_dimension","decomposition_aggregation","decomposition_date_col","decomposition_output","factor_features","factor_unit_col","factor_time_col","factor_output","time_series_date_col","time_series_value_col","time_series_output","catalog_output","catalog_scope","file_scope","file_output","file_path","file_offset","file_limit","file_max_chars","file_pattern","file_sha256"})
 
 
+BUSINESS_PARAMETERS = BUSINESS_PARAMETERS | {'python_output'}
+BUSINESS_PARAMETERS = BUSINESS_PARAMETERS | {'transform_operation','transform_parameters','transform_output'}
+
+
 def _bounded_text(limit=128):
     return {"type":"string", "minLength":1, "maxLength":limit, "pattern":r"\S"}
 
@@ -23,6 +27,10 @@ def business_scope_schema(*, required=False, measurement=False, operation=None, 
     from .native import OPERATION_TOOLS
     names={"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":_bounded_text()}
     parameters={k:_bounded_text(512) for k in ("period_a","period_b","start_date","end_date","chart_type")}
+    parameters['python_output']=_bounded_text()
+    parameters['transform_operation']={'enum':['filter','select','rename','sort','group_aggregate','resample','pivot','merge']}
+    parameters['transform_parameters']={'type':'object','maxProperties':32}
+    parameters['transform_output']={'enum':['measurement_records','source_observation','resample_audit','confirmed_measurement','aggregate_measurement','derived_rows','columns']}
     parameters.update({k:{"type":"integer","minimum":1} for k in ("horizon","forecast_periods","window_days")})
     parameters.update({k:{"type":"number"} for k in ("x_start","x_end")})
     parameters["forecast_periods"]["maximum"]=365
@@ -164,7 +172,7 @@ def validate_business_scope(value, *, required=False, measurement=False, operati
     if errors:
         error=errors[0]
         code="business_quantity" if list(error.path)==["quantity"] else "business_parameters" if list(error.path)[:1]==["parameters"] else "business_scope"
-        raise ContractError(code, "/".join(map(str,error.path))+": "+error.message)
+        raise ContractError(code, "/".join(map(str,error.path))+": "+error.message, path=list(error.path))
     units=value.get("parameters",{}).get("source_unit_columns")
     if units and (not set(units).issubset(value.get("metrics",[])) or value.get("quantity") in {"rows","count","calendar_days"}):
         raise ContractError("source_unit_scope", "源单位映射必须属于当前明确度量，不能授予行数/记录数/日数币种。")
@@ -193,11 +201,12 @@ def _kind(claim):
     return "measurement"
 
 
-def catalogue(claims, artifacts=(), effects=()):
+def catalogue(claims, artifacts=(), effects=(), *, state=None):
     """Only callers that resolved native proofs may supply these objects."""
     from data_agent.agent.context import get_current_context
     ctx=get_current_context()
-    receipts={r["id"]:r for r in getattr(getattr(ctx,"analysis_state",None),"tool_receipts",[]) if r.get("id")}
+    owner = state if state is not None else getattr(ctx, "analysis_state", None)
+    receipts={r["id"]:r for r in getattr(owner,"tool_receipts",[]) if r.get("id")}
     def producing_ids(ids):
         return sorted({d for rid in ids for d in receipts.get(rid,{}).get("required_delivery_ids",[])})
     rows=[]
@@ -215,7 +224,7 @@ def catalogue(claims, artifacts=(), effects=()):
             metrics.update(set.intersection(*(set(r) for r in value)))
         if not product and isinstance(value,dict): metrics.update(k for k,v in value.items() if not isinstance(v,(dict,list)))
         quantity=product.get("quantity") if product else target.get("statistic")
-        if quantity in {"accounting_net","business_sum"}: quantity="value"
+        if quantity in {"accounting_net","business_sum","hypothesis_status"}: quantity="value"
         if claim.get("derivation",{}).get("operator")=="inclusive_calendar_days": quantity="calendar_days"
         if quantity is None:
             quantity={"diff":"difference","change_pct":"relative_change","day_count":"calendar_days", "row_count":"rows", "rows":"rows"}.get(path[-1],"value")
@@ -223,7 +232,9 @@ def catalogue(claims, artifacts=(), effects=()):
         declared=producing_ids(p["receipt_id"] for p in claim["basis_refs"])
         derivation=claim.get("derivation",{})
         if kind=="hypothesis" and ctx is not None and derivation.get("plan_id")== (ctx.analysis_state.analysis_plan or {}).get("id"):
-            declared=sorted(set(declared) | {d["id"] for r in ctx.analysis_state.answer_requirements if r.get("lifecycle_status")=="active" for d in r.get("necessary_deliveries",[]) if d["kind"]=="hypothesis"})
+            declared=sorted(set(declared) | {d["id"] for r in ctx.analysis_state.answer_requirements if r.get("lifecycle_status")=="active"
+                and (not derivation.get('business_requirement_id') or r.get('business_requirement_id')==derivation['business_requirement_id'])
+                for d in r.get("necessary_deliveries",[]) if d["kind"]=="hypothesis"})
         members=[claim["id"]]
         if target.get("tool")=="curve_fitting" and path==["points"]:
             members.extend(c["id"] for c in claims if c["id"]!=claim["id"] and c["basis_refs"][0]["receipt_id"]==claim["basis_refs"][0]["receipt_id"] and c["basis_refs"][0]["result_path"][:1]==["points"])
@@ -233,6 +244,7 @@ def catalogue(claims, artifacts=(), effects=()):
             "skills_binding":deepcopy(claim["basis_refs"][0].get("skills_binding")),
             "mcp_binding":deepcopy(claim["basis_refs"][0].get("mcp_binding")),
             "data_identities":deepcopy(identities),"metrics":sorted(metrics),"quantity":quantity,
+            "subject_data_identities":deepcopy(target.get("subject_data_identities")),
             "parameters":deepcopy(parameters) if product else {k:deepcopy(v) for k,v in parameters.items() if k in BUSINESS_PARAMETERS},
             "hypothesis_ids":[target["hypothesis_id"]] if target.get("hypothesis_id") else [],
             "receipt_ids":list(dict.fromkeys(p["receipt_id"] for p in claim["basis_refs"])),
@@ -266,6 +278,12 @@ def matches(delivery, row, expected, *, explicit=False):
     if "quantity" in scope and scope["quantity"]!=row["quantity"]: return False
     if not set(scope.get("hypothesis_ids",[])).issubset(row["hypothesis_ids"]): return False
     if any(row["parameters"].get(k)!=v for k,v in scope.get("parameters",{}).items()): return False
+    # A bounded observation cannot complete an unbounded original quantity.
+    # Producer choice may change; its real window/filter cannot disappear.
+    for key in ('period_a', 'period_b', 'start_date', 'end_date', 'filters'):
+        actual_range = row['parameters'].get(key)
+        if actual_range not in (None, '', [], {}) and key not in scope.get('parameters', {}):
+            return False
     if is_file_scope(scope):
         return delivery["kind"]=="table" and isinstance(row.get("file_binding"),dict) and not row["data_identities"] and not scope.get("datasets")
     if is_catalog_scope(scope) and scope["parameters"]["catalog_output"] in {"mcp_servers","mcp_health"}:
@@ -276,6 +294,9 @@ def matches(delivery, row, expected, *, explicit=False):
         return delivery["kind"]=="table" and isinstance(row.get("catalog_binding"),dict) and row["parameters"].get("catalog_scope")=="current_visible" and all(row["data_identities"].get(n)==expected.get(n) and n in expected for n in scope.get("datasets",[]))
     sources=scope.get("datasets",[])
     if any(n not in expected for n in sources): return False
+    subject = row.get("subject_data_identities")
+    if subject is not None and (set(subject) != set(sources) or any(subject[n] != expected[n] for n in sources)):
+        return False
     actual=row["data_identities"]
     authorized_roots={encode(o) for n in sources for o in expected[n].get("source_origins",[])}
     for name in sources:
@@ -288,7 +309,8 @@ def matches(delivery, row, expected, *, explicit=False):
     # sources need replayable host ancestry; generated file names grant nothing.
     if any(name not in sources and (not i.get("source_origins")
             or not {encode(o) for o in i["source_origins"]}.issubset(authorized_roots)
-            or not any(i.get("version_id")==expected[n].get("version_id") or expected[n].get("version_id") in i.get("ancestor_version_ids",[]) for n in sources))
+            or not any(i.get("version_id")==expected[n].get("version_id") or expected[n].get("version_id") in i.get("ancestor_version_ids",[])
+                or subject is not None and i.get("version_id") in expected[n].get("ancestor_version_ids",[]) for n in sources))
            for name,i in actual.items()): return False
     return True
 
@@ -338,15 +360,28 @@ def record_chart_delivery_failure(context, binding, arguments, structured_data, 
             raise
 
 
-def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=()):
-    rows=catalogue(claims,artifacts,effects); result={}
+def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=(), state=None):
+    rows=catalogue(claims,artifacts,effects,state=state); result={}
+    from data_agent.agent.context import get_current_context
+    ctx=get_current_context()
+    owner=state if state is not None else getattr(ctx,'analysis_state',None)
+    receipts={r['id']:r for r in getattr(owner,'tool_receipts',[])}
+    by_id={r['id']:r for r in getattr(owner,'business_roots',getattr(owner,'answer_requirements',requirements))}
     for req in requirements:
         if req.get("lifecycle_status")!="active": continue
         expected=req.get("source_data_identities",{})
         selected=req.get("catalogue_bindings",{})
+        scope_owned=set()
+        if req.get('confirmed_necessary_scope') and req.get('business_requirement_id'):
+            from .requirements import business_receipt_current
+            business=req['business_requirement_id']
+            scope_owned={rid for rid,r in receipts.items() if business_receipt_current(owner,r)
+                and any(by_id.get(q,{}).get('business_requirement_id')==business for q in r.get('requirement_ids',[]))}
         for delivery in req.get("necessary_deliveries",[]):
             if delivery["kind"] in OPEN_KINDS: continue
-            candidates=[r for r in rows if matches(delivery,r,expected,explicit=delivery["id"] in selected) and (not r.get("source_message_ref") or r["source_message_ref"]==req["source_message_ref"])]
+            candidates=[r for r in rows if matches(delivery,r,expected,explicit=delivery["id"] in selected
+                or bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(scope_owned))
+                and (not r.get("source_message_ref") or r["source_message_ref"]==req["source_message_ref"])]
             if delivery["id"] not in selected:
                 paths={c["id"]:c["basis_refs"][0]["result_path"] for c in claims}
                 # Whole products cover their internal cells; retain a specific
@@ -359,7 +394,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             from data_agent.agent.context import get_current_context
             ctx = get_current_context()
             from data_agent.agent.artifact_refs import trust_delivery_gap
-            trust_gap = trust_delivery_gap(getattr(ctx, "analysis_state", None), delivery, candidates) if ctx else None
+            trust_gap = trust_delivery_gap(getattr(ctx, "analysis_state", None), delivery) if ctx else None
             if trust_gap:
                 candidates = []
             gaps=[r["completion_gap"] for r in candidates if r["completion_gap"]]
@@ -371,8 +406,15 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                 gaps.extend({"status":"evidence_insufficient","reason":g["hypothesis_id"]+"："+g["reason"]} for g in missing)
             from data_agent.agent.context import get_current_context
             ctx=get_current_context()
-            associated={r["id"] for r in getattr(getattr(ctx,"analysis_state",None),"tool_receipts",[]) if delivery["id"] in r.get("required_delivery_ids",[])}
-            receipts={r["id"]:r for r in getattr(getattr(ctx,"analysis_state",None),"tool_receipts",[])}
+            owner = state if state is not None else getattr(ctx, "analysis_state", None)
+            associated={r["id"] for r in getattr(owner,"tool_receipts",[]) if delivery["id"] in r.get("required_delivery_ids",[])}
+            associated.update(rid for rid in scope_owned if any(
+                d.get('kind')==delivery['kind'] and d.get('scope')==delivery['scope']
+                for d in receipts[rid].get('execution_deliveries',[])))
+            aliases={rid:{d['id'] for d in receipts[rid].get('execution_deliveries',[])
+                if d.get('kind')==delivery['kind'] and d.get('scope')==delivery['scope']}
+                for rid in scope_owned}
+            receipts={r["id"]:r for r in getattr(owner,"tool_receipts",[])}
             def concerns_source(gap):
                 receipt=receipts.get(gap.get("receipt_id"),{})
                 sources=set(receipt.get("dataset_refs",[])) | set(receipt.get("data_identities",{}))
@@ -380,7 +422,9 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                           for v in [identity.get("version_id"),*identity.get("ancestor_version_ids",[])] if v}
                 required=set(delivery["scope"].get("datasets",[]))
                 return not required or bool(required & sources) or any(expected.get(n,{}).get("version_id") in versions for n in required)
-            invalid=[g for g in product_gaps if not candidates and g.get("receipt_id") in associated and (not g.get("delivery_ids") or delivery["id"] in g["delivery_ids"]) and concerns_source(g)]
+            invalid=[g for g in product_gaps if not candidates and g.get("receipt_id") in associated
+                and (not g.get("delivery_ids") or delivery["id"] in g["delivery_ids"]
+                     or bool(set(g['delivery_ids']) & aliases.get(g.get('receipt_id'),set()))) and concerns_source(g)]
             gaps.extend({"status":"failed" if g.get("code")=="result_contract_mismatch" else "evidence_insufficient","reason":"产物核验 ["+g.get("code","receipt_unavailable")+"]："+g["reason"]} for g in invalid)
             explicit_ids={c["id"] for c in claims if c.get("target",{}).get("business_product",{}).get("kind")}
             incompatible=[r for r in rows if r["id"] in explicit_ids and r["kind"]==delivery["kind"]
@@ -402,8 +446,13 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                     and failure.get("operation")==delivery["scope"].get("operation")):
                 gaps.append({"status":"failed","reason":"操作失败 ["+failure["code"]+"]："+failure["reason"]})
             if len(gaps)>1:gaps=[{"status":"failed" if any(g["status"]=="failed" for g in gaps) else "evidence_insufficient","reason":"；".join(dict.fromkeys(g["reason"] for g in gaps))}]
+            # Distinct executions retain their identities. Their number is
+            # presentation metadata, not another original completion duty.
+            producer_groups = {tuple(sorted(row['receipt_ids'])) for row in candidates}
+            alternatives = len(producer_groups) > 1 and delivery['id'] not in selected
             result[delivery["id"]]={"requirement_id":req["id"],"kind":delivery["kind"],"label":delivery["label"],
                 "catalogue_ids":[r["id"] for r in candidates],
+                "has_alternatives":alternatives,
                 "claim_ids":list(dict.fromkeys(c for r in candidates for c in r["claim_ids"])),
                 "artifact_ids":list(dict.fromkeys(a for r in candidates for a in r["artifact_ids"])),
                 "effect_ids":list(dict.fromkeys(e for r in candidates for e in r.get("effect_ids",[]))),

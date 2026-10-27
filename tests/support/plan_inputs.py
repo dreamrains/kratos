@@ -5,6 +5,31 @@ from data_agent.agent.publication.requirements import update_requirements
 from data_agent.session.history import push_message, load_canonical_history
 
 
+def declare_original_requirements(loop, request_id, proposals):
+    """Declare a test's explicit original oracle through the canonical owner.
+
+    No intent classifier, inferred span, latest-answer selection, execution or
+    business registration is performed here. Normal user chains use the actual
+    business transactions; isolated contract tests pass exact original spans.
+    """
+    from data_agent.agent.publication.requirements import target_datasets
+    loop._auto_save()
+    state=loop.context.analysis_state
+    ids=update_requirements(state,load_canonical_history(loop.session_id),request_id,
+        deepcopy(proposals),expected_revision=state.requirement_revision)
+    for req in state.answer_requirements:
+        if req['id'] not in ids:continue
+        identities={n:identity for n in target_datasets(req)
+            if (identity:=loop.context.workspace._publication_data_identity(n))}
+        if req.get('source_binding',{}).get('status')=='pending':
+            req['source_binding']['initial_data_identities']=identities
+        else:req.setdefault('source_data_identities',{}).update(identities)
+    loop.context.turn_requirement_ids=ids
+    loop.context.requirement_revision=state.requirement_revision
+    state.save()
+    return ids
+
+
 def bind_plan_fixture(state, plan):
     plan = deepcopy(plan)
     reference = "plan-fixture-" + uuid.uuid4().hex
@@ -57,4 +82,21 @@ def declare_goal_deliveries(loop, specs):
         for name in target_datasets(req):
             identity=loop.context.workspace._publication_data_identity(name)
             if identity and name not in expected: expected[name]=identity
+    # Isolated execution still needs the real immutable plan registration.
+    # It grants no workflow task or normal AgentLoop admission by itself.
+    from data_agent.tools.analysis_flow import _write_analysis_artifact
+    _write_analysis_artifact('analysis_plan', result.plan)
     return [d for d in result.plan["method_plan"][0]["required_deliveries"] if d["id"] not in {e["id"] for e in existing}]
+
+
+def comparison_goal_deliveries(dataset, metrics, period_a, period_b):
+    """Freeze the original test question's windows before any tool executes.
+
+    Inputs are the independent fixture oracle, never a returned producer scope.
+    Numeric columns, original data and all arithmetic assertions stay unchanged.
+    """
+    return [{'kind':'measurement','scope':{
+        'datasets':[dataset], 'quantity':quantity,
+        'parameters':{'period_a':period_a,'period_b':period_b},
+        **({'metrics':list(metrics)} if quantity in {'sum','difference','relative_change'} else {})}}
+        for quantity in ['sum','difference','relative_change','rows','calendar_days']]

@@ -9,7 +9,7 @@ from data_agent.agent.confirmation.runtime import build_action_registry,build_me
 from data_agent.agent.confirmation.service import ConfirmationService
 from data_agent.session.history import load_canonical_history
 from data_agent.agent.publication.runtime import snapshot_for_turn
-from data_agent.agent.publication.native import resolve_native_claims
+from data_agent.agent.publication.native import resolve_native_products
 from data_agent.agent.publication.renderer import claim_text
 from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
@@ -38,12 +38,16 @@ def setup_actual(engine,response="fraction",*,scenarios=False):
 @pytest.mark.parametrize("response,unit,expected",[("fraction","proportion","10%"),("percentage_points","percent","0.1%"),("skipped",None,"单位未知")])
 def test_real_confirmation_choice_controls_scale(engine,response,unit,expected):
     loop,_,rid,result,_=setup_actual(engine,response)
-    claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     point=next(c for c in claims if c["basis_refs"][0]["result_path"]==["points",6,"y"])
     assert point["value"]==result["points"][6]["y"]==.1 and point["unit"]==unit
     assert expected in claim_text(point)
     snapshot=snapshot_for_turn(loop)
-    answer=PublicationService(snapshot).publish(draft(snapshot)).as_dict()
+    from tests.test_trusted_publication_pipeline import accept_all
+    reviews=[]
+    def review(candidate):reviews.append(candidate);return accept_all(candidate)
+    answer=PublicationService(snapshot,auditor=review).publish(draft(snapshot)).as_dict()
+    assert len(reviews)==1 and answer["audit_status"]=="reviewed"
     assert expected in answer["body"] and answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(c["value"]==VALUES[c["basis_refs"][0]["result_path"][1]] for c in claims if len(c["basis_refs"][0]["result_path"])==3)
 
@@ -53,20 +57,20 @@ def test_stale_or_mismatched_receipt_cannot_inherit_confirmation(engine,mutation
     loop,_,rid,_,_=setup_actual(engine)
     if mutation=="version":
         loop.context.workspace.add("ret_a",pd.DataFrame({"day":range(1,8),"retention":VALUES[:-1]+[.2]}))
-        with pytest.raises(ValueError): resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+        with pytest.raises(ValueError): resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         return
     if mutation=="column":
         # A new actual result for another column cannot borrow the first choice.
         loop.context.workspace.add("ret_a",pd.DataFrame({"day":range(1,8),"retention":VALUES,"different":VALUES}))
         rid,_=execute(loop,"curve_fitting",{"name":"ret_a","x_col":"day","y_col":"different"})
-        assert all(c["unit"] is None for c in resolve_native_claims(session_id=loop.session_id,receipt_id=rid))
+        assert all(c["unit"] is None for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0])
     else:
         from data_agent.agent.publication.facts import _safe_path
         receipt=loop.context.analysis_state.tool_receipts[-1]
         original=_safe_path(receipt["detail_ref"]["path"])
         payload=json.loads(original.read_text("utf8"));payload["points"]=payload["points"][:-1]
         original.write_text(json.dumps(payload),encoding="utf8")
-        with pytest.raises(ValueError): resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+        with pytest.raises(ValueError): resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 def test_forged_binding_or_confirmation_context_cannot_gain_coverage(engine):
@@ -84,5 +88,5 @@ def test_forged_binding_or_confirmation_context_cannot_gain_coverage(engine):
     from data_agent.agent.confirmation.models import ConfirmationEvent
     changed=replace(record,version=record.version+1,data_version="dv_stale")
     store.append(ConfirmationEvent(event_id="changed_scope",confirmation_id=record.confirmation_id,session_id=loop.session_id,event_type="changed",version=changed.version,occurred_at=record.updated_at,record=changed))
-    point=next(c for c in resolve_native_claims(session_id=loop.session_id,receipt_id=rid) if c["basis_refs"][0]["result_path"]==["points",6,"y"])
+    point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
     assert point["unit"] is None and point["value"]==.1

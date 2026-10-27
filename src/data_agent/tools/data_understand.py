@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from data_agent.agent.publication.native import operation_deliveries
+
 import json
 import warnings as py_warnings
 from typing import Optional
@@ -11,8 +13,37 @@ import pandas as pd
 
 from data_agent.session.workspace import workspace
 from data_agent.tools._utils import get_df, persist_detail, validate_pandas_expr
-from data_agent.tools.registry import ToolResult, registry
+from data_agent.tools.registry import ToolResult, registry, field_uses
 from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
+from data_agent.agent.publication.deliveries import business_scope_schema
+
+
+def understanding_deliveries(context, arguments, tool):
+    """The selected diagnostic owns its products before any source read."""
+    parameter, outputs = {
+        'preview_data':('preview_output',('data','observation')),
+        'quick_profile':('diagnostic_output',('column_diagnostics',)),
+        'assess_readiness':('diagnostic_output',('column_diagnostics',)),
+        'detect_data_quality':('quality_output',('issues','column_diagnostics','observation')),
+        'interpret_dataset':('interpret_output',('columns_classified','column_role_basis','grain_basis','theme_basis',
+            'date_observation','time_range','analysis_signals','data_shape','suggested_analyses','cross_dataset_hints')),
+    }[tool]
+    parameters={}
+    if tool=='preview_data':parameters['preview_n']=arguments.get('n',10)
+    if tool=='quick_profile':parameters['profile_compact']=arguments.get('compact',False)
+    if tool=='assess_readiness':parameters['readiness_intent']=arguments.get('intent','')
+    datasets=[arguments['name']]
+    if tool=='interpret_dataset' and context.analysis_state is not None:
+        from data_agent.agent.publication.requirements import selected_business_owners
+        owners=selected_business_owners(context.analysis_state,context.turn_requirement_ids)
+        if len(owners)==1:
+            selected=next(iter(owners.values())).get('business_scope',{}).get('datasets',[])
+            if arguments['name'] in selected:
+                # Peer reads are original selected inputs, never the whole
+                # ambient workspace. The normal admission owns versions/guards.
+                datasets=list(selected)
+    return [{'kind':'table','scope':{'datasets':datasets,
+        'parameters':dict(parameters,**{parameter:output})}} for output in outputs]
 
 
 def _observed_date_scope(df: pd.DataFrame) -> dict:
@@ -28,21 +59,86 @@ def _observed_date_scope(df: pd.DataFrame) -> dict:
             "collection_cutoff": "unknown"} if columns else {}
 
 
+def describe_selection(arguments, schema):
+    """One producer-owned selection; metadata only, never reads cell values.
+
+    Omitted/None sum_columns preserves the legacy full profile. An explicit
+    array selects exactly those numeric columns; [] consumes no numeric field.
+    Required execution deliveries remain a subset of available diagnostics.
+    """
+    from data_agent.agent.publication.contracts import ContractError
+    if schema is None:
+        raise ContractError('dataset_missing', '所选数据对象不存在。', path=['name'], fault_scope='call', recoverability='correct_proposal')
+    full_profile = arguments.get('sum_columns') is None
+    requested = tuple(arguments.get('sum_columns') or ())
+    units = arguments.get('source_unit_columns') or {}
+    if set(units) - set(requested):
+        raise ContractError('unit_metric_selection', '单位字段须绑定本次明确选择的求和指标。', fault_scope='call', recoverability='correct_proposal')
+    for index, column in enumerate(requested):
+        if column not in schema:
+            raise ContractError('column_missing', '所选求和列不存在。', path=['sum_columns', index], fault_scope='call', recoverability='correct_proposal')
+        if not pd.api.types.is_numeric_dtype(schema[column]):
+            raise ContractError('column_type', '求和只接受当前数值列，不自动转换。', path=['sum_columns', index], fault_scope='call', recoverability='correct_proposal')
+    columns = tuple(schema) if full_profile else requested
+    numeric = tuple(column for column in columns if pd.api.types.is_numeric_dtype(schema[column]))
+    temporal = tuple(column for column in columns if pd.api.types.is_datetime64_any_dtype(schema[column]))
+    dimensions = tuple(column for column in columns if column not in numeric and column not in temporal)
+    return {'full_profile': full_profile, 'field_columns': columns,
+            'numeric_columns': numeric, 'time_columns': temporal, 'dimension_columns': dimensions,
+            'publish_rows': full_profile or arguments.get('record_count', False),
+            'required_rows': arguments.get('record_count', False),
+            'required_sum_columns': requested, 'source_unit_columns': units,
+            'has_date': any(pd.api.types.is_datetime64_any_dtype(dtype) for dtype in schema.values())}
+
+
+def describe_deliveries(context, arguments):
+    """Requested measurements, owned by this producer before it reads values."""
+    selection = describe_selection(arguments, context.workspace._native_input_schema(arguments['name']))
+    scopes = []
+    if selection['required_rows']:
+        scopes.append({'kind':'measurement', 'scope':{'datasets':[arguments['name']], 'quantity':'rows'}})
+        if selection['has_date']:
+            scopes.append({'kind':'measurement', 'scope':{'datasets':[arguments['name']], 'quantity':'calendar_days'}})
+    units = selection['source_unit_columns']
+    scopes.extend({'kind':'measurement', 'scope':{'datasets':[arguments['name']], 'metrics':[column], 'quantity':'sum',
+        **({'parameters':{'source_unit_columns':{column:units[column]}}} if column in units else {})}} for column in selection['required_sum_columns'])
+    return scopes
+
+
+def describe_input_fields(context, arguments):
+    name = arguments['name']
+    selection = describe_selection(arguments, context.workspace._native_input_schema(name))
+    # Follow the actual retained algorithm: numeric statistics, typed-time
+    # ranges, and value_counts grouping. Diagnostic output is no copy-role
+    # exemption. Row-only [] has none of these field-value dependencies;
+    # its separate optional date observation grants no full data coverage.
+    return {name: field_uses(numeric_value=selection['numeric_columns'],
+        time=selection['time_columns'], dimension=selection['dimension_columns'],
+        presence=selection['field_columns'])}
+
+
 @registry.register(
     name="describe_dataset",
+    input_fields=describe_input_fields,
     output_contract=MINIMAL_PRODUCT_CONTRACTS["describe_dataset"],
-    description="描述数据集的结构概览：字段名、类型、缺失率、基本统计。详细统计量自动持久化。",
+    declare=describe_deliveries,
+    schema_overrides={'record_count':{'type':'boolean'}, 'sum_columns':{'type':'array','maxItems':128,'uniqueItems':True,'items':{'type':'string','minLength':1}},
+        'source_unit_columns':business_scope_schema()['properties']['parameters']['properties']['source_unit_columns']},
+    description="数据集描述统计（describe dataset）：返回记录数（行数/rows）、字段类型与缺失，以及数值列合计（sum/总额）、均值、标准差和分位数。用于当前数据的基础核对；行数不证明业务实体去重，未知单位保持未知。探索概况不能代替原计划要求的正式计算；name为当前真实数据名，结果持久化供原回执核验。",
 )
-def describe_dataset(name: str) -> str:
+def describe_dataset(name: str, record_count: bool = False, sum_columns: list[str] = None, source_unit_columns: dict | None = None) -> str:
     df, err = get_df(name)
     if err:
         return err
 
+    selection = describe_selection(
+        {'name': name, 'record_count': record_count, 'sum_columns': sum_columns,
+         'source_unit_columns': source_unit_columns}, df.dtypes.to_dict())
     rows, cols = df.shape
     summary_fields = []
     detail_fields = []
 
-    for col in df.columns:
+    for col in selection['field_columns']:
         dtype = str(df[col].dtype)
         missing_count = int(df[col].isnull().sum())
         missing_pct = round(missing_count / rows * 100, 2) if rows > 0 else 0
@@ -104,6 +200,9 @@ def describe_dataset(name: str) -> str:
         "fields": summary_fields,
         "field_statistics": detail_fields,
         "observation_window": _observed_date_scope(df),
+        "limitations": ["记录数为当前读取表的行数；未作业务实体去重或业务唯一性核验。",
+            "数值合计为原始数值求和（逐列跳过缺失值），未调整退款、取消等业务口径；字段单位未声明时保持未知。",
+            "仅描述当前读取范围；本次描述统计未执行因果识别、统计推断或预测验证。"],
     }
 
     return json.dumps(summary, ensure_ascii=False, indent=2)
@@ -173,6 +272,7 @@ def _quality_result(df: pd.DataFrame, name: str) -> dict:
 
 @registry.register(
     name="detect_data_quality",
+    declare=lambda context,arguments:understanding_deliveries(context,arguments,"detect_data_quality"),
     description="基础质量诊断：缺失、重复行、有观测的常量列、非有限数及有限观测的1.5×IQR。公开逐列有效/排除数和未舍入边界；无范围或IQR为0时不作异常判定。诊断不表示数据已就绪或记录必然错误。",
     output_contract=MINIMAL_PRODUCT_CONTRACTS["detect_data_quality"],
 )
@@ -198,6 +298,7 @@ def _preview_result(df: pd.DataFrame, name: str, n: int = 10) -> dict:
 
 @registry.register(
     name="preview_data",
+    declare=lambda context,arguments:understanding_deliveries(context,arguments,"preview_data"),
     description="按数据集当前顺序预览前 N 行，n 仅支持 1—50 的整数（默认10）。公开请求行数、实际返回行数和源表总行数；预览不表示全表交付或随机抽样。",
     schema_overrides={"n": {"minimum": 1, "maximum": 50}},
     output_contract=MINIMAL_PRODUCT_CONTRACTS["preview_data"],
@@ -212,8 +313,34 @@ def preview_data(name: str, n: int = 10) -> ToolResult | str:
     return ToolResult(summary=f"前行预览：请求 {n} 行，实际返回 {result['rows']} 行，源表共 {len(df)} 行。仅当前顺序预览，不表示全表交付。\n" + df.head(n).to_string(), data=result)
 
 
+def expression_input_fields(expression, columns):
+    """The existing restricted pandas expression's actual column names."""
+    import ast
+    if validate_pandas_expr(expression):
+        return set()
+    return {node.id for node in ast.walk(ast.parse(expression, mode='eval'))
+            if isinstance(node, ast.Name) and node.id in columns}
+
+
+def derived_field_input_fields(context, arguments):
+    name = arguments['name']
+    frame = context.workspace.get(name)
+    return {} if frame is None else {name: expression_field_uses(arguments['expression'], frame)}
+
+
+def expression_field_uses(expression, frame):
+    uses = {}
+    for column in expression_input_fields(expression, frame.columns):
+        role = ('numeric_value' if pd.api.types.is_numeric_dtype(frame[column])
+                else 'time' if pd.api.types.is_datetime64_any_dtype(frame[column]) else 'dimension')
+        uses[column] = {role}
+    return uses
+
+
 @registry.register(
     name="derive_field",
+    input_fields=derived_field_input_fields,
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"derive_field"),
     capability={"capability_id":"data.derive_field","category":"data_transform"},
     output_contract=MINIMAL_PRODUCT_CONTRACTS["derive_field"],
     description="从已有字段派生新列。expression 仅支持列引用、算术、比较、布尔运算，如 'revenue / users'；不支持函数调用、np.select/np.where 或 import。复杂条件请用受限 run_python 分析或已有 transform_data 操作。",
@@ -319,6 +446,7 @@ def _has_aggregate_keywords(columns_info: list[dict]) -> bool:
 
 @registry.register(
     name="quick_profile",
+    declare=lambda context,arguments:understanding_deliveries(context,arguments,"quick_profile"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["quick_profile"],
     description=(
         "一次性获取结构、类型推断和列级基础诊断；空表明确无可分析记录，其他问题为诊断警告。具体方法前提由所选方法及实际使用列核验。"
@@ -521,6 +649,7 @@ def _quick_profile_result(df,name,compact=False):
 
 @registry.register(
     name="assess_readiness",
+    declare=lambda context,arguments:understanding_deliveries(context,arguments,"assess_readiness"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["assess_readiness"],
     description=(
         "报告时间粒度、样本量提示、逐列缺失与非有限值、常量列及数据时效性等基础诊断。"
@@ -1011,6 +1140,7 @@ def _interpret_result(df: pd.DataFrame, name: str, other_dfs: dict) -> dict:
 
 @registry.register(
     name="interpret_dataset",
+    declare=lambda context,arguments:understanding_deliveries(context,arguments,"interpret_dataset"),
     output_contract=MINIMAL_PRODUCT_CONTRACTS["interpret_dataset"],
     description="解释列角色、行业主题、粒度及跨表线索的启发候选，公开规则依据和日期解析范围；具体方法可行性另核真实前提，不改变原列。",
 )

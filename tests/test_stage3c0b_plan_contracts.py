@@ -6,7 +6,7 @@ from data_agent.agent.analysis_plan_contracts import (
     STAGE3C0B_CONTRACT_VERSION,
     validate_analysis_plan_contract,
 )
-from data_agent.tools.analysis_flow import record_analysis_plan
+from data_agent.tools.analysis_flow import commit_analysis_plan
 
 
 def _contract(dataset: str, contract_id: str) -> dict:
@@ -200,29 +200,16 @@ def test_rejects_synthesis_with_too_many_hard_dependencies():
     assert result.error_type == "too_many_required_evidence_dependencies"
 
 
-def test_record_analysis_plan_rejects_legacy_stage3c0b_execution(monkeypatch):
+def test_host_plan_commit_requires_current_session_before_writing(monkeypatch):
+    writes = []
     monkeypatch.setattr("data_agent.tools.analysis_flow._current_state", lambda: None)
-    monkeypatch.setattr(
-        "data_agent.tools.analysis_flow._write_analysis_artifact",
-        lambda kind, payload: {"saved": "artifact.json", "type": kind, "payload": payload},
-    )
-
-    result = json.loads(record_analysis_plan(json.dumps({
-        "goal": "Analyze files",
-        "method_plan": [{"step_id": "s1"}],
-        "visualization_strategy": "none",
-    })))
-
-    assert result["error_type"] == "legacy_plan_display_only"
+    monkeypatch.setattr("data_agent.tools.analysis_flow._write_analysis_artifact", lambda *a: writes.append(a))
+    with pytest.raises(ValueError, match="current session"):
+        commit_analysis_plan({"goal": "Analyze files", "method_plan": [{"step_id": "s1"}], "visualization_strategy": "none"})
+    assert writes == []
 
 
-def test_record_analysis_plan_persists_valid_stage3c0b_plan(monkeypatch):
-    monkeypatch.setattr("data_agent.tools.analysis_flow._current_state", lambda: None)
-    monkeypatch.setattr(
-        "data_agent.tools.analysis_flow._write_analysis_artifact",
-        lambda kind, payload: {"saved": "artifact.json", "type": kind, "payload": payload},
-    )
-
+def test_host_plan_transaction_persists_valid_stage3c0b_plan(bound_goal_plan, tmp_path, monkeypatch):
     payload = {
         "requirement_revision": 0,
         "contract_version": STAGE3C0B_CONTRACT_VERSION,
@@ -245,11 +232,20 @@ def test_record_analysis_plan_persists_valid_stage3c0b_plan(monkeypatch):
         "visualization_strategy": [],
     }
 
-    result = json.loads(record_analysis_plan(json.dumps(payload)))
-
-    assert result["analysis_plan_id"]
-    assert result["state_stage"] if "state_stage" in result else True
-    assert "error" not in result
+    from data_agent.agent.context import AgentContext, use_agent_context
+    from data_agent.session.workspace import Workspace
+    from data_agent.session.task_manager import task_manager as manager
+    from tests.support.plan_inputs import bind_plan_fixture
+    state, _ = bound_goal_plan
+    state.dataset_contracts = [_contract("banner", "contract_banner")]
+    payload = bind_plan_fixture(state, payload)
+    monkeypatch.setattr(manager, "_dir", tmp_path / "valid-tasks")
+    monkeypatch.setattr(manager, "_next_id_val", 0)
+    with use_agent_context(AgentContext(session_id=state.session_id, analysis_state=state, workspace=Workspace())):
+        result = commit_analysis_plan(payload)
+    assert result["plan"]["id"] == state.analysis_plan["id"]
+    assert result["plan"]["method_plan"][0]["dataset_contract_ids"] == ["contract_banner"]
+    assert result["workflow"]["task_ids"]
 
 
 def _dependency_plan(graph: dict[str, list[str]]) -> dict:
@@ -314,20 +310,20 @@ def test_dependency_graph_accepts_forward_references_and_independent_fan_in():
     assert plan["method_plan"][0]["required_evidence_step_ids"] == ["a", "b"]
 
 
-def test_registered_plan_rejects_missing_dependency_before_writing(monkeypatch):
-    from data_agent.tools.registry import registry
-
+def test_host_plan_rejects_missing_dependency_before_writing(bound_goal_plan, monkeypatch):
+    from copy import deepcopy
+    from data_agent.agent.publication.contracts import ContractError
+    state, original = bound_goal_plan
+    state.dataset_contracts = [_contract("a", "contract_a")]
+    plan = deepcopy(original)
+    plan["method_plan"][1]["required_evidence_step_ids"] = ["absent"]
     writes = []
-    monkeypatch.setattr("data_agent.tools.analysis_flow._current_state", lambda: None)
-    monkeypatch.setattr("data_agent.tools.analysis_flow._write_analysis_artifact",
-                        lambda *args: writes.append(args) or {})
-    monkeypatch.setattr("data_agent.tools.task_tools.create_workflow_tasks_from_spec",
-                        lambda *args: writes.append(args) or {})
-    result = registry.execute("record_analysis_plan", {
-        "plan_json": _dependency_plan({"summary": ["absent"]}),
-    })
-    payload = json.loads(result.summary)
-    assert payload.get("error_type") == "unknown_evidence_dependency", payload
+    monkeypatch.setattr("data_agent.tools.analysis_flow._current_state", lambda: state)
+    monkeypatch.setattr("data_agent.tools.analysis_flow._write_analysis_artifact", lambda *args: writes.append(args))
+    monkeypatch.setattr("data_agent.tools.task_tools.create_workflow_tasks_from_spec", lambda *args: writes.append(args))
+    with pytest.raises(ContractError) as caught:
+        commit_analysis_plan(plan)
+    assert caught.value.code == "unknown_evidence_dependency"
     assert writes == []
 
 
@@ -425,34 +421,32 @@ def test_plan_tool_commits_once_and_rolls_back_a_failed_goal_save(bound_goal_pla
     from copy import deepcopy
     from data_agent.agent.context import AgentContext, use_agent_context
     from data_agent.session.workspace import Workspace
-    from data_agent.session.task_manager import TaskManager
-    import data_agent.tools.task_tools as task_tools
+    from data_agent.session.task_manager import task_manager as manager
     state, plan = bound_goal_plan
     state.dataset_contracts = [_contract("a", "contract_a")]
-    manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    monkeypatch.setattr(task_tools, "task_manager", manager)
-    monkeypatch.setattr("data_agent.session.task_manager.task_manager", manager)
+    monkeypatch.setattr(manager, "_dir", tmp_path / "tasks")
+    monkeypatch.setattr(manager, "_next_id_val", 0)
     ctx = AgentContext(session_id=state.session_id, analysis_state=state, workspace=Workspace())
     revision = state.requirement_revision
     with use_agent_context(ctx):
-        first = json.loads(record_analysis_plan(plan))
+        first = commit_analysis_plan(plan)
         assert "error" not in first, first
-        assert len(first["required_deliveries"]) == 2
+        assert sum(len(step["required_deliveries"]) for step in first["plan"]["method_plan"]) == 2
         assert state.requirement_revision == revision + 1
         plan["requirement_revision"] = state.requirement_revision
-        second = json.loads(record_analysis_plan(plan))
+        second = commit_analysis_plan(plan)
         assert "error" not in second, second
-        assert first["analysis_plan_id"] == second["analysis_plan_id"]
+        assert first["plan"]["id"] == second["plan"]["id"]
         assert first["workflow"]["task_ids"] == second["workflow"]["task_ids"]
         assert state.requirement_revision == revision + 1
         tasks = manager.list_active_for_scope(session_id=state.session_id, project_name="")
-        assert all(t["plan_sha256"] == first["plan_sha256"] and t["required_delivery_ids"] for t in tasks)
+        assert all(t["plan_sha256"] == first["plan"]["plan_sha256"] and t["required_delivery_ids"] for t in tasks)
         before = deepcopy((state.answer_requirements, state.requirement_revision, state.analysis_plan, state.analysis_spec, state.goal, state.stage))
         task_bytes={p.name:p.read_bytes() for p in manager.dir.glob("*.json")}
         plan["goal"] = "Different presentation of the same execution"
         monkeypatch.setattr(state, "save", lambda: (_ for _ in ()).throw(OSError("simulated disk error")))
         with pytest.raises(OSError, match="simulated disk error"):
-            record_analysis_plan(plan)
+            commit_analysis_plan(plan)
         assert (state.answer_requirements, state.requirement_revision, state.analysis_plan, state.analysis_spec, state.goal, state.stage) == before
         assert {p.name:p.read_bytes() for p in manager.dir.glob("*.json")}==task_bytes
 
@@ -561,12 +555,14 @@ def test_delivery_limits_bound_each_original_goal_and_execution_step(bound_goal_
     {"datasets":["orders"],"quantity":"mean","parameters":{"window_days":"seven"}},
     {"datasets":["orders"],"quantity":"mean","surprise":True},
 ])
-def test_s1_public_schema_rejects_the_same_invalid_business_scope(scope):
+def test_host_schema_rejects_the_same_invalid_business_scope(scope):
     from jsonschema import Draft7Validator
     from data_agent.tools import discover_tools
     from data_agent.tools.registry import registry
     discover_tools()
-    schema=registry.get("record_analysis_plan").parameters["properties"]["plan_json"]
+    from data_agent.agent.analysis_plan_contracts import analysis_plan_schema
+    assert registry.get("record_analysis_plan") is None
+    schema=analysis_plan_schema()
     plan={"contract_version":STAGE3C0B_CONTRACT_VERSION,"requirement_revision":0,"goal":"Amount mean","visualization_strategy":[],"method_plan":[{"goal":"Amount mean","expected_output":"Mean","evidence_requirements":["receipt"],"dataset_inputs":["orders"],"required_deliveries":[{"requirement_id":"rq_mean","kind":"measurement","label":"Amount mean","scope":scope}]}]}
     assert list(Draft7Validator(schema).iter_errors(plan)), scope
     assert not validate_analysis_plan_contract(plan).ok
@@ -592,7 +588,7 @@ def test_s1_same_scope_append_preserves_original_delivery_and_history(bound_goal
 
 
 @pytest.mark.parametrize("fault",[None,"visualization_string","unknown_step","wire_string"])
-def test_s1_public_whole_plan_shape_matches_host_contract(bound_goal_plan,fault):
+def test_host_whole_plan_shape_matches_commit_contract(bound_goal_plan,fault):
     from copy import deepcopy
     from jsonschema import Draft7Validator
     from data_agent.tools import discover_tools
@@ -603,12 +599,13 @@ def test_s1_public_whole_plan_shape_matches_host_contract(bound_goal_plan,fault)
     if fault=="visualization_string": plan["visualization_strategy"]="none"
     if fault=="unknown_step": plan["method_plan"][0]["unknown"]=True
     if fault=="wire_string": plan=json.dumps(plan)
-    schema=registry.get("record_analysis_plan").parameters["properties"]["plan_json"]
+    from data_agent.agent.analysis_plan_contracts import analysis_plan_schema
+    assert registry.get("record_analysis_plan") is None
+    schema=analysis_plan_schema()
     assert bool(list(Draft7Validator(schema).iter_errors(plan))) == (fault is not None)
     if fault!="wire_string": assert _validate_bound(state,plan).ok == (fault is None)
     else:
-        result=registry.execute("record_analysis_plan",{"plan_json":plan}).data
-        assert result["error_type"]=="invalid_tool_arguments"
+        assert registry.get("record_analysis_plan") is None  # No retired wire adapter is restored.
 
 
 @pytest.mark.parametrize("kind",["measurement","table","series","fit","forecast","scenario","hypothesis","chart","artifact","knowledge","interpretation","limitation","conditional_action"])

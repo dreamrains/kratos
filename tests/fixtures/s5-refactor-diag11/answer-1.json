@@ -1,0 +1,1959 @@
+{
+  "answer_id": "ans_b214ff958918c2d2721f7e3a17c56cf2269b31627aca7f4114e8da3352c2dfda",
+  "artifact_refs": [],
+  "audit_status": "unavailable",
+  "body": "amount：sum：120（单位未知）；M01-sales；当前回执读取范围；原工具计算粒度；仅描述当前观测；未授予因果、统计推断或外推验证\n\n记录数：12 条；M01-sales；当前回执读取范围；原工具计算粒度；仅描述当前观测；未授予因果、统计推断或外推验证\n\n请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。：部分完成；部分开放说明未核；下一步建议未核。",
+  "content_sha256": "sha256:1476dad87c0892322778e519b7ea6bfda8fd2dd4893533eb88ded6f0982cb4c5",
+  "draft_digest": "sha256:54391ca857745af3fc2d6f8557096cd0bfe6b3141da03743bcc19440b946358e",
+  "issues": [
+    {
+      "code": "typed_audit_required",
+      "part_id": "s2p0",
+      "path": [],
+      "phase": "audit",
+      "reason": "审核须由唯一submit_review通道返回。",
+      "requirement_ids": [
+        "rq_c686869be3f438251872"
+      ]
+    },
+    {
+      "code": "typed_audit_required",
+      "part_id": "s3p0",
+      "path": [],
+      "phase": "audit",
+      "reason": "审核须由唯一submit_review通道返回。",
+      "requirement_ids": [
+        "rq_c686869be3f438251872"
+      ]
+    },
+    {
+      "code": "typed_audit_required",
+      "part_id": "s4p0",
+      "path": [],
+      "phase": "audit",
+      "reason": "审核须由唯一submit_review通道返回。",
+      "requirement_ids": [
+        "rq_c686869be3f438251872"
+      ]
+    }
+  ],
+  "render_trace": [
+    {
+      "disposition": "accepted",
+      "end": 71,
+      "kind": "claim",
+      "part_id": "s0p0",
+      "reason": "",
+      "ref": "c_b2b26096fdb8350f11cb9b8a",
+      "rendered_text": "amount：sum：120（单位未知）；M01-sales；当前回执读取范围；原工具计算粒度；仅描述当前观测；未授予因果、统计推断或外推验证",
+      "requirement_ids": [
+        "rq_c686869be3f438251872"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 132,
+      "kind": "claim",
+      "part_id": "s1p0",
+      "reason": "",
+      "ref": "c_9c81df360a0a109e31c34c88",
+      "rendered_text": "记录数：12 条；M01-sales；当前回执读取范围；原工具计算粒度；仅描述当前观测；未授予因果、统计推断或外推验证",
+      "requirement_ids": [
+        "rq_c686869be3f438251872"
+      ],
+      "start": 73
+    },
+    {
+      "claim_refs": [
+        "c_9c81df360a0a109e31c34c88",
+        "c_2a01a483c2003945d5776537",
+        "c_10c1746f24df50a39405bb6c",
+        "c_8f60de45484107dc8c5e987b",
+        "c_afab5e2458f0b26adaee4151",
+        "c_a6666476432ea6176ad66581",
+        "c_444838ecfe9a0ccd1edbde49",
+        "c_5ccc9d71f768239fa2c9d261",
+        "c_d327dbabf9dc15d93da09ef3",
+        "c_e6ce83493542d2bc2bce41b0",
+        "c_e800ce1fea33a28afd250c25",
+        "c_384f2ce63e2b66b2d89fb5c7",
+        "c_83718dbeb01915a376f9607f",
+        "c_3c401e28ab83cea5cf36e67d",
+        "c_df21dc4e36476a2f9bb0e286",
+        "c_debade0e09f7872fe4fc403c",
+        "c_b2b26096fdb8350f11cb9b8a",
+        "c_8818da16b0bcc066a1deea62",
+        "c_20c79990d4a48423977fdef7",
+        "c_96cd7bf60b507364fee2ad50",
+        "c_e9a952d9caae3968d74322d7",
+        "c_737301d71f70148bbca10e7e",
+        "c_e241923245aba9ea2dc3fac2",
+        "c_ad0f4063607b5624f653a1ed"
+      ],
+      "disposition": "unassessed",
+      "end": null,
+      "kind": "text",
+      "part_id": "s2p0",
+      "purpose": "interpretation",
+      "reason": "开放片段审核不可用。",
+      "ref": null,
+      "rendered_text": null,
+      "requirement_ids": [
+        "rq_c686869be3f438251872"
+      ],
+      "semantic_reviewed": false,
+      "start": null
+    },
+    {
+      "claim_refs": [
+        "c_9c81df360a0a109e31c34c88",
+        "c_2a01a483c2003945d5776537",
+        "c_10c1746f24df50a39405bb6c",
+        "c_8f60de45484107dc8c5e987b",
+        "c_afab5e2458f0b26adaee4151",
+        "c_a6666476432ea6176ad66581",
+        "c_444838ecfe9a0ccd1edbde49",
+        "c_5ccc9d71f768239fa2c9d261",
+        "c_d327dbabf9dc15d93da09ef3",
+        "c_e6ce83493542d2bc2bce41b0",
+        "c_e800ce1fea33a28afd250c25",
+        "c_384f2ce63e2b66b2d89fb5c7",
+        "c_83718dbeb01915a376f9607f",
+        "c_3c401e28ab83cea5cf36e67d",
+        "c_df21dc4e36476a2f9bb0e286",
+        "c_debade0e09f7872fe4fc403c",
+        "c_b2b26096fdb8350f11cb9b8a",
+        "c_8818da16b0bcc066a1deea62",
+        "c_20c79990d4a48423977fdef7",
+        "c_96cd7bf60b507364fee2ad50",
+        "c_e9a952d9caae3968d74322d7",
+        "c_737301d71f70148bbca10e7e",
+        "c_e241923245aba9ea2dc3fac2",
+        "c_ad0f4063607b5624f653a1ed"
+      ],
+      "disposition": "unassessed",
+      "end": null,
+      "kind": "text",
+      "part_id": "s3p0",
+      "purpose": "limitation",
+      "reason": "开放片段审核不可用。",
+      "ref": null,
+      "rendered_text": null,
+      "requirement_ids": [
+        "rq_c686869be3f438251872"
+      ],
+      "semantic_reviewed": false,
+      "start": null
+    },
+    {
+      "claim_refs": [
+        "c_9c81df360a0a109e31c34c88",
+        "c_2a01a483c2003945d5776537",
+        "c_10c1746f24df50a39405bb6c",
+        "c_8f60de45484107dc8c5e987b",
+        "c_afab5e2458f0b26adaee4151",
+        "c_a6666476432ea6176ad66581",
+        "c_444838ecfe9a0ccd1edbde49",
+        "c_5ccc9d71f768239fa2c9d261",
+        "c_d327dbabf9dc15d93da09ef3",
+        "c_e6ce83493542d2bc2bce41b0",
+        "c_e800ce1fea33a28afd250c25",
+        "c_384f2ce63e2b66b2d89fb5c7",
+        "c_83718dbeb01915a376f9607f",
+        "c_3c401e28ab83cea5cf36e67d",
+        "c_df21dc4e36476a2f9bb0e286",
+        "c_debade0e09f7872fe4fc403c",
+        "c_b2b26096fdb8350f11cb9b8a",
+        "c_8818da16b0bcc066a1deea62",
+        "c_20c79990d4a48423977fdef7",
+        "c_96cd7bf60b507364fee2ad50",
+        "c_e9a952d9caae3968d74322d7",
+        "c_737301d71f70148bbca10e7e",
+        "c_e241923245aba9ea2dc3fac2",
+        "c_ad0f4063607b5624f653a1ed"
+      ],
+      "disposition": "unassessed",
+      "end": null,
+      "kind": "text",
+      "part_id": "s4p0",
+      "purpose": "conditional_action",
+      "reason": "开放片段审核不可用。",
+      "ref": null,
+      "rendered_text": null,
+      "requirement_ids": [
+        "rq_c686869be3f438251872"
+      ],
+      "semantic_reviewed": false,
+      "start": null
+    },
+    {
+      "disposition": "accepted",
+      "end": 203,
+      "kind": "gap",
+      "part_id": "gap:rq_c686869be3f438251872",
+      "reason": "审核须由唯一submit_review通道返回。 开放片段审核不可用。",
+      "ref": "rq_c686869be3f438251872",
+      "rendered_text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。：部分完成；部分开放说明未核；下一步建议未核。",
+      "requirement_ids": [
+        "rq_c686869be3f438251872"
+      ],
+      "start": 134
+    }
+  ],
+  "requirement_outcomes": [
+    {
+      "reason": "审核须由唯一submit_review通道返回。 开放片段审核不可用。",
+      "requirement_id": "rq_c686869be3f438251872",
+      "source_turn": "msg_e61acdae06374052949e9716032459c8",
+      "status": "partial"
+    }
+  ],
+  "schema": "answer_bindings.v3",
+  "session_id": "8bd566a614e9",
+  "snapshot_digest": "sha256:aaca1d3a783d6130cd1888deb8ade1f76d29164e3c5ecc1f82a843f5d2f49a49",
+  "source_snapshot": {
+    "artifacts": [],
+    "claims": [
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "shape",
+              "rows"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_9c81df360a0a109e31c34c88",
+        "label": "记录数",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [],
+            "parameters": {},
+            "quantity": "rows"
+          },
+          "dataset": "M01-sales",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "rows",
+          "tool": "describe_dataset"
+        },
+        "unit": "条",
+        "value": 12
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "observation_window",
+              "columns",
+              "date"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "derivation": {
+          "operand_paths": [
+            [
+              "observation_window",
+              "columns",
+              "date",
+              "min"
+            ],
+            [
+              "observation_window",
+              "columns",
+              "date",
+              "max"
+            ]
+          ],
+          "operator": "inclusive_calendar_days"
+        },
+        "id": "c_2a01a483c2003945d5776537",
+        "label": "观测日期含首尾日数",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "2026-09-01 00:00:00/2026-09-12 00:00:00"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [],
+            "parameters": {},
+            "quantity": "calendar_days"
+          },
+          "dataset": "M01-sales",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "tool": "describe_dataset"
+        },
+        "unit": "天",
+        "value": 12
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              0,
+              "missing_count"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_10c1746f24df50a39405bb6c",
+        "label": "order_id：missing_count",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "order_id"
+            ],
+            "parameters": {},
+            "quantity": "missing_count"
+          },
+          "dataset": "M01-sales",
+          "metric": "order_id",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "missing_count",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              0,
+              "missing_pct"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_8f60de45484107dc8c5e987b",
+        "label": "order_id：missing_pct",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "order_id"
+            ],
+            "parameters": {},
+            "quantity": "missing_pct"
+          },
+          "dataset": "M01-sales",
+          "metric": "order_id",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "missing_pct",
+          "tool": "describe_dataset"
+        },
+        "unit": "percent",
+        "value": 0.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              0,
+              "unique_values"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_afab5e2458f0b26adaee4151",
+        "label": "order_id：unique_values",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "order_id"
+            ],
+            "parameters": {},
+            "quantity": "unique_values"
+          },
+          "dataset": "M01-sales",
+          "metric": "order_id",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "unique_values",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 12
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              0,
+              "top_values"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_a6666476432ea6176ad66581",
+        "label": "order_id：top_values",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "order_id"
+            ],
+            "parameters": {},
+            "quantity": "top_values"
+          },
+          "dataset": "M01-sales",
+          "metric": "order_id",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "top_values",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": {
+          "O01": 1,
+          "O02": 1,
+          "O03": 1,
+          "O04": 1,
+          "O05": 1
+        }
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              1,
+              "missing_count"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_444838ecfe9a0ccd1edbde49",
+        "label": "date：missing_count",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "date"
+            ],
+            "parameters": {},
+            "quantity": "missing_count"
+          },
+          "dataset": "M01-sales",
+          "metric": "date",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "missing_count",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              1,
+              "missing_pct"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_5ccc9d71f768239fa2c9d261",
+        "label": "date：missing_pct",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "date"
+            ],
+            "parameters": {},
+            "quantity": "missing_pct"
+          },
+          "dataset": "M01-sales",
+          "metric": "date",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "missing_pct",
+          "tool": "describe_dataset"
+        },
+        "unit": "percent",
+        "value": 0.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              1,
+              "unique_values"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_d327dbabf9dc15d93da09ef3",
+        "label": "date：unique_values",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "date"
+            ],
+            "parameters": {},
+            "quantity": "unique_values"
+          },
+          "dataset": "M01-sales",
+          "metric": "date",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "unique_values",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 12
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              2,
+              "missing_count"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_e6ce83493542d2bc2bce41b0",
+        "label": "channel：missing_count",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "channel"
+            ],
+            "parameters": {},
+            "quantity": "missing_count"
+          },
+          "dataset": "M01-sales",
+          "metric": "channel",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "missing_count",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              2,
+              "missing_pct"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_e800ce1fea33a28afd250c25",
+        "label": "channel：missing_pct",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "channel"
+            ],
+            "parameters": {},
+            "quantity": "missing_pct"
+          },
+          "dataset": "M01-sales",
+          "metric": "channel",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "missing_pct",
+          "tool": "describe_dataset"
+        },
+        "unit": "percent",
+        "value": 0.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              2,
+              "unique_values"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_384f2ce63e2b66b2d89fb5c7",
+        "label": "channel：unique_values",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "channel"
+            ],
+            "parameters": {},
+            "quantity": "unique_values"
+          },
+          "dataset": "M01-sales",
+          "metric": "channel",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "unique_values",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 1
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              2,
+              "top_values"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_83718dbeb01915a376f9607f",
+        "label": "channel：top_values",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "channel"
+            ],
+            "parameters": {},
+            "quantity": "top_values"
+          },
+          "dataset": "M01-sales",
+          "metric": "channel",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "top_values",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": {
+          "all": 12
+        }
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "missing_count"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_3c401e28ab83cea5cf36e67d",
+        "label": "amount：missing_count",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "missing_count"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "missing_count",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "missing_pct"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_df21dc4e36476a2f9bb0e286",
+        "label": "amount：missing_pct",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "missing_pct"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "missing_pct",
+          "tool": "describe_dataset"
+        },
+        "unit": "percent",
+        "value": 0.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "unique_values"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_debade0e09f7872fe4fc403c",
+        "label": "amount：unique_values",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "unique_values"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "unique_values",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 1
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "stats",
+              "sum"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_b2b26096fdb8350f11cb9b8a",
+        "label": "amount：sum",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "sum"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "sum",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 120
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "stats",
+              "mean"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_8818da16b0bcc066a1deea62",
+        "label": "amount：mean",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "mean"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "mean",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 10.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "stats",
+              "std"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_20c79990d4a48423977fdef7",
+        "label": "amount：std",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "std"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "std",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 0.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "stats",
+              "min"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_96cd7bf60b507364fee2ad50",
+        "label": "amount：min",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "min"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "min",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 10
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "stats",
+              "25%"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_e9a952d9caae3968d74322d7",
+        "label": "amount：25%",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "25%"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "25%",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 10.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "stats",
+              "50%"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_737301d71f70148bbca10e7e",
+        "label": "amount：50%",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "50%"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "50%",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 10.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "stats",
+              "75%"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_e241923245aba9ea2dc3fac2",
+        "label": "amount：75%",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "75%"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "75%",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 10.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M01-sales": {
+                "ancestor_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+                "parent_version_ids": [
+                  "dv_331e7565b2d26582"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                    "kind": "uploaded_file",
+                    "session_id": "8bd566a614e9",
+                    "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+                  }
+                ],
+                "version_id": "dv_24988a9522b10a3e"
+              }
+            },
+            "receipt_id": "tr_e6c88470b128",
+            "result_path": [
+              "field_statistics",
+              3,
+              "stats",
+              "max"
+            ],
+            "result_sha256": "sha256:b4eba710015cd2f1206a978e60d0d8c1226a7f96ddaf7206bd77e92cdd8bd7e4",
+            "session_id": "8bd566a614e9",
+            "tool_name": "describe_dataset"
+          }
+        ],
+        "id": "c_ad0f4063607b5624f653a1ed",
+        "label": "amount：max",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证"
+        ],
+        "scope": {
+          "dataset": "M01-sales",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": ""
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {},
+            "quantity": "max"
+          },
+          "dataset": "M01-sales",
+          "metric": "amount",
+          "parameters": {
+            "name": "M01-sales"
+          },
+          "statistic": "max",
+          "tool": "describe_dataset"
+        },
+        "unit": null,
+        "value": 10
+      }
+    ],
+    "confirmation_refs": [],
+    "data_identities": {
+      "M01-sales": {
+        "ancestor_version_ids": [
+          "dv_331e7565b2d26582"
+        ],
+        "expression": "automatic safe type parsing at load",
+        "fingerprint": "sha256:8c83f96404ca4c7e000d0fa2c328de45b80e91ce562590148718e2d1c4a97032",
+        "parent_version_ids": [
+          "dv_331e7565b2d26582"
+        ],
+        "role": "analysis",
+        "source_fingerprint": "sha256:65236988039382a171203320a5459141c9cc4982f365d7c30aa070048b7613d5",
+        "source_origins": [
+          {
+            "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+            "kind": "uploaded_file",
+            "session_id": "8bd566a614e9",
+            "source_id": "sha256:d0e7db056534cda979cd0158fc1d6d5efb5914f27569aed3153f4183e547d93e"
+          }
+        ],
+        "version_id": "dv_24988a9522b10a3e"
+      }
+    },
+    "effects": [],
+    "history_revision": 7,
+    "mode": "analysis",
+    "plan_id": "plan_29d848dda5256a2c3a8f8aaf",
+    "requirement_revision": 2,
+    "requirements": [
+      {
+        "artifact_ids": [],
+        "claim_ids": [
+          "c_b2b26096fdb8350f11cb9b8a",
+          "c_9c81df360a0a109e31c34c88"
+        ],
+        "context_claim_ids": [
+          "c_9c81df360a0a109e31c34c88",
+          "c_2a01a483c2003945d5776537",
+          "c_10c1746f24df50a39405bb6c",
+          "c_8f60de45484107dc8c5e987b",
+          "c_afab5e2458f0b26adaee4151",
+          "c_a6666476432ea6176ad66581",
+          "c_444838ecfe9a0ccd1edbde49",
+          "c_5ccc9d71f768239fa2c9d261",
+          "c_d327dbabf9dc15d93da09ef3",
+          "c_e6ce83493542d2bc2bce41b0",
+          "c_e800ce1fea33a28afd250c25",
+          "c_384f2ce63e2b66b2d89fb5c7",
+          "c_83718dbeb01915a376f9607f",
+          "c_3c401e28ab83cea5cf36e67d",
+          "c_df21dc4e36476a2f9bb0e286",
+          "c_debade0e09f7872fe4fc403c",
+          "c_b2b26096fdb8350f11cb9b8a",
+          "c_8818da16b0bcc066a1deea62",
+          "c_20c79990d4a48423977fdef7",
+          "c_96cd7bf60b507364fee2ad50",
+          "c_e9a952d9caae3968d74322d7",
+          "c_737301d71f70148bbca10e7e",
+          "c_e241923245aba9ea2dc3fac2",
+          "c_ad0f4063607b5624f653a1ed"
+        ],
+        "effect_ids": [],
+        "gap": null,
+        "id": "rq_c686869be3f438251872",
+        "open_purposes": [],
+        "pending_deliveries": [],
+        "source_request": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。\n分析文件: M01-sales.csv",
+        "source_turn": "msg_e61acdae06374052949e9716032459c8",
+        "text": "请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。",
+        "verified_limits": [],
+        "withdrawn": false
+      }
+    ],
+    "session_id": "8bd566a614e9",
+    "turn_id": "turn_8ba5ac3c732548ab8de15f207aa860c6",
+    "uses_result_context": false
+  },
+  "submission_trace": {
+    "execution_progress": "计算完成。以下为基于正式回执的终稿：",
+    "raw_arguments": "{\"content\":[{\"goal_refs\": [\"goal_evidence_limited_facts\"], \"purpose\": \"interpretation\", \"text\": \"事实摘要（数据集 M01-sales，12 行 × 4 列，来源 M01-sales.csv）：\\n\\n【必答事实】\\n1. 订单记录数 = 12 条（rows，正式统计口径：全表行数）。\\n2. amount 总额 = 120（sum，原始数值合计；数据中未声明计量单位，单位保持未知）。\\n\\n【核对信息】\\n- amount：无缺失，12 条取值完全相同（均为 10；均值 10.0、标准差 0、最小=最大=10），总额 120 = 12 × 10，内部自洽。\\n- order_id：12/12 唯一、无缺失，当前行内未见重复订单号。\\n- date：覆盖 2026-09-01 至 2026-09-12，共 12 个不同日期，无缺失。\\n- channel：无缺失，但仅 1 个取值（\\\"all\\\"，12/12）。\"}, {\"goal_refs\": [\"goal_evidence_limited_facts\"], \"purpose\": \"limitation\", \"text\": \"证据与范围限制：本摘要仅为当前 12 条观测的描述性事实，不构成外推、趋势判断或因果结论；观测日期跨度为 2026-09-01 至 2026-09-12，采集截止时点未知，无法证明数据已完整覆盖该期间之外的业务。amount 与 channel 两列取值完全相同，本次数据不支持渠道对比或金额差异类分析。amount 的单位（如币种）未在数据中声明，120 为原始数值合计而非经换算金额。行数与 order_id 唯一值一致仅说明当前行内无重复订单号，不等于业务实体级去重证明。\"}, {\"goal_refs\": [\"goal_evidence_limited_facts\"], \"purpose\": \"conditional_action\", \"text\": \"可行动建议（尚未执行，仅为建议）：若后续分析需使用金额，请先确认 amount 的业务单位与口径（如币种、是否含退款/取消订单）；若需渠道或时间趋势分析，需补充 channel 存在差异或更长的时间序列数据；若需期间对比，请在明确起止窗口后基于同口径重新计算总额。\"}]}"
+  },
+  "turn_id": "turn_8ba5ac3c732548ab8de15f207aa860c6"
+}

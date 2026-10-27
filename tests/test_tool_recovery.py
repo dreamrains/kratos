@@ -56,7 +56,7 @@ def test_forecast_infers_date_column_when_missing():
 
 
 def test_run_python_sandbox_error_contains_recovery_hint():
-    result = json.loads(run_python("open('x.txt').read()"))
+    result = json.loads(run_python("open('x.txt').read()",inputs=[],outputs=[{'key':'calculation','kind':'table'}]))
 
     assert "error" in result
     assert result["error_type"] == "sandbox_violation"
@@ -65,10 +65,10 @@ def test_run_python_sandbox_error_contains_recovery_hint():
 
 
 def test_run_python_result_marks_fallback_policy_and_purpose():
-    result = json.loads(run_python("1 + 1", purpose="quick unsupported calculation check"))
+    result = json.loads(run_python("result={'calculation':1 + 1}",inputs=[],outputs=[{'key':'calculation','kind':'measurement'}],purpose="quick unsupported calculation check"))
 
-    assert result["result"] == "2"
-    assert result["result_data"] == 2
+    assert "2" in result["result"]
+    assert result["result_data"] == {"calculation":2}
     assert result["result_data_status"] == "available"
     assert result["dataset_reads"] == []
     assert result["fallback_policy"]["role"] == "supplemental"
@@ -77,23 +77,23 @@ def test_run_python_result_marks_fallback_policy_and_purpose():
 
 def test_run_python_accepts_safe_pandas_numpy_imports():
     result = json.loads(run_python(
-        "import pandas as pd\nimport numpy as np\nresult = float(pd.Series(np.array([1, 2, 3])).mean())"
+        "import pandas as pd\nimport numpy as np\nresult = {'calculation':float(pd.Series(np.array([1, 2, 3])).mean())}",inputs=[],outputs=[{'key':'calculation','kind':'measurement'}]
     ))
 
-    assert result["result"] == "2.0"
+    assert result["result_data"] == {"calculation":2.0}
 
 
 def test_run_python_exposes_safe_datetime_helpers():
     result = json.loads(run_python(
         "from datetime import datetime, timedelta, timezone\n"
-        "result = (datetime(2026, 9, 6, tzinfo=timezone.utc) + timedelta(days=1)).isoformat()"
+        "result = {'calculation':{'iso':(datetime(2026, 9, 6, tzinfo=timezone.utc) + timedelta(days=1)).isoformat()}}",inputs=[],outputs=[{'key':'calculation','kind':'table'}]
     ))
 
-    assert result["result"] == "2026-09-07T00:00:00+00:00"
+    assert result["result_data"]["calculation"]["iso"] == "2026-09-07T00:00:00+00:00"
 
 
 def test_run_python_rejects_imports_outside_the_allowlist():
-    result = json.loads(run_python("import pathlib\nresult = pathlib.Path('.')"))
+    result = json.loads(run_python("import pathlib\nresult = pathlib.Path('.')",inputs=[],outputs=[{'key':'calculation','kind':'table'}]))
 
     assert result["error_type"] == "sandbox_violation"
     assert "可用模块" in result["error"]

@@ -17,6 +17,62 @@ from .contracts import ContractError, encode, text
 MAX_RESULT_BYTES = 8_000_000
 
 
+def load_execution_plan(context,receipt):
+    """Read the original plan through its existing registered immutable artifact."""
+    from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
+    from data_agent.session.history import list_artifacts
+    from data_agent.config import get_config
+    import json
+    def validate(plan,requirements=None):
+        if not isinstance(plan,dict):return None
+        check=validate_analysis_plan_contract(deepcopy(plan),answer_requirements=requirements,requirement_revision=plan.get('requirement_revision'))
+        return check.plan if check.ok and check.plan.get('id')==receipt.get('plan_id') and check.plan.get('plan_sha256')==receipt.get('plan_sha256') else None
+    current=context.analysis_state.analysis_plan or {}
+    if current.get('id')==receipt.get('plan_id') and current.get('plan_sha256')==receipt.get('plan_sha256'):
+        checked = validate(current, context.analysis_state.answer_requirements)
+        if checked:
+            return checked
+        # A real business operation can retire its owner. The registered exact
+        # pre-operation artifact remains the execution authority, not live goals.
+    own=get_config().sessions_resolved/context.session_id;prefix='sessions/'+context.session_id+'/'
+    def registered_candidate(artifact):
+        if not isinstance(artifact,dict):return None
+        reference=str(artifact.get('path','')).replace('\\','/')
+        if artifact.get('type')!='analysis_plan' or not reference.startswith(prefix+'analysis_flow/') or not artifact.get('sha256'):return None
+        reference=reference[len(prefix):]
+        resolve_artifact(session_id=context.session_id,artifact_id=artifact['id'],path=reference,kind='analysis_plan',description=artifact.get('description','Original execution plan'),expected_sha256=artifact['sha256'])
+        raw=(own/reference).read_bytes()
+        if len(raw)>MAX_RESULT_BYTES:
+            raise ContractError('artifact_size','产物超过本次有界读取上限。')
+        if 'sha256:'+hashlib.sha256(raw).hexdigest()!=artifact['sha256']:
+            raise ContractError('artifact_digest','解析的原计划字节与登记摘要不一致。')
+        return json.loads(raw)
+    deferred=[]
+    for artifact in list_artifacts(context.session_id):
+        try:
+            candidate=registered_candidate(artifact)
+            if candidate is None:continue
+            # Stored identities order the search only. The original complete
+            # validator must independently reconstruct the receipt identity.
+            if isinstance(candidate,dict) and candidate.get('id')==receipt.get('plan_id') and candidate.get('plan_sha256')==receipt.get('plan_sha256'):
+                plan=validate(candidate)
+                if plan:return plan
+            else:
+                deferred.append(artifact)
+        except (ValueError,OSError,KeyError,TypeError):continue
+    # Missing, stale or noncanonical headers retain the original complete
+    # fallback. Recheck the listed entry, actual bytes and permissions; no positive
+    # proof survives into another attempt, call, snapshot, publish or commit.
+    for artifact in deferred:
+        try:
+            candidate=registered_candidate(artifact)
+            if candidate is None:continue
+            plan=validate(candidate)
+            if plan:return plan
+        except (ValueError,OSError,KeyError,TypeError):continue
+    return {}
+
+
 def load_receipt_result(*, session_id, receipt_id, operation=False):
     context = get_current_context()
     state = getattr(context,"analysis_state",None)
@@ -26,6 +82,18 @@ def load_receipt_result(*, session_id, receipt_id, operation=False):
     if len(matches)!=1:
         raise ContractError("result_receipt", "必须定位唯一成功工具回执。")
     receipt = matches[0]
+    plan=load_execution_plan(context,receipt) if receipt.get('plan_id') and receipt.get('plan_sha256') else state.analysis_plan or {}
+    if receipt.get('plan_id') and receipt.get('plan_sha256') and not plan:
+        raise ContractError('execution_plan_binding','原执行计划及回执归属不能核定。')
+    step=next((s for s in plan.get('method_plan',[])
+               if s.get('step_id')==receipt.get('step_id')),None)
+    if step is not None and 'method_parameters' in step:
+        # The actual selected function parameters are owned by the original
+        # pre-dispatch step. Rehashing a result cannot change that operation.
+        if step.get('method')!=receipt.get('tool_name') or any(
+                key not in receipt.get('arguments',{}) or encode(receipt['arguments'][key])!=encode(value)
+                for key,value in step['method_parameters'].items()):
+            raise ContractError('execution_parameter_binding','原回执参数与执行前所选原生方法不一致。')
     detail = receipt.get("detail_ref")
     if not isinstance(detail,dict) or not detail.get("path") or not detail.get("sha256"):
         raise ContractError("result_detail", "回执缺少精确结果文件及内容摘要。")
@@ -55,6 +123,16 @@ def load_receipt_result(*, session_id, receipt_id, operation=False):
     return context, receipt, payload, binding
 
 
+def source_limitations(binding, limitations):
+    """Keep verified source provenance on every closed factual product."""
+    result=list(limitations)
+    if any(origin.get('kind')=='session_generated'
+           for identity in binding['data_identities'].values()
+           for origin in identity.get('source_origins',[])):
+        result.append('包含会话生成文件来源；仅描述该探索输入，未证明其代表原上传源或完整保留原记录')
+    return list(dict.fromkeys(result))
+
+
 def resolve_result_claim(*, session_id, receipt_id, claim_id, label, result_path,
                          unit=None, scope=None, limitations=()):
     _,receipt,payload,binding = load_receipt_result(session_id=session_id,receipt_id=receipt_id)
@@ -80,7 +158,7 @@ def resolve_result_claim(*, session_id, receipt_id, claim_id, label, result_path
     return {"id":text(claim_id,limit=128),"label":text(label),"value":deepcopy(value),"unit":unit,
             "scope":{"dataset":dataset,"population":scope.get("population", "当前工具读取范围"),
                      "time_scope":scope.get("time_scope", ""),"grain":scope.get("grain", "")},
-            "limitations":list(limitations) or ["仅描述已执行工具输出，未授予因果或外部验证强度"],
+            "limitations":source_limitations(binding,list(limitations) or ["仅描述已执行工具输出，未授予因果或外部验证强度"]),
             "basis_refs":[{"receipt_id":receipt_id,"session_id":session_id,"tool_name":receipt["tool_name"],
                            "result_sha256":binding["result_sha256"],"data_identities":deepcopy(identities),
                            "result_path":list(result_path)}]}

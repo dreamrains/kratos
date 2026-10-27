@@ -77,23 +77,52 @@ def _multi_verified_state(engine,count=8):
 
 
 def _hypothesis_state(engine):
-    from data_agent.agent.hypotheses import persist_hypothesis_set
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
-    from tests.test_trusted_publication_runtime import request,draft
-    from tests.test_trusted_publication_semantics import execute
-    loop,_=engine
-    request(loop,"当前描述假设",{'kind': 'hypothesis', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'hypothesis_ids': ['h1']}})
-    request(loop,"需要区分订单量因果影响",{'kind': 'hypothesis', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'hypothesis_ids': ['h2']}})
-    request(loop,"保留当前 amount 趋势原测量",{'kind': 'table', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': {'time_series_date_col':'day','time_series_value_col':'amount','time_series_output':'trend'}}})
-    rid,_=execute(loop,"analyze_time_series",{"name":"orders","date_col":"day","value_col":"amount"})
-    state=loop.context.analysis_state;receipt=state.tool_receipts[-1]
-    plan_id=state.analysis_plan["id"]
-    hypotheses=[{"id":hid,"claim":title,"claim_type":kind,"status":"inconclusive","verification_level":"verifiable","decision_rule":{"predicate":"changed","metrics":["amount"]}} for hid,title,kind in [("h1","amount changes","descriptive"),("h2","orders cause amount changes","causal")]]
-    state.hypothesis_sets=[persist_hypothesis_set(loop.session_id,{"id":"hs1","plan_id":plan_id,"dataset":"orders","hypotheses":hypotheses})]
-    state.evidence_records=[{"id":"ev1","plan_id":plan_id,"dataset":"orders","tool_receipt_ids":[rid],"result_bindings":[{"receipt_id":rid,"result_sha256":receipt["structured_result_sha256"],"data_identities":receipt["data_identities"]}]}]
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
-    return state
+    """Three original requests through the native business and once-review chain."""
+    from tests.test_native_business_contracts import PublicModel,seed
+    from data_agent.agent.publication.runtime import read_answer
+    loop,cfg=engine;seed(loop)
+    source=cfg.sessions_resolved/loop.session_id/'data'/'orders.pkl'
+    source_bytes=source.read_bytes()
+    assert loop.context.workspace.get('orders')['amount'].tolist()==[10]*6+[20]*6
+    originals=['当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量']
+    class Model(PublicModel):
+        def __init__(self,actions):
+            super().__init__(actions,root_kind='result')
+            from data_agent.tools.registry import registry
+            for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
+            self.hypothesis_relations={'amount changes':'supported','orders cause amount changes':'unresolved'}
+            self.product_filters=[{'kind':'claim','tool':'analyze_time_series','dataset':'orders','parameters':{'time_series_output':'trend'}}]
+        def review_hypothesis_evidence(self,request,part):
+            return [c['id'] for c in request['claims'] if c['id'] in part['claim_refs']
+                and c.get('target',{}).get('business_product',{}).get('parameters',{}).get('time_series_output')=='trend']
+        def review_request_obligations(self,request,part,decision):
+            if part['text']==originals[1]:
+                decision.update(disposition='reject',reason='候选解释：orders cause amount changes 仍未决；描述性趋势不能证明订单量因果影响。')
+                decision['obligation_checks'][0].update(outcome='missing',support_refs=[])
+            else:
+                if part['text']==originals[0]:
+                    support=[p['part_id'] for p in request['parts'] if p.get('kind')=='hypothesis' and p['text']=='amount changes']
+                else:
+                    support=[c['id'] for c in request['claims'] if c.get('target',{}).get('business_product',{}).get('parameters',{}).get('time_series_output')=='trend']
+                assert support and set(support)<=set(part['support_refs'])
+                decision['obligation_checks'][0]['support_refs']=support
+            return decision
+    trend=('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})
+    for content,actions in zip(originals,[
+        [('propose_hypotheses',{'data':'orders','candidates':[{'statement':'amount changes','claim_type':'descriptive','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}}]}),trend],
+        [('continue_analysis',{}),('propose_hypotheses',{'data':'orders','candidates':[{'statement':'orders cause amount changes','claim_type':'causal','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}}]}),trend],
+        [('continue_analysis',{})],
+    ]):
+        model=Model(actions);loop.client=loop.auxiliary_llm_client=model
+        before=len(loop.context.analysis_state.accepted_answers)
+        loop.run_turn_structured(content)
+        assert len(loop.context.analysis_state.accepted_answers)==before+1 and len(model.audit_requests)==1
+        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        current=next(r for r in answer['source_snapshot']['requirements'] if r['text']==content)
+        status=next(o['status'] for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])
+        assert status==('partial' if content==originals[1] else 'answered')
+    assert source.read_bytes()==source_bytes
+    return loop.context.analysis_state
 
 
 def test_u01_eight_verified_conclusions_show_total_with_expansion_data(engine):
@@ -107,31 +136,42 @@ def test_u02_pending_findings_are_separate_from_verified(engine):
     workbench=build_trust_view(_hypothesis_state(engine))["workbench"]
     assert workbench["verified_conclusions"] and workbench["pending_findings"]
     assert not ({c["id"] for c in workbench["verified_conclusions"]}&{c["id"] for c in workbench["pending_findings"]})
-    assert all(p["status"]=="evidence_insufficient" for p in workbench["pending_findings"])
+    causal=next(p for p in workbench['pending_findings'] if p['claim']=='orders cause amount changes')
+    assert causal['status']=='evidence_insufficient' and causal['relation']=='unresolved'
+    goal=next(p for p in workbench['pending_findings'] if p['claim']=='需要区分订单量因果影响')
+    assert goal['status']=='partial' 
 
 
 def test_u03_pending_findings_carry_status_text_basis_gap_and_next_step(engine):
     pending=build_trust_view(_hypothesis_state(engine))["workbench"]["pending_findings"]
     causal=next(p for p in pending if p["claim"]=="需要区分订单量因果影响")
-    assert causal["status_label"]=="证据不足" and "候选解释：orders cause amount changes" in causal["gap"] and "未决" in causal["gap"]
+    assert causal["status_label"]=="部分完成" and "候选解释：orders cause amount changes" in causal["gap"] and "未决" in causal["gap"]
     assert causal["basis"] and causal["next_step"]
     assert "artifact_path" not in causal and "plan_id" not in causal
 
 
 def test_u03_supported_hypothesis_not_projected_as_pending(engine):
     workbench=build_trust_view(_hypothesis_state(engine))["workbench"]
-    assert any(c["claim"]=="候选解释：amount changes 的当前关系" for c in workbench["verified_conclusions"])
+    assert any(c["claim"]=="amount changes" for c in workbench["verified_conclusions"])
     assert all(p["claim"]!="当前描述假设" for p in workbench["pending_findings"])
 
 
 def test_u04_stale_fingerprint_hides_verified_and_upgrades_nowhere(engine):
     import pandas as pd
     state=_hypothesis_state(engine)
-    engine[0].context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
+    loop,_=engine
+    loop.prepare_for_bound_upload()
+    from data_agent.agent.context import use_agent_context
+    with use_agent_context(loop.context):
+        loop.context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
+        assert loop.context.workspace.get('orders')['amount'].tolist()==[99]
+        assert loop.context.workspace.persist_dataset(loop.session_id,'orders')
+        loop.context.workspace.save_meta(loop.session_id)
     workbench=build_trust_view(state)["workbench"]
     assert workbench["verified_conclusions"]==[] and workbench["verified_total"]==0
-    assert {p["status"] for p in workbench["pending_findings"]} <= {"stale","evidence_insufficient"}
-    assert any(p["status"]=="stale" and p["claim"]=="候选解释：amount changes 的当前关系" for p in workbench["pending_findings"])
+    assert all(p['status']=='stale' for p in workbench['pending_findings'] if p['claim'] in {'amount changes','orders cause amount changes'})
+    assert not any(p.get('relation') in {'supported','refuted'} and p['status']!='stale' for p in workbench['pending_findings'])
+    assert any(p["status"]=="stale" and p["claim"]=="amount changes" for p in workbench["pending_findings"])
 
 
 def test_u02_stale_hypothesis_shows_as_expired_history_not_verified(engine):
@@ -140,26 +180,49 @@ def test_u02_stale_hypothesis_shows_as_expired_history_not_verified(engine):
     Path(state.hypothesis_sets[0]["artifact_path"]).write_text("{}",encoding="utf-8")
     workbench=build_trust_view(state)["workbench"]
     assert workbench["verified_conclusions"] # Independent source measurements remain.
-    stale=next(p for p in workbench["pending_findings"] if p["claim"]=="候选解释：amount changes 的当前关系")
+    stale=next(p for p in workbench["pending_findings"] if p["claim"]=="amount changes")
     assert stale["status"]=="stale" and "失效" in stale["status_label"]
 
 
 def test_named_version_replacement_hides_old_verified_and_marks_hypothesis_stale(engine):
-    import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
-    from tests.test_trusted_publication_runtime import request,draft
-    from tests.test_trusted_publication_semantics import execute
-    state=_hypothesis_state(engine);loop,_=engine
-    old_ids={c["id"] for c in build_trust_view(state)["workbench"]["verified_conclusions"]}
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
-    request(loop,"当前新版 amount 合计",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
-    execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
-    workbench=build_trust_view(state)["workbench"]
-    assert workbench["verified_conclusions"] and not old_ids&{c["id"] for c in workbench["verified_conclusions"]}
-    assert any("99" in c["summary"] for c in workbench["verified_conclusions"])
-    assert any(p["status"]=="stale" for p in workbench["pending_findings"])
+    from tests.test_native_business_contracts import PublicModel
+    state=_hypothesis_state(engine);loop,cfg=engine
+    old_ids={c['id'] for c in build_trust_view(state)['workbench']['verified_conclusions']}
+    originals={cfg.sessions_resolved/loop.session_id/ref['path']:(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
+        for ref in state.accepted_answers}
+    source=cfg.project_resolved/'orders-new.csv';source.parent.mkdir(parents=True,exist_ok=True)
+    source.write_text('amount\n99\n',encoding='utf-8')
+    content='当前新版 amount 合计'
+    class Model(PublicModel):
+        def __init__(self):
+            super().__init__([('reload_data',{'source':str(source),'name':'orders'}),
+                ('replace_current_analysis_source',{'data':'orders','replacement':'orders'}),
+                ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],root_kind='result')
+            from data_agent.tools.registry import registry
+            for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
+            self.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','metric':'amount','statistic':'sum'},
+                {'kind':'effect','action':'reload_data'},{'kind':'effect','action':'replace_current_analysis_source'}]
+        def review_request_obligations(self,request,part,decision):
+            current=part['text']==content
+            support=[c['id'] for c in request['claims'] if c['id'] in part['support_refs']
+                and c.get('target',{}).get('tool')=='describe_dataset'
+                and c['target'].get('metric')=='amount' and c['target'].get('statistic')=='sum'] if current else []
+            if current:
+                assert len(support)==1 and next(c['value'] for c in request['claims'] if c['id']==support[0])==99
+            decision.update(disposition='accept' if current else 'reject',
+                reason='Original new sum is computed; old hypotheses have not been reverified on the new source.')
+            decision['evidence_refs']=support if current else part['requirement_ids']
+            decision['obligation_checks'][0].update(outcome='satisfied' if current else 'missing',support_refs=support)
+            return decision
+    model=Model();loop.client=loop.auxiliary_llm_client=model
+    before=len(state.accepted_answers);loop.run_turn_structured(content)
+    assert len(state.accepted_answers)==before+1 and len(model.audit_requests)==1
+    assert all(p.read_bytes()==raw for p,raw in originals.items())
+    workbench=build_trust_view(state)['workbench']
+    assert workbench['verified_conclusions'] and not old_ids&{c['id'] for c in workbench['verified_conclusions']}
+    assert any('99' in c['summary'] for c in workbench['verified_conclusions'])
+    assert any(p['status']=='stale' for p in workbench['pending_findings'])
+
 
 
 import pytest
@@ -181,7 +244,7 @@ def test_s3_pending_basis_is_readable_evidence_instead_of_an_opaque_answer_id(en
     out = Path(os.environ.get("DATA_AGENT_S3_ASK_EVIDENCE", str(engine[1].sessions_resolved / "evidence")))
     out.mkdir(parents=True, exist_ok=True)
     (out / ("pending_basis_" + entry + ".json")).write_text(json.dumps({"view":view,"accepted_answer_ids":sorted(opaque),"provider_calls":0},ensure_ascii=False,indent=2),encoding="utf-8")
-    assert pending["status_label"] == "证据不足"
+    assert pending["status_label"] == "部分完成"
     assert pending["basis"] not in opaque, "The displayed basis must explain evidence or its absence; an unlinked internal answer ID supplies neither."
 
 
@@ -224,12 +287,26 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
     requests = []
     def review(messages, **kwargs):
         request_body = json.loads(messages[0]["content"]);requests.append(request_body)
-        result = accept_all(request_body)
+        from tests.support.audit_return import document
+        decisions=[]
+        for part in request_body['parts']:
+            row=dict(part_id=part['part_id'],disposition='accept',reason='Fixed original guidance/source oracle.',
+                evidence_refs=part.get('support_refs') or part['requirement_ids']+part['claim_refs'])
+            if part.get('request_root'):
+                complete=part['text'] in {'当前支付额','独立其他来源合计'}
+                row.update(disposition='accept' if complete else 'reject',obligation_checks=[{
+                    'source':{'start':0,'end':len(part['text'])},'kind':'result',
+                    'outcome':'satisfied' if complete else 'missing',
+                    'support_refs':list(part['support_refs']) if complete else [],
+                    'reason':'Original amount is computed; required ARPU denominator and the independent window are absent.'}])
+            decisions.append(row)
+        result = document(request_body,decisions)
         if fault in {"reject", "unassessed"}:
-            for row in result["decisions"]:row["disposition"] = fault
-        return SimpleNamespace(text=encode(result))
+            for row in result["decisions"].values():row["disposition"] = fault
+        from tests.support.audit_return import response
+        return response(result)
     loop.client = SimpleNamespace(chat=review)
-    raw = encode({"schema":"answer_bindings.v2", "snapshot_digest":snap.digest, "sections":sections})
+    raw = encode({"schema":"answer_bindings.v3", "sections":sections})
     body,error = publish(loop,raw);assert error is None and len(requests) == 1
     if fault == "old_untyped":
         historical = deepcopy(loop._accepted_answer);historical.pop("answer_id")

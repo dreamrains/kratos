@@ -141,11 +141,11 @@ def test_ac10_fact_groups_remain_whole_and_naturally_ordered(engine):
     loop,_=engine
     _group_data(loop,12)
     request(loop,"逐一列出全部分组",{'kind': 'table', 'scope': {'datasets': ['orders']}})
-    execute(loop,"run_python",{"code":"result = {'groups': get_dataset('orders').to_dict('records')}"})
+    execute(loop,"run_python",{"code":"result = {'groups': get_dataset('orders').to_dict('records')}",'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]})
     current=snapshot_for_turn(loop)
-    groups=next(c["value"]["groups"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
+    groups=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
     assert groups==[{"name":f"segment_{i}","count":i*10,"revenue":i*100} for i in range(12)]
-    assert current.as_dict()["requirements"][0]["gap"] is None
+    assert current.as_dict()['requirements'][0]['gap']['status']=='evidence_insufficient'
 
 
 def test_ac12_scan_limit_is_disclosed_and_detail_ref_closes_omission(engine):
@@ -156,12 +156,12 @@ def test_ac12_scan_limit_is_disclosed_and_detail_ref_closes_omission(engine):
     loop,_=engine
     _group_data(loop,150)
     request(loop,"保留全部一百五十分组",{'kind': 'table', 'scope': {'datasets': ['orders']}})
-    rid,_=execute(loop,"run_python",{"code":"result = {'groups': get_dataset('orders').to_dict('records')}"})
+    rid,_=execute(loop,"run_python",{"code":"result = {'groups': get_dataset('orders').to_dict('records')}",'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]})
     current=snapshot_for_turn(loop)
     value=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
     _,_,original,binding=load_receipt_result(session_id=loop.session_id,receipt_id=rid)
-    assert len(value["groups"])==150 and value["groups"][-1]=={"name":"segment_149","count":1490,"revenue":14900}
-    assert value==original["result_data"] and binding["receipt_id"]==rid
+    assert len(value)==150 and value[-1]=={"name":"segment_149","count":1490,"revenue":14900}
+    assert value==original["result_data"]["groups"] and binding["receipt_id"]==rid
     # The retired 100-group scan does not silently omit the last 50 groups.
 
 
@@ -221,9 +221,11 @@ def test_ac38_small_medium_large_fixtures_stay_bounded_without_provider_calls(en
         _group_data(loop,case["group_count"])
         code="result = {'groups': get_dataset('orders').to_dict('records')}"
         request(loop,"保留完整分组 "+case["id"],{'kind': 'table', 'scope': {'datasets': ['orders']}})
-        execute(loop,"run_python",{"code":code})
+        execute(loop,"run_python",{"code":code,'inputs':['orders'],'outputs':[{'key':'groups','kind':'table'}]})
+        from tests.support.publication_runtime import kernel_request_frame
+        kernel_request_frame(loop,[])
         current=snapshot_for_turn(loop)
-        groups=next(c["value"]["groups"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
+        groups=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
         assert len(groups)==case["group_count"] and groups[-1]["count"]==(case["group_count"]-1)*10
         assert len(publication_prompt(loop))<=manifest["prompt_max_chars"]
     assert manifest["provider_calls"]==0

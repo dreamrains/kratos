@@ -18,7 +18,7 @@ from data_agent.agent.publication.contracts import encode
 
 def test_r4_equivalent_scenario_uses_existing_binding_and_host_renderer(scope):
     answer,calls=_publish(scope)
-    assert not calls and has_record(answer["body"], {'模型族':'exponential'})
+    assert len(calls)==1 and has_record(answer["body"], {'模型族':'exponential'})
     assert has_record(answer["body"], {'模型族':'logarithmic'}) and has_record(answer["body"], {'模型族':'power'})
     assert "未来真实值未知" in answer["body"] and "单位未知" in answer["body"]
     assert "%" not in answer["body"] and "[[claim:" not in answer["body"]
@@ -30,7 +30,9 @@ def test_r4_rejected_prose_remains_a_red_control_not_a_phrase_patch(scope):
     assert len(calls)==1 and old_clause not in answer["body"]
     # The scoped audit sees exact original values/unknown units; no prose parser.
     assert calls[0]["parts"][0]["text"]==old_clause
-    assert next(c for c in calls[0]["claims"] if c["id"]==scope[2]["id"])=={k:scope[2][k] for k in ("id","label","value","unit","scope","limitations")}
+    public=next(c for c in calls[0]["claims"] if c["id"]==scope[2]["id"])
+    assert public=={k:scope[2][k] for k in ("id","label","value","unit","scope","limitations","target","derivation") if k in scope[2]}
+    assert "basis_refs" not in public
     assert "claims" not in calls[0]["answer_context"] and "claim_ids" not in calls[0]["answer_context"]
     assert calls[0]["parts"][0]["claim_refs"]==[scope[2]["id"]]
 
@@ -47,7 +49,11 @@ def test_scenario_binding_rejects_foreign_receipt_and_model_supplied_values(scop
 
 def test_unbound_fabricated_d30_value_still_fails_deterministically(scope):
     answer,calls=_publish(scope,extra={"kind":"claim","ref":"fabricated-D30-50-percent"})
-    assert not calls and any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
+    assert len(calls)==1 and any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
+    # The original request still receives its one coverage review; the rejected
+    # fabricated node never becomes a claim or valid review context.
+    assert all(c['id']!='fabricated-D30-50-percent' for c in calls[0]['claims'])
+    assert all(n.get('ref')!='fabricated-D30-50-percent' for n in calls[0]['answer_context']['nodes'])
     assert "fabricated-D30-50-percent" not in answer["body"]
 
 
@@ -66,15 +72,20 @@ def test_explicit_receipt_ratio_unit_allows_percent_conversion(engine):
 def test_real_packet_builder_exposes_receipt_scope_to_existing_binding_prompt(engine):
     loop,_,_,_,_=setup_actual(engine,scenarios=True)
     snapshot=snapshot_for_turn(loop)
+    from tests.support.publication_runtime import kernel_request_frame
+    kernel_request_frame(loop,['curve_fitting'])
+    snapshot=snapshot_for_turn(loop)
     prompt=publication_prompt(loop)
-    assert "answer_bindings.v2" in prompt and snapshot.digest in prompt
+    assert "submit_answer" in prompt and "product_slots" in prompt and snapshot.digest not in prompt
     assert '"validation":"none"' in prompt and '"status":"unvalidated"' in prompt
     payload=draft(snapshot)
     loop.context.analysis_state.requirement_revision+=1
     updated=snapshot_for_turn(loop)
     assert updated.digest!=snapshot.digest
-    answer=PublicationService(updated).publish(payload).as_dict()
-    assert any(i["code"]=="stale_draft" for i in answer["issues"])
+    from data_agent.agent.publication.contracts import PreparedDraft,ContractError
+    with pytest.raises(ContractError,match='终稿'):
+        PublicationService(updated).publish(PreparedDraft(payload,snapshot.digest))
+    answer=PublicationService(updated).publish(draft(updated)).as_dict()
     assert answer["source_snapshot"]["claims"]==updated.as_dict()["claims"]
 
 
@@ -123,9 +134,20 @@ def test_placeholder_without_valid_binding_is_never_published(engine):
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
     host = snapshot_for_turn(loop)
     raw = 'D30 仍未知。[[claim:claim_m02_d30]]'
-    body, error = publish(loop, raw)
-    assert error
-    body, error = publish(loop, raw)
+    from data_agent.agent.publication.contracts import ContractError,digest
+    before=list(loop.context.analysis_state.accepted_answers)
+    with pytest.raises(ContractError,match='invalid_json') as rejected:
+        publish(loop, raw)
+    assert rejected.value.code=='request_terminal_draft'
+    assert loop.context.analysis_state.accepted_answers==before
+    assert not getattr(loop,'_accepted_answer',None)
+    archives=[json.loads(p.read_text('utf-8')) for p in
+        (cfg.sessions_resolved/loop.session_id/'publication_rejected').glob('candidate_*.json')]
+    assert any(a['raw_draft']==raw and a['draft_digest']==digest(raw)
+        and a['reasons'][0]['code']=='invalid_json' for a in archives)
+    # A new, valid host-bound draft may expose the original scenario products;
+    # repeated malformed prose never invokes a retired second-draft repair.
+    body, error = publish(loop, draft(host))
     assert error is None and '[[claim:' not in body and ('answer-bindings' not in body)
     assert '未验证参数情景' in body and 'logarithmic' in body and ('exponential' in body)
 

@@ -6,6 +6,8 @@ import math
 from .contracts import ContractError, encode, digest, fields
 from .facts import load_receipt_result, resolve_artifact, resolve_result_claim
 
+DESCRIBE_FIELD_STATISTICS = ("missing_count", "missing_pct", "unique_values", "top_values")
+DESCRIBE_NUMERIC_STATISTICS = ("sum", "mean", "std", "min", "25%", "50%", "75%", "max")
 
 RESULT_FIELDS = {
     "list_mcp_servers": ("servers","health"),
@@ -21,7 +23,7 @@ RESULT_FIELDS = {
     "run_python": ("result_data",),
     "analyze_time_series": ("data_points","statistics","trend","window_comparisons","change_points","autocorrelation","seasonality","date_range","observation"),
     "synthesize_time_series": ("aligned_data","aligned_rows","coverage","observation","missing_aligned_dates","source_identities"),
-    "top_n": ("records","sort_by","ascending","n","parameters","observation"),
+    "top_n": ("records","n","sort_by","ascending","parameters","observation"),
     "preview_data": ("data","rows","columns","shape"),
     "quick_profile": ("shape","columns","quality","grain","grain_hint","readiness","warnings","summary","column_diagnostics","suggested_next","suggested_analyses"),
     "assess_readiness": ("overall","findings","recommendations","rows","cols","column_diagnostics"),
@@ -46,42 +48,129 @@ RESULT_FIELDS = {
 # Published producer contracts point to this unique closed adapter. They do not
 # authorize model-selected paths or confer method validity beyond native proofs.
 MINIMAL_PRODUCT_CONTRACTS={
-    "list_mcp_servers":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{}},
-    "list_skills":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{}},
-    "read_file":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{}},
-    "list_files":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{}},
-    "interpret_dataset":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{}},
-    "suggest_column_types":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{}},
-    "detect_data_quality":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table","measurement"],"parameters":{}},
-    "preview_data":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{"n":"preview_n"}},
-    "list_data":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{}},
-    "analyze_time_series":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table","measurement"],"parameters":{"date_col":"time_series_date_col","value_col":"time_series_value_col"}},
-    "attribution_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table","measurement"],"parameters":{"features":"factor_features","unit_col":"factor_unit_col","time_col":"factor_time_col"}},
-    "contribute_decomposition":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table","measurement"],"parameters":{"dimension":"decomposition_dimension","agg_func":"decomposition_aggregation","date_col":"decomposition_date_col","period_a":"period_a","period_b":"period_b"}},
-    "top_n":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table","measurement","operation"],"parameters":{"sort_by":"topn_sort_by","ascending":"topn_ascending","n":"topn_n","columns":"topn_columns"}},
-    "segmentation_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table","measurement"],"parameters":{"features":"segmentation_features","n_clusters":"segmentation_n_clusters"}},
-    "cohort_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{"user_col":"cohort_user_col","time_col":"cohort_time_col","event_col":"cohort_event_col"}},
-    "funnel_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table","measurement"],"parameters":{"mode":"funnel_mode","steps":"funnel_steps","dimension":"funnel_dimension","window_hours":"funnel_window_hours"}},
-    "what_if_simulation":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["scenario"],"parameters":{"mode":"simulation_mode","goal_pct":"goal_pct","constraints":"allocation_constraints"}},
-    "classification":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["fit","measurement"],"parameters":{"requested_method":"classification_method","cv_folds":"cv_folds"}},
-    "regression_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["fit","measurement"],"parameters":{"requested_method":"regression_method","cv_folds":"cv_folds"}},
-    "shap_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table","measurement"],"parameters":{"model_identity.kind":"model_kind","aggregation":"shap_aggregation"}},
-    "ab_test":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["measurement","table"],"parameters":{"requested_method":"ab_method","design":"ab_design","analysis_unit":"ab_unit","unit_aggregation":"unit_aggregation"}},
-    "causal_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["measurement","table"],"parameters":{"method":"causal_method"}},
-    "correlation_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table","measurement"],"parameters":{"method":"correlation_method"}},
-    "compare_periods":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["measurement","table"],"parameters":{"date_col":"comparison_date_col","dimensions":"comparison_dimensions","metric_formulas":"comparison_formulas","period_a":"period_a","period_b":"period_b"}},
-    "quick_profile":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{"compact":"profile_compact"}},
-    "assess_readiness":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"],"parameters":{"intent":"readiness_intent"}},
-    "describe_dataset":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["measurement"],"parameters":{}},
-    "distribution_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["measurement","table"],"parameters":{}},
-    "forecast":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["forecast","table"],"parameters":{"periods":"forecast_periods","date_col":"forecast_date_col","method":"forecast_method"}},
-    "synthesize_time_series":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["series","table","measurement"],"parameters":{"date_col":"synthesis_date_col","metrics":"synthesis_metrics"}},
-    "curve_fitting":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["series","fit","scenario","measurement","table"],"parameters":{"zero_values":"zero_values","scenario_points":"scenario_points","weight_col":"curve_weight_col","mature_through_col":"curve_mature_through_col","value_scale":"curve_value_scale","compare_weights":"curve_compare_weights"}},
+    "list_mcp_servers":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
+    "list_skills":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
+    "read_file":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
+    "list_files":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
+    "interpret_dataset":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
+    "suggest_column_types":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
+    "detect_data_quality":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{}},
+    "preview_data":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{"n":"preview_n"}},
+    "list_data":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{}},
+    "analyze_time_series":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"date_col":"time_series_date_col","value_col":"time_series_value_col"}},
+    "attribution_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"features":"factor_features","unit_col":"factor_unit_col","time_col":"factor_time_col"}},
+    "contribute_decomposition":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"dimension":"decomposition_dimension","agg_func":"decomposition_aggregation","date_col":"decomposition_date_col","period_a":"period_a","period_b":"period_b"}},
+    "top_n":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement","operation"],"parameters":{"sort_by":"topn_sort_by","ascending":"topn_ascending","n":"topn_n","columns":"topn_columns"}},
+    "segmentation_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"features":"segmentation_features","n_clusters":"segmentation_n_clusters"}},
+    "cohort_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{"user_col":"cohort_user_col","time_col":"cohort_time_col","event_col":"cohort_event_col"}},
+    "funnel_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"mode":"funnel_mode","steps":"funnel_steps","dimension":"funnel_dimension","window_hours":"funnel_window_hours"}},
+    "what_if_simulation":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["scenario"],"parameters":{"mode":"simulation_mode","goal_pct":"goal_pct","constraints":"allocation_constraints"}},
+    "classification":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["fit","measurement"],"parameters":{"requested_method":"classification_method","cv_folds":"cv_folds"}},
+    "regression_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["fit","measurement"],"parameters":{"requested_method":"regression_method","cv_folds":"cv_folds"}},
+    "shap_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"model_identity.kind":"model_kind","aggregation":"shap_aggregation"}},
+    "ab_test":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement","table"],"parameters":{"requested_method":"ab_method","design":"ab_design","analysis_unit":"ab_unit","unit_aggregation":"unit_aggregation"}},
+    "causal_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement","table"],"parameters":{"method":"causal_method"}},
+    "correlation_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table","measurement"],"parameters":{"method":"correlation_method"},"quantities":["value"]},
+    "compare_periods":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement","table"],"parameters":{"date_col":"comparison_date_col","dimensions":"comparison_dimensions","metric_formulas":"comparison_formulas","period_a":"period_a","period_b":"period_b"}},
+    "quick_profile":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{"compact":"profile_compact"}},
+    "assess_readiness":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"],"parameters":{"intent":"readiness_intent"}},
+    "describe_dataset":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement"],"parameters":{},
+        "statistics":{"dataset":["rows","calendar_days"],"column":list(DESCRIBE_FIELD_STATISTICS + DESCRIBE_NUMERIC_STATISTICS)},
+        "business_parameters":["source_unit_columns"],"dataset_count":1},
+    "distribution_analysis":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["measurement","table"],"parameters":{}},
+    "forecast":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["forecast","table"],"parameters":{"periods":"forecast_periods","date_col":"forecast_date_col","method":"forecast_method"}},
+    "synthesize_time_series":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["series","table","measurement"],"parameters":{"date_col":"synthesis_date_col","metrics":"synthesis_metrics"}},
+    "curve_fitting":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["series","fit","scenario","measurement","table"],"parameters":{"zero_values":"zero_values","scenario_points":"scenario_points","weight_col":"curve_weight_col","mature_through_col":"curve_mature_through_col","value_scale":"curve_value_scale","compare_weights":"curve_compare_weights"}},
     "derive_field":{"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"],"effect":"derived_dataset_with_verified_parent"},
 }
 
 
+MINIMAL_PRODUCT_CONTRACTS['run_python']={'version':'native_business_product.v1',
+    'adapter':'data_agent.agent.publication.native.resolve_native_products',
+    'kinds':['table','measurement','series','fit','forecast','scenario'],'parameters':{}}
+MINIMAL_PRODUCT_CONTRACTS['transform_data']={'version':'native_business_product.v1',
+    'adapter':'data_agent.agent.publication.native.resolve_native_products',
+    'kinds':['operation','table','measurement'], 'parameters':{'operation':'transform_operation','parameters':'transform_parameters'}}
+
 DATASET_OPERATIONS=frozenset({"derive_features","derive_field","clean_data","apply_type_conversion","transform_data","top_n","synthesize_time_series"})
+
+
+def declared_input_fields(declarations):
+    """Project explicit source fields from the producer's own business scopes.
+
+    This does not interpret a request, a route, an output label or arbitrary
+    parameter strings. A field not declared by its original producer cannot
+    be recovered here by matching a coincidentally equal string.
+    """
+    result = {}
+    for declaration in declarations:
+        scope = declaration.get('scope', {})
+        if declaration.get('kind') == 'operation' or scope.get('operation'):
+            continue
+        names = scope.get('datasets', [])
+        columns = set(scope.get('metrics', []))
+        parameters = scope.get('parameters', {})
+        formulas = parameters.get('comparison_formulas', {})
+        for metric in scope.get('metrics', []):
+            formula = formulas.get(metric)
+            if isinstance(formula, dict):
+                columns.discard(metric)
+                columns.update(formula[key] for key in ('numerator', 'denominator'))
+        units = parameters.get('source_unit_columns', {})
+        columns.update(units.values())
+        for mapping in parameters.get('formula_unit_columns', {}).values():
+            columns.update(mapping.values())
+        source_metrics = parameters.get('synthesis_metrics', {})
+        for name in names:
+            fields = result.setdefault(name, set())
+            fields.update(columns - set(source_metrics.values()) if source_metrics else columns)
+            if name in source_metrics:
+                fields.add(source_metrics[name])
+    return {name: fields for name, fields in result.items() if fields}
+
+
+def declared_unit_fields(declarations):
+    """The existing explicit source-unit proof consumes its original columns."""
+    result = {}
+    for declaration in declarations:
+        scope = declaration.get('scope', {})
+        parameters = scope.get('parameters', {})
+        columns = set(parameters.get('source_unit_columns', {}).values())
+        for mapping in parameters.get('formula_unit_columns', {}).values():
+            columns.update(mapping.values())
+        for name in scope.get('datasets', []):
+            result.setdefault(name, set()).update(columns)
+    return {name: fields for name, fields in result.items() if fields}
+
+
+def validate_producer_scope(contract, kind, scope):
+    """Producer meaning used before execution and on its statistical products.
+
+    No data read, normalization, aliases or inferred tool semantics. Unmigrated
+    families retain their existing verifier and explicit migration status.
+    """
+    from .deliveries import OPEN_KINDS
+    def reject(code, reason, field):
+        raise ContractError(code, reason, path=['scope', field],
+                            fault_scope='call', recoverability='correct_proposal')
+    if kind in OPEN_KINDS or not contract:
+        return
+    if contract.get('kinds') and kind not in contract['kinds']:
+        reject('business_kind', '所选生产者没有声明此类交付。', 'kind')
+    statistics = contract.get('statistics')
+    if statistics and kind == 'measurement':
+        quantity = scope.get('quantity')
+        if quantity not in statistics['dataset'] + statistics['column']:
+            reject('business_quantity', '所选生产者没有声明此统计量。', 'quantity')
+        expected = 0 if quantity in statistics['dataset'] else 1
+        if len(scope.get('metrics', [])) != expected:
+            reject('business_metric', '数据集统计量不绑定列；列统计量须逐项绑定一个真实列。', 'metrics')
+        if len(scope.get('datasets', [])) != contract['dataset_count']:
+            reject('business_source', '此生产者的单项产品只对应一个数据集。', 'datasets')
+        if set(scope.get('parameters', {})) - set(contract['business_parameters']):
+            reject('business_parameters', '交付声明含此生产者不支持的业务参数；不能静默忽略。', 'parameters')
+    if kind == 'measurement' and contract.get('quantities') and scope.get('quantity') not in contract['quantities']:
+        reject('business_quantity', '所选生产者没有声明此测量含义。', 'quantity')
 FILE_OPERATIONS=frozenset({"write_file","edit_file"})
 SKILL_OPERATIONS=frozenset({"load_skill","unload_skill","enable_skill","disable_skill","delete_skill"})
 RULE_OPERATIONS=frozenset({"update_project_rules"})
@@ -89,11 +178,23 @@ KNOWLEDGE_OPERATIONS=frozenset({"create_knowledge_item"})
 MEMORY_OPERATIONS=frozenset({"create_memory_candidate","confirm_memory"})
 MCP_CONFIG_OPERATIONS=frozenset({"add_mcp_server","enable_mcp_server","disable_mcp_server","delete_mcp_server"})
 CONVERSATION_OPERATIONS=frozenset({"export_conversation"})
-OPERATION_TOOLS=CONVERSATION_OPERATIONS | MCP_CONFIG_OPERATIONS | DATASET_OPERATIONS | FILE_OPERATIONS | SKILL_OPERATIONS | RULE_OPERATIONS | KNOWLEDGE_OPERATIONS | MEMORY_OPERATIONS
+INPUT_OPERATIONS=frozenset({'load_data','reload_data','load_sql'})
+BUSINESS_OPERATIONS=frozenset({'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source','propose_hypotheses'})
+PROGRAM_OPERATIONS=frozenset({'run_python'})
+RECORD_OPERATIONS={'record_data_requirement':('data_requirement','requirement_id'),
+    'record_analysis_spec':('analysis_spec','analysis_spec_id'),
+    'record_evidence_record':('evidence_record','evidence_id')}
+OPERATION_TOOLS=CONVERSATION_OPERATIONS | MCP_CONFIG_OPERATIONS | DATASET_OPERATIONS | FILE_OPERATIONS | SKILL_OPERATIONS | RULE_OPERATIONS | KNOWLEDGE_OPERATIONS | MEMORY_OPERATIONS | INPUT_OPERATIONS | BUSINESS_OPERATIONS | PROGRAM_OPERATIONS | RECORD_OPERATIONS.keys()
 
 
 def operation_requested(action,arguments):
     return action in OPERATION_TOOLS and (action not in {"top_n","synthesize_time_series"} or bool(arguments.get("save_as")))
+
+
+def direct_operation(action,arguments):
+    """Non-dataset operations retain their own permission and effect authority."""
+    return (action not in DATASET_OPERATIONS and not (action in PROGRAM_OPERATIONS and arguments.get('inputs'))
+            and operation_requested(action,arguments))
 
 
 def operation_spec(action,arguments):
@@ -124,6 +225,10 @@ def operation_spec(action,arguments):
 
 
 def operation_sources(action,arguments):
+    if action in PROGRAM_OPERATIONS:
+        return list(arguments['inputs'])
+    if action=='propose_hypotheses':
+        return [arguments['data']]
     if action=="synthesize_time_series":
         from data_agent.tools.multifile import _synthesis_parameters
         return _synthesis_parameters(arguments)[0]
@@ -131,6 +236,13 @@ def operation_sources(action,arguments):
         from data_agent.tools.data_transform import _transform_sources
         return _transform_sources(arguments)
     return [arguments["name"]] if action in DATASET_OPERATIONS else []
+
+
+def operation_deliveries(context, arguments, action):
+    """Declare the actual output before dispatch, without adding user obligations."""
+    operation=operation_spec(action,arguments)
+    sources=operation_sources(action,operation['arguments'])
+    return [{'kind':'operation','scope':{**({'datasets':sources} if sources else {}),'operation':operation}}]
 
 
 def _file_state(path):
@@ -242,15 +354,52 @@ def _skill_state(name):
     return {"exists":True,"enabled":skill.enabled,"loaded":name in loader._loaded,"path":str(path),"sha256":_file_state(path)["sha256"]}
 
 
-def capture_operation_binding(context,action,arguments):
+def capture_operation_binding(context,action,arguments, *, frame=None):
     if not operation_requested(action,arguments):return None
     spec=operation_spec(action,arguments);args=spec["arguments"]
     before={"session_id":context.session_id,"operation":spec}
-    if action in DATASET_OPERATIONS:
+    if action in RECORD_OPERATIONS:
+        from data_agent.session.history import load_canonical_history
+        current=next(m for m in reversed(load_canonical_history(context.session_id).messages)
+                     if m.get('role')=='user' and m.get('request_id'))
+        before.update(source_message_ref=current['request_id'],source_request_sha256=digest(current['content']),
+            record_kind=RECORD_OPERATIONS[action][0],permission_scope='current_session_analysis_record')
+    elif action in PROGRAM_OPERATIONS:
+        before.update(code_sha256=digest(args['code']),permission_scope='current_session_python',
+            source_data_identities={name:context.workspace._publication_data_identity(name) for name in args['inputs']})
+    elif action in BUSINESS_OPERATIONS:
+        from data_agent.session.history import load_canonical_history
+        current=next(m for m in reversed(load_canonical_history(context.session_id).messages) if m.get('role')=='user' and m.get('request_id'))
+        before.update(source_message_ref=current['request_id'],
+            business_ids=[r['id'] for r in context.analysis_state.answer_requirements if r.get('request_root') and r.get('lifecycle_status')=='active'],
+            requirement_hashes=[{'id':r['id'],'business':r.get('business_requirement_id'),
+                'source':r.get('source_message_ref'),'parent':r.get('parent_request_id'),'sha256':digest(encode(r))}
+                for r in context.analysis_state.answer_requirements],
+            permission_scope='current_session_business')
+        if action=='replace_current_analysis_source':
+            before['original_source_identity']=context.workspace._publication_data_identity(args['data'])
+            before['business_source_identities']={r['id']:deepcopy(r.get('source_data_identities', {}))
+                for r in context.analysis_state.answer_requirements if r.get('request_root') and r.get('lifecycle_status')=='active'}
+        if action=='propose_hypotheses':
+            before['source_data_identities']={name:context.workspace._publication_data_identity(name)
+                for name in operation_sources(action,args)}
+    elif action in INPUT_OPERATIONS:
+        before.update(target_before=context.workspace._publication_data_identity(args['name']),permission_scope='current_session_data_input')
+        if action!='load_sql':
+            from data_agent.tools.data_io import _resolve_source
+            path=_resolve_source(args['source'])
+            before['input_file']={'sha256':_file_state(path)['sha256'],'source_id':digest(str(path.resolve()))}
+            from data_agent.web.blueprints.uploads import guard_upload_object_replacement
+            selection=guard_upload_object_replacement(context,tool_name=action,arguments=args,
+                input_file=dict(before['input_file'],path=str(path.resolve()),size=path.stat().st_size),frame=frame)
+            if selection:before['upload_object_binding']=selection
+        else:before['sql_origin']={'kind':'sql_query','source_id':digest(args['connection_string']),
+            'query_sha256':digest(args['query']),'read_only_mode':'sqlite_query_only_verified'}
+    elif action in DATASET_OPERATIONS:
         names=operation_sources(action,args)
-        identities={n:context.workspace.get_data_identity(n) for n in names}
+        identities={n:context.workspace._publication_data_identity(n) for n in names}
         if any(not identity for identity in identities.values()):raise ContractError("operation_source","操作来源没有当前身份。")
-        before.update(source_data_identities=identities,existing_objects=list(context.workspace.list_datasets()),permission_scope="current_task_dataset")
+        before.update(source_data_identities=identities,existing_objects=list(context.workspace._bound_upload_inventory()),permission_scope="current_task_dataset")
     elif action in CONVERSATION_OPERATIONS:
         from data_agent.tools.report import _conversation_source,_conversation_reports_root
         from data_agent.session.history import list_artifacts
@@ -309,7 +458,20 @@ def resolve_operation_effect(*,session_id,receipt_id):
     if not operation_requested(action,receipt["arguments"]):return None
     before=receipt.get("operation_binding")
     spec=operation_spec(action,receipt["arguments"])
-    if not isinstance(before,dict) or before.get("session_id")!=session_id or before.get("operation")!=spec or not receipt.get("plan_id") or not receipt.get("required_delivery_ids"):
+    domain_only=direct_operation(action,receipt['arguments'])
+    from .facts import load_execution_plan
+    plan = load_execution_plan(context, receipt)
+    declared=[d for step in plan.get('method_plan', []) if step['step_id']==receipt.get('step_id')
+        for d in step.get('required_deliveries', [])
+        if d['id'] in receipt.get('required_delivery_ids', []) and d['kind']=='operation' and d['scope'].get('operation')==spec]
+    if not plan and domain_only:
+        from data_agent.agent.analysis_plan_contracts import normalize_delivery
+        outputs = receipt.get('execution_deliveries', [])
+        if (outputs and [d['id'] for d in outputs] == receipt.get('required_delivery_ids')
+                and all(normalize_delivery(d) == d and d['requirement_id'] in receipt.get('requirement_ids', []) for d in outputs)):
+            declared = [d for d in outputs if d['kind'] == 'operation' and d['scope'].get('operation') == spec]
+    if (not isinstance(before,dict) or before.get("session_id")!=session_id or before.get("operation")!=spec
+            or not receipt.get("required_delivery_ids") or (not declared if domain_only else not receipt.get('plan_id'))):
         raise ContractError("operation_predispatch","操作效果缺少执行前的计划、对象、参数和权限绑定。")
     if not isinstance(result,dict):raise ContractError("operation_result","操作结果必须结构化。")
     args=spec["arguments"];extra={}
@@ -317,7 +479,159 @@ def resolve_operation_effect(*,session_id,receipt_id):
         if before.get("permission_scope")!="current_session_reply_export" or before.get("source_reply") is not None:
             raise ContractError("operation_reply","Deferred current report has an invalid original binding.")
         return None
-    if action in DATASET_OPERATIONS:
+    if action in RECORD_OPERATIONS:
+        import json
+        from pathlib import Path
+        from data_agent.config import get_config
+        from data_agent.session.history import list_artifacts,load_canonical_history
+        from .requirements import _source
+        kind,id_key=RECORD_OPERATIONS[action]
+        prefix='sessions/'+session_id+'/'
+        saved=result.get('saved','')
+        if (before.get('permission_scope')!='current_session_analysis_record' or before.get('record_kind')!=kind
+                or result.get('type')!=kind or not isinstance(saved,str) or not saved.startswith(prefix+'analysis_flow/')):
+            raise ContractError('operation_record','保存结果没有同会话、同类型的实际记录原件。')
+        origin=_source(load_canonical_history(session_id),before['source_message_ref'])
+        if digest(origin)!=before.get('source_request_sha256') or not any(
+                r['id'] in receipt.get('requirement_ids',[]) and r.get('source_message_ref')==before['source_message_ref']
+                for r in context.analysis_state.answer_requirements):
+            raise ContractError('operation_record_origin','记录保存不属于原规范请求。')
+        relative=saved[len(prefix):]
+        own=(get_config().sessions_resolved/session_id).resolve();path=(own/relative).resolve()
+        if not path.is_relative_to(own/'analysis_flow') or path.suffix!='.json' or not path.is_file():
+            raise ContractError('operation_record_scope','记录原件不在原会话的分析记录目录。')
+        raw=path.read_bytes();payload=json.loads(raw)
+        if not isinstance(payload,dict) or payload.get('id')!=result.get(id_key) or not payload.get('id'):
+            raise ContractError('operation_record_identity','记录身份和原保存回执不一致。')
+        content=json.dumps({k:v for k,v in payload.items() if k!='artifact_path'},ensure_ascii=False,sort_keys=True,indent=2)
+        if path.read_text(encoding='utf-8')!=content:
+            raise ContractError('operation_record_content','记录原件与生产者保存格式不一致。')
+        expected='af_'+digest(kind+'\0'+content)[7:47]+'.json'
+        if path.name!=expected:raise ContractError('operation_record_digest','记录内容寻址身份不一致。')
+        sha=digest(raw.decode('utf-8'))
+        registered=[r for r in list_artifacts(session_id) if r.get('path')==saved and r.get('type')==kind and r.get('sha256')==sha]
+        if len(registered)!=1:raise ContractError('operation_record_registration','保存记录的原登记或摘要不能核定。')
+        obj={'kind':'file','name':relative,'identity':{'exists':True,'sha256':sha}}
+        extra={'details':{'record_kind':kind,'record_id':payload['id'],
+            'boundary':'仅证明原记录保存；记录内的声明、数值与信心不因此成为已核数据事实。'}}
+    elif action in PROGRAM_OPERATIONS:
+        from data_agent.tools.sandbox import _output_type_matches
+        replay=result.get('replay',{});values=result.get('result_data')
+        if (before.get('permission_scope')!='current_session_python' or result.get('inputs')!=args['inputs']
+                or result.get('business_parameters')!=(args.get('business_parameters') or {})
+                or set(result.get('dataset_reads',[]))!=set(args['inputs'])
+                or set(binding['data_identities'])!=set(args['inputs'])
+                or before.get('source_data_identities')!=binding['data_identities']
+                or result.get('dataset_read_identities')!=binding['data_identities']
+                or result.get('outputs')!=args['outputs'] or result.get('result_data_status')!='available'
+                or not isinstance(values,dict) or replay.get('code')!=args['code']
+                or replay.get('code_sha256')!=digest(args['code']).removeprefix('sha256:')
+                or before.get('code_sha256')!=digest(args['code']) or replay.get('timeout_seconds')!=args['timeout']
+                or any(o['key'] not in values or not _output_type_matches(values[o['key']],o['kind']) for o in args['outputs'])):
+            raise ContractError('operation_python','原程序的实际输入、代码或声明结果不能核定。')
+        obj={'kind':'program_output','name':'Python程序结果','identity':{'code_sha256':replay['code_sha256'],'result_sha256':binding['result_sha256']}}
+        extra={'details':{'outputs':{o['key']:deepcopy(values[o['key']]) for o in args['outputs']},
+            'boundary':'仅证明原代码在声明输入上的实际执行与输出；不证明数据统计或任意专业方法。'}}
+    elif action in BUSINESS_OPERATIONS:
+        state=context.analysis_state;owner_id=result.get('business_requirement_id')
+        owner=next((r for r in state.answer_requirements if r['id']==owner_id),None)
+        source=result.get('source_message_ref')
+        if (before.get('permission_scope')!='current_session_business' or source!=before.get('source_message_ref')
+                or owner is None or owner_id not in before.get('business_ids',[])):
+            raise ContractError('operation_business_owner','业务效果没有本轮原请求及执行前所有者。')
+        current_ids={r['id'] for r in state.answer_requirements if r.get('request_root') and r.get('source_message_ref')==source}
+        by_id={r['id']:r for r in state.answer_requirements}
+        for old in before.get('requirement_hashes',[]):
+            if old['business']!=owner_id and old['id'] not in current_ids and old['parent'] not in current_ids:
+                if old['id'] not in by_id or digest(encode(by_id[old['id']]))!=old['sha256']:
+                    raise ContractError('operation_business_scope','业务变更影响了其他原分析。')
+        if action=='start_analysis':
+            proof=owner.get('business_request')
+            valid=(result.get('status')=='started' and owner.get('source_message_ref')==source
+                and proof == {'action':action,'arguments':args,'owner_id':owner_id,'source_message_ref':source}
+                and owner.get('business_requirement_id')==owner_id
+                and set(owner.get('source_data_identities',{}))==set(args['datasets'])
+                and all(context.workspace._receipt_identity_matches(n,i) for n,i in owner['source_data_identities'].items()))
+        elif action=='continue_analysis':
+            proof=next((r for r in owner.get('continuation_refs',[]) if r['source_message_ref']==source),None)
+            valid=result.get('status')=='continued' and owner.get('lifecycle_status')=='active' and proof is not None
+        elif action in {'withdraw_current_analysis','replace_current_analysis_source'}:
+            operation='withdraw' if action=='withdraw_current_analysis' else 'replace_source'
+            proof=next((c for c in owner.get('business_changes',[]) if c['source_message_ref']==source and c['operation']==operation
+                and (c.get('scope')==args.get('scope') if operation=='withdraw' else
+                     c['data']==args['data'] and c['replacement']==args['replacement'])),None)
+            valid=proof is not None and result.get('status')==('withdrawn' if operation=='withdraw' else 'source_replaced')
+            if valid and operation=='withdraw':
+                expected=before.get('withdrawal')
+                valid=bool(expected and proof==dict(expected,source_message_ref=source,operation='withdraw'))
+                valid=valid and all(rid in by_id and by_id[rid].get('lifecycle_status')=='withdrawn'
+                    and by_id[rid].get('retired_by',{}).get('source_message_ref')==source for rid in proof['requirement_ids'])
+                valid=valid and all(rid in by_id and not ({d['id'] for d in removed}&{d['id'] for d in by_id[rid].get('necessary_deliveries',[])})
+                    for rid,removed in proof.get('withdrawn_deliveries',{}).items() if by_id.get(rid,{}).get('lifecycle_status')=='active')
+            if valid and operation=='replace_source':
+                valid=(context.workspace._receipt_identity_matches(proof['replacement'],proof['new_identity'])
+                    and context.workspace._publication_data_identity(args['data'])==before.get('original_source_identity')
+                    and proof['old_identity']==before.get('business_source_identities',{}).get(owner_id,{}).get(args['data'],proof['old_identity']))
+                if valid and args['data'] == args['replacement']:
+                    load_id=proof.get('reload_receipt_id','')
+                    loads=[r for r in state.tool_receipts if r['id']==load_id and r['tool_name'] in INPUT_OPERATIONS
+                           and current_ids.intersection(r.get('requirement_ids', []))]
+                    loaded=resolve_operation_effect(session_id=session_id,receipt_id=load_id) if len(loads)==1 else None
+                    valid=bool(loaded and proof['old_identity']==before.get('business_source_identities',{}).get(owner_id,{}).get(args['data'])
+                        and loaded['action'] in INPUT_OPERATIONS
+                        and loaded['object']['name']==args['replacement'] and loaded['object']['identity']==proof['new_identity']
+                        and proof['new_identity']!=proof['old_identity'])
+        else:
+            reference=result.get('reference',{})
+            proof=next((r for r in state.hypothesis_sets if all(r.get(k)==v for k,v in reference.items())),None)
+            valid=result.get('status')=='registered' and proof is not None and reference.get('business_requirement_id')==owner_id
+            if valid:
+                from pathlib import Path
+                from data_agent.config import get_config
+                own=(get_config().sessions_resolved/session_id).resolve();path=Path(proof['artifact_path']).resolve()
+                if not path.is_relative_to(own):raise ContractError('operation_hypothesis','候选原件越出原会话。')
+                resolve_artifact(session_id=session_id,artifact_id=proof['id'],path=path.relative_to(own).as_posix(),
+                    kind='hypothesis_set',description='实际登记候选',expected_sha256=proof['sha256'])
+                import json
+                valid=encode(json.loads(path.read_text('utf-8')))==encode(result.get('hypothesis_set'))
+                identities=before.get('source_data_identities',{})
+                valid=valid and set(identities)==set(operation_sources(action,args)) and all(
+                    identity and context.workspace._receipt_identity_matches(name,identity)
+                    and result['hypothesis_set']['source_data_identity']==identity for name,identity in identities.items())
+        if not valid:raise ContractError('operation_business_state','实际业务变更与原记录不符。')
+        obj={'kind':'business_task','name':owner['original_text'],'identity':{'business_requirement_id':owner_id,'change_sha256':digest(encode(proof))}}
+        extra={'details':{'status':result['status'],'source_message_ref':source,'boundary':'仅证明此项原业务状态变更；不提供数据统计或专业验证。'}}
+        if action=='propose_hypotheses':
+            extra['details']['candidates']=[{'statement':h['claim'],'status':h['status']} for h in result['hypothesis_set']['hypotheses']]
+    elif action in INPUT_OPERATIONS:
+        target=args['name'];identity=result.get('data_identity')
+        raw_identity=result.get('raw_identity')
+        if (result.get('status')!='loaded' or result.get('dataset')!=target or not identity or not raw_identity
+                or identity.get('parent_version_ids')!=[raw_identity.get('version_id')]
+                or not context.workspace._receipt_identity_matches(target,identity)
+                or not context.workspace._receipt_identity_matches(result.get('raw_dataset',''),raw_identity)):
+            raise ContractError('operation_input','实际载入对象/原始父版本与原输入效果不符。')
+        if action!='load_sql' and not any(origin.get('file_sha256')==before['input_file']['sha256']
+                and origin.get('source_id')==before['input_file']['source_id'] for origin in raw_identity.get('source_origins',[])):
+            raise ContractError('operation_input_source','实际原始对象不是执行前绑定文件。')
+        if action=='load_sql' and before.get('sql_origin') not in raw_identity.get('source_origins',[]):
+            raise ContractError('operation_input_source','SQL原始对象不是执行前的明确只读查询快照。')
+        obj={'kind':'dataset','name':target,'identity':deepcopy(identity)}
+        if 'source_writes' in result:
+            writes=result['source_writes'];raw_name=result['raw_dataset'];archived=result.get('archived_dataset','')
+            expected={target:identity,raw_name:raw_identity}
+            old=before.get('target_before')
+            if old:
+                if not archived or archived in expected:
+                    raise ContractError('operation_input_archive','原活动对象没有独立归档身份。')
+                expected[archived]=old
+            elif archived:
+                raise ContractError('operation_input_archive','新载入对象不应归档其他来源。')
+            if (len({target,raw_name})!=2 or writes!=expected
+                    or any(not context.workspace._receipt_identity_matches(name,proof) for name,proof in expected.items())):
+                raise ContractError('operation_input_writes','载入原件、分析副本或归档效果与实际来源不一致。')
+            extra['source_writes']=deepcopy(expected)
+    elif action in DATASET_OPERATIONS:
         target=result.get("dataset");identity=binding["data_identities"].get(target)
         sources=before.get("source_data_identities",{});names=operation_sources(action,args)
         if action=="transform_data":_validate_transform_result(receipt,result,binding)
@@ -559,9 +873,6 @@ def _claim(receipt,binding,path,value,label,unit=None,scope="",limitations=(),de
             **({"file_binding":deepcopy(binding["file_binding"])} if file else {}),
             **({"skills_binding":deepcopy(binding["skills_binding"])} if skills else {}),
             **({"mcp_binding":deepcopy(binding["mcp_binding"])} if mcp else {})}]}
-    if any(origin.get("kind")=="session_generated" for identity in binding["data_identities"].values()
-           for origin in identity.get("source_origins",[])):
-        result["limitations"].append("包含会话生成文件来源；仅描述该探索输入，未证明其代表原上传源或完整保留原记录")
     result["target"]={"dataset":dataset,"tool":receipt["tool_name"],"parameters":deepcopy(receipt.get("arguments",{}))}
     if receipt["tool_name"]=="run_python":
         # Every dependency was read by the actual execution and revalidated.
@@ -572,9 +883,10 @@ def _claim(receipt,binding,path,value,label,unit=None,scope="",limitations=(),de
     return result
 
 
-def resolve_native_claims(*,session_id,receipt_id,result_paths=()):
+def resolve_native_products(*,session_id,receipt_id,result_paths=()):
+    """Resolve the receipt's verified facts and gaps independently."""
     context,receipt,result,binding=load_receipt_result(session_id=session_id,receipt_id=receipt_id)
-    if receipt["tool_name"] in DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return []
+    if receipt["tool_name"] in DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
     binding=dict(binding,session_id=session_id)
     if not isinstance(result,dict): raise ContractError("native_shape", "原生结果不是结构化对象。")
     # Reject a mismatched execution dataset before accepting any field.
@@ -647,12 +959,16 @@ def resolve_native_claims(*,session_id,receipt_id,result_paths=()):
             add([key],result[key],"基础质量诊断："+key,"条" if key=="rows" else "项" if key=="total_issues" else None)
             facts[-1]["limitations"]=list(result["limitations"])
     elif receipt["tool_name"] == "describe_dataset":
+        from data_agent.tools.data_understand import describe_selection
+        selection = describe_selection(receipt['arguments'],
+            context.workspace._native_input_schema(receipt['arguments']['name']))
         if result.get("dataset") != receipt["arguments"]["name"]:
             raise ContractError("native_dataset", "描述结果与执行数据集不一致。")
         rows=result.get("shape",{}).get("rows")
         if type(rows) is not int or rows<0: raise ContractError("native_rows", "记录数无效。")
-        add(["shape","rows"],rows,"记录数","条")
-        facts[-1]["target"]["statistic"]="rows"
+        if selection['publish_rows']:
+            add(["shape","rows"],rows,"记录数","条")
+            facts[-1]["target"]["statistic"]="rows"
         for column,window in result.get("observation_window",{}).get("columns",{}).items():
             days=_days(window["min"],window["max"])
             path=["observation_window","columns",column]
@@ -660,14 +976,21 @@ def resolve_native_claims(*,session_id,receipt_id,result_paths=()):
                 {"operator":"inclusive_calendar_days","operand_paths":[path+["min"],path+["max"]]})
         for index,field in enumerate(result.get("field_statistics",[])):
             column=field["name"]
-            measured={key:field[key] for key in ("missing_count","missing_pct","unique_values","top_values") if key in field}
-            measured.update({key:value for key,value in field.get("stats",{}).items() if key in {"sum","mean","std","min","25%","50%","75%","max"}})
+            if not selection['full_profile'] and column not in selection['field_columns']:
+                # Legacy incidental detail never expands this explicit call.
+                # New executions use the same producer selection above.
+                continue
+            measured={key:field[key] for key in DESCRIBE_FIELD_STATISTICS if key in field}
+            measured.update({key:value for key,value in field.get("stats",{}).items() if key in DESCRIBE_NUMERIC_STATISTICS})
             for statistic,value in measured.items():
                 # Undefined statistics are local gaps, never a reason to lose row/date facts.
                 if value is None or (type(value) is float and not math.isfinite(value)): continue
                 path=["field_statistics",index]+(["stats"] if statistic in field.get("stats",{}) else [])+[statistic]
                 add(path,value,column+"："+statistic,"percent" if statistic=="missing_pct" else None)
                 facts[-1]["target"].update(metric=column,statistic=statistic)
+        for fact in facts:
+            fact['limitations'] = list(result.get('limitations', fact['limitations']))
+            fact['scope']['time_scope'] = encode(result['observation_window']) if result.get('observation_window') else ''
     elif receipt["tool_name"] in {"quick_profile","assess_readiness"}:
         actual=context.workspace._publication_diagnostic_result(receipt["tool_name"],receipt["arguments"])
         if actual is None or actual!=result:raise ContractError("result_contract_mismatch","基础诊断、列范围或方法边界与当前实际数据不一致。")
@@ -879,6 +1202,16 @@ def resolve_native_claims(*,session_id,receipt_id,result_paths=()):
                 facts[-1]["limitations"].extend(row["limitations"])
                 if scope_gap:facts[-1]["target"]["completion_gap"]=deepcopy(scope_gap)
                 elif value is None:facts[-1]["target"]["completion_gap"]={"status":"evidence_insufficient","reason":column+" 没有可用有限观测；"+statistic+" 未知。"}
+    if receipt['tool_name']=='run_python' and receipt['arguments'].get('outputs'):
+        facts=[]
+        if result.get('outputs')!=receipt['arguments']['outputs'] or result.get('inputs')!=receipt['arguments']['inputs']:
+            raise ContractError('native_python_contract','Python原输入/输出声明与回执不符。')
+        if set(result.get('dataset_reads',[]))!=set(result['inputs']):
+            raise ContractError('native_python_reads','Python实际读取集合与原声明不符。')
+        for item in result['outputs']:
+            add(['result_data',item['key']],result['result_data'][item['key']],'探索性Python程序输出：'+item['key'])
+            facts[-1]['limitations']=['该值为原代码在声明输入上的可重放程序输出；不证明任意业务公式、推断或预测有效。']
+            facts[-1]['target']['completion_gap']={'status':'evidence_insufficient','reason':'自定义程序输出尚无该专业业务量的独立方法证明。'}
     if receipt["tool_name"]=="forecast":
         for claim in facts:
             key=claim["basis_refs"][0]["result_path"][0]
@@ -922,7 +1255,9 @@ def resolve_native_claims(*,session_id,receipt_id,result_paths=()):
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"前期值为0，总体变化百分比未知；原值与绝对变化保留。"}
     if receipt["tool_name"]=="top_n":
         for claim in facts:
-            claim["target"]["deliverable"]=claim["basis_refs"][0]["result_path"][0] in {"records","n","observation"}
+            key=claim["basis_refs"][0]["result_path"][0]
+            claim["target"]["deliverable"]=key in {"records","observation","n"}
+            if key=='n':claim['unit']='条'
     if receipt["tool_name"]=="segmentation_analysis":
         for claim in facts:
             key=claim["basis_refs"][0]["result_path"][0]
@@ -990,7 +1325,35 @@ def resolve_native_claims(*,session_id,receipt_id,result_paths=()):
     if receipt["tool_name"]=="transform_data":
         if result.get("source_dataset")!=receipt["arguments"]["name"] or result.get("dataset") not in binding["data_identities"]:
             raise ContractError("native_transform_scope", "派生结果未绑定原执行来源和派生身份。")
+        # The produced table and the read sources are different subjects.
+        # Receipt ancestry proves provenance, never an equal row count.
+        for claim in facts:
+            if claim["basis_refs"][0]["result_path"] == ["rows"]:
+                claim["label"] = "派生表 " + result["dataset"] + " 记录数"
+                claim["unit"] = "条"
+                claim["scope"]["dataset"] = result["dataset"]
+                claim["target"]["dataset"] = result["dataset"]
+                claim["target"]["subject_data_identities"] = {
+                    result["dataset"]: deepcopy(binding["data_identities"][result["dataset"]])}
         observed=result.get("source_observation")
+        if "aggregate_measurements" in result:
+            actual = context.workspace._publication_group_aggregate_result(receipt["arguments"])
+            if (actual is None or actual["measurements"] != result["aggregate_measurements"]
+                    or actual["source_rows"] != (observed or {}).get("rows")):
+                raise ContractError("native_aggregate_result", "聚合测量与原参数、实际全部来源范围或回放结果不一致。")
+            for index, measurement in enumerate(result["aggregate_measurements"]):
+                quantity = measurement["quantity"]
+                label = "源表记录数" if quantity == "rows" else str(measurement["metric"]) + (" 合计" if quantity == "sum" else " 非缺失记录数")
+                add(["aggregate_measurements", index, "value"], measurement["value"], label, "条" if quantity in {"rows", "count"} else None)
+                claim = facts[-1]
+                claim["target"].update(statistic=quantity, subject_data_identities={
+                    result["source_dataset"]: deepcopy(binding["data_identities"][result["source_dataset"]])})
+                if measurement["metric"] is not None:
+                    claim["target"]["metric"] = measurement["metric"]
+                claim["scope"].update(population="原分组聚合实际覆盖的全部源记录", grain="整个当前来源")
+                claim["limitations"].append("原分组键覆盖全部源记录；size为行数，count为指定列非缺失数，sum全缺失为未知。")
+                if measurement["value"] is None:
+                    claim["target"]["completion_gap"] = {"status": "evidence_insufficient", "reason": "原聚合没有可交付的有限数值，合计保持未知。"}
         if observed is not None:
             if not isinstance(observed,dict) or result.get("operation")!="group_aggregate" or type(observed.get("rows")) is not int or type(result["rows"]) is not int or not 0<=result["rows"]<=observed["rows"]:
                 raise ContractError("native_source_rows", "聚合源记录数或操作无效。")
@@ -1042,12 +1405,6 @@ def resolve_native_claims(*,session_id,receipt_id,result_paths=()):
     # product whole; recursively duplicating array cells makes the model view
     # grow with every fitted point and lets incidental internals look deliverable.
     paths=list(result_paths)
-    if receipt["tool_name"]=="run_python" and isinstance(result.get("result_data"),dict):
-        from data_agent.agent.context import get_current_context
-        ctx=get_current_context()
-        goals=getattr(getattr(ctx,"analysis_state",None),"answer_requirements",[])
-        metrics={m for req in goals if req.get("lifecycle_status")=="active" for delivery in req.get("necessary_deliveries",[]) for m in delivery["scope"].get("metrics",[])}
-        paths.extend(["result_data",key] for key,value in result["result_data"].items() if key in metrics and value is not None)
     for path in paths:
         if any(c["basis_refs"][0]["result_path"]==path for c in facts): continue
         parent=next((c for c in public if c["target"].get("deliverable",True) and not c.get("derivation")
@@ -1077,22 +1434,17 @@ def resolve_native_claims(*,session_id,receipt_id,result_paths=()):
             if path==["sensitivity"] and not result["sensitivity"]["points"]:
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"没有共同成熟且有效的可比较观测，最大差未知。"}
             if (path==["points"] or len(path)==3 and path[0]=="points" and path[-1]=="y") and args.get("value_scale","unknown")!="unknown":
-                state=context.analysis_state
-                ids=set(receipt.get("required_delivery_ids",[]))
-                declarations=[d for req in state.answer_requirements if req.get("lifecycle_status")=="active" for d in req.get("necessary_deliveries",[]) if d["id"] in ids]
-                if any(d.get("scope",{}).get("parameters",{}).get("curve_value_scale")==args["value_scale"]
-                       and args["name"] in d["scope"].get("datasets",[])
-                       and product and set(product.get("metrics",[])) <= set(d["scope"].get("metrics",[]))
-                       and all(product.get("parameters",{}).get(k)==v for k,v in d["scope"].get("parameters",{}).items())
-                       for d in declarations):
-                    claim["target"]["curve_display"]={"value_scale":args["value_scale"],"basis":"plan_declaration","source_unit_verified":unit is not None}
-                    if unit is None: claim["limitations"].append("按本次计划声明的呈现口径显示；原值保留，源单位未独立核定。")
+                claim['target']['curve_display']={'value_scale':args['value_scale'],
+                    'basis':'execution_parameters','source_unit_verified':unit is not None}
+                if unit is None:claim['limitations'].append('按本次实际调用参数的呈现口径显示；原值保留，源单位未独立核定。')
     # Successful native products own these closed data/method coverage limits.
     # Arbitrary requirement failures and audit rejection prose are not facts.
     for claim in facts:
         gap = claim.get("target", {}).get("completion_gap")
         if gap and gap["reason"] not in claim["limitations"]:
             claim["limitations"].append(gap["reason"])
+        from .facts import source_limitations
+        claim['limitations']=source_limitations(binding,claim['limitations'])
     from .source_units import apply_source_units
     return apply_source_units(context,receipt,result,facts)
 
@@ -1490,7 +1842,27 @@ def _minimal_business_product(claim,receipt,result):
     if not target.get("deliverable",True): return {"kind":None}
     if claim.get("derivation",{}).get("operator")=="inclusive_calendar_days": quantity="calendar_days"
     if quantity in {"business_sum","accounting_net"}: quantity="value"
-    if tool=="what_if_simulation":
+    if tool=='transform_data':
+        parameters={'transform_operation':result['operation'],'transform_parameters':deepcopy(result['parameters'])}
+        if len(path)==1 and path[0] in {'measurement_records','source_observation','resample_audit'}:
+            kind='table';quantity='value';parameters['transform_output']=path[0]
+        elif len(path)==3 and path[0]=='aggregate_measurements' and path[-1]=='value':
+            kind='measurement';parameters['transform_output']='aggregate_measurement'
+        elif path==['source_observation','rows'] or claim.get('derivation',{}).get('operator')=='inclusive_calendar_days':
+            kind='measurement';parameters['transform_output']='source_observation'
+            if path==['source_observation','rows']:quantity='rows'
+        elif path==['rows']:
+            kind='measurement';quantity='rows';parameters['transform_output']='derived_rows'
+        elif path==['columns']:
+            kind='table';quantity='value';parameters['transform_output']='columns'
+        elif claim.get('derivation',{}).get('operator') in {'confirmed_business_sum','confirmed_sum_difference'}:
+            kind='measurement';quantity='value';parameters['transform_output']='confirmed_measurement'
+    elif tool=='run_python':
+        item=next((o for o in receipt['arguments'].get('outputs',[]) if path==['result_data',o['key']]),None)
+        if item:
+            kind=item['kind'];metrics=[];quantity='value'
+            parameters=dict(receipt['arguments'].get('business_parameters') or {},python_output=item['key'])
+    elif tool=="what_if_simulation":
         if result["mode"]=="optimize":
             if path==["breakdown"]:
                 kind="scenario";metrics=[result["metric"]]
@@ -1540,7 +1912,13 @@ def _minimal_business_product(claim,receipt,result):
         if path==["skills"]:kind="table";parameters={"catalog_scope":"current_visible","catalog_output":"skills"}
     elif tool=="list_data":
         if path in (["datasets"], ["transform_history"]):kind="table";parameters={"catalog_scope":"current_visible","catalog_output":path[0]}
-    elif tool=="describe_dataset": kind="measurement"
+    elif tool=="describe_dataset":
+        kind="measurement"
+        # Date derivations retain their separate original operand proof.
+        if claim.get('derivation', {}).get('operator') != 'inclusive_calendar_days':
+            validate_producer_scope(MINIMAL_PRODUCT_CONTRACTS[tool], kind,
+                {'datasets':[receipt['arguments']['name']], 'metrics':metrics,
+                 'quantity':quantity, 'parameters':parameters})
     elif tool in {"classification","regression_analysis"}:
         key=path[0];parameters={"classification_method" if tool=="classification" else "regression_method":result["requested_method"],"cv_folds":receipt["arguments"].get("cv_folds",0),"model_algorithm":result["method"]}
         if len(path)==1 and key in {"metrics","feature_importance","class_metrics","confusion_matrix","coefficients_by_class","coefficients","cv"}:
@@ -1626,19 +2004,16 @@ def _minimal_business_product(claim,receipt,result):
         if kind:parameters["forecast_output"]=path[0]
     elif tool=="curve_fitting":
         args=receipt["arguments"]
-        parameters={"zero_values":args.get("zero_values","exclude")}
+        from data_agent.tools.curve_fitting import curve_business_parameters
+        parameters=curve_business_parameters(args)
         for argument,business,default in (("value_scale","curve_value_scale","unknown"),("compare_weights","curve_compare_weights",False)):
             if result.get("parameters",{}).get(argument,default)!=args.get(argument,default):
                 raise ContractError("result_contract_mismatch", "曲线声明呈现或敏感性参数与原执行不一致。")
-            if args.get(argument,default)!=default:parameters[business]=args[argument]
         for argument, business in (("weight_col", "curve_weight_col"), ("mature_through_col", "curve_mature_through_col")):
             if result.get("parameters",{}).get(argument, "") != args.get(argument, ""):
                 raise ContractError("result_contract_mismatch", "曲线人数权重或成熟范围与原执行参数不一致。")
-            if args.get(argument):
-                parameters[business] = args[argument]
         if result.get("parameters",{}).get("zero_values") != parameters["zero_values"]:
             raise ContractError("result_contract_mismatch","曲线零值口径与原执行参数不一致。")
-        if args.get("scenario_points"): parameters["scenario_points"]=deepcopy(args["scenario_points"])
         metrics=[args["y_col"]] if args.get("y_col") else [c.strip() for c in args.get("series_columns","").split(",") if c.strip()]
         kind={"points":"series","fits":"fit","scenarios":"scenario"}.get(path[0]) if len(path)==1 else None
         if path==["sensitivity"]:
@@ -1662,7 +2037,7 @@ def _confirmed_curve_unit(session_id,receipt):
     from data_agent.session.history import load_canonical_history
     from .requirements import resolve_confirmation
     ctx=get_current_context()
-    loaded=ConfirmationStore(__import__("data_agent.config",fromlist=["get_config"]).get_config().sessions_resolved,session_id).load()
+    loaded=ConfirmationStore(__import__("data_agent.config",fromlist=["get_config"]).get_config().sessions_resolved,session_id).read_only()
     if loaded.integrity_status!="ok": return None
     units=[]
     args=receipt["arguments"]
@@ -1688,7 +2063,13 @@ def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records):
     if ctx is None or ctx.session_id!=session_id or ctx.analysis_state is None:
         raise ContractError("hypothesis_session", "假设没有当前执行上下文。")
     state=ctx.analysis_state
-    if not hypothesis_set.get("plan_id") or (state.analysis_plan or {}).get("id")!=hypothesis_set["plan_id"]:
+    business_id=hypothesis_set.get('business_requirement_id')
+    business_source_current=True
+    if business_id:
+        owner=next((r for r in state.answer_requirements if r['id']==business_id and r.get('lifecycle_status')=='active'),None)
+        business_source_current=bool(owner and owner.get('source_data_identities',{}).get(hypothesis_set['dataset'])==hypothesis_set.get('source_data_identity')
+            and ctx.workspace._receipt_identity_matches(hypothesis_set['dataset'],hypothesis_set.get('source_data_identity',{})))
+    elif not hypothesis_set.get("plan_id") or (state.analysis_plan or {}).get("id")!=hypothesis_set["plan_id"]:
         raise ContractError("hypothesis_plan", "假设没有绑定当前真实计划。")
     registered=[r for r in state.hypothesis_sets if isinstance(r,dict) and r.get("id")==hypothesis_set.get("id")]
     if len(registered)!=1 or not registered[0].get("sha256"):
@@ -1708,60 +2089,62 @@ def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records):
     hypotheses=hypothesis_set.get("hypotheses",[])
     if len({h.get("id") for h in hypotheses})!=len(hypotheses):
         raise ContractError("hypothesis_identity", "假设身份重复。")
+    if not business_source_current:
+        return [],[{'hypothesis_id':h['id'],'business_requirement_id':business_id,'dataset':hypothesis_set['dataset'],
+            'plan_id':(state.analysis_plan or {}).get('id',''),'status':'evidence_insufficient',
+            'reason':'原候选已失效：'+h['claim']+'；持续业务任务已撤回或改用其他来源，旧关系不作当前结论。',
+            'public_context':{'kind':'hypothesis_pending','hypothesis_id':h['id'],'dataset':hypothesis_set['dataset'],
+                'claim':'','source_current':False,'roles_current':False,'candidate_action':''}} for h in hypotheses]
     valid=[]
     for record in evidence_records:
         try:
+            if business_id:
+                owned={r['id'] for r in state.answer_requirements if r.get('business_requirement_id')==business_id}
+                receipts=[r for r in state.tool_receipts if r.get('id') in record.get('tool_receipt_ids',[])]
+                if not receipts or any(not owned.intersection(r.get('requirement_ids',[])) for r in receipts):continue
             for rid in record.get("tool_receipt_ids",[]): load_receipt_result(session_id=session_id,receipt_id=rid)
             valid.append(record)
         except (ValueError,OSError,KeyError,TypeError): pass
-    updated=update_hypotheses_from_evidence(hypothesis_set,valid,
-        verified_measurements=receipt_verified_hypothesis_measurements(state,valid),
-        verified_directions=receipt_verified_descriptive_directions(state,valid))
-    from data_agent.agent.artifact_refs import hydrate_refs
-    from data_agent.agent.hypotheses import _STATUS_LABELS, hypothesis_distinguishing_step
-    plan=state.analysis_plan or {}
-    contract_ids={cid for step in plan.get("method_plan",[]) for cid in step.get("dataset_contract_ids",[])}
-    current_content=any(r.get("id") in contract_ids and r.get("dataset")==hypothesis_set["dataset"]
-        and r.get("trust_resolution",{}).get("status")=="current"
-        for r in hydrate_refs(state.dataset_contracts,trust_records=True))
-    current_roles=current_content
-    # Current receipt proof can also anchor the original pending competitors.
-    # Their text remains a proposed explanation, never a relation grant.
-    for record in valid:
-        if record.get("plan_id")!=hypothesis_set["plan_id"] or record.get("dataset")!=hypothesis_set["dataset"]:continue
-        for rid in record.get("tool_receipt_ids",[]):
-            try:
-                _,_,_,binding=load_receipt_result(session_id=session_id,receipt_id=rid)
-                identity=binding["data_identities"].get(hypothesis_set["dataset"])
-                if identity and ctx.workspace._receipt_identity_matches(hypothesis_set["dataset"],identity):current_content=True
-            except (ValueError,OSError,KeyError,TypeError,PermissionError):pass
-    claims,gaps=[],[]
-    for item in updated["hypotheses"]:
-        original_text=item.get("claim") if current_content and isinstance(item.get("claim"),str) else ""
-        label="候选解释："+original_text if original_text else "假设 "+item["id"]
-        relations=item.get("evidence_relations",[])
-        next_step=hypothesis_distinguishing_step(item) if current_roles else ""
-        if not current_roles and item.get("distinguishing_test",{}).get("kind"):
-            next_step="原字段角色原件、版本或原权限尚未核定；无法列出具体区分检验。"
-        if item["status"] not in {"supported","refuted","contested"} or not relations:
-            gaps.append({"hypothesis_id":item["id"],"dataset":hypothesis_set["dataset"],"plan_id":hypothesis_set["plan_id"],"status":"evidence_insufficient","reason":label+"；"+_STATUS_LABELS.get(item["status"],item["status"])+("；"+next_step if next_step else "")+"；"+("缺少可核当前原测量关系。" if current_content else "原假设内容与当前对象、版本及原权限尚未核定；缺少可核当前原测量关系。"),
-                "public_context":{"kind":"hypothesis_pending","hypothesis_id":item["id"],"dataset":hypothesis_set["dataset"],
-                    "claim":original_text,"source_current":current_content,"roles_current":current_roles,
-                    "candidate_action":next_step if current_roles else ""}})
+    # Candidate semantics remain open. Actual current measurements are offered
+    # to the original single review, never converted to hypothesis_status facts.
+    owned = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'
+             and (r.get('business_requirement_id') == business_id if business_id else True)}
+    measured = []
+    for receipt in state.tool_receipts:
+        # This is the host-assembled current measurement catalogue, not an
+        # explicit model/user evidence list. Exploration cannot be promoted
+        # into formal candidate evidence when collect_products excludes it.
+        if receipt.get('exploration_only'):
             continue
-        proofs=[]
-        for relation in relations:
-            _,receipt,result,binding=load_receipt_result(session_id=session_id,receipt_id=relation["receipt_id"])
-            path=["trend","slope"] if receipt["tool_name"]=="analyze_time_series" else ["metrics",relation["metric"],"diff"]
-            proof=_claim(receipt,dict(binding,session_id=session_id),path,result[path[0]][path[1]] if len(path)==2 else result[path[0]][path[1]][path[2]],"原测量")
-            proofs.extend(proof["basis_refs"])
-        claim=_claim(receipt,dict(binding,session_id=session_id),path,item["status"],label+" 的当前关系","hypothesis_status",
-            limitations=["仅描述性关系；不授予因果或统计推断强度"],
-            derivation={"operator":"hypothesis_relation","hypothesis_id":item["id"],"plan_id":hypothesis_set["plan_id"],"evidence_ids":[r["evidence_id"] for r in relations],"predicate":item.get("decision_rule",{}).get("predicate",""),"source_artifact":source_artifact})
-        claim["basis_refs"]=proofs
-        claim["target"].update(hypothesis_id=item["id"],metric=relation["metric"],statistic="hypothesis_status")
-        claims.append(claim)
-    return claims,gaps
+        if not owned.intersection(receipt.get('requirement_ids', [])):
+            continue
+        if hypothesis_set['dataset'] not in receipt.get('data_identities', {}):
+            continue
+        try:
+            measured.extend(resolve_native_products(session_id=session_id, receipt_id=receipt['id'])[0])
+        except (ValueError, OSError, KeyError, TypeError):
+            continue
+    refs = list(dict.fromkeys(c['id'] for c in measured))
+    from data_agent.agent.hypotheses import hypothesis_distinguishing_step, candidate_evidence_snapshot
+    evidence_snapshot = candidate_evidence_snapshot(state, hypothesis_set)
+    gaps = []
+    for item in hypotheses:
+        part = {'part_id': 'hypothesis:' + item['id'], 'kind': 'hypothesis',
+            'hypothesis_id': item['id'], 'hypothesis_set_id': hypothesis_set['id'],
+            'business_requirement_id': business_id or '', 'dataset': hypothesis_set['dataset'],
+            'source_data_identity': deepcopy(hypothesis_set.get('source_data_identity', {})),
+            'source_artifact': source_artifact, 'text': item['claim'],
+            'claim_type': item.get('claim_type', 'descriptive'), 'claim_refs': refs,
+            'decision_rule': deepcopy(item.get('decision_rule', {})), 'evidence_snapshot': evidence_snapshot,
+            'evidence_records': deepcopy(valid), 'limitations': list(item.get('limitations', []))}
+        gaps.append({'hypothesis_id': item['id'], 'business_requirement_id': business_id,
+            'dataset': hypothesis_set['dataset'], 'plan_id': (state.analysis_plan or {}).get('id', ''),
+            'status': 'evidence_insufficient', 'reason': '候选关系等待原一次语义审核。',
+            'semantic_part': part,
+            'public_context': {'kind': 'hypothesis_pending', 'hypothesis_id': item['id'],
+                'dataset': hypothesis_set['dataset'], 'claim': item['claim'], 'source_current': True,
+                'roles_current': True, 'candidate_action': hypothesis_distinguishing_step(item)}})
+    return [], gaps
 
 
 def _preserved_column_proof(session_id, receipt, binding, dataset, columns):
@@ -1815,7 +2198,7 @@ def _confirmed_aggregate_claims(session_id,receipt,result,binding):
     args=receipt["arguments"]
     if args.get("operation")!="group_aggregate" or result.get("operation")!="group_aggregate" or result.get("source_dataset")!=args.get("name"):
         return []
-    loaded=ConfirmationStore(get_config().sessions_resolved,session_id).load()
+    loaded=ConfirmationStore(get_config().sessions_resolved,session_id).read_only()
     if loaded.integrity_status!="ok": return []
     ctx=get_current_context();facts=[]
     for record in loaded.records.values():

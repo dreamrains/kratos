@@ -414,7 +414,59 @@ def _family_value(fit: dict, x: float) -> float | None:
     return None
 
 
-def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -> dict:
+def _export_content_matches(sdir, actions, reply_exports):
+    """Recheck the frozen operation, exact accepted owner and exported bytes."""
+    required = set(actions) & {'export_markdown', 'export_reply_markdown'}
+    if not required:
+        return True, 'export action not in frozen actions'
+    try:
+        rows = [json.loads(line) for line in (sdir.parent.parent/'http-matrix.jsonl').read_text('utf-8').splitlines() if line.strip()]
+        messages = _read_json(sdir/'conversation.json') or []
+        refs = (_read_json(sdir/'analysis_state.json') or {}).get('accepted_answers', [])
+        answers = {}
+        for ref in refs:
+            path = (sdir/ref['path']).resolve()
+            if not path.is_relative_to((sdir/'analyses').resolve()):return False, 'answer path escaped session'
+            raw = path.read_bytes()
+            if 'sha256:'+hashlib.sha256(raw).hexdigest() != ref['sha256']:return False, 'answer original changed'
+            answer = json.loads(raw)
+            if (answer['answer_id'] != ref['answer_id'] or answer['session_id'] != sdir.name
+                    or 'sha256:'+hashlib.sha256(answer['body'].encode()).hexdigest() != ref['content_sha256']):
+                return False, 'answer owner or body changed'
+            answers[answer['answer_id']] = answer
+        for action in required:
+            expected = reply_exports if action == 'export_reply_markdown' else [None]
+            if not expected:return False, 'reply export lacks frozen target'
+            for spec in expected:
+                exports = [r for r in rows if r.get('session_id') == sdir.name and r.get('action') == action
+                           and (spec is None or r.get('turn') == spec['turn'])]
+                if len(exports) != 1:return False, 'missing or ambiguous export receipt'
+                row = exports[0]
+                path = (sdir.parent.parent/row['response']['artifact_path']).resolve()
+                if not path.is_relative_to((sdir/'reports').resolve()):return False, 'export path escaped session'
+                raw = path.read_bytes()
+                if not raw or 'sha256:'+hashlib.sha256(raw).hexdigest() != row['download_sha256']:
+                    return False, 'export original changed or empty'
+                ids = list(answers)
+                if spec is not None:
+                    if spec['format'] != 'markdown':return False, 'unfrozen export format'
+                    turns = [r for r in rows if r.get('session_id') == sdir.name and r.get('turn') == spec['turn']
+                             and r.get('terminal') == 'completed' and not r.get('action')]
+                    if len(turns) != 1 or turns[0]['terminal_payload']['reply_id'] != row.get('reply_id'):
+                        return False, 'export target differs from frozen turn'
+                    owners = [m for m in messages if m.get('reply_id') == row['reply_id'] and m.get('answer_ref')]
+                    if len(owners) != 1:return False, 'reply lacks unique accepted owner'
+                    ids = [owners[0]['answer_ref']['answer_id']]
+                text = raw.decode('utf-8').replace('\r\n','\n')
+                if not ids or set(row.get('accepted_answer_ids', [])) != set(ids) or any(
+                        answers[aid]['body'].replace('\r\n','\n') not in text or aid not in text for aid in ids):
+                    return False, 'export differs from the exact accepted objects'
+        return True, 'frozen exports retain exact accepted bodies and identities'
+    except (ValueError, OSError, KeyError, TypeError):
+        return False, 'export evidence or accepted original unavailable'
+
+
+def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None, *, reply_exports=()) -> dict:
     actions = list(actions if actions is not None else DEFAULT_ACTIONS.get(scenario, []))
     checks: list[dict] = []
 
@@ -481,17 +533,9 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -
         o["blocking"], o["dim"], o["principle"],
     ))
 
-    # 4. export dual artifacts (blocking when the scenario exports)
+    # 4. Frozen export content/identity. Historical oracle ID is retained.
     o = _oracle_meta("export_dual_artifacts")
-    if "export_markdown" in actions:
-        reports = list((sdir / "reports").glob("*.md")) if (sdir / "reports").exists() else []
-        has_conversation = any(p.name.startswith("conversation_") for p in reports)
-        has_publication = any(p.name.startswith("publication_") for p in reports)
-        export_ok = has_conversation and has_publication
-        detail = f"conversation={has_conversation} publication={has_publication} files={len(reports)}"
-    else:
-        export_ok = True
-        detail = "export action not in frozen actions"
+    export_ok, detail = _export_content_matches(sdir, actions, reply_exports)
     checks.append(_check(export_ok, o["id"], detail, o["blocking"], o["dim"], o["principle"]))
 
     # 6. tasks terminal at completed run state (blocking) — declaration dimension
@@ -507,10 +551,16 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -
                 if task.get("status") in {"pending", "blocked", "in_progress"}:
                     residue.append(str(tf.name))
             active = _read_json(workspace_tasks / "active_plans.json")
-            if isinstance(active, dict) and str(meta.get("session_id") or sdir.name) in {
-                key.split("::")[0] for key in active
-            }:
-                residue.append("active_plan_registered")
+            if isinstance(active, dict):
+                sid = str(meta.get('session_id') or sdir.name)
+                for key, plan_id in active.items():
+                    if key.split('::')[0] != sid:continue
+                    tasks = [(_read_json(p) or {}) for p in workspace_tasks.glob('task_*.json')]
+                    owned = [t for t in tasks if t.get('session_id') == sid and t.get('plan_id') == plan_id]
+                    # A retained terminal plan provides historical read scope;
+                    # it is not an unfinished task. Never infer closure from the pointer.
+                    if not owned or any(t.get('status') != 'completed' for t in owned):
+                        residue.append('active_plan_nonterminal:'+str(plan_id))
         tasks_ok = not residue
         detail = f"residue={residue}" if residue else "no non-terminal tasks or active plans"
     else:
@@ -645,8 +695,9 @@ def _browser_assessments(run_dir: Path, freeze: dict) -> dict:
                     status=receipt["status"]
                     if status!=row["visual_status"] or status not in {"passed","failed","unassessed"}:raise ValueError("invalid browser status")
                     expected=list(protocol.get("visual_checks",{}).get("confirmation" if checkpoint.startswith("confirmation:") else "scenario_end",[]))
-                    if checkpoint=="scenario_end" and "export_markdown" in spec.get("actions",[]):expected.append("exports")
+                    if checkpoint=="scenario_end" and set(spec.get("actions",[])) & {'export_markdown','export_reply_markdown'}:expected.append("exports")
                     checks=receipt.get("checks",{})
+                    if not isinstance(checks,dict):raise ValueError("visual receipt checks must be an object")
                     if status=="passed" and (not expected or any(checks.get(k)!="passed" for k in expected) or not receipt.get("evidence")):
                         raise ValueError("visual pass lacks frozen checks or actual evidence")
                     result={"status":status,"evidence_path":row["evidence_path"],"checks":checks}
@@ -658,6 +709,7 @@ def _browser_assessments(run_dir: Path, freeze: dict) -> dict:
 
 def audit_run_dir(run_dir: Path) -> dict:
     run_checks: list[dict] = []
+    frozen = _read_json(run_dir / "freeze.json") or {}
 
     turn_check = _http_turn_outcome_check(run_dir)
     if turn_check is not None:
@@ -709,9 +761,11 @@ def audit_run_dir(run_dir: Path) -> dict:
     ))
 
     o = _oracle_meta("ledger_max_duration")
-    deadline_limit = HOST_DEADLINE_SECONDS + DEADLINE_SLACK_SECONDS
+    deadline = frozen.get("agent_config", {}).get("llm_timeout_seconds", HOST_DEADLINE_SECONDS)
+    valid_deadline = type(deadline) in {int, float} and math.isfinite(deadline) and deadline > 0
+    deadline_limit = deadline + DEADLINE_SLACK_SECONDS if valid_deadline else 0
     run_checks.append(_check(
-        max_duration <= deadline_limit, o["id"],
+        valid_deadline and max_duration <= deadline_limit, o["id"],
         f"max_duration={max_duration:.1f}s limit={deadline_limit:.0f}s",
         o["blocking"], o["dim"], o["principle"],
     ))
@@ -743,7 +797,8 @@ def audit_run_dir(run_dir: Path) -> dict:
             scenario = authoritative.get(sdir.name) if http_path.exists() else _detect_scenario_from(sdir)
             if scenario is None:
                 continue
-            sessions[sdir.name] = audit_session(sdir, scenario=scenario)
+            spec = frozen.get('scenario_inputs', {}).get(scenario, {})
+            sessions[sdir.name] = audit_session(sdir, scenario=scenario, actions=spec.get('actions'), reply_exports=spec.get('reply_exports', ()))
 
     browser_assessments=_browser_assessments(run_dir,frozen)
     any_blocking = any(a["status"]=="failed" for a in browser_assessments.values()) or any(
@@ -762,11 +817,14 @@ def audit_run_dir(run_dir: Path) -> dict:
     })
     return {
         "run_dir": str(run_dir),
+        "batch_kind": frozen.get("batch_kind", "acceptance"),
+        "s5_eligible": frozen.get("batch_kind") != "diagnostic",
         "run_checks": run_checks,
         "sessions": sessions,
         "browser_assessments": browser_assessments,
         "required_unassessed": required_unassessed,
-        "verdict": "failed" if any_blocking else ("incomplete" if required_unassessed else "passed"),
+        "verdict": "failed" if any_blocking else ("diagnostic_only" if frozen.get("batch_kind") == "diagnostic"
+            else "incomplete" if required_unassessed else "passed"),
     }
 
 

@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import audit_execution_errors
 from tests.support.publication_runtime import audit_reasons
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: extensions. Shared fixtures have one owner."""
@@ -87,7 +88,7 @@ def _skills_catalog_spec():
 
 @pytest.mark.parametrize('fault',['result','missing_binding','session','permission','directories','file_sha','snapshot_sha','arguments','source','add_source','remove_source','loaded','configuration','cache'])
 def test_skills_catalog_rejects_tampered_result_source_configuration_and_loading(engine,tmp_path,monkeypatch,fault):
- from data_agent.agent.publication.native import resolve_native_claims
+ from data_agent.agent.publication.native import resolve_native_products
  from tests.test_r3_comparison_host_claims import _tamper
  import data_agent.config_resolver as resolver
  loop,cfg=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False);rid,result=execute(loop,'list_skills',{});receipt=loop.context.analysis_state.tool_receipts[-1]
@@ -107,7 +108,7 @@ def test_skills_catalog_rejects_tampered_result_source_configuration_and_loading
  elif fault=='loaded':loop._skill_loader.load('catalog_on')
  elif fault=='configuration':monkeypatch.setattr(resolver,'resolve_skills_dirs',lambda:[tmp_path/'another'])
  else:owner.get('catalog_on').description='stale cache override'
- with pytest.raises((ValueError,OSError)):resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+ with pytest.raises((ValueError,OSError)):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize('fault',['source','loaded','rebound_receipt'])
@@ -124,12 +125,12 @@ def test_skills_catalog_commit_rechecks_original_binding_after_render(engine,tmp
 
 @pytest.mark.parametrize('change',['other_session_loading','unrelated_dataset'])
 def test_skills_catalog_unrelated_state_does_not_invalidate_bound_catalogue(engine,tmp_path,monkeypatch,change):
- from data_agent.agent.publication.native import resolve_native_claims
+ from data_agent.agent.publication.native import resolve_native_products
  import pandas as pd
  loop,cfg=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False);rid,result=execute(loop,'list_skills',{});other=owner.for_session('other_session')
  if change=='other_session_loading':other.load('catalog_on')
  else:loop.context.workspace.add('unrelated',pd.DataFrame({'x':[99]}))
- claims=resolve_native_claims(session_id=loop.session_id,receipt_id=rid);assert len(claims)==1 and claims[0]['value']==result['skills'] and claims[0]['basis_refs'][0]['data_identities']=={}
+ claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0];assert len(claims)==1 and claims[0]['value']==result['skills'] and claims[0]['basis_refs'][0]['data_identities']=={}
 
 
 def test_skills_catalog_loaded_state_is_current_session_only(engine,tmp_path,monkeypatch):
@@ -186,15 +187,7 @@ def test_normal_skills_catalog_load_then_list_and_other_session_isolation(engine
  from tests.test_trusted_publication_native_families import _operation_spec
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
  _,cfg=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False);monkeypatch.setitem(globals(),'_SKILLS_CATALOG_CASE_OUT',_SKILLS_CATALOG_OUT/'evidence'/cfg.sessions_resolved.parents[1].name)
- class CurrentGoal(_NativeProductModel):
-  def chat(self,messages,system='',tools=None,**kwargs):
-   response=super().chat(messages,system=system,tools=tools,**kwargs)
-   for call in response.tool_calls or []:
-    if call.name=='record_analysis_plan':
-     view=ScriptedClient._current_host_snapshot(messages,system);candidates=[r for r in view['execution_targets'] if r['semantic_kind']=='result' and not r.get('necessary_deliveries')]
-     goal=candidates[-1] if candidates else view['execution_targets'][-1]
-     for declaration in call.arguments['plan_json']['method_plan'][0]['required_deliveries']:declaration['requirement_id']=goal['id']
-   return response
+ CurrentGoal=_NativeProductModel
  class Switch:
   active=None
   def chat(self,*args,**kwargs):return self.active.chat(*args,**kwargs)
@@ -394,14 +387,14 @@ def test_mcp_config_commit_rechecks_actual_file_after_render(engine,tmp_path,mon
  from data_agent.agent.publication.contracts import encode
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];args={'name':'old'}
  request(loop,'仅禁用指定MCP配置',_operation_spec('disable_mcp_server',args));execute(loop,'disable_mcp_server',args);snapshot=snapshot_for_turn(loop)
- data=snapshot.as_dict();body,error=publish(loop,encode({'schema':'answer_bindings.v2','snapshot_digest':snapshot.digest,'sections':[{'requirement_ids':[r['id'] for r in data['requirements']],'parts':[{'kind':'effect','ref':e['id']} for e in data['effects']]}]}));assert error is None and '操作完成' in body
+ data=snapshot.as_dict();body,error=publish(loop,encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[r['id'] for r in data['requirements']],'parts':[{'kind':'effect','ref':e['id']} for e in data['effects']]}]}));assert error is None and '操作完成' in body
  if change=='file':path.write_bytes(path.read_bytes()+b'\n# actual edit\n')
  else:
   other=tmp_path/'other_home';other.mkdir();monkeypatch.setattr(Path,'home',lambda:other)
  assert commit(loop,{'role':'assistant'},body) and not loop.context.analysis_state.accepted_answers
 
 
-@pytest.mark.parametrize('case',['enable','replace','empty_delete','missing','undeclared','mismatched','failed_write'])
+@pytest.mark.parametrize('case',['enable','replace','empty_delete','missing','direct_native','mismatched','failed_write'])
 def test_mcp_normal_app_config_effect_refusal_failure_save_refresh_and_md(engine,tmp_path,monkeypatch,case):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -410,23 +403,33 @@ def test_mcp_normal_app_config_effect_refusal_failure_save_refresh_and_md(engine
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch)
- action={'enable':'enable_mcp_server','replace':'add_mcp_server','empty_delete':'delete_mcp_server','missing':'delete_mcp_server','undeclared':'disable_mcp_server','mismatched':'disable_mcp_server','failed_write':'disable_mcp_server'}[case]
+ action={'enable':'enable_mcp_server','replace':'add_mcp_server','empty_delete':'delete_mcp_server','missing':'delete_mcp_server','direct_native':'disable_mcp_server','mismatched':'disable_mcp_server','failed_write':'disable_mcp_server'}[case]
  args={'name':'old','transport':'stdio','command':'replacement'} if case=='replace' else {'name':'missing' if case=='missing' else 'old'}
  actual=dict(args,name='other') if case=='mismatched' else args
  content='仅修改全局MCP配置并交付配置保存效果，不连接远端。完整参数：'+json.dumps({'tool':action,'arguments':args},ensure_ascii=False)
  model=_NativeProductModel(content,None,action,actual,[_operation_spec(action,args)])
- if case=='undeclared':model.step=1
  manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='mcp_config_'+case
  with monkeypatch.context() as m:
   fired=_mcp_config_fault(m,path,'after_replace') if case=='failed_write' else []
   with app.test_client() as http:
    response=http.post('/api/chat',json={'session_id':sid,'message':content});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json();catalogue=http.get('/api/mcp/servers').get_json()
- loop=manager.get(sid);saved=load_session(sid);refs=loop.context.analysis_state.accepted_answers;assert len(refs)==1;answer=read_answer(sid,refs[0]);ends=[d for e,d in events if e=='turn_end'];assert len(ends)==1
- success=case in {'enable','replace','empty_delete'};blocked=case in {'undeclared','mismatched'}
- assert ends[0]['status']==('failed' if blocked else 'completed')
- assert (answer['requirement_outcomes'][0]['status']=='answered')==success
+ loop=manager.get(sid);saved=load_session(sid);refs=loop.context.analysis_state.accepted_answers;ends=[d for e,d in events if e=='turn_end'];assert len(ends)==1
+ success=case in {'enable','replace','empty_delete','direct_native'}
+ durable=json.loads((cfg.sessions_resolved/sid/'run_state.json').read_text(encoding='utf-8'))
+ assert durable['turn_id']==ends[0]['turn_id'] and durable['status']==ends[0]['status']
+ if not success:
+  assert ends[0]['status']=='failed' and not refs and path.read_bytes()==old_bytes,events
+  assert not any(r['tool_name']==action for r in loop.context.analysis_state.tool_receipts)
+  diagnostic=audit_execution_errors(loop.messages)
+  expected='MCP caught replacement after_replace' if case=='failed_write' else 'MCP server not found'
+  assert expected in diagnostic and expected not in ends[0]['execution_notice']
+  if case=='failed_write':assert fired
+  _mcp_config_capture(cfg,'normal_'+case,{'events':events,'saved':saved,'refreshed':refreshed,'durable':durable,'catalogue':catalogue,'old_hex':old_bytes.hex(),'after_hex':path.read_bytes().hex(),'provider_calls':0})
+  return
+ assert len(refs)==1 and ends[0]['status']=='completed'
+ answer=read_answer(sid,refs[0]);effects=answer['source_snapshot']['effects']
+ assert answer['requirement_outcomes'][0]['status']=='answered' and effects
  assert not answer['source_snapshot']['data_identities'] and not answer['source_snapshot']['claims']
- effects=answer['source_snapshot']['effects'];assert bool(effects)==success
  if success:
   assert effects[0]['object']['identity']['sha256']=='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
   assert effects[0]['object']['identity']['configuration']=={'servers':catalogue}
@@ -435,21 +438,12 @@ def test_mcp_normal_app_config_effect_refusal_failure_save_refresh_and_md(engine
   if case=='enable':assert effects[0]['details']['changed'] is False
   if case=='replace':assert catalogue[0]['command']=='replacement'
   if case=='empty_delete':assert catalogue==[]
- else:assert path.read_bytes()==old_bytes and '操作完成' not in answer['body']
- if blocked:assert 'operation_plan_required' in ends[0]['execution_notice'] and not any(r['tool_name']==action for r in loop.context.analysis_state.tool_receipts)
- else:assert saved['messages'][-1]['content']==answer['body']==ends[0]['reply_content']
- if case in {'failed_write','missing'}:
-  assert answer['requirement_outcomes'][0]['status']=='failed'
-  assert ('MCP caught replacement after_replace' if case=='failed_write' else 'MCP server not found') in audit_reasons(answer)
-  assert 'MCP server not found' not in answer['body'] and 'MCP caught replacement after_replace' not in answer['body']
-  assert not any(r['tool_name']==action for r in loop.context.analysis_state.tool_receipts)
- if case=='failed_write':assert fired
+ assert saved['messages'][-1]['content']==answer['body']==ends[0]['reply_content']
  assert any(m.get('answer_ref')==refs[0] and m['content']==answer['body'] for m in refreshed['messages'])
  durable=json.loads((cfg.sessions_resolved/sid/'run_state.json').read_text(encoding='utf-8'));assert durable['turn_id']==ends[0]['turn_id'] and durable['status']==ends[0]['status']
  folder=_mcp_config_capture(cfg,'normal_'+case,{'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'durable':durable,'catalogue':catalogue,'old_hex':old_bytes.hex(),'after_hex':path.read_bytes().hex(),'provider_calls':0})
- if not blocked:
-  with use_agent_context(loop.context):export=export_assistant_reply(sid,answer['body'],'md')
-  assert export['status']=='exported';md=cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1];assert answer['body'] in md.read_text(encoding='utf-8');(folder/('normal_'+case+'.md')).write_bytes(md.read_bytes())
+ with use_agent_context(loop.context):export=export_assistant_reply(sid,answer['body'],'md')
+ assert export['status']=='exported';md=cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1];assert answer['body'] in md.read_text(encoding='utf-8');(folder/('normal_'+case+'.md')).write_bytes(md.read_bytes())
 
 
 @pytest.mark.parametrize('case',['clear_after_success','wrong_arguments','unbound','save_failure'])
@@ -458,7 +452,7 @@ def test_mcp_typed_failure_stays_on_exact_existing_delivery_and_rolls_back_annot
  from data_agent.agent.publication.runtime import snapshot_for_turn
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];action='disable_mcp_server';args={'name':'old'}
  request(loop,'仅禁用明确MCP配置',_operation_spec(action,args));state=loop.context.analysis_state;step=state.analysis_plan['method_plan'][0];binding=loop._capture_tool_execution_binding(action,args)
- binding.update(plan_id=state.analysis_plan['id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
+ binding.update(plan_id=state.analysis_plan['id'],plan_sha256=state.analysis_plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
  before=deepcopy(state.answer_requirements);payload={'error':'EXACT_TYPED_FAILURE','error_type':'mcp_config_write_failed'}
  if case=='wrong_arguments':binding['operation_binding']['operation']=operation_spec(action,{'name':'other'})
  if case=='unbound':binding['required_delivery_ids']=[]
@@ -553,10 +547,10 @@ def _mcp_catalog_specs():
 
 @pytest.mark.parametrize('change',['file_bytes','configuration','runtime_available','manager_config','connection','failure_count','tools_cache','session','permission','path','process','digest','arguments','servers_result','health_result'])
 def test_mcp_catalogue_rejects_changed_configuration_runtime_result_and_binding(engine,tmp_path,monkeypatch,change):
- from data_agent.agent.publication.native import resolve_native_claims
+ from data_agent.agent.publication.native import resolve_native_products
  from tests.test_r3_comparison_host_claims import _tamper
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);manager=_mcp_catalog_runtime(monkeypatch,'connected');loop=engine[0];rid,result=execute(loop,'list_mcp_servers',{});receipt=loop.context.analysis_state.tool_receipts[-1]
- assert len(resolve_native_claims(session_id=loop.session_id,receipt_id=rid))==2
+ assert len(resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0])==2
  if change=='file_bytes':path.write_bytes(path.read_bytes()+b'\n# changed\n')
  elif change=='configuration':
   actual=load_mcp_config(path);actual.servers[0].enabled=False;save_mcp_config(actual,path)
@@ -573,7 +567,7 @@ def test_mcp_catalogue_rejects_changed_configuration_runtime_result_and_binding(
  elif change=='arguments':receipt['arguments']={'other':True}
  elif change=='servers_result':result['servers']=[];_tamper(loop,cfg,rid,result)
  else:result['health']['connections']['cached']['status']='disconnected';_tamper(loop,cfg,rid,result)
- with pytest.raises(ValueError):resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
+ with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize('change',['file','runtime','rebound_receipt'])
@@ -609,9 +603,9 @@ def test_mcp_catalogue_scope_is_metadata_only_and_explicit(change):
 
 def test_mcp_catalogue_unrelated_data_or_skills_changes_do_not_invalidate_snapshot(engine,tmp_path,monkeypatch):
  import pandas as pd
- from data_agent.agent.publication.native import resolve_native_claims
- cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];rid,result=execute(loop,'list_mcp_servers',{});before=resolve_native_claims(session_id=loop.session_id,receipt_id=rid)
- loop.context.workspace.add('unrelated',pd.DataFrame({'x':[1]}));assert resolve_native_claims(session_id=loop.session_id,receipt_id=rid)==before
+ from data_agent.agent.publication.native import resolve_native_products
+ cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];rid,result=execute(loop,'list_mcp_servers',{});before=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+ loop.context.workspace.add('unrelated',pd.DataFrame({'x':[1]}));assert resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]==before
 
 
 @pytest.mark.parametrize('case',['missing','bad_yaml','not_file'])
@@ -687,15 +681,27 @@ def test_normal_mcp_error_context_then_native_data_delivery(engine,tmp_path,monk
  with app.test_client() as http:
   ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket
   response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
- loop=agents.get(sid);saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);end=[d for e,d in events if e=='turn_end'];tool_output=next(d['web'] for e,d in events if e=='tool_result' and d['name']==tool)
+ loop=agents.get(sid);saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']) if saved['messages'][-1].get('answer_ref') else None;end=[d for e,d in events if e=='turn_end'];tool_output=next(d['web'] for e,d in events if e=='tool_result' and d['name']==tool)
  folder=_mcp_error_capture(cfg,'normal_'+route+'_'+case,{'model_calls':model.calls,'source_isError':error,'source_texts':texts,'calls':calls,'tool':tool,'tool_output':tool_output,'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex(),'provider_calls':0,'remote_mcp_calls':0})
- assert len(end)==1 and end[0]['status']=='completed' and end[0]['reply_content']==answer['body']==saved['messages'][-1]['content']
- assert answer['requirement_outcomes'][0]['status']=='answered' and calls==[{'tool':'read_fixture','arguments':{'q':'exact input'}}]
- assert all(c['basis_refs'][0]['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'])
+ assert calls==[{'tool':'read_fixture','arguments':{'q':'exact input'}}]
  if error:
-  assert tool_output['data']['error_type']=='mcp_tool_error'
-  assert tool_output['data']['error']=='\n'.join(texts)
-  assert not any(r['tool_name']==tool for r in loop.context.analysis_state.tool_receipts)
+  assert len(end)==1 and end[0]['status']=='failed' and not answer,events
+  assert not any(r['tool_name'] in {tool,'describe_dataset'} for r in loop.context.analysis_state.tool_receipts)
+  assert '\n'.join(texts) in audit_execution_errors(loop.messages)
+  assert not any(text in end[0]['execution_notice'] for text in texts)
+  original=loop.context.analysis_state.to_dict()
+  sid=sid+'_independent'
+  model=_NativeProductModel('报告新会话experiment的真实记录数。','experiment','describe_dataset',{'name':'experiment','record_count':True},[])
+  with app.test_client() as http:
+   new_ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json()
+   model.ticket=new_ticket
+   response=http.post('/api/chat',json={'session_id':sid,'message':model.content,'uploads':[new_ticket]})
+   later=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+  assert loop.context.analysis_state.to_dict()==original
+  loop=agents.get(sid);saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref'])
+  assert [d['status'] for e,d in later if e=='turn_end']==['completed'],later
+ assert answer['requirement_outcomes'][0]['status']=='answered' and '3' in answer['body']
+ assert all(c['basis_refs'][0]['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'])
  with use_agent_context(loop.context):export=export_assistant_reply(sid,answer['body'],'md')
  assert export['status']=='exported';md=cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1];assert answer['body'] in md.read_text(encoding='utf-8');(folder/('normal_'+route+'_'+case+'.md')).write_bytes(md.read_bytes())
 
@@ -748,48 +754,48 @@ def test_conv_export_format_agreement(engine,tmp_path,monkeypatch,route,fmt):
  assert result.get('error_type') in {'unsupported_export_format','invalid_tool_arguments'} and not files
 
 
-@pytest.mark.parametrize('fmt',['markdown','html','html_chart','pdf','pdf_missing','pdf_failed','pdf_empty','storage_failed','blocked_undeclared','blocked_arguments'])
+@pytest.mark.parametrize('fmt',['markdown','html','html_chart','pdf','pdf_missing','pdf_failed','pdf_empty','storage_failed','direct_native','custom_title'])
 def test_conv_export_normal_standalone_actual_file(engine,tmp_path,monkeypatch,fmt):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.agent.publication.runtime import read_answer
  cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);sid='export_only_'+fmt
- case=fmt;fmt='pdf' if case.startswith('pdf') else 'html' if case=='html_chart' or case.startswith('blocked_') else 'markdown' if case=='storage_failed' else fmt
+ case=fmt;fmt='pdf' if case.startswith('pdf') else 'html' if case=='html_chart' or case in {'direct_native','custom_title'} else 'markdown' if case=='storage_failed' else fmt
  if case in {'pdf_missing','pdf_failed','pdf_empty'}:_conv_pdf_fault(monkeypatch,case)
  if case=='storage_failed':
   from data_agent.tools import report
   monkeypatch.setattr(report,'_conversation_outputs',lambda *a,**kw:(_ for _ in ()).throw(OSError('injected export storage failure')))
  content='只把本会话已保存的用户与助手消息导出为'+fmt+'文件，不做新数据分析。';args={'title':'Exact conversation','format':fmt,'include_charts':case=='html_chart'}
  warmup='请说明会话导出的用途。'
- class ExportModel(_NativeProductModel):
+ if case=='custom_title':args['title']='Explicit custom title'
+ from tests.support.publication_runtime import _NativeProductModel
+ export_model=_NativeProductModel(content,None,'export_conversation',args,[{'kind':'operation','scope':{'operation':{'action':'export_conversation','arguments':args}}}],
+     expected_result_available=case not in {'pdf_missing','pdf_failed','pdf_empty'})
+ class ExportModel:
   warming=True
-  def chat(self,messages,system='',tools=None,**kw):
-   if not self.warming:
-    if case=='blocked_undeclared' and self.step==0 and system!='你是一个JSON输出器，只返回JSON，不要其他内容。':
-     from data_agent.llm.client import Response,ToolCall
-     self.step=2;self.calls.append('export_conversation');return Response(tool_calls=[ToolCall('export_without_plan','export_conversation',self.args)])
-    return super().chat(messages,system=system,tools=tools,**kw)
-   from data_agent.llm.client import Response
-   from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-   if system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return Response(text=json.dumps({'intent_type':'knowledge_qa','requested_outputs':[{'kind':'knowledge','exact_span':warmup}]},ensure_ascii=False))
-   view=ScriptedClient._current_host_snapshot(messages,system)
-   return Response(text=json.dumps({'schema':'answer_bindings.v2','snapshot_digest':view['snapshot_digest'],'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'text','purpose':'knowledge','text':'会话导出用于保存已经交流的公开消息，便于之后查看和分享；保存文本本身不验证数据结论。','claim_refs':[]}]} for r in view['requirements'] if not r['withdrawn']]},ensure_ascii=False))
- model=ExportModel(content,None,'export_conversation',args,[{'kind':'operation','scope':{'operation':{'action':'export_conversation','arguments':args}}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager
- if case=='blocked_arguments':model.args=dict(args,title='NOT_THE_DECLARED_TITLE')
+  def __init__(self):
+   self.warm=_NativeProductModel('会话导出用于保存已经交流的公开消息，便于之后查看和分享；保存文本本身不验证数据结论。',None,None,None,[])
+  @property
+  def calls(self):return export_model.calls
+  def chat(self,*a,**kw):return (self.warm if self.warming else export_model).chat(*a,**kw)
+  def stream_chat_structured(self,*a,**kw):return (self.warm if self.warming else export_model).stream_chat_structured(*a,**kw)
+ model=ExportModel();manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager
  with app.test_client() as http:
   first=http.post('/api/chat',json={'session_id':sid,'message':warmup});first_raw=first.get_data(as_text=True);assert first.status_code==200 and 'turn_end' in first_raw;model.warming=False
   if case=='html_chart':
    from data_agent.session.history import session_charts_dir
    charts=session_charts_dir(sid);(charts/'example.json').write_text(json.dumps({'title':'Example','purpose':'exploratory','validation_status':'valid','figure':{'data':[{'type':'bar','x':[1],'y':[2]}]}}),encoding='utf-8');(charts/'example.html').write_text('<html><body>chart</body></html>',encoding='utf-8')
   response=http.post('/api/chat',json={'session_id':sid,'message':content});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+sid).get_json()
-  result=next((d['web']['data'] for e,d in events if e=='tool_result' and d['name']=='export_conversation'),{});main=result.get('artifact_path') or result.get('fallback_artifact_path');download=http.get('/api/files/'+main) if main else None;download_bytes=download.get_data() if download else b'';download_status=download.status_code if download else None
+  result=next((d['web'].get('data',{}) for e,d in events if e=='tool_result' and d['name']=='export_conversation'),{});main=result.get('artifact_path') or result.get('fallback_artifact_path');download=http.get('/api/files/'+main) if main else None;download_bytes=download.get_data() if download else b'';download_status=download.status_code if download else None
  saved=load_session(sid);refs=[m['answer_ref'] for m in saved['messages'] if m.get('answer_ref')];answer=read_answer(sid,refs[-1]) if refs else None;files=[{'path':str(p),'content':p.read_text(encoding='utf-8') if p.suffix!='.pdf' else None,'sha256':__import__('hashlib').sha256(p.read_bytes()).hexdigest()} for p in (cfg.sessions_resolved/sid/'reports').glob('*')]
  _conv_capture('normal_'+case,{'warmup_sse':first_raw,'response_status':response.status_code,'response_text':response.get_data(as_text=True),'answer':answer,'events':events,'saved':saved,'refreshed':refresh,'files':files,'download_hex':download_bytes.hex(),'download_status':download_status,'model_calls':model.calls,'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0})
  if case=='storage_failed':
-  assert not files and result['error_type']=='conversation_export_failed' and answer['requirement_outcomes'][0]['status']=='failed' and 'injected export storage failure' in audit_reasons(answer) and 'injected export storage failure' not in answer['body'];return
- if case.startswith('blocked_'):
-  assert not files and any(e=='turn_end' and d['status']=='failed' and 'operation_plan_required' in d['execution_notice'] for e,d in events)
-  assert not any(r['tool_name']=='export_conversation' for r in manager.get(sid).context.analysis_state.tool_receipts);return
+  assert not files and 'conversation_export_failed' in ' '.join(m.get('content','') for m in manager.get(sid).messages if m.get('role')=='tool')
+  assert [d['status'] for e,d in events if e=='turn_end']==['failed']
+  assert len(refs)==1 and not any(r['tool_name']=='export_conversation' for r in manager.get(sid).context.analysis_state.tool_receipts)
+  assert 'injected export storage failure' in audit_execution_errors(manager.get(sid).messages)
+  assert 'injected export storage failure' not in next(d['execution_notice'] for e,d in events if e=='turn_end')
+  return
  assert answer and answer['requirement_outcomes'][0]['status']==('partial' if case in {'pdf_missing','pdf_failed','pdf_empty'} else 'answered') and files and answer['source_snapshot']['effects']
  assert download_status==200 and __import__('hashlib').sha256(download_bytes).hexdigest()==result['outputs'][0]['sha256'][7:]
  if case=='pdf':
@@ -802,7 +808,7 @@ def test_conv_export_normal_standalone_actual_file(engine,tmp_path,monkeypatch,f
  from data_agent.tools.report import export_assistant_reply
  exported=export_assistant_reply(sid,answer['body'],'md');assert exported['status']=='exported'
  md=cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1];folder=_CONV_EXPORT_OUT/'evidence'/cfg.sessions_resolved.parents[1].name;(folder/('normal_'+case+'.md')).write_bytes(md.read_bytes())
- assert answer['source_snapshot']['effects'][0]['receipt_id'] in md.read_text(encoding='utf-8')
+ assert answer['body'] in md.read_text(encoding='utf-8')
 
 
 def _conv_pdf_fault(monkeypatch,case):
@@ -822,7 +828,7 @@ def _conv_unit_effect(engine,monkeypatch,include_charts=False):
  loop,cfg=engine
  request(loop,'说明会话导出用途',kind='knowledge')
  snap=snapshot_for_turn(loop);r=snap.as_dict()['requirements'][0]
- body,error=publish(loop,encode({'schema':'answer_bindings.v2','snapshot_digest':snap.digest,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'text','purpose':'knowledge','text':'公开会话用于保存已经交流的消息，不验证数据结论。','claim_refs':[]}]}]}));assert error is None and commit(loop,{'role':'assistant'},body) is None
+ body,error=publish(loop,encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'text','purpose':'knowledge','text':'公开会话用于保存已经交流的消息，不验证数据结论。','claim_refs':[]}]}]}));assert error is None and commit(loop,{'role':'assistant'},body) is None
  source_answer=cfg.sessions_resolved/loop.session_id/load_session(loop.session_id)['messages'][-1]['answer_ref']['path']
  if include_charts:
   from data_agent.session.history import session_charts_dir
@@ -849,7 +855,7 @@ def test_conv_export_original_scope_and_source_tamper_rejected(engine,monkeypatc
  elif change=='answer_source':source_answer.write_bytes(source_answer.read_bytes()+b' ')
  elif change=='chart_source':(sdir/'charts/example.html').write_text('changed chart source',encoding='utf-8')
  elif change=='history':
-  messages=list(load_canonical_history(loop.session_id).messages);messages[0]['content']='changed original';save_session(messages,loop.session_id,extra_meta={'publication_schema':'answer_bindings.v2'},merge_protect=False)
+  messages=list(load_canonical_history(loop.session_id).messages);messages[0]['content']='changed original';save_session(messages,loop.session_id,extra_meta={'publication_schema':'answer_bindings.v3'},merge_protect=False)
  else:
   if change=='result_source':result['source_binding']['session_id']='OTHER'
   elif change=='result_parameters':result['parameters']['title']='OTHER'
@@ -864,7 +870,7 @@ def test_conv_export_original_scope_and_source_tamper_rejected(engine,monkeypatc
 def test_conv_export_final_commit_rechecks_original_source_and_output(engine,monkeypatch,change):
  from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
  loop,cfg,rid,result,effect,source_answer=_conv_unit_effect(engine,monkeypatch);snap=snapshot_for_turn(loop);host=snap.as_dict();row=next(r for r in host['requirements'] if r['effect_ids'])
- body,error=publish(loop,encode({'schema':'answer_bindings.v2','snapshot_digest':snap.digest,'sections':[{'requirement_ids':[row['id']],'parts':[{'kind':'effect','ref':row['effect_ids'][0]}]}]}));assert error is None
+ body,error=publish(loop,encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[row['id']],'parts':[{'kind':'effect','ref':row['effect_ids'][0]}]}]}));assert error is None
  if change=='output':(cfg.sessions_resolved.parent/result['artifact_path']).write_text('changed after render',encoding='utf-8')
  elif change=='answer_source':source_answer.write_bytes(source_answer.read_bytes()+b' ')
  else:loop.context.analysis_state.tool_receipts[-1]['operation_binding']['source_snapshot']['history_revision']+=1
@@ -882,7 +888,7 @@ def test_conv_export_persisted_prefix_identity_allows_only_appends(engine,monkey
  messages=list(load_canonical_history(loop.session_id).messages)
  if change=='rewrite':messages[0]['content']='changed prefix'
  else:messages=messages[1:]
- save_session(messages,loop.session_id,extra_meta={'publication_schema':'answer_bindings.v2'},merge_protect=False)
+ save_session(messages,loop.session_id,extra_meta={'publication_schema':'answer_bindings.v3'},merge_protect=False)
  with pytest.raises(ValueError):_conversation_source(loop.session_id,False,source)
 
 

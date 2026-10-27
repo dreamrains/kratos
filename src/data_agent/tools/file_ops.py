@@ -60,10 +60,22 @@ def _read_file_page(fp: Path, path: str, *, limit=None, offset=0, max_chars=2000
             "line_limit_basis":"从offset开始的行片段计为一行，保留行结束符；行数与字符上限先到者为准"}
 
 
+def file_operation_deliveries(context, arguments, action):
+    from data_agent.agent.publication.native import operation_deliveries
+    return operation_deliveries(context,arguments,action)
+
+
+def file_deliveries(context, tool, arguments):
+    args=_file_arguments(tool,arguments)
+    parameters=_file_parameters(tool,args)
+    return [{'kind':'table','scope':{'datasets':[],'parameters':parameters}}]
+
+
 @registry.register(
     name="read_file",
+    declare=lambda context, arguments:file_deliveries(context,'read_file',arguments),
     capability={"capability_id":"system.read_file","category":"data_read"},
-    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"]},
+    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"]},
     description="读取工作空间文件或当前会话工具产物，长短文件统一返回file_page.v1。offset为规范化文本的字符位置；max_chars为每页正文字符数（1—2000），limit可选正整数，限制每页最多行数，两者先到者为准。返回原文件SHA、实际字符范围及next_offset；使用同一path、next_offset和expected_sha256续读以核原件未变。文本保留UTF-8及换行规范化视图，SHA绑定原始字节。直接使用tool_outputs/...或sessions/<当前会话ID>/...；禁止跨会话和路径穿越。",
     schema_overrides={"limit":{"minimum":1},"offset":{"minimum":0},"max_chars":{"minimum":1,"maximum":2000}},
 )
@@ -78,6 +90,7 @@ def read_file(path: str, limit: Optional[int] = None, offset: int = 0, max_chars
 
 @registry.register(
     name="write_file",
+    declare=lambda context,arguments:file_operation_deliveries(context,arguments,"write_file"),
     capability={"capability_id":"system.write_file","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="写入内容到文件。path 为相对路径。文件会保存到当前会话的 output 目录中，并自动注册到会话清单。",
@@ -115,6 +128,7 @@ def write_file(path: str, content: str) -> str | ToolResult:
 
 @registry.register(
     name="edit_file",
+    declare=lambda context,arguments:file_operation_deliveries(context,arguments,"edit_file"),
     capability={"capability_id":"system.edit_file","category":"data_write"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="精确替换文件中的文本。old_text 必须在文件中唯一存在。",
@@ -232,8 +246,9 @@ def _verify_file_binding(context,receipt,result):
 
 @registry.register(
     name="list_files",
+    declare=lambda context, arguments:file_deliveries(context,'list_files',arguments),
     capability={"capability_id":"system.list_files","category":"data_read"},
-    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_claims","kinds":["table"]},
+    output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"]},
     description="按glob列出授权工作目录及当前会话产物，返回file_catalog.v1文件目录快照：规范路径、类型、字节数及文件原SHA。真实空目录返回空entries；瞬时消失/不可访问条目明确计数并标部分完成，不将不可见范围称为空。只交付枚举时点的文件元数据，不核验文件内数据结论。",
 )
 def list_files(pattern: str = "**/*") -> str:

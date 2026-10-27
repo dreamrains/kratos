@@ -255,7 +255,10 @@ class Workspace:
         payload = BytesIO()
         try:
             df.to_parquet(payload, index=True)
-        except ImportError:
+        except (ImportError, ValueError, TypeError, OverflowError, NotImplementedError):
+            # Valid original mixed object columns need not be representable by
+            # Arrow. Preserve their exact values/dtypes using the existing
+            # local snapshot format; filesystem/atomic-write errors propagate.
             path = data_dir / f"{name}.pkl"
             payload = BytesIO()
             df.to_pickle(payload)
@@ -450,7 +453,9 @@ class Workspace:
             derived_message = self.derive(raw_name, name, analysis_df, expression=expression)
             if derived_message.startswith("Error:"): raise ValueError(derived_message)
         return {"raw_dataset": raw_name, "archived_dataset": archived,
-                "raw_message": raw_message, "derived_message": derived_message}
+                "raw_message": raw_message, "derived_message": derived_message,
+                "source_writes": {key: copy.deepcopy(self.get_data_identity(key))
+                                  for key in (name, raw_name, archived) if key}}
 
     def rebind_uploaded_objects(self, moves, persist) -> None:
         """Own namespace mutation and roll it back if adapter persistence fails."""
@@ -636,6 +641,12 @@ def _create_workspace_registry(
             and not is_context_workspace_token(active_owner, token)
         ):
             return operate_context_workspace(active_owner, operation, *args)
+        if operation == "publication_source_identities":
+            # Physical request identities belong to storage. Reading them
+            # must not resolve or advance the model-facing task read window.
+            storage=stores.get(token)
+            if storage is None:raise RuntimeError("Workspace binding is no longer available")
+            return {name:storage.get_data_identity(name) for name in sorted(storage._datasets)}
         storage, owner, scope = resolve(token)
         if operation in {"set_project", "clear_project"} and scope.phase == "execution":
             return "Error: execution_cannot_change_project_identity"
@@ -688,6 +699,11 @@ def _create_workspace_registry(
                                and storage.get_data_identity(name).get("role") != "raw")
                     for name in storage._datasets
                     for meta in [storage.get_metadata(name)]}
+        if operation == "native_input_schema":
+            # Host admission metadata survives a completed task's raw-read ban.
+            # It exposes neither values nor execution permission to model tools.
+            frame = storage.get(args[0])
+            return None if frame is None else {str(c):str(frame[c].dtype) for c in frame.columns}
         if operation == "publication_catalog_result":
             # Replay the captured visibility policy; no model raw-read grant.
             binding=args[0]
@@ -829,6 +845,17 @@ def _create_workspace_registry(
                 if child is None or not child.equals(top):return None
                 result.update(dataset=target,source_dataset=arguments["name"])
             return result
+        if operation == "publication_group_aggregate_result":
+            arguments = args[0]
+            frame = storage.get(arguments["name"])
+            if frame is None or arguments.get("operation") != "group_aggregate":
+                return None
+            from data_agent.tools.data_transform import _group_aggregate_result, _transform_parameters
+            try:
+                _, measurements = _group_aggregate_result(frame, _transform_parameters(arguments))
+                return {"source_rows": len(frame), "measurements": measurements}
+            except (ValueError, TypeError, KeyError):
+                return None
         if operation == "publication_segmentation_result":
             arguments=args[0];frame=storage.get(arguments["name"])
             if frame is None:return None
@@ -1111,6 +1138,9 @@ class WorkspaceProxy:
         """Host upload transaction names; never exposes model-readable data."""
         return self.__operate("bound_upload_inventory")
 
+    def _native_input_schema(self, name: str) -> dict | None:
+        return self.__operate('native_input_schema', name)
+
     def _restore_persisted_snapshot(self, name: str) -> bool:
         """Host recovery; materialization does not change tool read permissions."""
         return self.__operate("restore_persisted_snapshot", name)
@@ -1118,6 +1148,14 @@ class WorkspaceProxy:
     def _publication_data_identity(self, name: str) -> dict:
         """Host control-plane metadata for declared goals; no raw data access."""
         return self.__operate("publication_identity", name)
+
+    def _publication_source_identities(self) -> dict[str, dict]:
+        """Storage-owned request identity inventory; never grants tool reads."""
+        return self.__operate("publication_source_identities")
+
+    def _publication_group_aggregate_result(self, arguments):
+        """Host replay of producer-declared whole-source aggregates."""
+        return self.__operate("publication_group_aggregate_result", arguments)
 
     def _publication_conversion_audit(self, source, target, requests):
         """Host-only type effects; no frames or raw values leave storage."""
@@ -1311,7 +1349,7 @@ workspace = WorkspaceProxy()
 
 
 
-def _read_persisted_snapshot(session_id, name):
+def _read_persisted_snapshot(session_id, name, *, sessions_root=None):
     """One disk snapshot reader for restoration and post-restart identity checks."""
     from data_agent.config import get_config
     try:
@@ -1320,7 +1358,7 @@ def _read_persisted_snapshot(session_id, name):
         from data_agent.migration import read_session_migration_status
         if read_session_migration_status(session_id).get("mode") == "read_only_missing_original":
             return None
-        sessions = get_config().sessions_resolved.resolve()
+        sessions = Path(sessions_root).resolve() if sessions_root is not None else get_config().sessions_resolved.resolve()
         root = (sessions / session_id).resolve()
         data = (root / "data").resolve()
         meta_path = (root / "workspace_meta.json").resolve()
@@ -1331,21 +1369,20 @@ def _read_persisted_snapshot(session_id, name):
         info = meta.get(name)
         if not isinstance(info, dict) or not isinstance(info.get("data_identity"), dict) or not info["data_identity"]:
             return None
-        path = (data / (name + ".parquet")).resolve()
-        if not path.is_relative_to(data): return None
-        if path.exists(): frame = pd.read_parquet(path)
-        else:
-            path = (data / (name + ".pkl")).resolve()
-            if not path.is_relative_to(data) or not path.exists(): return None
-            frame = pd.read_pickle(path)
-        if Workspace._frame_fingerprint(frame) != info["data_identity"].get("fingerprint"):
-            return None
-        return info, frame
+        for suffix,read in (('.parquet',pd.read_parquet),('.pkl',pd.read_pickle)):
+            path=(data/(name+suffix)).resolve()
+            if not path.is_relative_to(data):return None
+            if not path.exists():continue
+            try:frame=read(path)
+            except (ImportError,OSError,ValueError,TypeError):continue
+            if Workspace._frame_fingerprint(frame)==info['data_identity'].get('fingerprint'):
+                return info,frame
+        return None
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
 
-def persisted_receipt_identity_matches(session_id, name, identity):
+def persisted_receipt_identity_matches(session_id, name, identity, *, sessions_root=None):
     """Read-only identity equality for a Workbench request after server restart."""
-    snapshot = _read_persisted_snapshot(session_id, name)
+    snapshot = _read_persisted_snapshot(session_id, name, sessions_root=sessions_root)
     return bool(snapshot is not None and identity and snapshot[0]["data_identity"] == identity)

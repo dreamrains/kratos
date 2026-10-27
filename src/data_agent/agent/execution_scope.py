@@ -341,7 +341,10 @@ def _create_scope_enforcement_chain(
             return guard_result_type(False, scope.error_type, scope.message)
         if not scope.active:
             return guard_result_type(True)
-        if scope.combination_mode == "synthesis":
+        # Completed independent steps resolve to the synthesis phase too.
+        # Match the physical Workspace boundary before any producer raw read;
+        # a retained allowed_datasets set is not a new execution grant.
+        if scope.phase == "synthesis" or scope.combination_mode == "synthesis":
             return guard_result_type(
                 False,
                 "synthesis_cannot_read_raw_dataset",

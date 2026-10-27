@@ -13,6 +13,28 @@ from data_agent.tools.statistics import ab_test
 from data_agent.tools.chart_contract import validate_chart_request
 
 
+def test_mixed_original_values_restore_from_the_matching_owned_snapshot(tmp_path,monkeypatch):
+    from data_agent.config import get_config
+    from data_agent.session.workspace import _read_persisted_snapshot
+    monkeypatch.setattr(get_config(),'sessions_dir',tmp_path/'sessions')
+    sid='mixed_snapshot';store=Workspace()
+    first=pd.DataFrame({'value':[1,2]})
+    store.add('input',first);store.save_meta(sid)
+    original_path=__import__('pathlib').Path(store.persist_dataset(sid,'input'))
+    original_bytes=original_path.read_bytes()
+    mixed=pd.DataFrame({'value':[True,'unknown']})
+    store.add('input',mixed);store.save_meta(sid)
+    store.persist_dataset(sid,'input')
+    snapshot=_read_persisted_snapshot(sid,'input')
+    assert snapshot is not None
+    pd.testing.assert_frame_equal(snapshot[1],mixed)
+    restored=Workspace()
+    assert restored.restore_persisted_snapshot(sid,'input')
+    pd.testing.assert_frame_equal(restored.get('input'),mixed)
+    assert restored.get_data_identity('input')==store.get_data_identity('input')
+    if original_path.suffix=='.parquet':assert original_path.read_bytes()==original_bytes
+
+
 def test_raw_identity_survives_a_copy_on_write_derived_dataset():
     workspace = Workspace()
     raw = pd.DataFrame({"revenue": ["12.5", "-", "8"], "campaign": ["a", "b", "a"]})
@@ -177,7 +199,11 @@ def test_reload_data_archives_the_previous_active_version_without_rewriting_it(t
             item["op"] == "archive_version" and item["to"] == archived
             for item in local_workspace.get_transform_log()
         )
-        assert (cfg.sessions_dir / context.session_id / "data" / "orders__history.pkl").is_file()
+        from data_agent.session.workspace import _read_persisted_snapshot
+        snapshot = _read_persisted_snapshot(context.session_id, archived)
+        assert snapshot is not None
+        assert snapshot[0]['data_identity'] == first_identity
+        pd.testing.assert_frame_equal(snapshot[1], local_workspace.get(archived))
     finally:
         cfg.sessions_dir = old_sessions
 
@@ -415,7 +441,7 @@ def test_sql_ingestion_preserves_sources_types_and_failure_boundaries(engine, mo
     assert origin["source_id"] == "sha256:" + hashlib.sha256(connection.encode()).hexdigest()
     assert connection not in str(origin) and query not in str(origin)
     assert disposed == [True]
-    assert any(c["dataset"] == name for c in loop.context.analysis_state.dataset_contracts)
+    assert {name, raw} <= {c["dataset"] for c in loop.context.analysis_state.dataset_contracts}
 
 
 @pytest.mark.parametrize("phase", ["blocked_query", "connect", "dispose", "backup", "metadata", "trust"])

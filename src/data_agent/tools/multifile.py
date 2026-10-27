@@ -5,7 +5,7 @@ import math
 import pandas as pd
 
 from data_agent.session.workspace import workspace
-from data_agent.tools.registry import ToolResult, registry
+from data_agent.tools.registry import ToolResult, registry, field_uses
 
 
 def _synthesis_parameters(arguments):
@@ -30,6 +30,12 @@ def _synthesis_parameters(arguments):
         from data_agent.session.workspace import validate_dataset_alias
         validate_dataset_alias(arguments['save_as'])
     return names, metric_map
+
+
+def synthesis_input_fields(context, arguments):
+    names, metrics = _synthesis_parameters({'date_col':'日期', **arguments})
+    date = arguments.get('date_col', '日期')
+    return {name: field_uses(time=[date], numeric_value=[metrics[name]], presence=[date, metrics[name]]) for name in names}
 
 
 def _time_synthesis_result(frames, identities, arguments):
@@ -122,8 +128,26 @@ def _time_synthesis_result(frames, identities, arguments):
     return aligned, result
 
 
+def synthesis_deliveries(context, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    try:names,metrics=_synthesis_parameters(arguments)
+    except ValueError as exc:
+        raise ContractError('invalid_parameter',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
+    deliveries=[{'kind':'series' if output=='aligned_data' else 'measurement' if output=='aligned_rows' else 'table',
+        'scope':{'datasets':names,'metrics':list(dict.fromkeys(metrics.values())),
+            **({'quantity':'count'} if output=='aligned_rows' else {}),
+            'parameters':{'synthesis_date_col':arguments['date_col'],'synthesis_metrics':metrics,'synthesis_output':output}}}
+        for output in ('aligned_data','aligned_rows','coverage','observation','missing_aligned_dates')]
+    if arguments.get('save_as'):
+        from data_agent.agent.publication.native import operation_deliveries
+        deliveries+=operation_deliveries(context,arguments,'synthesize_time_series')
+    return deliveries
+
+
 @registry.register(
     name="synthesize_time_series",
+    input_fields=synthesis_input_fields,
+    declare=synthesis_deliveries,
     description="按共同明确时区的自然日求和并外对齐，完整返回各来源数值、有限有效范围和未知值；混合时区拒绝，save_as 可创建多父派生表，不推断业务 join。",
     schema_overrides={
         "datasets": {"description": "数据集名称，逗号分隔"},

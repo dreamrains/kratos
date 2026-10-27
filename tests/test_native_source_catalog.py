@@ -1,0 +1,328 @@
+"""diag18 original SDK replay and source ownership through the native app."""
+from copy import deepcopy
+import hashlib
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import zipfile
+
+import pandas as pd
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+from tests.support.execution_authorization import is_authorization_request, authorization_response
+
+
+def original_diag18():
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from jsonschema import Draft7Validator
+    with zipfile.ZipFile('artifacts/s5-native-diagnostic18-r1/closed-run-originals.zip') as archive:
+        request_bytes = archive.read('provider-requests/0001-request.json')
+        response_bytes = archive.read('provider-requests/0001-response.json')
+        assert hashlib.sha256(request_bytes).hexdigest() == '1b53312c54f9e324f39cfd12031380d5f34ca44c48b91cc27155207045f04f2a'
+        assert hashlib.sha256(response_bytes).hexdigest() == 'bb0e5665dbce3e1da2573b086cf853d80a6f8e6f755ba87fa9ac647d4cfc1edd'
+        request, chunks = json.loads(request_bytes), json.loads(response_bytes)
+    assert len(chunks) == 5777
+    def obj(value):
+        if isinstance(value, dict):
+            return SimpleNamespace(**{k: obj(v) for k, v in value.items()})
+        return [obj(v) for v in value] if isinstance(value, list) else value
+    client = LLMClient(model_id='private/diag18-full-original', max_tokens=65536,
+        transport=lambda **_: iter(obj(chunks)), request_policy=ONE_SHOT)
+    response = list(client.stream_chat_structured(messages=request['messages'][1:],
+        system=request['messages'][0]['content'], tools=[t['function'] for t in request['tools']]))[-1].response
+    schemas = {t['function']['name']: t['function']['parameters'] for t in request['tools']}
+    for call in response.tool_calls:
+        Draft7Validator(schemas[call.name]).validate(call.arguments)
+    return response
+
+
+def test_diag18_complete_sdk_original_has_six_legal_unmodified_proposals():
+    response = original_diag18()
+    assert [c.name for c in response.tool_calls] == ['describe_dataset'] * 2 + ['tool_search'] * 4
+    assert [c.arguments for c in response.tool_calls[:2]] == [
+        {'name': 'M04-hyp-v1', 'record_count': True, 'sum_columns': ['amount']},
+        {'name': 'M04-hyp-v1__raw', 'record_count': True, 'sum_columns': ['amount']}]
+    assert [c.arguments['keyword'] for c in response.tool_calls[2:]] == [
+        'compare_periods', 'read_file', 'create_chart', 'hypothesis']
+
+
+def original_m04_model(trace):
+    """Unchanged real prefix, then fixed public decisions; no host-state reads."""
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    from data_agent.llm.client import StreamComplete
+    class OriginalPrefix(ScriptedClient):
+        prefix_used = False
+        def _audit_response(self, request):
+            self.original_audit_requests=getattr(self,'original_audit_requests',[])+[deepcopy(request)]
+            return super()._audit_response(request)
+        def chat(self,messages,tools=None,system=None):
+            if is_authorization_request(tools):
+                request=json.loads(messages[-1]['content'])
+                assert request['current_request']['text'] in self._s2_inputs()['M04']['prompts']
+                self.original_authorization_requests=getattr(self,'original_authorization_requests',[])+[deepcopy(request)]
+                permitted=('load_data','tool_search','describe_dataset','start_analysis','replace_current_analysis_source','propose_hypotheses','compare_periods')
+                self.trace.append('scripted_execution_authorization',request_id=request['binding']['request_id'],
+                    permitted=list(permitted),provider_calls=0)
+                return authorization_response(request,permitted=permitted)
+            return super().chat(messages,tools=tools,system=system)
+
+        def stream_chat_structured(self, messages, tools=None, system=None):
+            if is_authorization_request(tools):
+                yield StreamComplete(response=self.chat(messages,tools=tools,system=system))
+                return
+            self.trace.append('diag18_original_main_call',provider_calls=0)
+            if not self.prefix_used:
+                self.prefix_used = True
+                # Decode unchanged SDK bytes inside the new request lifetime;
+                # old response ownership must never be transplanted.
+                self.trace.append('diag18_original_replay', chunks=5777, provider_calls=0)
+                yield StreamComplete(response=original_diag18())
+            else:
+                yield from super().stream_chat_structured(messages, tools=tools, system=system)
+
+        # The unchanged first six proposals include two exploratory reads.
+        # They select no extra business. The inherited fixed author's actual
+        # start binds only v1; its real v1->v2 replacement then carries that
+        # same business into the second original request. Raw snapshots remain
+        # original audit inputs, not a second implicit replacement obligation.
+    return OriginalPrefix(trace)
+
+
+def test_original_m04_app_two_uploads_after_unchanged_diag18_response(engine, tmp_path):
+    from scripts.testing.run_p7_browser_rehearsal import RunTrace
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.workbench_view import build_workbench_view
+
+    response = original_diag18()
+    model = original_m04_model(RunTrace(tmp_path))
+    app = create_app()
+    app.config['agent_manager'] = AgentManager(client_factory=lambda **_: model,
+        auxiliary_client_factory=lambda: model)
+    spec = model._s2_inputs()['M04']
+    sid = 'diag18_original_app'
+    answers = []
+    with zipfile.ZipFile('artifacts/s5-native-diagnostic18-r1/closed-run-originals.zip') as archive, app.test_client() as http:
+        for number, (filename, prompt) in enumerate(zip(spec['fixtures'], spec['prompts']), 1):
+            raw = archive.read('fixtures/' + filename)
+            assert hashlib.sha256(raw).hexdigest()=={
+                'M04-hyp-v1.csv':'f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4',
+                'M04-hyp-v2.csv':'397e67926b263a70188e4730208575a1e6c4567f5e93a2cb084c8e9da17dfea0'}[filename]
+            ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), filename)},
+                content_type='multipart/form-data').get_json()
+            assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+            result = http.post('/api/chat', json={'session_id': sid, 'message': prompt, 'uploads': [ticket]})
+            events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1]))
+                for b in result.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+            (tmp_path / f'original-m04-turn-{number}.json').write_text(json.dumps(events, ensure_ascii=False, indent=2), 'utf-8')
+            state = load_analysis_state(sid)
+            tools = [m for m in http.get(f'/api/sessions/{sid}').get_json()['messages'] if m.get('role') == 'tool']
+            if number == 1:
+                assert [r['arguments']['name'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == [
+                    'M04-hyp-v1', 'M04-hyp-v1__raw'], [(m.get('name'), m.get('content')) for m in tools]
+                assert all(any(m.get('tool_call_id') == c.id and not m.get('tool_issue')
+                    and 'early_termination' not in m.get('content', '') for m in tools) for c in response.tool_calls)
+                starts=[r for r in state.tool_receipts if r['tool_name']=='start_analysis']
+                assert len(starts)==1 and starts[0]['arguments']=={'datasets':['M04-hyp-v1']}
+                owner=next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id)
+                assert set(owner['source_data_identities'])=={'M04-hyp-v1'}
+                exploratory=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
+                assert len(exploratory)==2 and all(r.get('exploration_only') is True for r in exploratory)
+            ends = [d for e, d in events if e == 'turn_end']
+            durable = http.get(f'/api/sessions/{sid}/run-state').get_json()
+            assert len(ends) == 1 and ends[0]['status'] == durable['status'] == 'completed', events[-4:]
+            answers.append(read_answer(sid, state.accepted_answers[-1]))
+            assert all(o['status'] in {'answered', 'withdrawn'} for o in answers[-1]['requirement_outcomes'])
+            current_name='M04-hyp-v1' if number==1 else 'M04-hyp-v2'
+            comparison_receipts={r['id'] for r in state.tool_receipts if r['tool_name']=='compare_periods' and r['arguments'].get('name')==current_name}
+            compound=[c['value'] for c in answers[-1]['source_snapshot']['claims']
+                if c['basis_refs'][0]['receipt_id'] in comparison_receipts and c['basis_refs'][0]['result_path']==['metrics']]
+            assert len(compound)==1 and compound[0]['amount']['exact_aggregates']==(
+                {'period_a':10.0,'period_b':20.0,'diff':10.0} if number==1 else {'period_a':10.0,'period_b':10.0,'diff':0.0})
+        # Original measured direction and causal unknown now belong to the
+        # retained once-review relation, never the retired status claim unit.
+        relations=[[t for t in a['render_trace'] if t['kind']=='hypothesis'
+            and t['disposition']=='accepted' and t.get('semantic_reviewed') is True] for a in answers]
+        parts=[{p['hypothesis_id']:p for p in a['source_snapshot']['hypotheses']} for a in answers]
+        assert [[t['relation'] for t in rows if parts[i][t['ref']]['text']=='当前观测amount发生变化。']
+            for i,rows in enumerate(relations)]==[['supported'],['refuted']]
+        assert all(parts[1][t['ref']]['dataset']=='M04-hyp-v2' for t in relations[1])
+        assert all([t['relation'] for t in rows if parts[i][t['ref']]['text']=='渠道构成导致amount变化。']==['unresolved']
+            for i,rows in enumerate(relations))
+        exploration={r['id'] for r in state.tool_receipts if r.get('exploration_only')}
+        assert len(exploration)==2
+        # The semantic view contains immutable values, not internal proof
+        # graphs. Resolve its exact same-turn IDs back to that answer's real
+        # snapshot before checking that exploratory reads supplied no support.
+        assert len(model.original_audit_requests)==len(answers)==2
+        for answer,audit in zip(answers,model.original_audit_requests,strict=True):
+            claims={c['id']:c for c in audit['claims']}
+            originals={c['id']:c for c in answer['source_snapshot']['claims']}
+            assert set(claims)<=set(originals)
+            public_fields=('id','label','value','unit','scope','limitations','target','derivation')
+            assert all(claim=={k:originals[cid][k] for k in public_fields if k in originals[cid]}
+                for cid,claim in claims.items())
+            for part in audit['parts']:
+                if part.get('kind')!='hypothesis':continue
+                assert set(part['claim_refs'])<=set(claims)
+                assert all(not exploration.intersection(b['receipt_id'] for b in originals[ref]['basis_refs'])
+                    for ref in part['claim_refs'])
+        # An old registration notice is an audited v1 operation, not a current
+        # v2 result. Replacing its measured relation must also retire that
+        # operation's old source ownership; text-level dedup cannot do this.
+        historical_effects={e['id']:e for e in answers[1]['source_snapshot']['effects']}
+        published_effect_ids={t['ref'] for t in answers[1]['render_trace']
+            if t['kind']=='effect' and t['disposition']=='accepted'}
+        current_effect_ids={eid for req in answers[1]['source_snapshot']['requirements'] if not req['withdrawn']
+            for key in ('effect_ids','product_effect_ids') for eid in req.get(key,[])}
+        assert published_effect_ids==current_effect_ids
+        assert {historical_effects[eid]['action'] for eid in published_effect_ids}=={
+            'replace_current_analysis_source','propose_hypotheses'}
+        registrations=[e for eid,e in historical_effects.items()
+            if eid in published_effect_ids and e['action']=='propose_hypotheses']
+        assert len(registrations)==1 and registrations[0]['arguments']['data']=='M04-hyp-v2'
+        old_registration=next(e for e in answers[0]['source_snapshot']['effects'] if e['action']=='propose_hypotheses')
+        assert old_registration['arguments']['data']=='M04-hyp-v1'
+        assert historical_effects[old_registration['id']]==old_registration
+        assert old_registration['id'] not in current_effect_ids
+        assert old_registration['id'] not in published_effect_ids
+        from data_agent.agent.publication.contracts import digest,encode
+        changes=next(r['business_changes'] for r in state.answer_requirements if r.get('business_changes'))
+        replacements=[r for r in state.tool_receipts if r['tool_name']=='replace_current_analysis_source']
+        assert [r['arguments'] for r in replacements]==[{'data':'M04-hyp-v1','replacement':'M04-hyp-v2'}]
+        assert [(c['data'],c['replacement']) for c in changes if c['operation']=='replace_source']==[('M04-hyp-v1','M04-hyp-v2')]
+        owner=next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id)
+        assert set(owner['source_data_identities'])=={'M04-hyp-v2'}
+        for effect in answers[1]['source_snapshot']['effects']:
+            if effect['action']!='replace_current_analysis_source':continue
+            proof=next(c for c in changes if c['data']==effect['arguments']['data'] and c['replacement']==effect['arguments']['replacement'])
+            assert effect['object']['identity']['change_sha256']==digest(encode(proof))
+        assert read_answer(sid, state.accepted_answers[0]) == answers[0]
+        workbench = build_workbench_view(state)
+        first_ids = {t['ref'] for t in answers[0]['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+        assert not first_ids & {c['id'] for c in workbench['verified_conclusions']}
+        assert first_ids <= {c['id'] for c in workbench['pending_findings'] if c['status'] == 'stale'}
+    assert sum(json.loads(line)['event'] == 'scripted_semantic_audit'
+        for line in (tmp_path/'runtime.jsonl').read_text('utf-8').splitlines()) == 2
+    assert len(model.original_authorization_requests)==2
+    assert [r['current_request']['text'] for r in model.original_authorization_requests]==spec['prompts']
+    trace=[json.loads(line) for line in (tmp_path/'runtime.jsonl').read_text('utf-8').splitlines()]
+    counts={purpose:sum(row['event']==event for row in trace) for purpose,event in {
+        'authorization':'scripted_execution_authorization','main':'diag18_original_main_call','review':'scripted_semantic_audit'}.items()}
+    assert counts['authorization']==counts['review']==2
+    (tmp_path/'original-m04-call-purposes.json').write_text(json.dumps({
+        'calls_by_purpose':counts,'observed_physical_llm_calls':sum(counts.values()),
+        'authorization_requests':model.original_authorization_requests,'provider_calls':0},ensure_ascii=False,indent=2),'utf-8')
+
+
+@pytest.mark.parametrize('other', ['parent', 'derived', 'independent'])
+def test_read_scope_changes_do_not_change_physical_request_source_snapshot(engine, other):
+    from data_agent.agent.publication.turns import RequestFrame, ensure_request_root, request_source_view
+    from data_agent.tools.data_io import _record_trust_workflow
+    loop, _ = engine
+    workspace = loop.context.workspace
+    frame = workspace.get('orders')
+    primary = 'orders'
+    if other == 'parent':
+        workspace.add('parent', frame)
+        workspace.derive('parent', 'orders_analysis', frame, 'same upload, parsed analysis')
+        primary = 'orders_analysis'
+    elif other == 'derived':
+        workspace.derive('orders', 'derived', frame.assign(amount=frame.amount*2), 'amount*2')
+    else:
+        workspace.add('independent', pd.DataFrame({'private_value': [901]}))
+    for name in workspace.list_datasets():
+        _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset=name,
+            df=workspace.get(name), applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+    workspace.save_meta(loop.session_id)
+    loop.messages = [{'role': 'user', 'content': f'计算{primary}记录数。', 'request_id': 'source_boundary'}]
+    loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
+    from tests.support.publication_runtime import native_tool_receipt
+    _,started=native_tool_receipt(loop,'registry','start_analysis',{'datasets':[primary]})
+    assert not started.get('error'),started
+    loop._publication_request_source = request_source_view(loop)
+    frozen = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frozen
+    expected = json.loads(frozen.sources_json)
+    events = loop._invoke_tool(SimpleNamespace(name='describe_dataset', id='scope_first',
+        arguments={'name': primary, 'record_count': True}), 0, frozen)
+    assert not any(e['type'] == 'error' for e in events), events
+    frozen.validate_admission(loop)
+    assert workspace._publication_source_identities() == expected
+    # The completed step retains its synthesis raw-read ban for every object;
+    # a stable control-plane inventory grants no additional execution reads.
+    assert workspace.get(other) is None
+
+
+@pytest.mark.parametrize('change', ['version', 'removed', 'added'])
+def test_actual_source_metadata_changes_still_stop_same_response(engine, monkeypatch, change):
+    from data_agent.agent.publication.turns import RequestFrame, ensure_request_root, request_source_view
+    from data_agent.agent.publication.contracts import ContractError
+    loop, _ = engine
+    loop.messages = [{'role':'user','content':'计算orders记录数。','request_id':'version_owner'}]
+    loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
+    loop._publication_request_source = request_source_view(loop)
+    frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frame
+    # Storage-owned identity change, independent of the model-facing read scope.
+    cls = type(loop.context.workspace)
+    original = cls._publication_source_identities
+    def changed(workspace):
+        identities = deepcopy(original(workspace))
+        if change == 'version': identities['orders']['version_id'] = 'changed_version'
+        if change == 'removed': identities.pop('orders')
+        if change == 'added': identities['new_source'] = deepcopy(identities['orders'])
+        return identities
+    monkeypatch.setattr(cls, '_publication_source_identities', changed)
+    with pytest.raises(ContractError, match='来源'):
+        frame.validate_admission(loop)
+    assert not loop.context.analysis_state.analysis_plan and not loop.context.analysis_state.tool_receipts
+
+
+@pytest.mark.parametrize('input_kind', ['file', 'sql'])
+def test_all_loaded_object_contracts_share_original_ingestion_rollback(engine, monkeypatch, input_kind):
+    import sqlite3
+    import data_agent.tools.data_io as module
+    from data_agent.tools.registry import registry
+    from tests.test_native_business_contracts import seed
+    loop, cfg = engine
+    seed(loop)
+    before = deepcopy(loop.context.analysis_state.__dict__)
+    objects = deepcopy(loop.context.workspace._publication_source_identities())
+    files = {p.relative_to(cfg.sessions_resolved).as_posix(): p.read_bytes()
+        for p in cfg.sessions_resolved.rglob('*') if p.is_file()}
+    if input_kind == 'file':
+        source = cfg.workspace_resolved/'new-input.csv'
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text('amount\n10\n20\n', 'utf-8')
+        tool, args = 'load_data', {'source':str(source), 'name':'new_input'}
+    else:
+        source = cfg.workspace_resolved/'new-input.sqlite'
+        source.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(source) as db:
+            db.execute('CREATE TABLE incoming(amount INTEGER)')
+            db.executemany('INSERT INTO incoming VALUES (?)', [(10,), (20,)])
+        tool, args = 'load_sql', {'connection_string':'sqlite:///'+str(source),
+            'query':'SELECT amount FROM incoming', 'name':'new_input'}
+    original = module._record_trust_workflow
+    registered = []
+    def fail_after_analysis_contract(**kwargs):
+        if kwargs['dataset'] == 'new_input__raw':
+            assert registered == ['new_input']
+            raise OSError('original raw contract durability failure')
+        result = original(**kwargs)
+        registered.append(kwargs['dataset'])
+        return result
+    monkeypatch.setattr(module, '_record_trust_workflow', fail_after_analysis_contract)
+    result = registry.execute(tool, args)
+    assert result.is_error, result.summary
+    assert registered == ['new_input']
+    assert loop.context.workspace._publication_source_identities() == objects
+    assert loop.context.analysis_state.__dict__ == before
+    assert {p.relative_to(cfg.sessions_resolved).as_posix():p.read_bytes()
+        for p in cfg.sessions_resolved.rglob('*') if p.is_file()} == files

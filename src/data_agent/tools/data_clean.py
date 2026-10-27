@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from data_agent.agent.publication.native import operation_deliveries
+
 import json
 import re
 from datetime import date
@@ -11,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from data_agent.session.workspace import workspace
-from data_agent.tools.registry import registry
+from data_agent.tools.registry import registry, field_uses
 from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
 from data_agent.utils.column_semantics import is_identifier_name, is_monetary_name
 
@@ -449,8 +451,14 @@ def _type_suggestions_result(df: pd.DataFrame, name: str) -> dict:
     }
 
 
+def type_advice_deliveries(context, arguments):
+    return [{'kind':'table','scope':{'datasets':[arguments['name']],
+        'parameters':{'type_advice_output':output}}} for output in ('suggestions','observation')]
+
+
 @registry.register(
     name="suggest_column_types",
+    declare=type_advice_deliveries,
     output_contract=MINIMAL_PRODUCT_CONTRACTS["suggest_column_types"],
     description="分析各列并给出类型转换建议及样本范围；每列最多20个非缺失唯一值，置信度为规则标签，不代表全列转换已验收。不修改数据。在 load_data 之后调用。",
 )
@@ -463,8 +471,49 @@ def suggest_column_types(name: str) -> str:
     return json.dumps(_type_suggestions_result(df, name), ensure_ascii=False, indent=2)
 
 
+def _automatic_conversion_infos(frame):
+    return [(column, infer_column_type(frame[column])) for column in frame.columns]
+
+
+def _conversion_applicable(info):
+    return info['suggested_type'] not in {'keep', 'category_maybe'} and info['confidence'] != 'low'
+
+
+def cleaning_input_fields(context, arguments, tool):
+    name = arguments['name']
+    frame = context.workspace.get(name)
+    if frame is None:
+        return {}
+    if tool == 'apply_type_conversion':
+        conversions = ([(column, info['suggested_type']) for column, info in _automatic_conversion_infos(frame) if _conversion_applicable(info)]
+            if arguments.get('auto', False) else [(arguments.get('column', ''), arguments.get('target_type', ''))])
+        uses = {}
+        for column, target in conversions:
+            if column not in frame:
+                continue
+            role = ('numeric_value' if target in {'numeric', 'percentage_to_float', 'numeric_with_suffix'}
+                    else 'time' if target in {'datetime', 'date_int_to_datetime'}
+                    else 'dimension' if target == 'category' else 'unknown')
+            uses[column] = {role}
+    else:
+        raw = arguments.get('columns', '')
+        columns = [c.strip() for c in raw.split(',') if c.strip()] if raw else list(frame.columns)
+        uses = {column: {'presence'} for column in columns if column in frame}
+        for column in uses:
+            if pd.api.types.is_numeric_dtype(frame[column]):
+                uses[column].add('numeric_value')  # Original quantile/IQR path.
+            if arguments.get('missing_strategy') == 'fill_mode' and frame[column].isna().any():
+                uses[column].add('dimension')
+        if arguments.get('deduplicate', False):
+            for column in frame.columns:  # Original whole-row duplicate identity.
+                uses.setdefault(column, set()).add('identifier')
+    return {name: uses}
+
+
 @registry.register(
     name="apply_type_conversion",
+    input_fields=lambda context, arguments: cleaning_input_fields(context, arguments, 'apply_type_conversion'),
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"apply_type_conversion"),
     capability={"capability_id":"data.apply_type_conversion","category":"data_transform"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description="对指定列执行类型转换。column 为列名，target_type 为: datetime/numeric/percentage_to_float/bool/category/date_int_to_datetime/numeric_with_suffix。也可以传 auto=true 自动应用所有建议转换。",
@@ -489,9 +538,9 @@ def apply_type_conversion(
 
     if auto:
         applied=[];audits=[];skipped=[]
-        for col in df.columns:
-            info=infer_column_type(df[col]);st=info["suggested_type"]
-            if st=="keep" or info["confidence"]=="low" or st=="category_maybe":
+        for col,info in _automatic_conversion_infos(df):
+            st=info["suggested_type"]
+            if not _conversion_applicable(info):
                 skipped.append({"column":col,"suggested_type":st,"reason":info["reason"]})
                 continue
             original=df[col].copy();error=""
@@ -543,6 +592,8 @@ _OUTLIER_STRATEGIES = {
 
 @registry.register(
     name="clean_data",
+    input_fields=lambda context, arguments: cleaning_input_fields(context, arguments, 'clean_data'),
+    declare=lambda context,arguments:operation_deliveries(context,arguments,"clean_data"),
     capability={"capability_id":"data.clean_data","category":"data_transform"},
     output_contract={"version":"native_operation_effect.v1","adapter":"data_agent.agent.publication.native.resolve_operation_effect","kinds":["operation"]},
     description=(

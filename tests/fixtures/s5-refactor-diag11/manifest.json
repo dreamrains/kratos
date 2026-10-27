@@ -1,0 +1,14 @@
+{
+  "source_run": "tmp/s5-refactor-diag11",
+  "files": {
+    "0005-request.json": "sha256:27c521c52a2facb6f0d4ac94311e0563a32ebb1e1a0edf6f973eb10c836c3db0",
+    "0005-response.json": "sha256:9bc5f424e0497bc7f46c92f9059275139e399cdd03e6a4bcc419d3e1a2ca790d",
+    "0006-request.json": "sha256:55cffb56f02cbd7819911c7a5d871cc572908ac546a6355aad4c3e0218e25a18",
+    "0006-response.json": "sha256:e268b3b50901ed9177920fda8e2e324c28deb40bd8e4710bb1d11318e3f395f0",
+    "0007-request.json": "sha256:44a9055e7cb0aad956e64343961e7250a6752f1341753ed1c1944f010bb55417",
+    "0007-response.json": "sha256:8a24a1c0d5b3cc5d4bcc67aa7810ae76ee6fe97febb876f81c3d0f4e767e96f6",
+    "answer-1.json": "sha256:15fc1df0617ebef3a5ff856957c8cc58d6fbaafc9f6c3c6160480f2e55d18559",
+    "answer-2.json": "sha256:c8d706c95e1ed3c2a312acf710b5444ce16068a3c6d26112b96ee60674506261"
+  },
+  "purpose": "Immutable complete SDK envelopes and original owned answers; no replay grants old proof authority"
+}
