@@ -137,6 +137,8 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
 
         def review_live(self, view):
             self.audit_requests.append(deepcopy(view))
+            from tests.support.gate_evidence import assert_gate1
+            assert_gate1(view, label='M03-rewrite-dispatch')
             decisions = {slot:({'disposition':'accept','relation':'unresolved','limitations':[],
                 'reason':'独立作者核候选边界保留。'} if part['kind']=='hypothesis' else
                 {'disposition':'accept','reason':'独立作者核原产品与描述性边界保留。'})
@@ -212,6 +214,8 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     assert len([r for r in state.tool_receipts if r['tool_name']=='read_file']) == (2 if complete else 1)
     assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==1
     assert len(model.audit_requests) == 1
+    from tests.support.gate_evidence import assert_gate1
+    assert_gate1(model.audit_requests[0], label='M03-six-source-dispatch')
     original_ids={c['id'] for c in old['source_snapshot']['claims']}
     viewed=[{c[0] for c in v['claims']} & original_ids for v in model.views]
     assert not viewed[0] and not viewed[1]

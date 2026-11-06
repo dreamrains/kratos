@@ -98,6 +98,9 @@ def test_original_m01_inline_scalars_publish_once_and_survive_cold_export(engine
             q = json.loads(messages[-1]['content'])
             assert q['protocol'] == PROTOCOL and 'requests' not in q
             self.audit_requests.append(q)
+            from tests.support.gate_evidence import gate1_numbers
+            count, _, _ = gate1_numbers(q)
+            assert count <= 20, 'M01-original-dispatch claims over bound'
             rows = [c for c in q['claims'] if c.get('target', {}).get('statistic') == 'rows']
             sums = [c for c in q['claims'] if c.get('target', {}).get('statistic') == 'sum'
                     and c['target'].get('metric') == 'amount']

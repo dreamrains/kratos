@@ -45,6 +45,8 @@ class RemainingReview(_NativeProductModel):
             return super().chat(messages, system=system, **kwargs)
         q = json.loads(messages[-1]['content'])
         self.wire.append(q)
+        from tests.support.gate_evidence import assert_gate1
+        assert_gate1(q, label='M01-remainder-dispatch')
         decisions = {slot: ({'disposition': 'accept', 'relation': 'unresolved', 'limitations': [],
                              'reason': 'Independent fixed prose witness.'} if part['kind'] == 'hypothesis' else
                             {'disposition': 'accept', 'reason': 'Independent fixed prose witness.'})

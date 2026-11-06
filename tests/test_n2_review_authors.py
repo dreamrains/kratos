@@ -145,7 +145,11 @@ def test_live_correction_keeps_exact_proven_ratio_without_reauthoring_it(keep):
         {'text': '，可以验证未来留存。'}], part_reference_catalog(q, part))
     assert compiled['text'] == part['text']
     part['host_bindings'] = compiled['host_bindings']
-    row = review_view(q)['parts']['part_0']
+    view = review_view(q)
+    from tests.support.gate_evidence import gate1_numbers
+    count, _, _ = gate1_numbers(view)
+    assert count <= 20, 'M02-curve-dispatch claims over bound'
+    row = view['parts']['part_0']
     assert row['retained_bindings']['b0'] == '18.2%'
     raw = {'command': 'submit_review', 'coverage': {}, 'decisions': {'part_0': {
         'disposition': 'correct', 'text': '当前观测比值为{{' + keep + '}}，未来留存未知。'}}}
