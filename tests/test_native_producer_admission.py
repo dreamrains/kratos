@@ -99,7 +99,7 @@ def test_original_file_operation_uses_its_real_effect_in_native_entry(engine):
     from data_agent.agent.publication.runtime import read_answer
     loop,cfg=engine
     model=_NativeProductModel('将逐字内容写入当前会话输出文件',None,'write_file',
-        {'path':'native-result.txt','content':'原始交付\n第二行'},[],expected_root_kind='operation')
+        {'path':'native-result.txt','content':'原始交付\n第二行'},[],expected_root_kind='operation',product_filters=[])
     loop.client=model;loop.auxiliary_llm_client=model
     result=loop.run_turn_structured('将原始交付和第二行写入native-result.txt。')
     state=loop.context.analysis_state
@@ -109,3 +109,13 @@ def test_original_file_operation_uses_its_real_effect_in_native_entry(engine):
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='write_file')
     assert effect['arguments']['content']=='原始交付\n第二行'
     assert (cfg.sessions_resolved/loop.session_id/'output/native-result.txt').read_text('utf-8')=='原始交付\n第二行'
+    assert answer['audit_status']=='not_applicable' and not model.audit_requests
+    trace, = [t for t in answer['render_trace'] if t['kind']=='request']
+    check, = trace['host_obligation_checks']
+    assert check['kind']=='operation' and check['support_refs']==[effect['id']]
+    from data_agent.agent.publication.presentation_scope import mechanical_settlements
+    requirement, = answer['source_snapshot']['requirements']
+    for source in ('将原始交付和第二行写入different.txt。','将不同内容写入native-result.txt。'):
+        settled, remaining = mechanical_settlements(
+            dict(requirement, source_request=source), [], {effect['id']}, effects=[effect])
+        assert not settled and [d['kind'] for d in remaining] == ['operation']

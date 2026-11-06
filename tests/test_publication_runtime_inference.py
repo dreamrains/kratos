@@ -1687,8 +1687,28 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"]);loop=manager.get(sid)
     assert model is not auxiliary and loop.client is model and loop.auxiliary_llm_client is auxiliary
     assert response.status_code==200 and not any(kind=="error" for kind,value in events)
-    assert answer["audit_status"]=="reviewed" and saved["answer_ref"]["answer_id"]==answer["answer_id"]
-    assert auxiliary.audit_requests and not model.audit_requests
+    assert saved["answer_ref"]["answer_id"]==answer["answer_id"]
+    if case == 'operation_only':
+        assert answer['audit_status']=='not_applicable' and not auxiliary.audit_requests
+        trace, = [t for t in answer['render_trace'] if t['kind']=='request']
+        checked = {c['kind']: c['support_refs'] for c in trace['host_obligation_checks']}
+        assert set(checked) == {'presentation','result','operation'}
+        assert set(checked['result']) == set(published_refs(answer,'claim'))
+        assert checked['operation'] == published_refs(answer,'effect')
+        from data_agent.agent.publication.presentation_scope import mechanical_settlements
+        snapshot = answer['source_snapshot']
+        requirement, = snapshot['requirements']
+        without_effect, pending = mechanical_settlements(
+            requirement, snapshot['claims'], set(checked['result']), effects=snapshot['effects'])
+        assert {c['kind'] for c in without_effect} == {'presentation','result'}
+        assert [d['kind'] for d in pending] == ['operation']
+        without_rank, pending = mechanical_settlements(
+            requirement, snapshot['claims'], set(checked['operation']), effects=snapshot['effects'])
+        assert [c['kind'] for c in without_rank] == ['operation']
+        assert any(d.get('kind') == 'result' for d in pending)
+    else:
+        assert answer["audit_status"]=="reviewed" and auxiliary.audit_requests
+    assert not model.audit_requests
     top_receipts=[r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="top_n"]
     assert len(top_receipts)==(2 if case=="save" else 1)
     assert execution_calls==([args,{k:v for k,v in args.items() if k!="save_as"}] if case=="save" else [args])

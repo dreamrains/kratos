@@ -371,7 +371,6 @@ class RequestFrame:
         view = json.loads(self.view_json)
         visible = {kind: [p['id'] if isinstance(p, dict) else p[0] for p in view.get(key, [])]
                    for kind, key in (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
-        visible['claim'].extend(p['id'] for p in view.get('reusable_products', []))
         visible['artifact'].extend(p['id'] for p in view.get('reusable_artifacts', []))
         visible['effect'].extend(p['id'] for p in view.get('reusable_effects', []))
         if view.get('model_view_issue'):
@@ -381,7 +380,7 @@ class RequestFrame:
 
     def answer_baseline(self, loop, answer_slot, *, with_products=False):
         import json
-        from .runtime import answer_baselines, _baseline_expected_views, _baseline_product_views, _archive_product_failure, expand_reusable_answer_requirements
+        from .runtime import answer_baselines, _baseline_expected_views, _baseline_product_views, _archive_product_failure
         offered = json.loads(self.view_json).get('reusable_answers', [])
         if len({b['answer_id'] for b in offered}) != len(offered):
             raise ContractError('answer_baseline','实际提供的原接受答案身份重复。')
@@ -393,17 +392,10 @@ class RequestFrame:
         pinned = json.loads(self.products_json).get('baseline_views', {}).get(baseline['answer_id'])
         try:
             from .continuation_view import answer_summary
-            fresh = answer_baselines(loop)
-            if 'original_requests' in baseline:
-                exact = [b for b in fresh if answer_summary(b) == baseline]
-                if len(exact) != 1:
-                    raise ContractError('stale_answer_baseline', '本次原答案身份摘要与完整原对象不一致。')
-                baseline = exact[0]
-            else:  # Historical immutable frames retain their original reader.
-                logical = expand_reusable_answer_requirements(json.loads(self.view_json), session_id=loop.session_id)
-                baseline = next(b for i,b in enumerate(logical.get('reusable_answers', [])) if 'answer_'+str(i) == answer_slot)
-            if pinned is None or baseline not in fresh:
-                raise ContractError('stale_answer_baseline', '实际提供的原接受答案已变化或来源不再有效。')
+            exact = [row for row in answer_baselines(loop) if answer_summary(row) == baseline]
+            if len(exact) != 1 or pinned is None:
+                raise ContractError('stale_answer_baseline', '本次原答案身份摘要与完整原对象不一致。')
+            baseline = exact[0]
             manifest, products = _baseline_expected_views(loop, pinned['answer_ref'])
             if manifest != pinned:
                 raise ContractError('stale_answer_baseline', '准确原答案视图与本次冻结引用不一致。')

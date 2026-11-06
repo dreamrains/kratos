@@ -398,6 +398,8 @@ def answer_baselines(loop, history=None):
                     if subject is not None: row['subject'] = subject
                 published.append(row)
             origins = []
+            published_refs = {rid: {row['ref'] for row in published if rid in row.get('requirement_ids', ())}
+                              for rid in ids}
             source_requirements = {r['id']:r for r in source['requirements']}
             for trace in answer['render_trace']:
                 if (trace.get('kind') != 'request' or trace.get('disposition') != 'accepted'
@@ -412,6 +414,9 @@ def answer_baselines(loop, history=None):
                     for check in trace.get('obligation_checks', []):
                         row = {'requirement_id':rid, 'source_turn':original['source_turn'],
                                'source':deepcopy(check['source']), 'kind':check['kind']}
+                        refs = [ref for ref in check['support_refs'] if ref in published_refs[rid]]
+                        if refs:
+                            row['products'] = refs
                         if row not in origins:
                             origins.append(row)
             result.append({'answer_id': answer['answer_id'], 'session_id': loop.session_id,
@@ -448,12 +453,12 @@ def business_answer_baselines(origins, business_id):
 def _host_settlement_current(requirement, answer, trace):
     from .presentation_scope import mechanical_settlements
     selected = {row['ref'] for row in answer['render_trace']
-        if row['kind'] in {'claim', 'artifact'} and row['disposition'] == 'accepted'
+        if row['kind'] in {'claim', 'artifact', 'effect'} and row['disposition'] == 'accepted'
         and requirement['id'] in row['requirement_ids'] and row.get('rendered_text')}
     selected.update(ref for refs in requirement.get('prior_delivery', {}).get('products', {}).values() for ref in refs)
     snapshot = answer['source_snapshot']
     checks, remaining = mechanical_settlements(requirement, snapshot['claims'], selected,
-                                               artifacts=snapshot['artifacts'])
+                                               artifacts=snapshot['artifacts'], effects=snapshot['effects'])
     return bool(checks) and not remaining and checks == trace.get('host_obligation_checks')
 
 
@@ -1072,14 +1077,6 @@ _REUSABLE_REQUIREMENT_OPTIONAL = frozenset({'context_claim_ids','product_claim_i
     'gap_context','verified_limits','answer_constraint','answer_style','request_root',
     'business_context','business_request','required_business_effects','necessary_scope','execution_boundary','inherited_answer',
     'required_delivery_contracts','required_delivery_refs','direct_product_refs','prior_delivery'})
-_REUSABLE_REQUIREMENT_REFERENCE_INSTRUCTION = (
-    ' reusable_answers的requirements元素若为same_payload_requirement_v1对象，仅从本次answer_slots中'
-    'source_answer指向的严格更早答案，读取requirement_index指定的原完整requirements元素；'
-    '它与当前位置原完整对象逐值相同，原顺序、多重性、所有字段及各答案身份/正文/来源不变。'
-    '索引只认非负整数；不引用另一轮槽、其他session或来源，不允许未来行、链或循环。'
-    '这是同次表示，不是新事实、执行权限或完成证据。')
-
-
 def _reusable_requirement_reference_present(view):
     if not isinstance(view,dict) or not isinstance(view.get('reusable_answers'),list):return False
     return any(isinstance(item,dict) and _REUSABLE_REQUIREMENT_REF in item
@@ -1120,41 +1117,7 @@ def _complete_reusable_requirement_literal(value):
 
 def _known_reusable_requirement(value):
     return (_complete_reusable_requirement_literal(value)
-        and set(value).issubset(_REUSABLE_REQUIREMENT_REQUIRED|_REUSABLE_REQUIREMENT_OPTIONAL)
-        and isinstance(value.get('id'),str) and bool(value['id'].strip()))
-
-
-def compress_reusable_answer_requirements(view):
-    """Lossless same-view representation only; never mutate full baseline owners."""
-    container=_reusable_requirement_container(view)
-    if container is None or _reusable_requirement_reference_present(view):return view
-    if not isinstance(view.get('model_view_instruction',''),str):return view
-    rows,slots,session=container
-    replacements=[];owners={}
-    try:
-        for index,row in enumerate(rows):
-            scope=(session,encode(row['data_identities']))
-            for position,requirement in enumerate(row['requirements']):
-                if not _known_reusable_requirement(requirement):continue
-                # Full canonical bytes distinguish numeric/bool types, versions,
-                # optional fields and order. An ID or hash alone is insufficient.
-                key=(*scope,encode(requirement))
-                previous=owners.get(key)
-                if previous is not None and previous[0]<index:
-                    replacements.append((index,position,previous))
-                elif previous is None:
-                    owners[key]=(index,position)
-    except (ValueError,TypeError):
-        return view  # Unknown JSON values stay inline under the original owner.
-    if not replacements:return view
-    projected=deepcopy(rows)
-    for index,position,(owner,offset) in replacements:
-        projected[index]['requirements'][position]={_REUSABLE_REQUIREMENT_REF:{
-            'source_answer':'answer_'+str(owner),'requirement_index':offset}}
-    instruction=view.get('model_view_instruction','')
-    if _REUSABLE_REQUIREMENT_REFERENCE_INSTRUCTION not in instruction:
-        instruction+=_REUSABLE_REQUIREMENT_REFERENCE_INSTRUCTION
-    return {**view,'reusable_answers':projected,'model_view_instruction':instruction}
+        and set(value).issubset(_REUSABLE_REQUIREMENT_REQUIRED|_REUSABLE_REQUIREMENT_OPTIONAL))
 
 
 def expand_reusable_answer_requirements(view, *, session_id=None):
@@ -1263,9 +1226,6 @@ def publication_prompt(loop, *, base_prompt=""):
     from .products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in loop._tools_for_current_round()})
     context["reusable_products"] = []
-    from .continuation_view import answer_summary
-    context['reusable_answers'] = [answer_summary(b) for b in baselines]
-    context['business_history'] = [answer_summary(b) for b in baselines]
     context['reusable_answer_policy'] = '旧答仅提供准确身份、原问和完成状态；不重新铺开旧正文或事实。改写新增文字前先读取需要的原正文；rewrite_answer选择source_answer后宿主核定完整原对象。本轮确需旧细节时先以answer_details或deferred_details的路径与摘要read_file。未读值不可猜测，已完成义务无需重算。'
     if carried:
         context['prior_deliveries'] = {
@@ -1274,7 +1234,6 @@ def publication_prompt(loop, *, base_prompt=""):
             for rid, row in carried.items()}
         context['reusable_answer_policy'] += ('prior_deliveries 是仍有效且已实际写入旧答的产品。'
             '原问可仍有未完成的表达或解释，按真实缺口继续；这些已交付产品无需搜索工具或再计算。')
-    context['answer_slots'] = {'answer_'+str(i):b['answer_id'] for i,b in enumerate(context['reusable_answers'])}
     from .requirements import business_task_binding
     context['business_tasks'] = business_task_binding(loop.context)
     from .turns import prior_request_slots, original_request_slots
@@ -1308,7 +1267,7 @@ def publication_prompt(loop, *, base_prompt=""):
             continue
         selected = {ref for (kind, ref), owners in default_products.items() if req['id'] in owners}
         settled, pending = mechanical_settlements(req, original_snapshot['claims'], selected,
-                                                artifacts=original_snapshot['artifacts'])
+                                                artifacts=original_snapshot['artifacts'], effects=original_snapshot['effects'])
         if settled:
             context['remaining_answer_obligations'] = [span['text'] for span in pending]
         break
@@ -1376,16 +1335,11 @@ def publication_prompt(loop, *, base_prompt=""):
         '自然text用于解释、限制和完整条件，不重复抄录已交付事实。审核只判断新增解释、建议和原问剩余义务。'
         '若给出remaining_answer_obligations，宿主已根据实际产品结算其它原文范围；只写所列未决解释，'
         '同一义务只交付一次。保留完整条件和反例边界，无需另写事实摘要。')
-    if _share_reusable_product_metadata(context):
-        context['model_view_instruction'] += (
-            ' reusable_products中的product_slot指本次product_slots的同一ref；'
-            '该槽提供本行共用的label/scope/unit/target/limitations，value仍在本行。')
     full_product_slots = context['product_slots']
     context['product_slots'] = _share_slot_claim_metadata(context)
     if context['product_slots'] != full_product_slots:
         context['model_view_instruction'] += (
             ' product_slots带claim_metadata=true时，scope/limitations由同ref的claims行和catalog_context提供；target仍供直接识别方法和指标。')
-    context = compress_reusable_answer_requirements(context)
     # Check the final actual view, including uploads, exact baselines and slots.
     # A capacity gap cannot erase verified products or approve unread prose.
     if not context.get('model_view_issue') and measure(context)>policy.input_allowance:
@@ -1399,10 +1353,7 @@ def publication_prompt(loop, *, base_prompt=""):
         context['product_slots']=full_product_slots
         context['answer_references']={}
         context.pop('catalog_context',None)
-        context['reusable_products']=[]
         context['model_view_instruction']='容量不足；可用product_slots选择原已核产品，开放解释本轮未核。原必要义务不变，不得宣称全部完成。'
-        if _reusable_requirement_reference_present(context):
-            context['model_view_instruction'] += _REUSABLE_REQUIREMENT_REFERENCE_INSTRUCTION
     loop._publication_model_view_issue=context.get('model_view_issue')
     loop._publication_request_view = context
     loop._publication_terminal_products = {**available, 'baseline_views': baseline_views,
@@ -1410,27 +1361,6 @@ def publication_prompt(loop, *, base_prompt=""):
                                 for slot, ref in operand_slots.items()
                                 if slot in context['answer_references']}}
     return instruction+encode(context)
-
-
-def _share_reusable_product_metadata(context):
-    """Keep repeated metadata at the current slot for an exactly equal product."""
-    metadata_keys = ('label', 'scope', 'unit', 'target', 'limitations')
-    slots_by_claim = {slot['ref']: (key, slot) for key, slot in context['product_slots'].items()
-                      if slot['kind'] == 'claim'}
-    shared = False
-    for product in context['reusable_products']:
-        current = slots_by_claim.get(product['id'])
-        if current is None:
-            continue
-        slot_id, slot = current
-        repeated = {key: product[key] for key in metadata_keys if key in product}
-        if not repeated or encode(repeated) != encode({key: slot[key] for key in metadata_keys if key in slot}):
-            continue
-        for key in repeated:
-            del product[key]
-        product['product_slot'] = slot_id
-        shared = True
-    return shared
 
 
 def _share_slot_claim_metadata(context):
@@ -1489,7 +1419,6 @@ def model_publication_context(snapshot, state, *, budget,product_gaps=(),measure
         context['answer_request'] = {'text':owner['source_request'],
                                     'claim_refs':[ref for ref in owner.get('context_claim_ids',owner['claim_ids']) if ref in visible]}
         if owner.get('business_context'):context['business_task']=deepcopy(owner['business_context'])
-        if owner.get('business_answer_baselines'):context['business_history']=[answer_summary(b) for b in reusable_answers or []]
         business_id = owner.get('business_context', {}).get('owner_id')
         if business_id:
             business_members = {r['id'] for r in state.answer_requirements
@@ -1577,7 +1506,6 @@ def model_publication_context(snapshot, state, *, budget,product_gaps=(),measure
         # before either intermediate estimate; never count dangling refs only.
         context['reusable_answers'] = [answer_summary(b) for b in reusable_answers]
         context['answer_slots'] = {'answer_'+str(i):b['answer_id'] for i,b in enumerate(reusable_answers)}
-        context['business_history'] = [answer_summary(b) for b in reusable_answers]
     if soft_budget is not None:
         from data_agent.llm.request_policy import count_request_tokens
         cfg = get_config()

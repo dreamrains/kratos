@@ -36,7 +36,7 @@ def readback_only(host, state, request_id, completed):
         products = requirement.get('prior_delivery', {}).get('products', {})
         selected = {ref for refs in products.values() for ref in refs}
         settled, remainder = mechanical_settlements(requirement, host['claims'], selected,
-                                                   artifacts=host['artifacts'])
+                                                   artifacts=host['artifacts'], effects=host['effects'])
         if not settled or remainder:
             return False
     return True

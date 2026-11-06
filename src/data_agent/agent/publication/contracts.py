@@ -425,7 +425,11 @@ class HostSnapshot:
                 originals = {r['id']:r for r in baseline['requirements']}
                 origin_counts, seen_origins = {}, set()
                 for origin in origins:
-                    fields(origin, {'requirement_id','source_turn','source','kind'})
+                    fields(origin, {'requirement_id','source_turn','source','kind'}, {'products'})
+                    retained = {p['ref'] for p in baseline.get('published_products', ())
+                                if origin['requirement_id'] in p.get('requirement_ids', ())}
+                    if not set(refs(origin.get('products', []), limit=128)) <= retained:
+                        raise ContractError('answer_baseline','原义务引用未实际交付的原产品。')
                     original = originals.get(origin['requirement_id'], {})
                     span = origin['source']
                     fields(span, {'start','end'})
@@ -436,7 +440,7 @@ class HostSnapshot:
                             or type(span['start']) is not int or type(span['end']) is not int
                             or not 0 <= span['start'] < span['end'] <= len(original.get('source_request',''))):
                         raise ContractError('answer_baseline','原义务出处不属于该原请求或其原文范围。')
-                    key = encode(origin)
+                    key = encode({k: origin[k] for k in ('requirement_id','source_turn','source','kind')})
                     rid = origin['requirement_id']
                     origin_counts[rid] = origin_counts.get(rid, 0) + 1
                     if key in seen_origins or origin_counts[rid] > 128:

@@ -357,7 +357,9 @@ def _settle_mixed_results(spans, identities, rows, by_id, selected):
                 and all(identities.get(name) == identity
                         for name, identity in row['data_identities'].items())]
     checks, remaining = [], []
-    attachment = re.compile(r'\s*分析文件\s*:\s*(?P<name>[^/\\\r\n]+)\s*')
+    attachment = re.compile(r'\s*(?:分析文件\s*:\s*|(?:请)?分析(?:本次|新|当前)?上传的\s+)'
+                            r'(?P<name>[^/\\\r\n]+?)\s*[。；;]?\s*')
+    declaration = re.compile(r'每行[^，。；]*?\b(\w+)\s+已按\s+(\w+)\s+减\s+(\w+)\s+计算[。；;]?')
     facts = re.compile(
         r'(?:请\s*)?分析(?:当前|本次|新)?上传的(?:销售订单|销售|订单|交易|经营|业务|明细)?(?:数据表|数据|表|文件)[，,]\s*'
         r'(?:并)?(?:给出|提供|报告|展示)(?:已验证的|可核的|已核的)?(?:关键)?(?:业务)?事实\s*'
@@ -425,13 +427,14 @@ def _settle_mixed_results(spans, identities, rows, by_id, selected):
             if proof:
                 split = match.end()
                 purposes = ['interpretation', 'limitation']
-        if not proof and len(identities) == 1 and checks and (match := attachment.fullmatch(text)):
-            from pathlib import PurePath
-            stem = PurePath(match['name']).stem
-            # An attachment line locates the already verified current source;
-            # it does not create a further action or certify a measurement.
-            if stem in identities:
-                proof = [row['id'] for row in eligible if stem in row['data_identities']]
+        if not proof and len(identities) == 1:
+            if (match := attachment.fullmatch(text)):
+                from pathlib import PurePath
+                stem = PurePath(match['name']).stem
+                if identities.get(stem, {}).get('source_origins'):
+                    proof = [row['id'] for row in eligible if stem in row['data_identities']]
+            elif (match := declaration.fullmatch(text.strip())):
+                proof = [row['id'] for row in eligible if set(match.groups()) <= set(row['metrics'])]
         if not proof:
             remaining.append(span)
             continue
@@ -443,26 +446,103 @@ def _settle_mixed_results(spans, identities, rows, by_id, selected):
                               'kind': 'explanation', 'purposes': purposes})
         checks.append({'source': source, 'kind': ('presentation' if split is None or source_details.match(text) else 'result'),
                        'outcome': 'satisfied', 'support_refs': list(dict.fromkeys(proof)),
-                       'reason': '宿主按原文区间及同来源实际交付结算。'})
+                       'reason': ('宿主仅核对原文声明的同源字段，未验证逐行关系。'
+                                  if declaration.fullmatch(text.strip()) else '宿主按原文区间及同来源实际交付结算。')})
     return checks, remaining
 
 
-def mechanical_settlements(requirement, claims, selected, *, artifacts=()):
-    """Prove closed literal count/aggregate clauses, leaving all other text.
+_RANK_REQUEST = re.compile(r'按(.+?)交付(?:指定)?记录排行[，,]保留原值与真实范围')
+_SAVE_RANK = re.compile(r'[，,]并按指定参数保存新表[。；;]?\s*$')
+_FILE_WRITE = re.compile(r'(?:请)?(?:将|把)(.+)写入([^\s，,。；;]+)', re.S)
 
-    Every word of a settled clause must fit this bounded request grammar. A
-    model tag, empty draft, successful execution or a same-valued product is
-    insufficient. The selected product must cover the exact current subject,
-    quantity and unfiltered scope. Compound/conditional/method wording stays
-    with the one semantic review. New grammar needs independent witnesses.
-    """
+
+def _effect_ranges(spans):
+    for span in spans:
+        raw = span['text']
+        text = raw.strip().rstrip('。；;').strip()
+        save = _SAVE_RANK.search(raw)
+        rank = _RANK_REQUEST.fullmatch(raw[:save.start()].strip() if save else text)
+        if save and rank:
+            offset = span['source']['start'] + save.start()
+            yield dict(span, text=raw[:save.start()], source=dict(span['source'], end=offset), kind='result')
+            yield dict(span, id=span['id']+'_save', text=raw[save.start():],
+                       source=dict(span['source'], start=offset), kind='operation', operation_metric=rank[1])
+        else:
+            kind = 'operation' if _FILE_WRITE.fullmatch(text) else 'result' if rank else None
+            yield dict(span, kind=kind) if kind else span
+
+
+def _operation_spans(spans, identities, claims, effects):
+    ranked = {}
+    for claim in claims:
+        target = claim.get('target', {})
+        if target.get('tool') != 'top_n' or target.get('completion_gap') or len(claim['basis_refs']) != 1:
+            continue
+        basis = claim['basis_refs'][0]
+        name = claim['scope'].get('dataset')
+        field = target.get('parameters', {}).get('sort_by')
+        if name in identities and basis['data_identities'].get(name) == identities[name]:
+            ranked.setdefault((name, field, basis['receipt_id']), {})[tuple(basis['result_path'])] = claim['id']
+    for span in spans:
+        clause = span['text'].strip().rstrip('。；;').strip()
+        write = _FILE_WRITE.fullmatch(clause)
+        name_clause = re.fullmatch(r'分析(?:本次)?上传数据[，,]将其命名为(.+)', clause)
+        rank = _RANK_REQUEST.fullmatch(clause)
+        for (name, field, _), products in ranked.items():
+            refs = [products.get((key,)) for key in ('records', 'n', 'observation')]
+            if not all(refs):
+                continue
+            if name_clause and name_clause[1] == name and identities[name].get('source_origins'):
+                yield span, 'presentation', refs
+            if rank and rank[1] == field:
+                yield span, 'result', refs
+        for effect in effects:
+            args = effect['arguments']
+            if effect.get('completion_gap'):
+                continue
+            if write and effect['action'] == 'write_file':
+                content = args['content']
+                if write[2].strip('`「」“” ') == args['path'] and write[1] in (content, content.replace('\n', '和')):
+                    yield span, 'operation', [effect['id']]
+            elif span.get('operation_metric') and effect['action'] == 'top_n':
+                name = args['name']
+                if (args.get('save_as') and args['sort_by'] == span['operation_metric'] and name in identities
+                        and effect['before'].get('source_data_identities') == {name: identities[name]}):
+                    yield span, 'operation', [effect['id']]
+
+
+def request_effect_refs(requirement, effects):
+    from .review_ranges import request_ranges
+
+    scoped = set(requirement.get('product_effect_ids', ())) | set(requirement.get('effect_ids', ()))
+    spans = _effect_ranges(request_ranges({'text': requirement.get('source_request', '')}))
+    identities = requirement.get('business_context', {}).get('source_data_identities', {})
+    return [ref for _, _, refs in _operation_spans(spans, identities, (),
+                [effect for effect in effects if effect['id'] in scoped]) for ref in refs]
+
+
+def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effects=()):
+    """Match closed clauses to selected, current products or operation effects."""
     from .deliveries import catalogue
     from .review_ranges import request_ranges
 
     original = requirement.get('source_request', '')
     identities = requirement.get('business_context', {}).get('source_data_identities', {})
-    if not original or not identities or requirement.get('gap') or requirement.get('answer_style'):
-        return [], request_ranges({'text': original}) if original else []
+    spans = list(_effect_ranges(request_ranges({'text': original}))) if original else []
+    if not spans or requirement.get('gap') or requirement.get('answer_style'):
+        return [], spans
+    scoped_effects = set(requirement.get('effect_ids', ())) | set(requirement.get('product_effect_ids', ()))
+    settled = [{'source': span['source'], 'kind': kind, 'outcome': 'satisfied',
+                'support_refs': refs, 'reason': '宿主核对原文及同回执的实际交付。'}
+               for span, kind, refs in _operation_spans(spans, identities, claims,
+                   [effect for effect in effects if effect['id'] in selected & scoped_effects])
+               if set(refs) <= selected]
+    covered = {(c['source']['start'], c['source']['end']) for c in settled}
+    if len(covered) < len(settled):
+        return [], spans  # No arbitrary winner for multiple matching operations.
+    spans = [s for s in spans if (s['source']['start'], s['source']['end']) not in covered]
+    if not spans or not identities:
+        return settled, spans
     rows = catalogue(claims)
     by_id = {claim['id']: claim for claim in claims}
     datasets = sorted(identities, key=len, reverse=True)
@@ -476,8 +556,7 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=()):
         r'\s*(?:当前|本次)?\s*(?:数据集\s*)?(?:(?P<dataset>' + subject + r')\s*(?:的)?\s*)?'
         + (r'(?P<metric>' + metric + r')\s*(?:的)?\s*' if q != 'rows' else '')
         + r'(?:真实|实际)?(?:' + words + r')\s*', re.I) for q, words in quantity.items()}
-    settled, unresolved = [], []
-    spans = request_ranges({'text': original})
+    unresolved = []
     comparison = _comparison_checks(spans, identities, claims, artifacts, selected)
     for span in spans:
         if span['id'] in comparison:
@@ -491,9 +570,11 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=()):
             unresolved.append(span)
             continue
         needs, support = [], []
+        recognized = False
         for item in re.split(r'\s*(?:和|及|、|与|\band\b)\s*', command[1]):
             parsed = [(q, p.fullmatch(item)) for q, p in patterns.items() if p.fullmatch(item)]
-            if len(parsed) != 1:
+            recognized = len(parsed) == 1
+            if not recognized:
                 needs = []
                 break
             q, match = parsed[0]
@@ -515,7 +596,7 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=()):
             needs.append((q, name, field))
             support.extend(row['id'] for row in candidates)
         if not needs:
-            unresolved.append(span)
+            unresolved.append(dict(span, kind='result') if recognized else span)
             continue
         settled.append({'source': span['source'], 'kind': 'result', 'outcome': 'satisfied',
                         'support_refs': list(dict.fromkeys(support)),

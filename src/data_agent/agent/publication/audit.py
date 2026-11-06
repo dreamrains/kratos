@@ -64,44 +64,16 @@ def reference_slots(request):
     return {'e'+str(i):ref for i,ref in enumerate(identities)}
 
 
-def obligation_check_schema(part):
-    schema = {'type': 'array', 'maxItems': 128, 'items': {
-        'type': 'object', 'additionalProperties': False,
-        'required': ['source', 'kind', 'outcome', 'support_refs', 'reason'],
-        'properties': {
-            'source': {'type': 'object', 'additionalProperties': False,
-                'required': ['start', 'end'], 'properties': {
-                    'start': {'type': 'integer', 'minimum': 0, 'maximum': len(part['text'])},
-                    'end': {'type': 'integer', 'minimum': 1, 'maximum': len(part['text'])}}},
-            'kind': {'enum': ['result', 'operation', 'explanation', 'presentation'],
-                'description': '按原义务与既有动作/效果合同选类，不按动词、工具名或现有effects有无分类。result=数据计算/比较/检验结果，须实际发表已核产品；operation=原本要求的实际动作/效果，可含只读动作，缺当前同义务effect仍不满足，不得改类绕过；explanation=定义/方法/解释/条件建议/边界；presentation=呈现要求。内部读源/可选保存不增原义务，模型手算不自授checked。'},
-            'outcome': {'enum': ['satisfied', 'legitimate_unknown', 'missing']},
-            'support_refs': {'type': 'array', 'maxItems': 128, 'uniqueItems': True,
-                             'items': {'type': 'string', 'enum': part.get('support_refs', [])}},
-            'reason': {'type': 'string', 'minLength': 1, 'maxLength': MAX_REASON_CHARS}}}}
-    anchors = part.get('retained_obligations', [])
-    if anchors:
-        schema['minItems'] = schema['maxItems'] = len(anchors)
-        schema['items']['allOf'] = [{'oneOf': [
-            {'properties':{'source':{'const':anchor['source']},'kind':{'const':anchor['kind']}}}
-            for anchor in anchors]}]
-    return schema
-
-
 def require_obligation_checks(request, part, decision, parts, decisions):
-    from jsonschema import Draft7Validator
     checks = decision['obligation_checks']
     anchors = part.get('retained_obligations', [])
     if anchors:
         # A style audit checks the retained old task, not a new denominator.
         # Outcome and current support still pass all original checks below.
-        expected = [encode(anchor) for anchor in anchors]
+        expected = [encode({k: anchor[k] for k in ('source', 'kind')}) for anchor in anchors]
         actual = [encode({k:check[k] for k in ('source','kind')}) for check in checks]
         if len(actual) != len(expected) or sorted(actual) != sorted(expected):
             raise ContractError('audit_obligation_origin','纯改写不能重分类、遗漏或增添原接受对象的必要义务。')
-    errors = list(Draft7Validator(obligation_check_schema(part)).iter_errors(checks))
-    if errors:
-        raise ContractError('audit_obligations', '原义务核对的原文、范围或引用不符合本次合同。')
     if decision['disposition'] != 'accept':
         return
     if not checks:
@@ -150,6 +122,13 @@ def require_obligation_checks(request, part, decision, parts, decisions):
                     inline_products.update(selected_inline_claim_refs(validate_host_bindings(request, retained)))
             if not inline_products.issubset(set(review_evidence_refs(request, part))):
                 raise ContractError('audit_obligation_support', '正文引用的完整产品不属于该原义务允许范围。')
+        if check['kind'] == 'operation':
+            effects = [e for e in request.get('answer_context', {}).get('effects', []) if e['id'] in support]
+            if check['outcome'] != 'satisfied' or not effects or any(e.get('completion_gap') for e in effects):
+                raise ContractError('audit_obligation_operation', '必要操作须有当前已核完整效果；说明或建议不代替执行。')
+            continue
+        if check['kind'] != 'result' or check['outcome'] != 'satisfied':
+            continue
         supported_products = [c for c in request['claims'] if c['id'] in set(support) | inline_products]
         from .contracts import claim_is_result_product
         owners = [r for r in request['requirements'] if r['id'] in part['requirement_ids']]
@@ -157,33 +136,25 @@ def require_obligation_checks(request, part, decision, parts, decisions):
         unavailable = {product['id'] for requirement in request.get('requirements', [])
             if requirement['id'] in part['requirement_ids']
             for product in requirement.get('gap_context',{}).get('products',[])}
-        if check['kind']=='result' and check['outcome']=='satisfied' and unavailable.intersection(set(support) | inline_products):
+        if unavailable.intersection(set(support) | inline_products):
             raise ContractError('audit_obligation_result', '必要结果引用了不可核来源产品；辅助成功不能代替缺失证明。')
         hypothesis_results = [parts[ref] for ref in support if ref in parts and parts[ref]['kind']=='hypothesis']
-        if check['kind']=='result' and check['outcome']=='satisfied':
-            for hypothesis in hypothesis_results:
-                relation = decisions[hypothesis['part_id']]
-                evidence = set(relation['evidence_refs']) & set(hypothesis['claim_refs'])
-                measurements = [c for c in request['claims'] if c['id'] in evidence]
-                if (relation.get('relation') not in {'supported','refuted'} or not measurements
-                        or any(c.get('target',{}).get('completion_gap') or c.get('value') is None for c in measurements)):
-                    raise ContractError('audit_obligation_result', '必要关系结果仍未决、无当前测量或引用了未完成方法；辅助事实不能提升其证明等级。')
-        if check['kind'] == 'result' and check['outcome'] == 'satisfied' and not (
+        for hypothesis in hypothesis_results:
+            relation = decisions[hypothesis['part_id']]
+            evidence = set(relation['evidence_refs']) & set(hypothesis['claim_refs'])
+            measurements = [c for c in request['claims'] if c['id'] in evidence]
+            if (relation.get('relation') not in {'supported','refuted'} or not measurements
+                    or any(c.get('target',{}).get('completion_gap') or c.get('value') is None for c in measurements)):
+                raise ContractError('audit_obligation_result', '必要关系结果仍未决、无当前测量或引用了未完成方法；辅助事实不能提升其证明等级。')
+        if not (
                 products or hypothesis_results or any(artifact['id'] in support
                     for artifact in request.get('answer_context', {}).get('artifacts', []))):
             raise ContractError('audit_obligation_result', '必要结果须有实际发表的已核产品；解释或业务登记不代替计算结果。')
-        if check['kind'] == 'result' and check['outcome'] == 'satisfied' and (any(
+        if (any(
                 c.get('target', {}).get('completion_gap') or c.get('value') is None for c in supported_products)
                 or any(a['id'] in support and a.get('target',{}).get('completion_gap')
                     for a in request.get('answer_context',{}).get('artifacts',[]))):
             raise ContractError('audit_obligation_result', '必要结果支持引用含未完成产品，其他辅助事实不能提升其证明等级。')
-        effects = [effect for effect in request.get('answer_context',{}).get('effects',[])
-                   if effect['id'] in support]
-        if check['kind']=='operation' and check['outcome']=='satisfied' and (
-                not effects or any(effect.get('completion_gap') for effect in effects)):
-            raise ContractError('audit_obligation_operation', '必要操作须有当前已核完整效果；辅助成功不能提升同集合中的未完成效果，说明或建议不代替执行。')
-        if check['outcome'] == 'legitimate_unknown' and check['kind'] == 'operation':
-            raise ContractError('audit_obligation_missing', '未知说明不能代替必要操作效果。')
 
 
 @dataclass(frozen=True, eq=False)

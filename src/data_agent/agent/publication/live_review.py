@@ -94,29 +94,40 @@ def _obligations(request, part):
 
 
 _ACTION_DUTY = re.compile(
-    r'\s*(?:我的(?:行动)?规则[：:]|否则|(?:请\s*)?(?:给出|说明|明确)(?:有依据的|可核的)?(?:行动门槛|行动建议|触发条件|停止条件))')
+    r'(?:我的(?:行动)?规则(?:是)?[：:]|否则|行动门槛|行动建议|触发条件|停止条件|触发、停止)')
+_COORDINATE = re.compile(r'(?<![a-z0-9])d\s*(\d+)', re.I)
+_LIMIT_DUTY = re.compile(r'(?:限制|边界|不得|不要|保持未知|不可验证|未做.*验证)')
 
 
 def _duty_bindings(request):
     """Bind textual duties to candidate segments before any verdict exists."""
     from .audit import decision_slots
 
-    candidates = list(decision_slots(request).values())
+    candidates = [p for p in decision_slots(request).values() if p['kind'] in {'text', 'hypothesis'}]
     for part in request['parts']:
         if part['kind'] != 'request':
             continue
         owned = set(part.get('support_refs', []))
         for duty in _obligations(request, part):
             source = duty['source']
-            purposes = duty.get('purposes') or (('conditional_action',) if
-                _ACTION_DUTY.match(part['text'][source['start']:source['end']]) else ())
+            words = part['text'][source['start']:source['end']]
+            mechanical = duty.get('kind') in {'result', 'operation', 'presentation'}
+            purposes = duty.get('purposes', ())
+            if not purposes and not mechanical:
+                purposes = [purpose for test, purpose in
+                            ((_ACTION_DUTY, 'conditional_action'), (_LIMIT_DUTY, 'limitation'))
+                            if test.search(words)]
             duty = dict(duty, purposes=purposes)
+            coordinates = set(_COORDINATE.findall(words.casefold()))
             groups = {}
             for candidate in candidates:
-                purpose = candidate.get('purpose')
-                if candidate['part_id'] in owned and (
-                        not purposes or purpose in purposes):
-                    groups.setdefault(purpose, []).append(candidate['part_id'])
+                prose = candidate.get('text', '')
+                roles = {candidate.get('purpose')}
+                if re.search(r'仅|只.*描述|未声明|不(?:证明|代表|支持|推断)|不足以', prose):
+                    roles.add('limitation')
+                if not mechanical and candidate['part_id'] in owned and coordinates <= set(_COORDINATE.findall(prose)):
+                    for purpose in sorted(roles & set(purposes) if purposes else roles, key=str):
+                        groups.setdefault(purpose, []).append(candidate['part_id'])
             yield part, duty, groups
 
 
@@ -277,14 +288,18 @@ def settle_reviewed_duties(request, verdicts, parts):
         part_id = part['part_id']
         row = rows.setdefault(part_id, {'disposition': 'accept', 'reason': '原义务由已保留正文及实际交付结算。',
                                         'obligation_checks': [], 'evidence_refs': []})
+        source = duty['source']
+        coordinates = set(_COORDINATE.findall(part['text'][source['start']:source['end']].casefold()))
         retained = {purpose: [ref for ref in ids if verdicts[ref]['disposition'] == 'accept'
-                              and not verdicts[ref].get('coverage_excluded')]
+                              and not verdicts[ref].get('coverage_excluded')
+                              and coordinates <= set(_COORDINATE.findall(parts[ref].get('text', '').casefold()))]
                     for purpose, ids in groups.items()}
         supports = [ref for ids in retained.values() for ref in ids]
         kind = duty.get('kind') or 'explanation'
-        if kind in {'result', 'operation', 'presentation'}:
-            supports.extend(ref for ref in part.get('support_refs', ()) if ref not in parts)
-        satisfied = bool(supports) and all(retained.get(purpose) for purpose in duty.get('purposes', ()))
+        products = duty.get('products', [])
+        supports.extend(ref for ref in products if ref in part.get('support_refs', ()))
+        satisfied = (bool(supports) and set(products) <= set(supports)
+                     and all(retained.get(purpose) for purpose in duty.get('purposes', ())))
         row['obligation_checks'].append({'source': duty['source'], 'kind': kind,
             'outcome': 'satisfied' if satisfied else 'missing', 'support_refs': list(dict.fromkeys(supports)),
             'reason': '实际交付已保留。' if satisfied else '未保留与此项原义务对应的完整交付。'})

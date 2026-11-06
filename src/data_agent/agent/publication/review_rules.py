@@ -40,16 +40,6 @@ def rule_catalog(request):
     return rules
 
 
-def resolve_rule_origin(request, basis, threshold):
-    rule=rule_catalog(request).get(basis['ref'])
-    values=threshold.get('value')
-    if (rule is None or rule['kind']!=basis['kind'] or values!=rule['value']
-            or threshold.get('unit')!=rule['unit']):
-        raise ContractError('audit_threshold_origin','量化规范或方法必要条件与实际目录不一致。')
-    return {'rule_id':basis['ref'],'rule':deepcopy(rule),
-        'authority':rule['authority'],'rule_sha256':digest(encode(rule))}
-
-
 def verify_rule_literal(rule, atom):
     """A rule's actual declared unit can format that rule, never source data."""
     from decimal import Decimal

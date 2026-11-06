@@ -47,8 +47,7 @@ class PublicationService:
         from .review_rules import validate_rule_context
         self.rule_context = validate_rule_context(rule_context or {})
         self.model_view_issue = model_view_issue
-        self._review_digest = None
-        self._review_result = None
+        self._review_used = False
         self._answer_cache = None
 
     def _evaluate_review(self, request):
@@ -247,13 +246,15 @@ class PublicationService:
                     if (rid in part['requirement_ids'] and origin['source_turn'] == part.get('source_turn')
                             and originals[rid].get('source_request') == part['text']):
                         anchor = {k:deepcopy(origin[k]) for k in ('source','kind')}
+                        if self.live_review and origin.get('products'):
+                            anchor['products'] = origin['products']
                         if anchor not in anchors: anchors.append(anchor)
             if anchors: part['retained_obligations'] = anchors
         constraint_parts = [{"part_id":"constraint:"+rid,"kind":"constraint","purpose":"constraint",
             "requirement_ids":[rid],"claim_refs":[],"text":req["text"]}
             for rid,req in active.items() if req.get("answer_constraint")]
         style_parts = [{'part_id':'style:'+rid,'kind':'style','purpose':'style',
-            'requirement_ids':[rid],'claim_refs':req.get('context_claim_ids',[]),
+            'requirement_ids':[rid],'claim_refs':[],
             'text':req['text'],'style':req['answer_style']}
             for rid,req in active.items() if req.get('answer_style')]
         # Facts required by an active owner are always rendered below, even if
@@ -288,15 +289,13 @@ class PublicationService:
         for part in request_parts:
             owners = [active[rid] for rid in part['requirement_ids']]
             settled, remainder = (mechanical_settlements(owners[0], list(claims.values()),
-                set(products_by_owner[owners[0]['id']]) | prior_refs[owners[0]['id']], artifacts=artifacts.values())
+                set(products_by_owner[owners[0]['id']]) | prior_refs[owners[0]['id']], artifacts=artifacts.values(), effects=effects.values())
                 if len(owners) == 1 and not part.get('retained_obligations')
                 else ([], []))
+            if len(owners) == 1 and not part.get('retained_obligations') and (settled or self.live_review):
+                part['unsettled_ranges'] = remainder
             if settled:
                 host_checks[part['part_id']] = settled
-                part['unsettled_ranges'] = remainder
-                if remainder and all(span.get('kind') == 'explanation' for span in remainder):
-                    settled_refs = {ref for check in settled for ref in check['support_refs']}
-                    part['support_refs'] = [ref for ref in part['support_refs'] if ref not in settled_refs]
             if not settled or remainder:
                 review_requests.append(part)
         audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts
@@ -305,10 +304,8 @@ class PublicationService:
                 'reason':'原义务没有可审核的对应正文。'} for p in review_requests}
             audit_status = 'incomplete' if review_requests else 'not_applicable'
         elif audit_parts and requires_review and not self.model_view_issue:
-            if self._review_digest is None:
-                # Reserve before dispatch so exceptions and malformed replies use
-                # the same one-turn budget as a successful review.
-                self._review_digest = raw_digest
+            if not self._review_used:
+                self._review_used = True
                 referenced = {cid for part in audit_parts for cid in part["claim_refs"]}
                 # The host verifies receipt proofs; review consumes immutable values,
                 # units, scope and limits without repeating the proof graph per cell.
@@ -325,9 +322,7 @@ class PublicationService:
                            "answer_context":{ "artifacts":[a for aid,a in artifacts.items() if ('artifact',aid) in product_owners],
                                               "effects":[e for eid,e in effects.items() if ('effect',eid) in product_owners],
                                               "nodes":[n for n in nodes if selected_node(n)]}}
-                self._review_result = self._evaluate_review(request)
-            if self._review_digest == raw_digest:
-                decisions, audit_status = self._review_result
+                decisions, audit_status = self._evaluate_review(request)
             else:
                 decisions = {p["part_id"]:{"disposition":"unassessed","reason":"本轮一次审核额度已使用，新片段未审核。"} for p in audit_parts}
                 audit_status = "unavailable"

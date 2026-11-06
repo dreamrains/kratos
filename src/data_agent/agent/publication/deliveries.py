@@ -278,6 +278,7 @@ def formal_product_owners(requirements, available, *, selected=None):
     no selections, determines what the host can publish independently.
     """
     from .contracts import claim_is_result_product
+    from .presentation_scope import request_effect_refs
     selected = selected or {}
     active = [req for req in requirements if not req['withdrawn'] and not req.get('answer_constraint')]
     withdrawn_only = {cid for req in requirements if req['withdrawn'] for cid in req['claim_ids']} - {
@@ -291,6 +292,8 @@ def formal_product_owners(requirements, available, *, selected=None):
         for kind, products in available.items():
             key = kind + '_ids'
             required = set(req.get(key, [])) | direct
+            if kind == 'effect' and products and not inherits:
+                required.update(request_effect_refs(req, products.values()))
             for ref in dict.fromkeys(req.get(key, []) + req.get('product_' + key, [])):
                 if kind != 'effect' and 'display_product_refs' in req and ref not in req['display_product_refs']:
                     continue

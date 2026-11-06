@@ -492,10 +492,32 @@ def _legacy_require_professional_checks(request, part, raw_checks, disposition):
     return proofs
 
 
-def obligation_check_schema(part, *, request=None):
-    from .audit import obligation_check_schema as normalized_schema
+def _normalized_obligation_schema(part):
+    schema = {'type': 'array', 'maxItems': 128, 'items': {
+        'type': 'object', 'additionalProperties': False,
+        'required': ['source', 'kind', 'outcome', 'support_refs', 'reason'],
+        'properties': {
+            'source': {'type': 'object', 'additionalProperties': False,
+                'required': ['start', 'end'], 'properties': {
+                    'start': {'type': 'integer', 'minimum': 0, 'maximum': len(part['text'])},
+                    'end': {'type': 'integer', 'minimum': 1, 'maximum': len(part['text'])}}},
+            'kind': {'enum': ['result', 'operation', 'explanation', 'presentation'],
+                'description': '按原义务与既有动作/效果合同选类，不按动词、工具名或现有effects有无分类。result=数据计算/比较/检验结果，须实际发表已核产品；operation=原本要求的实际动作/效果，可含只读动作，缺当前同义务effect仍不满足，不得改类绕过；explanation=定义/方法/解释/条件建议/边界；presentation=呈现要求。内部读源/可选保存不增原义务，模型手算不自授checked。'},
+            'outcome': {'enum': ['satisfied', 'legitimate_unknown', 'missing']},
+            'support_refs': {'type': 'array', 'maxItems': 128, 'uniqueItems': True,
+                             'items': {'type': 'string', 'enum': part.get('support_refs', [])}},
+            'reason': {'type': 'string', 'minLength': 1, 'maxLength': MAX_REASON_CHARS}}}}
+    anchors = part.get('retained_obligations', [])
+    if anchors:
+        schema['minItems'] = schema['maxItems'] = len(anchors)
+        schema['items']['allOf'] = [{'oneOf': [
+            {'properties':{'source':{'const':anchor['source']},'kind':{'const':anchor['kind']}}}
+            for anchor in anchors]}]
+    return schema
 
-    schema = normalized_schema(part)
+
+def obligation_check_schema(part, *, request=None):
+    schema = _normalized_obligation_schema(part)
     anchors = part.get('retained_obligations', [])
     if request is not None:
         schema['items']['properties']['support_refs'] = reference_set_schema(request, part.get('support_refs', []))
@@ -690,6 +712,9 @@ def review_parts(request, auditor):
             decision = result[pid]
             if part.get('request_root') and 'obligation_checks' in decision:
                 try:
+                    from jsonschema import Draft7Validator
+                    if not Draft7Validator(_normalized_obligation_schema(part)).is_valid(decision['obligation_checks']):
+                        raise ContractError('audit_obligations', '原义务核对的原文、范围或引用不符合本次合同。')
                     require_obligation_checks(request, part, decision, parts, result)
                 except (ValueError, TypeError, KeyError) as exc:
                     invalid.add(pid)

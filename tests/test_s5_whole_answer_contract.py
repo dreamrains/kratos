@@ -246,6 +246,9 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
     assert 'body' not in offer
     audit = transport.audit_requests[-1]
     assert any('可直接作为对账与汇报口径' in p['text'] for p in audit['parts'].values())
+    style, = [p for p in audit['parts'].values() if p['kind']=='style']
+    assert not style['sources'] and style['segments']
+    assert {c['id'] for c in audit['claims']} == {ref for p in audit['parts'].values() if p['kind']=='text' for ref in p['sources']}
     assert first['body'] not in json.dumps(audit, ensure_ascii=False)
     assert any(t.get('reason') == '原答复没有核实业务实体去重和对账口径。' for t in second['render_trace'])
     assert '可直接作为对账与汇报口径' not in second['body']
@@ -403,6 +406,10 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
     from data_agent.agent.publication.contracts import ContractError, encode
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     directory = Path(__file__).parent / 'fixtures' / 'requirements-third-repair-20261101'
+    import gzip
+    legacy = (directory/'legacy-compressed-views.json.gz').read_bytes()
+    assert hashlib.sha256(legacy).hexdigest() == '107e80cb3ee4afb5e018365107acc3de06acc45d99c18b54db5a6727445f0572'
+    legacy = json.loads(gzip.decompress(legacy))
     raw = (directory/'actual-reusable-55.json').read_bytes()
     assert hashlib.sha256(raw).hexdigest() == 'bf31e5f2ba99a02630795339a6477b589ecd2e465a3c8b3cac709fce28b3464a'
     fixture = json.loads(raw)
@@ -419,7 +426,7 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
         patch.setattr(runtime,'answer_baselines',no_private_fallback)
         patch.setattr(runtime,'business_answer_baselines',no_private_fallback)
         patch.setattr(runtime,'read_answer',no_private_fallback)
-        compact = runtime.compress_reusable_answer_requirements(original)
+        compact = legacy['actual-reusable-55']
         restored = runtime.expand_reusable_answer_requirements(compact,session_id=sid)
         assert encode(original)==original_encoded
         assert len(original['reusable_answers'])==10 and sum(len(b['requirements']) for b in original['reusable_answers'])==55
@@ -432,7 +439,6 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
             assert [encode(r) for r in before['requirements']]==[encode(r) for r in after['requirements']]
             assert {k:v for k,v in before.items() if k!='requirements'}=={k:v for k,v in after.items() if k!='requirements'}
         assert {k:v for k,v in compact.items() if k not in {'reusable_answers','model_view_instruction'}}=={k:v for k,v in original.items() if k not in {'reusable_answers','model_view_instruction'}}
-        assert encode(runtime.compress_reusable_answer_requirements(compact))==encode(compact)
         assert encode(runtime.expand_reusable_answer_requirements(restored,session_id=sid))==encode(restored)
         for i,j,reference in pointers(compact):
             owner=int(reference[tag]['source_answer'].removeprefix('answer_'))
@@ -444,7 +450,6 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
         singleton=deepcopy(original)
         singleton['reusable_answers']=singleton['reusable_answers'][:1]
         singleton['answer_slots']={'answer_0':singleton['reusable_answers'][0]['answer_id']}
-        assert encode(runtime.compress_reusable_answer_requirements(singleton))==encode(singleton)
         assert encode(runtime.expand_reusable_answer_requirements(singleton,session_id=sid))==encode(singleton)
         # No schema is learned from this fixture: unknown complete literals stay
         # literal even when the unknown extra key has the reserved tag spelling.
@@ -453,21 +458,7 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
         literal[tag]={'source_answer':'answer_0','requirement_index':0}
         unknown['reusable_answers'][0]['requirements'][0]=deepcopy(literal)
         unknown['reusable_answers'][1]['requirements'][0]=deepcopy(literal)
-        unknown_compact=runtime.compress_reusable_answer_requirements(unknown)
-        assert unknown_compact['reusable_answers'][0]['requirements'][0]==literal
-        assert unknown_compact['reusable_answers'][1]['requirements'][0]==literal
-        assert encode(runtime.expand_reusable_answer_requirements(unknown_compact,session_id=sid)['reusable_answers'])==encode(unknown['reusable_answers'])
-        unknown_outer=deepcopy(original);unknown_outer['reusable_answers'][0]['unknown_baseline_field']=True
-        assert encode(runtime.compress_reusable_answer_requirements(unknown_outer))==encode(unknown_outer)
-        assert encode(runtime.expand_reusable_answer_requirements(unknown_outer,session_id=sid))==encode(unknown_outer)
-        typed=deepcopy(original)
-        for index,value in enumerate((1,True,1.0)):
-            requirement=deepcopy(original['reusable_answers'][0]['requirements'][0])
-            requirement['gap']={'status':'not_computed','reason':'Controlled codec typed-value counterexample only','typed_value':value}
-            typed['reusable_answers'][index]['requirements']=[requirement]
-        typed_compact=runtime.compress_reusable_answer_requirements(typed)
-        assert all(set(typed_compact['reusable_answers'][i]['requirements'][0])!={tag} for i in range(3))
-        assert encode(runtime.expand_reusable_answer_requirements(typed_compact,session_id=sid)['reusable_answers'])==encode(typed['reusable_answers'])
+        assert encode(runtime.expand_reusable_answer_requirements(unknown,session_id=sid))==encode(unknown)
 
         i,j,_=pointers(compact)[0]
         for fault in ('bool_index','float_index','negative_index','large_index','self','future','unknown_slot',
@@ -502,7 +493,7 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
         cost=json.loads(cost_raw)
         assert cost['status'].startswith('CONSTRUCTED_PUBLIC_ADAPTER_INPUT_')
         cost_view=cost['view'];cost_before=encode(cost_view)
-        cost_compact=runtime.compress_reusable_answer_requirements(cost_view)
+        cost_compact=legacy['constructed-public-cost-view']
         assert pointers(cost_compact), 'The actual two distinct public historical answers share one complete original scope requirement.'
         task,scope=ScriptedClient._original_cost_scope(cost_compact)
         assert task==cost['expected_task'] and encode(scope)==encode(cost['expected_scope'])
@@ -525,6 +516,6 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
                             if fault=='withdrawn':requirement['withdrawn']=True
                             else:requirement['necessary_scope']['results'][0]['meaning']='Different unconfirmed meaning'
             with pytest.raises(RuntimeError) as refused:
-                ScriptedClient._original_cost_scope(runtime.compress_reusable_answer_requirements(changed))
+                ScriptedClient._original_cost_scope(changed)
             assert str(refused.value).startswith(('Original cost scope has no unique current public business/source.',
                 'Original cost choice is absent, stale or outside the public current business/source.'))

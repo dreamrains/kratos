@@ -52,6 +52,26 @@ def test_retired_coverage_envelope_cannot_change_host_completion():
     assert decisions['root']['disposition'] != 'accept'
 
 
+def test_accepted_d7_segment_cannot_settle_separate_d30_duty():
+    from data_agent.agent.publication.answer_references import compile_runs, part_reference_catalog
+    q = request('D7 只描述已观察到的留存。', root=True)
+    q['answer_context'] = {'nodes': []}
+    part = q['parts'][0]
+    catalog = part_reference_catalog(q, part)
+    ref, = [key for key, value in catalog.items() if value['kind']=='coordinate' and value['value']==7]
+    compiled = compile_runs([{'text':'D'}, {'ref':ref,'display':'coordinate'}, {'text':' 只描述已观察到的留存。'}], catalog)
+    part.update(text=compiled['text'], host_bindings=compiled['host_bindings'])
+    q['parts'][1]['text'] = '说明 D7。说明 D30。'
+    q = live_review.scoped_request(q)
+    view = live_review.review_view(q)
+    assert list(view['duties'].values()) == ['说明 D7。']
+    raw = {'command':'submit_review','decisions':{'part_0':{'disposition':'accept','reason':'D7 描述有效。'}}}
+    decisions, _ = review_parts(q, lambda actual: bind(actual, raw))
+    assert decisions['p']['disposition'] == 'accept'
+    assert decisions['root']['disposition'] == 'reject'
+    assert [c['outcome'] for c in decisions['root']['obligation_checks']] == ['satisfied','missing']
+
+
 def test_scope_keeps_relevant_evidence_independently_of_the_reference_count():
     q = _scoped(' '.join(f'观测{i}值' for i in range(21)))
     q['claims'] = [{'id': f'c{i}', 'label': f'观测{i}值', 'value': i} for i in range(22)]
