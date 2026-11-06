@@ -70,3 +70,38 @@ def test_original_partial_answer_defers_only_current_delivered_products():
     assert not partial_delivery_refs(changed, 'current_message', baselines)
     host['requirements'][-1]['source_request'] = '继续，重新计算。'
     assert not partial_delivery_refs(host, 'current_message', baselines)
+
+
+
+@pytest.mark.parametrize('case', ['windows', 'curve'])
+@pytest.mark.parametrize('wrong_source', [False, True])
+def test_saved_mixed_request_settles_products_only_and_keeps_open_obligation(case, wrong_source):
+    answer_id = {'windows': '8b042b8cce4c98c0ec169c27', 'curve': '9a53da836f6bc23362762825'}[case]
+    with ZipFile(Path('artifacts/n2-structural-20261106-r3/real-originals.zip')) as archive:
+        member, = [name for name in archive.namelist() if name.endswith('answer_' + answer_id + '.json')]
+        saved = json.loads(archive.read(member))
+    snapshot = saved['source_snapshot']
+    root, = [req for req in snapshot['requirements'] if req.get('request_root')]
+    selected = {row['ref'] for row in saved['render_trace'] if row['kind'] in {'claim', 'artifact'}
+                and row['disposition'] == 'accepted' and row.get('rendered_text')}
+    if wrong_source:
+        identity, = root['business_context']['source_data_identities'].values()
+        identity['version_id'] = 'wrong_source_version'
+    checks, residual = mechanical_settlements(root, snapshot['claims'], selected,
+                                               artifacts=snapshot['artifacts'])
+    supported = {ref for row in checks if row['kind'] == 'result' for ref in row['support_refs']}
+    if wrong_source:
+        assert not supported
+        assert not any(row.get('purposes') for row in residual)
+        return
+    claim, = [row for row in snapshot['claims'] if row['id'] in supported]
+    open_part, = [row for row in residual if row.get('purposes')]
+    assert root['source_request'][open_part['source']['start']:open_part['source']['end']] == open_part['text']
+    if case == 'windows':
+        assert [claim['value']['amount'][window] for window in ('period_a','period_b')] == [700,770]
+        assert set(open_part['purposes']) == {'interpretation', 'conditional_action'}
+        assert any('否则暂停增加预算' in row['text'] for row in residual)
+    else:
+        assert [row['y'] for row in claim['value']] == [.55,.42,.31,.24,.18,.13,.1]
+        assert open_part['purposes'] == ['interpretation']
+        assert any('D30' in row['text'] for row in residual)

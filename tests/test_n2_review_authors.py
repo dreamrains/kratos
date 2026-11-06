@@ -90,7 +90,7 @@ def test_live_review_anchors_semantic_verdict_without_model_proofs(fault):
     assert (decisions['root']['disposition'] == 'accept') == (fault == 'none')
 
 
-@pytest.mark.parametrize('fault', ['none', 'prior_array', 'bare_expression', 'unbound'])
+@pytest.mark.parametrize('fault', ['none', 'prior_array', 'bare_expression', 'unbound', 'wrong_literal'])
 def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(fault):
     from data_agent.agent.publication.answer_references import compile_runs, part_reference_catalog
     from data_agent.agent.publication.live_review import PROTOCOL, review_view
@@ -105,7 +105,10 @@ def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(f
         {'expression': expression, 'display': {'style': 'percent', 'decimals': 1}},
         {'text': '。'}], part_reference_catalog(q, part))
     assert compiled['text'] == part['text']
-    part['host_bindings'] = compiled['host_bindings'][:1] if fault == 'unbound' else compiled['host_bindings']
+    part['host_bindings'] = compiled['host_bindings'][:1] if fault in {'unbound', 'wrong_literal'} else compiled['host_bindings']
+    if fault == 'wrong_literal':
+        part['text'] = part['text'].replace('18.2%', '19.2%')
+        part['host_bindings'][0]['text_sha256'] = digest(part['text'])
     view = review_view(q)
     assert not {'reference_catalog', 'quantity_binding_examples', 'response_contract'} & view.keys()
     assert not {'quantities', 'professional_quantities'} & view['parts']['part_0'].keys()
@@ -116,9 +119,12 @@ def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(f
         row['quantity_bindings'] = {'n0': expression}
     raw = {'command': 'submit_review', 'decisions': {'part_0': row}, 'coverage': {}}
     decisions, status = review_parts(q, lambda actual: bind(actual, raw))
-    assert (status == 'reviewed') == (fault == 'none'), decisions
+    assert (status == 'reviewed') == (fault in {'none', 'unbound'}), decisions
     if fault == 'none':
         assert decisions['p']['host_bindings'] == compiled['host_bindings']
+    elif fault == 'unbound':
+        assert decisions['p']['host_bindings'][-1]['proof']['operation'] == 'ratio'
+        assert decisions['p']['host_bindings'][-1]['literal'] == '18.2%'
 
 
 @pytest.mark.parametrize('keep', ['b0', 'b99'])

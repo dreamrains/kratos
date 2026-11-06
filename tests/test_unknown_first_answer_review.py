@@ -26,7 +26,7 @@ FALSE_TOTAL = "The total amount in this dataset is 1200."
 
 
 @pytest.mark.parametrize("case", ["concept", "cold", "mixed", "upload", "tool_call"])
-def test_explicit_consultation_replays_original_question_with_only_one_isolated_call(engine, monkeypatch, case):
+def test_ordinary_consultation_and_retired_override_through_original_entry(engine, monkeypatch, case):
     from data_agent.agent.loop import AgentLoop
     from data_agent.llm.client import LLMClient
     from data_agent.session.history import load_session
@@ -70,13 +70,16 @@ def test_explicit_consultation_replays_original_question_with_only_one_isolated_
         manager._loops[loop.session_id] = loop
     app = create_app()
     app.config["agent_manager"] = manager
-    payload = {"session_id":loop.session_id, "message":question, "consultation_only":True}
+    payload = {"session_id":loop.session_id, "message":question}
+    if case in {"mixed", "upload"}:
+        payload["consultation_only"] = True
     if case == "upload":
         payload["uploads"] = [{"upload_id":"cannot-bind", "filename":"orders.csv"}]
     with app.test_client() as http:
         response = http.post("/api/chat", json=payload)
-        if case == "upload":
+        if case in {"mixed", "upload"}:
             assert response.status_code == 422 and not calls
+            assert response.get_json()["code"] == "retired_consultation_option"
             return
         assert response.status_code == 200
         stream = response.get_data(as_text=True)
@@ -109,7 +112,7 @@ def test_explicit_consultation_replays_original_question_with_only_one_isolated_
     answer = read_answer(loop.session_id, saved["messages"][-1]["answer_ref"])
     assert answer["audit_status"] == "not_applicable" and not answer["source_snapshot"]["claims"]
     assert reply in answer["body"] and answer["body"] == saved["messages"][-1]["content"]
-    assert answer["requirement_outcomes"][0]["status"] == ("partial" if case == "mixed" else "answered")
+    assert answer["requirement_outcomes"][0]["status"] == "answered"
 
 
 def test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open(engine, monkeypatch):
@@ -256,7 +259,7 @@ class _FixedFirstAnswer:
     def live_review(self, request):
         from data_agent.llm.client import Response
         self.audit_requests.append(deepcopy(request))
-        assert [r['text'] for r in request['requests']] == [self.request]
+        assert 'requests' not in request
         if self.unavailable:
             return Response(text='Fixed unavailable review; no typed decision was returned.')
         decisions = {}

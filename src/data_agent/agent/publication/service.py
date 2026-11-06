@@ -328,18 +328,21 @@ class PublicationService:
                                                  for r in active.values() if r.get('answer_baseline')}.values()),
                                              "business_history":list({a['answer_id']:a for r in active.values()
                                                  for a in r.get('business_answer_baselines',[])}.values())}}
-                shared = {}
-                for req in active.values():
-                    if "source_request" not in req:
-                        continue  # Old snapshots only bind individual spans.
-                    text = req["source_request"]
-                    prior = shared.setdefault(req["source_turn"],text)
-                    if prior != text:
-                        raise ContractError("requirement_origin","同一原用户请求身份存在冲突。")
-                request["shared_user_requests"]=[{"source_turn":sid,"text":text} for sid,text in shared.items()]
                 if self.live_review:
                     from .live_review import scoped_request
                     request = scoped_request(request)
+                else:
+                    # Only offline historical review consumers read this projection.
+                    shared = {}
+                    for req in active.values():
+                        if "source_request" not in req:
+                            continue
+                        text = req["source_request"]
+                        prior = shared.setdefault(req["source_turn"], text)
+                        if prior != text:
+                            raise ContractError("requirement_origin", "同一原用户请求身份存在冲突。")
+                    request["shared_user_requests"] = [
+                        {"source_turn": sid, "text": text} for sid, text in shared.items()]
                 self._review_result = review_parts(request,self.auditor)
             if self._review_digest == raw_digest:
                 decisions, audit_status = self._review_result

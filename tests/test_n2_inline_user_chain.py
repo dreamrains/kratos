@@ -93,7 +93,7 @@ def test_original_m01_inline_scalars_publish_once_and_survive_cold_export(engine
         def chat(self,messages,system='',tools=None,**kwargs):
             assert system == INSTRUCTIONS and not tools
             q = json.loads(messages[-1]['content'])
-            assert q['protocol'] == PROTOCOL and q['requests'][0]['text'] == original
+            assert q['protocol'] == PROTOCOL and 'requests' not in q
             self.audit_requests.append(q)
             rows = [c for c in q['claims'] if c.get('target', {}).get('statistic') == 'rows']
             sums = [c for c in q['claims'] if c.get('target', {}).get('statistic') == 'sum'
@@ -111,20 +111,18 @@ def test_original_m01_inline_scalars_publish_once_and_survive_cold_export(engine
             assert len(products) == 2 and coverage['root']
             decisions = {s: {'disposition':'accept', 'reason':'固定作者交付验证'}
                          for s, p in q['parts'].items() if p['kind'] == 'text'}
-            origin = next(iter(coverage['origin_ranges']))
-            span = {'first': origin, 'last': origin}
-            suggestions = {p['support_ref']: True for p in q['parts'].values()
-                           if p['purpose'] == 'conditional_action'}
-            return Response(text=encode({'command':'submit_review', 'decisions':decisions, 'coverage':{
-                slot:{'disposition':'accept', 'reason':'固定作者核原产品',
-                      'obligation_checks':[
-                          {'kind':'result', 'outcome':'satisfied', 'source':span,
-                           'support_refs':products, 'reason':'实际回执'},
-                          {'kind':'explanation', 'outcome':'satisfied', 'source':span,
-                           'support_refs':suggestions, 'reason':'实际已保留建议段'}]}}}))
+            residual = ''.join(coverage['origin_ranges'].values())
+            assert '有条件的行动建议' in residual and '停止条件' in residual
+            assert '关键业务事实' not in residual and '分析文件:' not in residual
+            support = {p['support_ref']: True for p in q['parts'].values()}
+            checks = [{'kind':'explanation', 'outcome':'satisfied',
+                       'source':{'first': origin, 'last': origin}, 'support_refs':support}
+                      for origin in coverage['origin_ranges']]
+            return Response(text=encode({'command':'submit_review', 'decisions':decisions,
+                                         'coverage':{slot:{'obligation_checks':checks}}}))
 
-    # The existing independent reviewer consumes only actual public inputs and
-    # owns the original result obligation; it does not copy the main proposal.
+    # The reviewer checks only the unresolved language. Actual result
+    # support and its final render trace belong to the host.
     reviewer = Reviewer('',None,None,{},[],expected_root_kind='result',expected_result_available=True)
     main = Main('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':['amount']}, [], expected_result_available=True,
@@ -166,6 +164,9 @@ def test_original_m01_inline_scalars_publish_once_and_survive_cold_export(engine
                       claims[t['ref']]['target'].get('statistic') == 'sum')]
     assert len(published) == 2
     assert {claims[t['ref']]['value'] for t in published} == {12,120}
+    request_trace, = [t for t in answer['render_trace'] if t['kind'] == 'request']
+    result_check, = [check for check in request_trace['host_obligation_checks'] if check['kind'] == 'result']
+    assert set(result_check['support_refs']) == {t['ref'] for t in published}
     for trace in published:
         assert [t for t in answer['render_trace'] if t.get('ref')==trace['ref']
             and t['kind']=='claim' and t['disposition']=='accepted']==[trace]

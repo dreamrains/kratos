@@ -1194,11 +1194,9 @@ class AgentLoop:
             prompt += "\n\n<execution_permission>\n" + _permission_hint(self) + "\n</execution_permission>"
             return prompt + "\n\n" + publication_prompt(self, base_prompt=prompt)
 
-    def _begin_turn_input(self, question, *, turn_context="", consultation_only=False,
-                          include_interrupt_context=True):
-        from data_agent.agent.dialogue import ConsultationScope, consultation_scope
-        scope = (ConsultationScope() if consultation_only else
-                 consultation_scope(self, question, has_uploads=bool(turn_context)))
+    def _begin_turn_input(self, question, *, turn_context="", include_interrupt_context=True):
+        from data_agent.agent.dialogue import consultation_scope
+        scope = consultation_scope(self, question, has_uploads=bool(turn_context))
         self._turn_consultation_isolated = scope is not None
         if scope is None and include_interrupt_context and self._was_last_turn_interrupted():
             self.messages.append({"role": "user", "content": self._build_interrupt_context(question)})
@@ -3573,7 +3571,7 @@ class AgentLoop:
         self._auto_save()
 
 
-    def _answer_consultation(self, question, scope, *, consultation_only=False):
+    def _answer_consultation(self, question, scope):
         from data_agent.agent.publication.contracts import ContractError, SCHEMA, encode, fields, strict_loads, text
         from data_agent.agent.publication.runtime import commit, snapshot_for_turn
         from data_agent.agent.publication.service import PublicationService
@@ -3610,7 +3608,7 @@ class AgentLoop:
         fields(result, {"answer", "needs_analysis"})
         if type(result["needs_analysis"]) is not bool or not isinstance(result["answer"], str):
             raise ContractError("consultation_response", "仅咨询答复的范围或正文无效。")
-        isolated = consultation_only or not result["needs_analysis"]
+        isolated = not result["needs_analysis"]
         if isolated:
             text(result["answer"])
         finish_consultation_probe(self, root, history_digest=history.sha256,
@@ -3618,9 +3616,6 @@ class AgentLoop:
         if not isolated:
             self._turn_consultation_isolated = False
             return None
-        if result["needs_analysis"]:
-            self._consultation_gap = {"status":"not_computed",
-                                      "reason":"涉及项目数据、历史或操作的部分需在普通模式处理。"}
         snapshot = snapshot_for_turn(self, consultation_only=True)
         service = PublicationService(snapshot, consultation_only=True)
         draft = encode({"schema":SCHEMA, "sections":[{"requirement_ids":[root["id"]], "parts":[
@@ -3635,8 +3630,7 @@ class AgentLoop:
             raise ContractError("consultation_commit", error)
         return FinalResponse(content=body)
 
-    def _stream_turn_impl(self, user_input: str, turn_context: str = "", *, consultation_only=False,
-                          prepare_execution=None):
+    def _stream_turn_impl(self, user_input: str, turn_context: str = "", *, prepare_execution=None):
         """Generator variant of run_turn for SSE streaming. Yields event dicts."""
         from data_agent.agent.publication.runtime import require_writable
         require_writable(self.session_id)
@@ -3646,11 +3640,11 @@ class AgentLoop:
         self._web_interrupt_prepared = False
         self._quality_reminder_injected = False
         self._reset_turn_tracking()
-        scope = self._begin_turn_input(user_input, turn_context=turn_context, consultation_only=consultation_only)
+        scope = self._begin_turn_input(user_input, turn_context=turn_context)
         if scope is not None:
             yield {"type":"llm_call_start", "round":1, "purpose":"main"}
             try:
-                result = self._answer_consultation(user_input, scope, consultation_only=consultation_only)
+                result = self._answer_consultation(user_input, scope)
             except Exception as exc:
                 yield {"type":"error", "message":_provider_failure_detail(exc),
                        "code":getattr(exc, "code", None) or "consultation_failed"}
@@ -4114,11 +4108,9 @@ class AgentLoop:
 def _create_streaming_context_methods(loop_context_operation, stream_impl, resume_impl):
     """Bind a loop context for exactly the lifetime of each streaming generator."""
 
-    def stream_turn(self, user_input: str, turn_context: str = "", *, consultation_only=False,
-                    prepare_execution=None):
+    def stream_turn(self, user_input: str, turn_context: str = "", *, prepare_execution=None):
         with loop_context_operation(self, "use"):
-            yield from stream_impl(self, user_input, turn_context, consultation_only=consultation_only,
-                                   prepare_execution=prepare_execution)
+            yield from stream_impl(self, user_input, turn_context, prepare_execution=prepare_execution)
 
     def resume_turn_streaming(
         self,

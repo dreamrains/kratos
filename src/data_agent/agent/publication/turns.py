@@ -523,7 +523,7 @@ class RequestFrame:
         loop._native_admission_state = (self, admission[1][:3] + (encode(expected),), *admission[2:])
 
 
-def ensure_request_root(loop, *, consultation_only=False):
+def ensure_request_root(loop):
     """Retain the original request before any selected child or model call."""
     from data_agent.session.history import load_canonical_history
     from .requirements import ORIGIN
@@ -538,7 +538,7 @@ def ensure_request_root(loop, *, consultation_only=False):
     if existing is None:
         uploads = getattr(loop, '_current_uploads', {})
         pending_uploads = None
-        if not consultation_only and uploads.get('uploads') and uploads.get('request_id') is None:
+        if uploads.get('uploads') and uploads.get('request_id') is None:
             # Only real new-root creation claims the ingestion waiting for it.
             # Rendering, admission retries and same-root resume never rebind it.
             pending_uploads = deepcopy(uploads)
@@ -550,23 +550,20 @@ def ensure_request_root(loop, *, consultation_only=False):
             uses_data=data_context,
             source_message_ref=message['request_id'], source_start=0, source_end=len(message['content']),
             source_history_revision=history.revision, source_history_digest=history.sha256)
-        if consultation_only:
-            existing['consultation_only'] = True
-        else:
-            if data_context:
-                from data_agent.agent.local_analysis_permission import bind_analysis_sources
-                sources = bind_analysis_sources(loop, bound_uploads['uploads'], message['content'])
-                if sources:
-                    existing['local_analysis_sources'] = sources
-            if state.active_business_requirement_id:
-                existing['prior_business_requirement_id']=state.active_business_requirement_id
+        if data_context:
+            from data_agent.agent.local_analysis_permission import bind_analysis_sources
+            sources = bind_analysis_sources(loop, bound_uploads['uploads'], message['content'])
+            if sources:
+                existing['local_analysis_sources'] = sources
+        if state.active_business_requirement_id:
+            existing['prior_business_requirement_id'] = state.active_business_requirement_id
         state.answer_requirements.append(existing)
         state.requirement_revision += 1
         state.save()
         if pending_uploads is not None:
             loop._current_uploads = pending_uploads
     elif (existing['original_text'] != message['content'] or existing['lifecycle_status'] != 'active'
-            or existing.get('consultation_only', False) != consultation_only):
+            or existing.get('consultation_only', False)):
         raise ContractError('request_origin', '原请求已变化或撤回。')
     loop.context.turn_requirement_ids = list(dict.fromkeys([rid] + list(loop.context.turn_requirement_ids)))
     loop.context.requirement_revision = state.requirement_revision

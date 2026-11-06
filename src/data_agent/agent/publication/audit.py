@@ -581,6 +581,28 @@ def require_obligation_checks(request, part, decision, parts, decisions):
         return
     if not checks:
         raise ContractError('audit_obligations', '原请求覆盖缺少原义务核对。')
+    remaining = part.get('unsettled_ranges', [])
+    if remaining:
+        # A successful check for one span cannot hide an untouched duty.
+        intervals = sorted((row['source']['start'], row['source']['end']) for row in checks)
+        for span in remaining:
+            start, end = span['source']['start'], span['source']['end']
+            cursor = start
+            for a, b in intervals:
+                if start <= a <= cursor and cursor < b <= end:
+                    cursor = b
+            if cursor != end:
+                raise ContractError('audit_obligation_missing', '原请求仍有未核定的剩余原文区间。')
+            if span.get('kind') == 'explanation':
+                scoped = [row for row in checks if start <= row['source']['start']
+                          < row['source']['end'] <= end]
+                if any(row['kind'] != 'explanation' for row in scoped):
+                    raise ContractError('audit_obligation_origin', '原解释或建议不能重分类为计算或执行。')
+                accepted_purposes = {parts[ref].get('purpose') for row in scoped
+                                     for ref in row['support_refs'] if ref in parts
+                                     and decisions[ref]['disposition'] == 'accept'}
+                if not set(span.get('purposes', ())) <= accepted_purposes:
+                    raise ContractError('audit_obligation_support', '原解释或建议缺少实际保留的对应正文。')
     for check in checks:
         if check['source']['start'] >= check['source']['end']:
             raise ContractError('audit_obligation_source', '原义务必须定位非空原文区间。')

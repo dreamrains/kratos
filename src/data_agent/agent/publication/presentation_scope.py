@@ -233,6 +233,131 @@ def _comparison_checks(spans, identities, claims, artifacts, selected):
     return checks
 
 
+_WINDOW_COLUMNS = {'金额': 'amount', '活动成本': 'campaign_cost', '净贡献': 'net_contribution',
+                   '订单数': 'orders'}
+_DATE = r'\d{4}-\d{2}-\d{2}'
+_WINDOW_RESULT = re.compile(
+    r'\s*(?:请\s*)?比较\s*(?P<a0>' + _DATE + r')\s*(?:至|到)\s*(?P<a1>' + _DATE + r')\s*(?:与|和)\s*'
+    r'(?P<b0>' + _DATE + r')\s*(?:至|到)\s*(?P<b1>' + _DATE + r')'
+    r'\s*(?:两个(?:七日|日期)?窗口)?的(?P<metrics>[^，,。；;\n]+)[，,]\s*'
+    r'(?=(?:并)?(?:给出|说明|解释)(?:描述性)?(?:结论|解释|建议))')
+
+
+def _window_results(text, rows, by_id, sources):
+    match = _WINDOW_RESULT.match(text)
+    if not match or len(sources) != 1:
+        return [], None
+    terms = re.split(r'[、，,]|和|与|及', match['metrics'])
+    metrics = [_WINDOW_COLUMNS.get(term.strip(), term.strip()) for term in terms]
+    if not metrics or any(not re.fullmatch(r'[A-Za-z_]\w*', field) for field in metrics):
+        return [], None
+    windows = {'period_a': match['a0'] + '~' + match['a1'], 'period_b': match['b0'] + '~' + match['b1']}
+    support = []
+    for row in rows:
+        claim = by_id[row['id']]
+        value, parameters = claim['value'], row['parameters']
+        if (set(row['data_identities']) != sources or claim['target'].get('tool') != 'compare_periods'
+                or claim['basis_refs'][0]['result_path'] != ['metrics'] or not isinstance(value, dict)
+                or any(parameters.get(key) != window for key, window in windows.items())
+                or any(parameters.get(key) for key in ('filters', 'comparison_dimensions'))):
+            continue
+        if all(isinstance(item := value.get(metric), dict)
+               and item.get('aggregation', {}).get('operator') == 'sum' and not item.get('completion_gaps')
+               and all(type(item.get(window)) in (int, float) for window in windows)
+               for metric in metrics):
+            support.append(row['id'])
+    return (support, match.end()) if len(support) == 1 else ([], None)
+
+
+def _settle_mixed_results(spans, identities, rows, by_id, selected):
+    """Bind independent product obligations without settling adjacent prose.
+
+    A split is made only after the left-hand result can be verified. The
+    remainder retains its exact original span and may still fail review.
+    """
+    eligible = [row for row in rows if row['id'] in selected and not row['completion_gap']
+                and by_id[row['id']]['value'] is not None and row['data_identities']
+                and all(identities.get(name) == identity
+                        for name, identity in row['data_identities'].items())]
+    checks, remaining = [], []
+    attachment = re.compile(r'\s*分析文件\s*:\s*(?P<name>[^/\\\r\n]+)\s*')
+    facts = re.compile(
+        r'(?:请\s*)?分析(?:当前|本次|新)?上传的(?:销售订单|销售|订单|交易|经营|业务|明细)?(?:数据表|数据|表|文件)[，,]\s*'
+        r'(?:并)?(?:给出|提供|报告|展示)(?:已验证的|可核的|已核的)?(?:关键)?(?:业务)?事实\s*'
+        r'(?P<join>和|与|以及)\s*(?=(?:有条件的|有条件|条件性|可验证的)?(?:行动)?建议)')
+    source_details = re.compile(
+        r'\s*(?:请\s*)?(?:明确|说明|报告)(?:数据|读取)范围[、，,]\s*单位[、，,]\s*来源[、，,]\s*(?=限制|建议|方法)')
+    curve = re.compile(
+        r'\s*(?:请\s*)?计算(?P<join>并|和)(?=解释\s*[Dd]\s*\d+\s*(?:至|到|–|—|-)\s*[Dd]\s*\d+)')
+    coordinates = re.compile(r'解释\s*[Dd]\s*(\d+)\s*(?:至|到|–|—|-)\s*[Dd]\s*(\d+)\s*(?:留存|retention)', re.I)
+    full_source = set(identities)
+    for span in spans:
+        text = span['text']
+        proof, split = _window_results(text, eligible, by_id, full_source)
+        purposes = ['interpretation', 'conditional_action'] if split is not None else []
+        match = facts.match(text)
+        if match and len(identities) == 1:
+            complete = [row for row in eligible if set(row['data_identities']) == full_source
+                        and by_id[row['id']]['target'].get('tool') == 'describe_dataset'
+                        and not any(row['parameters'].get(k) not in (None, '', [], {})
+                                    for k in ('start_date','end_date','filters','period_a','period_b'))]
+            counts = [row for row in complete if row_quantity(row) == 'rows']
+            measurements = [row for row in complete if row['metrics'] and row_quantity(row) == 'sum']
+            if counts and measurements:
+                proof = [row['id'] for row in counts + measurements]
+                split = match.end('join')
+                purposes = ['conditional_action']
+        if not proof and checks and (match := source_details.match(text)):
+            proven = {ref for check in checks for ref in check['support_refs']}
+            proof = [row['id'] for row in eligible if row['id'] in proven
+                     and by_id[row['id']].get('scope') and 'unit' in by_id[row['id']]]
+            if proof:
+                split = match.end()
+                purposes = []
+        if not proof and (match := curve.match(text)) and len(identities) == 1:
+            bounds = coordinates.match(text, match.end())
+            if bounds:
+                first, last = map(int, bounds.groups())
+                if 0 <= first <= last and last - first <= 366:
+                    for row in eligible:
+                        claim = by_id[row['id']]
+                        value = claim['value']
+                        if (set(row['data_identities']) == full_source
+                                and claim['target'].get('tool') == 'curve_fitting'
+                                and claim['basis_refs'][0]['result_path'] == ['points']
+                                and isinstance(value, list)
+                                and all(isinstance(point, dict) for point in value)
+                                and set(range(first, last + 1)) <= {point.get('x') for point in value
+                                    if type(point.get('x')) in (int, float)
+                                    and type(point.get('y')) in (int, float)}):
+                            proof.append(row['id'])
+                    if len(proof) == 1:
+                        split = match.end('join')
+                        purposes = ['interpretation']
+                    else:
+                        proof = []
+        if not proof and len(identities) == 1 and checks and (match := attachment.fullmatch(text)):
+            from pathlib import PurePath
+            stem = PurePath(match['name']).stem
+            # An attachment line locates the already verified current source;
+            # it does not create a further action or certify a measurement.
+            if stem in identities:
+                proof = [row['id'] for row in eligible if stem in row['data_identities']]
+        if not proof:
+            remaining.append(span)
+            continue
+        source = dict(span['source'])
+        if split is not None:
+            source['end'] = source['start'] + split
+            remaining.append({**span, 'text': text[split:],
+                              'source': {**span['source'], 'start': source['end']},
+                              'kind': 'explanation', 'purposes': purposes})
+        checks.append({'source': source, 'kind': ('presentation' if split is None or source_details.match(text) else 'result'),
+                       'outcome': 'satisfied', 'support_refs': list(dict.fromkeys(proof)),
+                       'reason': '宿主按原文区间及同来源实际交付结算。'})
+    return checks, remaining
+
+
 def mechanical_settlements(requirement, claims, selected, *, artifacts=()):
     """Prove closed literal count/aggregate clauses, leaving all other text.
 
@@ -306,4 +431,5 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=()):
         settled.append({'source': span['source'], 'kind': 'result', 'outcome': 'satisfied',
                         'support_refs': list(dict.fromkeys(support)),
                         'reason': '宿主以原文、当前来源及正式选定的实际产品核定机械交付。'})
-    return settled, unresolved
+    mixed, unresolved = _settle_mixed_results(unresolved, identities, rows, by_id, selected)
+    return sorted(settled + mixed, key=lambda check: check['source']['start']), unresolved

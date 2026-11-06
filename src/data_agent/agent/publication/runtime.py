@@ -1345,6 +1345,16 @@ def publication_prompt(loop, *, base_prompt=""):
     # They are not answer targets, requirements, or another product store.
     from .deliveries import formal_product_owners
     default_products = formal_product_owners(original_snapshot['requirements'], available)
+    from .presentation_scope import mechanical_settlements
+    for req in original_snapshot['requirements']:
+        if not req.get('request_root') or req.get('withdrawn') or req.get('source_turn') != source['request_id']:
+            continue
+        selected = {ref for (kind, ref), owners in default_products.items() if req['id'] in owners}
+        settled, pending = mechanical_settlements(req, original_snapshot['claims'], selected,
+                                                artifacts=original_snapshot['artifacts'])
+        if settled:
+            context['remaining_answer_obligations'] = [span['text'] for span in pending]
+        break
     eligible = {kind:set() for kind in available}
     for req in original_snapshot['requirements']:
         if req['withdrawn']:continue
@@ -1404,7 +1414,9 @@ def publication_prompt(loop, *, base_prompt=""):
         '数量省略display_styles表示仅raw；省略expression_operations表示raw、negate、abs。目录只说明编译器允许的显示和运算；'
         '无percent时保原始值或合法无量纲比率，不能仅凭列名、0到1的范围或value_scale推断实际比例尺度。'
         '假设显示必须用hypothetical及本段完整assumption，不得当实际单位或已验证预测。'
-        '自然text用于解释、限制和完整条件，不重复抄录已交付事实。审核只判断新增解释、建议和原问剩余义务。')
+        '自然text用于解释、限制和完整条件，不重复抄录已交付事实。审核只判断新增解释、建议和原问剩余义务。'
+        '若给出remaining_answer_obligations，宿主已根据实际产品结算其它原文范围；只写所列未决解释，'
+        '同一义务只交付一次。保留完整条件和反例边界，无需另写事实摘要。')
     if _share_reusable_product_metadata(context):
         context['model_view_instruction'] += (
             ' reusable_products中的product_slot指本次product_slots的同一ref；'

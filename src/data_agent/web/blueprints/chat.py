@@ -206,11 +206,8 @@ def chat():
     session_id = data.get("session_id")
     model_id = data.get("model_id")
     upload_references = data.get("uploads", [])
-    consultation_only = data.get("consultation_only", False)
-    if type(consultation_only) is not bool:
-        return jsonify({"error": "仅咨询选项格式无效。"}), 400
-    if consultation_only and (upload_references != [] or not isinstance(message, str) or not message.strip()):
-        return jsonify({"error": "仅咨询需输入问题，且不能发送附件。"}), 422
+    if "consultation_only" in data:
+        return jsonify({"error": "请通过普通对话提交原问题。", "code": "retired_consultation_option"}), 422
 
     manager = current_app.config["agent_manager"]
     open_deferred = getattr(manager, "get_or_create_deferred", None) if upload_references == [] else None
@@ -243,9 +240,8 @@ def chat():
             ingest_bound_uploads,
         )
 
-        if not consultation_only:
-            bound_uploads = bind_uploads_to_session(sid, upload_references)
-            upload_turn_context = ingest_bound_uploads(agent_loop, bound_uploads)
+        bound_uploads = bind_uploads_to_session(sid, upload_references)
+        upload_turn_context = ingest_bound_uploads(agent_loop, bound_uploads)
     except (UploadBindingError, UploadIngestionError) as exc:
         if runs is not None:
             runs.finish(sid, turn_id, "failed", reason="upload_rejected")
@@ -261,11 +257,9 @@ def chat():
             **(_token_usage(agent_loop) or {}),
         }))
         stream_options = {}
-        if consultation_only:
-            stream_options["consultation_only"] = True
         if upload_turn_context:
             stream_options["turn_context"] = upload_turn_context
-        if open_deferred is not None and not consultation_only:
+        if open_deferred is not None:
             stream_options["prepare_execution"] = lambda: manager.restore_deferred_workspace(agent_loop)
         stream = agent_loop.stream_turn(message, **stream_options)
         _feed_events(eq, agent_loop, turn_id, stream, runs=runs)

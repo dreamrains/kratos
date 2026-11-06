@@ -89,7 +89,8 @@ def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(e
     assert trace['semantic_reviewed'] is (kind == 'mixed')
     if kind == 'mixed':
         q, = reviewer.wire
-        assert q['requests'][0]['text'] == '解释比较前应固定什么口径。'
+        assert 'requests' not in q
+        assert list(q['coverage'].values())[0]['origin_ranges'] == {'r1': '解释比较前应固定什么口径。'}
         assert all('记录数' not in text for part in q['coverage'].values() for text in part['origin_ranges'].values())
     from data_agent.agent.publication.renderer import claim_text
     extra, = [c for c in answer['source_snapshot']['claims']

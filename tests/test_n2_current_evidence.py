@@ -55,7 +55,10 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     q, = follow.audit_requests
     assert q['claims'] == [] and len(q['coverage']) == 1
     current = next(r for r in answer['source_snapshot']['requirements'] if r.get('source_request') == '好的，继续。')
-    assert q['requests'] == [{'source_turn': current['source_turn'], 'text':'好的，继续。'}]
+    scope, = q['coverage'].values()
+    assert scope['source_turn'] == current['source_turn']
+    assert list(scope['origin_ranges'].values()) == ['好的，继续。']
+    assert 'requests' not in q
     assert all(not v['claims'] and not v['reusable_products'] and not v['product_slots'] for v in follow.views)
     assert all('body' not in b and 'published_products' not in b
                for v in follow.views for b in v['reusable_answers'])
