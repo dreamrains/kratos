@@ -4,7 +4,7 @@ No production publication path imports this evaluator.
 """
 from copy import deepcopy
 from .audit import (
-    AGGREGATE_KINDS, AUDIT_CHANNEL, AUDIT_REQUEST_SCHEMA, AUDIT_SCHEMA,
+    AGGREGATE_KINDS, AUDIT_CHANNEL, AUDIT_REQUEST_SCHEMA,
     MAX_AUDIT_BYTES, MAX_REASON_CHARS, AuditSubmission, ReviewFrame, coverage_slots,
     decision_slots, reference_slots, require_obligation_checks,
     review_evidence_refs, source_gap_products, _failed, _resolve_references,
@@ -239,12 +239,6 @@ def _legacy_professional_check_schema(request, part):
             'ref':reference_type(set(part['requirement_ids'])),'source':origin,'path':path},
         'oneOf':[{'required':['source'],'not':{'required':['path']}},
                  {'required':['path'],'not':{'required':['source']}}]}
-    from .review_rules import rule_catalog
-    origins=rule_catalog(request) if request.get('schema')==AUDIT_REQUEST_SCHEMA else {}
-    additional=[{'type':'object','additionalProperties':False,'required':['kind','ref'],
-        'properties':{'kind':{'const':kind},'ref':{'enum':[k for k,v in origins.items() if v['kind']==kind]}}}
-        for kind in ('project_rule','method_condition') if any(v['kind']==kind for v in origins.values())]
-    origin_schema={'oneOf':[rule]+additional} if additional else rule
     base={'source':source}
     ordinary={'type':'object','additionalProperties':False,'required':['source','kind','verdict'],
         'properties':dict(base,kind={'const':'other_content'},verdict={'const':'semantic_only'})}
@@ -256,9 +250,9 @@ def _legacy_professional_check_schema(request, part):
                          {'required':['lower','upper'],'not':{'required':['value']}}],
                 'properties':{'value':{'type':'number'},'lower':{'type':'number'},'upper':{'type':'number'},
                               'unit':{'type':['string','null'],'minLength':1,'maxLength':128}}},
-            rule_origin=origin_schema, asserted_as={'enum':['applicable_rule','illustration']},
+            rule_origin=rule, asserted_as={'enum':['applicable_rule','illustration']},
             verdict={'enum':['supported','invalid','unassessed']},
-            basis={'oneOf':[rule,product,*additional,
+            basis={'oneOf':[rule,product,
                 {'type':'object','additionalProperties':False,'required':['kind','label'],
                     'properties':{'kind':{'const':'explicit_example'},'label':source}},
                 {'type':'object','additionalProperties':False,'required':['kind'],
@@ -322,9 +316,6 @@ def _threshold_values(threshold):
 
 
 def _professional_rule_origin(request,part,basis,threshold):
-    if basis.get('kind') in {'project_rule','method_condition'}:
-        from .review_rules import resolve_rule_origin
-        return resolve_rule_origin(request,basis,threshold)
     requirement=next((r for r in request['requirements'] if r['id']==basis['ref']
         and r['id'] in part['requirement_ids']),None)
     if requirement is None:
@@ -418,7 +409,6 @@ def _curve_quantity_proof(request,part,check,references):
 def _legacy_require_professional_checks(request, part, raw_checks, disposition):
     from jsonschema import Draft7Validator
     schema=professional_check_schema(request,part)
-    if request.get('schema')==AUDIT_REQUEST_SCHEMA:schema['minItems']=0
     errors=list(Draft7Validator(schema).iter_errors(raw_checks))
     if errors:
         raise ContractError('audit_professional_contract','专业核对字段、原文或本次引用不符合合同。',
@@ -427,14 +417,13 @@ def _legacy_require_professional_checks(request, part, raw_checks, disposition):
     # not silently certify the remaining content. Classification still belongs
     # to this one semantic review; ordinary content gains no mathematical proof.
     cursor=0
-    coverage_checks=raw_checks if request.get('schema')!=AUDIT_REQUEST_SCHEMA else []
-    for check in sorted(coverage_checks,key=lambda row:row['source']['start']):
+    for check in sorted(raw_checks,key=lambda row:row['source']['start']):
         span=check['source']
         _professional_span(span,part['text'])
         if span['start']<cursor or part['text'][cursor:span['start']].strip():
             raise ContractError('audit_professional_coverage','专业核对重叠或遗漏原片段正文。')
         cursor=span['end']
-    if request.get('schema')!=AUDIT_REQUEST_SCHEMA and part['text'][cursor:].strip():
+    if part['text'][cursor:].strip():
         raise ContractError('audit_professional_coverage','专业核对遗漏原片段尾段。')
     references=reference_slots(request)
     proofs=[]

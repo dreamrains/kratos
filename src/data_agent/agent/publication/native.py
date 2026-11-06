@@ -2193,11 +2193,6 @@ def _minimal_business_product(claim,receipt,result):
     return {"kind":kind,"metrics":metrics,"quantity":quantity,"parameters":parameters} if kind else {"kind":None}
 
 
-def _confirmed_curve_unit(session_id,receipt):
-    proof=_confirmed_curve_scale(session_id,receipt)
-    return proof['unit'] if proof else None
-
-
 def _confirmed_curve_scale(session_id,receipt):
     """A real, current business choice may scale matching original points only."""
     from data_agent.agent.context import get_current_context

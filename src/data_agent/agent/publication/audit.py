@@ -4,7 +4,6 @@ from dataclasses import dataclass
 
 from .contracts import ContractError, digest, encode, fields, strict_loads, text
 
-AUDIT_SCHEMA = "publication_audit.v12"
 # Host-owned runtime version, never negotiated from a model response. Older
 # captured tuples can be evaluated statelessly for read-only diagnosis; their
 # digest cannot bind the current publisher's request.
@@ -197,9 +196,6 @@ def review_frame(request):
     if request.get('schema') != AUDIT_REQUEST_SCHEMA:
         raise ContractError('audit_request_version', '当前审核帧不接受历史请求。')
     return ReviewFrame(digest(encode(request)))
-
-
-request_frame = review_frame
 
 
 def admit_review(request, response, *, expected_frame=None):

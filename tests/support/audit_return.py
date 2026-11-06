@@ -135,6 +135,36 @@ class HistoricalPublicationService(_LivePublicationService):
     def __init__(self, snapshot, **kwargs):
         super().__init__(snapshot, live_review=False, **kwargs)
 
+    def _reviewed_nodes(self, nodes, decisions):
+        from copy import deepcopy
+        from data_agent.agent.publication.contracts import ContractError, digest
+        from data_agent.agent.publication.service import _assembly_origin
+
+        expanded = []
+        for node in nodes:
+            units = decisions.get(node['part_id'], {}).get('units')
+            if not units:
+                expanded.append(node)
+                continue
+            outer = _assembly_origin(node)
+            for unit in units:
+                decision = unit['decision']
+                origin = dict(unit['text_origin'], text=node['text'])
+                start, end = origin['start'], origin['end']
+                if (origin['parent_part_id'] != node['part_id']
+                        or origin['parent_sha256'] != digest(node['text'])
+                        or node['text'][start:end] != unit['text']):
+                    raise ContractError('text_origin', '审核单元不属于实际父原文。')
+                if outer:
+                    origin = dict(outer, start=outer['start'] + start, end=outer['start'] + end,
+                                  unit_sha256=digest(unit['text']))
+                if 'host_bindings' in node and 'host_bindings' not in decision:
+                    raise ContractError('inline_partition', '审核分区没有继承实际行内绑定。')
+                child = dict(deepcopy(node), part_id=unit['part_id'], text=unit['text'], text_origin=origin)
+                decisions[child['part_id']] = decision
+                expanded.append(child)
+        return expanded
+
     def _evaluate_review(self, request):
         from data_agent.agent.publication.historical_audit import review_parts
         from data_agent.agent.publication.contracts import ContractError

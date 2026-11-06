@@ -46,11 +46,6 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
     return details
 
 
-def public_gap_text(requirement, status, missing_purposes, coverage_gaps):
-    return requirement['text']+'：'+STATUS_LABELS[status]+'；'+'；'.join(
-        _public_gap_details(requirement,status,missing_purposes,coverage_gaps))+'。'
-
-
 def _cell(value):
     """Escape a canonical value for Markdown without changing its precision."""
     text = "未知" if value is None else value if isinstance(value, str) else encode(value)

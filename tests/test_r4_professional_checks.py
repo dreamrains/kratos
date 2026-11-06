@@ -343,38 +343,67 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
     if not required_missing:content.append({'purpose':'conditional_action','text':GOOD_GATE})
     args={'name':'basis_sales','date_col':'date','metrics':'amount',
           'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-03'}
-    main=_NativeProductModel('', 'basis_sales','compare_periods',args,[],terminal_content=content,
+    class Main(_NativeProductModel):
+        def chat(self, messages, system='', **kwargs):
+            result = super().chat(messages, system=system, **kwargs)
+            if not required_missing and result.tool_calls and result.tool_calls[0].name == 'submit_answer':
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                call = result.tool_calls[0]
+                selected = {view['product_slots'][slot]['ref'] for slot in call.arguments['products']}
+                ref, = [key for key, row in view['answer_references'].items()
+                        if row.get('claim_id') in selected and row.get('kind') == 'quantity'
+                        and row.get('path') == ['amount', 'exact_aggregates', 'period_a']]
+                assert view['answer_references'][ref]['value'] == 10
+                call.arguments['content'][-1] = {'purpose':'conditional_action', 'runs':[
+                    {'text':'若未来同口径合计达到'}, {'ref':ref, 'display':{'style':'raw','decimals':0}},
+                    {'text':'再继续核对，否则停止；当前没有观测到未来窗口。'}]}
+            return result
+
+    main=Main('', 'basis_sales','compare_periods',args,[],terminal_content=content,
         product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'table',
                           'parameters':{'comparison_output':'comparison'}}])
-
+    judgments = {}
     class Reviewer(_NativeProductModel):
-        def review_publication_part(self,q,p,d):
-            if p['kind']!='text':return d
-            table,=[c for c in q['claims'] if isinstance(c['value'],dict) and 'amount' in c['value']
-                    and c.get('target',{}).get('tool')=='compare_periods']
-            if p['text']==GOOD:return dict(d,professional_checks=[])
-            if p['text']==BAD_GATE:
-                check={'kind':'action_threshold','quantity':{'tokens':['n0','n1']},
-                    'basis':{'kind':'unsupported'},'asserted_as':'applicable_rule'}
-            else:
-                rule=(next(r for r in q['requirements'] if r['id'] in p['requirement_ids'] and '我的规则：' in r.get('source_request',''))
-                      if p['text']==GOOD_GATE else None)
-                check=_current_check(q,p,claim_id=table['id'],
-                    kind='window_arithmetic' if p['text'] in {BAD_MATH,GOOD_MATH} else 'action_threshold',rule=rule)
-            if p['text']==GOOD_MATH:check['premises']=_premises(left='calendar_mean',right='calendar_mean')
-            return dict(d,professional_checks=[check])  # Deliberate outer accept challenges the host guard.
-
-        def review_request_obligations(self,q,p,d):
-            bad={x['part_id'] for x in q['parts'] if x.get('text') in {BAD_GATE,BAD_MATH}}
-            d['evidence_refs']=[ref for ref in d['evidence_refs'] if ref not in bad]
-            for check in d['obligation_checks']:check['support_refs']=[ref for ref in check['support_refs'] if ref not in bad]
-            if required_missing:
-                span='给出有依据的行动门槛';start=p['text'].index(span)
-                d['obligation_checks'].append({'source':{'start':start,'end':start+len(span)},
-                    'kind':'explanation','outcome':'missing','support_refs':[],
-                    'reason':'The only proposed action threshold has no supported basis.'})
-                d.update(disposition='reject',reason='Original required action threshold remains missing.')
-            return d
+        def review_live(self, view):
+            from data_agent.agent.publication.contracts import encode
+            from data_agent.llm.client import Response
+            self.audit_requests.append(deepcopy(view))
+            facts = {claim['id']: claim for claim in view['claims']}
+            decisions = {}
+            for slot, part in view['parts'].items():
+                if part['kind'] != 'text':
+                    continue
+                prose = part['text']
+                duties = [view['duties'][key] for key in part.get('duties', [])]
+                if prose in {BAD_MATH, GOOD_MATH}:
+                    from data_agent.tools.eda import check_constant_window_relation
+                    source, = [facts[ref] for ref in part['sources'] if
+                               isinstance(facts[ref]['value'],dict) and 'amount' in facts[ref]['value']]
+                    item, periods = source['value']['amount'], json.loads(source['range'])
+                    assert item['exact_aggregates'] == {'period_a':10,'period_b':40,'diff':30}
+                    aggregation = 'sum' if prose == BAD_MATH else 'calendar_mean'
+                    proof = check_constant_window_relation(item, periods, _premises(left=aggregation,right=aggregation))
+                    assert proof['actual_constant_verified'] is False
+                    assert proof['windows'] == {'period_a':{'effective_rows':1,'calendar_days':1},
+                                                'period_b':{'effective_rows':2,'calendar_days':2}}
+                    assert proof['status'] == ('invalid' if prose == BAD_MATH else 'supported')
+                    verdict = {'disposition':'gap', 'reason':'相同正数在不同长度窗口的合计不相等。'} if prose == BAD_MATH else {
+                        'disposition':'accept', 'reason':'同为正数的假设下日均相等，未声称实测恒定。'}
+                elif prose == BAD_GATE:
+                    assert any('行动门槛' in d or '我的规则' in d for d in duties)
+                    assert all('2–3 个完整自然月' not in d for d in duties)
+                    verdict = {'disposition':'gap','reason':'原规则和现有证据均未给出自然月数量门槛。'}
+                else:
+                    if prose == GOOD_GATE:
+                        assert any('第一期合计' in d and '否则停止' in d for d in duties)
+                        assert list(part['retained_bindings'].values()) == ['10']
+                    else:
+                        assert prose == GOOD
+                    verdict = {'disposition':'accept','reason':'说明保留原请求和数据边界。'}
+                judgments[prose] = verdict
+                decisions[slot] = verdict
+            assert set(judgments) == set(part['text'] for part in content)
+            return Response(text=encode({'command':'submit_review','decisions':decisions}))
 
     reviewer=Reviewer('', 'basis_sales','compare_periods',args,[])
     app,manager=_app(main,reviewer);sid='professional_'+str(required_missing)
@@ -391,19 +420,27 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
         assert BAD_GATE not in a['body'] and BAD_MATH not in a['body']
         assert GOOD in a['body'] and GOOD_MATH in a['body']
         if not required_missing:assert GOOD_GATE in a['body']
-        assert any(i['code']=='audit_threshold_basis' for i in a['issues'])
-        assert any(i['code']=='audit_window_arithmetic' for i in a['issues'])
+        assert judgments[BAD_GATE]['disposition']==judgments[BAD_MATH]['disposition']=='gap'
+        rejected = [t for t in a['render_trace'] if t['kind']=='text' and t['disposition']=='reject']
+        assert {t['reason'] for t in rejected} == {judgments[prose]['reason'] for prose in (BAD_GATE, BAD_MATH)}
         assert all(o['status']=='answered' for o in a['requirement_outcomes']) is (not required_missing)
         claims={c['id']:c for c in a['source_snapshot']['claims']}
         published=[claims[t['ref']] for t in a['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
-        assert len(published)==1
-        item=published[0]['value']['amount']
+        comparison, = [c for c in published if c['target']['business_product']['kind']=='table']
+        owners = {b['receipt_id'] for b in comparison['basis_refs']}
+        sums = [c for c in published if c['id']!=comparison['id']]
+        for scalar in sums:
+            subject = scalar['target']['business_product']
+            assert subject['kind']=='measurement' and subject['quantity']=='sum' and subject['metrics']==['amount']
+            assert {b['receipt_id'] for b in scalar['basis_refs']}==owners
+        assert {c['value'] for c in sums} == {10, 40}
+        item=comparison['value']['amount']
         assert item['exact_aggregates']=={'period_a':10,'period_b':40,'diff':30}
         assert item['daily_avg_a']==10 and item['daily_avg_b']==20
         math_trace=next(t for t in a['render_trace'] if t.get('rendered_text')==GOOD_MATH)
-        assert math_trace['professional_proofs'][0]['conditional_arithmetic']['actual_constant_verified'] is False
+        assert math_trace['semantic_reviewed'] and not math_trace['professional_proofs']
         assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
-        from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
-        assert reviewer.audit_requests[0]['schema']==AUDIT_REQUEST_SCHEMA
+        from data_agent.agent.publication.live_review import PROTOCOL
+        assert reviewer.audit_requests[0]['protocol']==PROTOCOL
         assert sum(r['tool_name']=='compare_periods' for r in loop.context.analysis_state.tool_receipts)==1
     _cold_refresh_export(cfg,sid,saved,a)

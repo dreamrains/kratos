@@ -1059,52 +1059,6 @@ def snapshot_for_turn(loop, *, consultation_only=False):
     return snapshot
 
 
-_MAIN_HISTORY_REFERENCE_INSTRUCTION = (
-    ' business_history中source_answer仅指本次answer_slots同名槽；在本次完整reusable_answers中读取该槽answer_id对应的body、requirements、来源身份及其他原字段。每条历史意义及完整值保留，引用不是新事实或执行权限；禁止拿其他槽或旧请求槽代替。')
-
-
-def _share_main_business_history(context, baselines):
-    """Same-payload serialization only; original full owner remains present.
-
-    Unknown rows, extra fields or any repeated typed identity stay inline.
-    This is not a baseline eligibility/currentness or product trust validator.
-    """
-    keys=('answer_id','session_id','turn_id','content_sha256','body',
-          'source_requirement_ids','requirements','data_identities')
-    if (not isinstance(context,dict) or not isinstance(baselines,list)
-            or not isinstance(context.get('model_view_instruction',''),str)):
-        return context
-    history=context.get('business_history')
-    if not isinstance(history,list):return context
-    def typed_id(row):
-        value=row.get('answer_id') if isinstance(row,dict) else None
-        return value if isinstance(value,str) and value.strip() else None
-    baseline_counts={};history_counts={}
-    for rows,counts in ((baselines,baseline_counts),(history,history_counts)):
-        for row in rows:
-            identity=typed_id(row)
-            if identity is not None:counts[identity]=counts.get(identity,0)+1
-    candidates={}
-    for index,baseline in enumerate(baselines):
-        identity=typed_id(baseline)
-        if (identity is not None and baseline_counts[identity]==1
-                and _REUSABLE_BASELINE_FIELDS.issubset(baseline)
-                and set(baseline)<=_REUSABLE_BASELINE_FIELDS|_REUSABLE_BASELINE_OPTIONAL):
-            candidates[identity]=(index,baseline)
-    projected=[];changed=False
-    for row in history:
-        identity=typed_id(row)
-        match=candidates.get(identity) if identity is not None else None
-        if (identity is not None and history_counts[identity]==1 and match is not None
-                and set(row)==set(keys)
-                and encode(row)==encode({k:match[1][k] for k in keys})):
-            projected.append({'source_answer':'answer_'+str(match[0])});changed=True
-        else:projected.append(row)
-    if not changed:return context
-    return {**context,'business_history':projected,'model_view_instruction':
-        context.get('model_view_instruction','')+_MAIN_HISTORY_REFERENCE_INSTRUCTION}
-
-
 _REUSABLE_REQUIREMENT_REF = 'same_payload_requirement_v1'
 _REUSABLE_BASELINE_FIELDS = frozenset({'answer_id','session_id','turn_id','content_sha256',
     'body','source_requirement_ids','requirement_outcomes','published_products','requirements','data_identities'})
@@ -1447,11 +1401,6 @@ def publication_prompt(loop, *, base_prompt=""):
         context.pop('catalog_context',None)
         context['reusable_products']=[]
         context['model_view_instruction']='容量不足；可用product_slots选择原已核产品，开放解释本轮未核。原必要义务不变，不得宣称全部完成。'
-        if (isinstance(context.get('business_history'),list) and isinstance(context.get('answer_slots'),dict)
-                and any(isinstance(row,dict) and set(row)=={'source_answer'}
-                    and isinstance(row['source_answer'],str) and row['source_answer'] in context['answer_slots']
-                    for row in context['business_history'])):
-            context['model_view_instruction'] += _MAIN_HISTORY_REFERENCE_INSTRUCTION
         if _reusable_requirement_reference_present(context):
             context['model_view_instruction'] += _REUSABLE_REQUIREMENT_REFERENCE_INSTRUCTION
     loop._publication_model_view_issue=context.get('model_view_issue')

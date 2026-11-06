@@ -71,6 +71,7 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.contracts import ContractError, encode
     from tests.support.m05_transport import M05Transport
+    from data_agent.agent.publication.runtime import read_answer
     from tests.test_s5_method_parameters import _actual_frame
     from data_agent.tools.data_io import _record_trust_workflow
     loop, cfg = engine
@@ -89,11 +90,16 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
     frame = _actual_frame(loop)
     view = json.loads(frame.view_json)
     baseline = view['reusable_answers'][0]
-    goal = baseline['source_requirement_ids'][0]
-    assert frame.answer_baseline(loop, 'answer_0') == baseline
+    saved = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    assert 'body' not in baseline and 'published_products' not in baseline
+    complete = frame.answer_baseline(loop, 'answer_0')
+    for key in ('answer_id', 'turn_id', 'session_id', 'content_sha256', 'requirement_outcomes'):
+        assert baseline[key] == complete[key] == saved[key]
+    assert complete['body'] == saved['body']
+    assert set(baseline['source_requirement_ids']) == set(complete['source_requirement_ids'])
     if fault == 'source_changed':
         assert loop._active_request_frame is frame
-        assert frame.answer_baseline(loop, 'answer_0', with_products=True)[0] == baseline
+        assert frame.answer_baseline(loop, 'answer_0', with_products=True)[0] == complete
     if fault == 'ambiguous':
         view['reusable_answers'].append(deepcopy(baseline))
     elif fault == 'other_session':
@@ -204,14 +210,44 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
     loop.context.workspace.add('orders',df); loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=df,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-    transport=M05Transport(fault='diag12_upgrade')
+    from data_agent.agent.publication.live_review import INSTRUCTIONS
+    from tests.support.m05_transport import FIRST_CONTENT
+
+    class Reviewer(M05Transport):
+        def __call__(self, **kwargs):
+            if kwargs['messages'][0]['content'] != INSTRUCTIONS:
+                return super().__call__(**kwargs)
+            assert kwargs.get('response_format') == {'type':'json_object'} and not kwargs.get('tools')
+            view = json.loads(kwargs['messages'][-1]['content'])
+            self.audit_requests.append(view)
+            known = {part['text'] for part in FIRST_CONTENT + BUSINESS_CONTENT}
+            decisions = {}
+            for slot, part in view['parts'].items():
+                if part['kind']=='style':
+                    assert part['style']['style']=='business' and part['segments']
+                    decisions[slot] = {'disposition':'gap','reason':'整份改写不能保留无依据的对账升级。'}
+                elif part['text'] in known:
+                    decisions[slot] = {'disposition':'accept','reason':'保留独立有效的描述和限制。'}
+                else:
+                    assert '可直接作为对账与汇报口径' in part['text']
+                    decisions[slot] = {'disposition':'gap','reason':'原答复没有核实业务实体去重和对账口径。'}
+            payload = json.dumps({'command':'submit_review','decisions':decisions}, ensure_ascii=False)
+            return NS(choices=[NS(message=NS(content=payload, tool_calls=[]), finish_reason='stop')])
+
+    transport=Reviewer(fault='diag12_upgrade')
     loop.client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     loop.run_turn_structured('计算当前记录数和amount总额')
     first=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     loop.run_turn_structured('给业务负责人改写，保留数字与限制')
     second=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
-    assert transport.audit_requests[-1]['answer_context']['answer_baselines'][0]['body']==first['body']
+    offer, = [row for view in transport.main_views for row in view.get('reusable_answers', [])]
+    assert offer['answer_id'] == first['answer_id'] and offer['content_sha256'] == first['content_sha256']
+    assert 'body' not in offer
+    audit = transport.audit_requests[-1]
+    assert any('可直接作为对账与汇报口径' in p['text'] for p in audit['parts'].values())
+    assert first['body'] not in json.dumps(audit, ensure_ascii=False)
+    assert any(t.get('reason') == '原答复没有核实业务实体去重和对账口径。' for t in second['render_trace'])
     assert '可直接作为对账与汇报口径' not in second['body']
     assert BUSINESS_CONTENT[2]['text'] in second['body']
     facts = [t for t in second['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted']
@@ -341,7 +377,8 @@ def test_style_purposes_are_not_four_independent_content_obligations(engine):
         'presentation_scope':'turn','lifecycle_status':'active','source_message_ref':'next','business_scope':{},
         'purposes':['knowledge','interpretation','limitation','conditional_action'],
         'context_sources':[{'requirement_id':source['id'],**{k:deepcopy(source.get(k,{})) for k in ('source_message_ref','business_scope','source_data_identities')}}]}
-    bindings=bind_requirements(NS(answer_requirements=[source,style]),claims)
+    bindings=bind_requirements(NS(answer_requirements=[source,style],
+                                 tool_receipts=loop.context.analysis_state.tool_receipts),claims)
     assert not bindings['style'].get('open_purposes')
     assert set(bindings['style']['context_claim_ids'])==set(bindings[source['id']]['context_claim_ids'])
 

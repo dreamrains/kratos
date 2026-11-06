@@ -47,7 +47,7 @@ def request_scope(root):
             (excluded if _FORBID.search(clause) else quantities).add(quantity)
     return {'text': text, 'quantities': quantities - excluded, 'excluded': excluded,
             'limited': limited,
-            'broad': not limited and keyword_group_state(text, _BROAD) == 'affirmative',
+            'broad': not limited and keyword_group_state(text.replace('描述性', ''), _BROAD) == 'affirmative',
             'charts': keyword_group_state(text, _CHART) == 'affirmative'}
 
 

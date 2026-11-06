@@ -1,10 +1,10 @@
 """One production review of authored segments, with host-owned result proofs.
 
-v6 target shape (plan §3.4.4 裁决协议目标形态): the message ships only
 Each authored segment carries only its assigned evidence and unresolved duties.
 The return contains one verdict per segment. The host settles original duties.
 """
 from copy import deepcopy
+import re
 
 from .contracts import ContractError, encode, fields
 
@@ -58,7 +58,6 @@ def scoped_request(request):
 
 def _describes_claim(context, claim):
     """Use a named measure or an explicitly discussed structured result."""
-    import re
     from .presentation_scope import QUANTITY_WORDS
 
     target = claim.get('target', {})
@@ -69,6 +68,9 @@ def _describes_claim(context, claim):
                    and (re.search(rf'(?<![a-z0-9])d\s*{row["x"]:g}(?!\d)', context)
                         or row.get('family') and row['family'].casefold() in context)
                    for row in value)
+    if (product.get('parameters', {}).get('comparison_output') == 'comparison'
+            and re.search(r'两(?:期|个窗口)|(?:both|two) (?:periods|windows)', context)):
+        return any(term in context for kind in ('sum', 'mean') for term in QUANTITY_WORDS[kind]) or '日均' in context
     label = claim.get('label', '')
     if label and len(label) > 1 and label.casefold() in context:
         return True
@@ -91,6 +93,10 @@ def _obligations(request, part):
     return request_ranges(part, atoms=part_numeric_atoms(request, part))
 
 
+_ACTION_DUTY = re.compile(
+    r'\s*(?:我的(?:行动)?规则[：:]|否则|(?:请\s*)?(?:给出|说明|明确)(?:有依据的|可核的)?(?:行动门槛|行动建议|触发条件|停止条件))')
+
+
 def _duty_bindings(request):
     """Bind textual duties to candidate segments before any verdict exists."""
     from .audit import decision_slots
@@ -101,11 +107,15 @@ def _duty_bindings(request):
             continue
         owned = set(part.get('support_refs', []))
         for duty in _obligations(request, part):
+            source = duty['source']
+            purposes = duty.get('purposes') or (('conditional_action',) if
+                _ACTION_DUTY.match(part['text'][source['start']:source['end']]) else ())
+            duty = dict(duty, purposes=purposes)
             groups = {}
             for candidate in candidates:
                 purpose = candidate.get('purpose')
                 if candidate['part_id'] in owned and (
-                        not duty.get('purposes') or purpose in duty['purposes']):
+                        not purposes or purpose in purposes):
                     groups.setdefault(purpose, []).append(candidate['part_id'])
             yield part, duty, groups
 
@@ -183,7 +193,6 @@ def review_view(request):
 
 
 def _rewrite(request, part, replacement):
-    import re
     from .contracts import text
     from .literal_binding import bind_free_literals
     from .review_contract import compile_correction

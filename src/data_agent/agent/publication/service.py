@@ -26,30 +26,13 @@ def supported_open_goals(requirements, goal_ids, purpose, *, pure_consultation=F
         or r['gap'] is not None and purpose in {'limitation','conditional_action'}]
 
 
-def _assembly_origin(node, unit=None):
-    """Resolve review/author nesting to one exact original text coordinate."""
-    origin = deepcopy((unit or node).get('text_origin'))
+def _assembly_origin(node):
+    origin = node.get('text_origin')
     if origin is None:
         return None
-    span = origin.get('source', origin)
-    if unit is not None:
-        if (origin.get('parent_part_id') != node['part_id']
-                or origin.get('parent_sha256', origin.get('sha256')) != digest(node['text'])
-                or node['text'][span['start']:span['end']] != unit['text']):
-            raise ContractError('text_origin', '审核单元不属于实际父原文。')
-        origin['text'] = node['text']
-        outer = node.get('text_origin')
-        if outer is not None:
-            outer_span = outer.get('source', outer)
-            origin = {'parent_part_id': outer['parent_part_id'],
-                'parent_sha256': outer.get('parent_sha256', outer.get('sha256')),
-                'start': outer_span['start'] + span['start'], 'end': outer_span['start'] + span['end'],
-                'unit_sha256': digest(unit['text'])}
-            if 'text' in outer:
-                origin['text'] = outer['text']
     if 'source' in origin:
         return {'parent_part_id': origin['parent_part_id'], 'parent_sha256': origin['sha256'],
-                'start': span['start'], 'end': span['end'],
+                **origin['source'],
                 'unit_sha256': origin['substring_sha256'], 'text': origin['text']}
     return origin
 
@@ -72,6 +55,9 @@ class PublicationService:
         from .live_review import scoped_request
 
         return review_parts(scoped_request(request), self.auditor)
+
+    def _reviewed_nodes(self, nodes, decisions):
+        return nodes
 
     def publish(self, raw_draft):
         prepared = raw_draft if isinstance(raw_draft, PreparedDraft) else None
@@ -366,46 +352,26 @@ class PublicationService:
             decision['obligation_checks'] = settled + decision.get('obligation_checks', [])
             decision['evidence_refs'] = list(dict.fromkeys(decision.get('evidence_refs', [])
                 + [ref for check in settled for ref in check['support_refs']]))
-        expanded=[]
-        for node in nodes:
-            decision=decisions.get(node['part_id'],{}) if node['kind']=='text' else {}
-            units=decision.get('units')
+        nodes = self._reviewed_nodes(nodes, decisions)
+        reviewed_parts = [node for node in nodes if node['kind'] == 'text' and node['part_id'] in decisions]
+        reviewed_parts.extend(part for part in audit_parts if part['kind'] != 'text')
+        for part in reviewed_parts:
+            pid = part['part_id']
+            decision = decisions[pid]
+            for issue in ([decision['issue']] if 'issue' in decision else []) + decision.get('issues', []):
+                issues.append({'part_id': pid, 'requirement_ids': part['requirement_ids'], **issue})
+            if part['kind'] != 'text':
+                continue
             correction = decision.get('correction')
-            if correction and not units and decision['disposition'] == 'accept':
-                node['text'] = correction['text']
-                node.pop('text_origin', None)
-            if node['kind']=='text' and not units and 'host_bindings' in decision:
-                from .answer_references import validate_host_bindings, selected_inline_claim_refs
-                node['host_bindings']=deepcopy(decision['host_bindings'])
-                validated=validate_host_bindings({'claims':list(claims.values()),
-                    'requirements':list(active.values())},node)
-                node['inline_claim_refs']=inline_products(validated,node['requirement_ids'])
-            if units:
-                for unit in units:
-                    child={**deepcopy(node),**{k:deepcopy(unit[k]) for k in ('part_id','text','text_origin')}}
-                    correction = unit['decision'].get('correction')
-                    if correction and unit['decision']['disposition'] == 'accept':
-                        child['text'] = correction['text']
-                        child.pop('text_origin', None)
-                    else:
-                        child['_assembly_origin'] = _assembly_origin(node, unit)
-                    if 'host_bindings' in unit:
-                        from .answer_references import validate_host_bindings, selected_inline_claim_refs
-                        child['host_bindings']=deepcopy(unit['host_bindings'])
-                        validated=validate_host_bindings({'claims':list(claims.values()),
-                            'requirements':list(active.values())},child)
-                        child['inline_claim_refs']=inline_products(validated,child['requirement_ids'])
-                    elif 'host_bindings' in node:
-                        raise ContractError('inline_partition', '审核分区没有继承实际行内绑定。')
-                    expanded.append(child)
-            else:expanded.append(node)
-        nodes=expanded
-        for part in audit_parts:
-            decision=decisions[part['part_id']]
-            reported=[(unit['part_id'],unit['decision']) for unit in decision.get('units',[])] or [(part['part_id'],decision)]
-            for pid,local in reported:
-                for issue in ([local['issue']] if 'issue' in local else [])+local.get('issues',[]):
-                    issues.append({'part_id':pid,'requirement_ids':part['requirement_ids'],**issue})
+            if correction and decision['disposition'] == 'accept':
+                part['text'] = correction['text']
+                part.pop('text_origin', None)
+            if 'host_bindings' in decision:
+                from .answer_references import validate_host_bindings
+                part['host_bindings'] = deepcopy(decision['host_bindings'])
+                validated = validate_host_bindings({'claims': list(claims.values()),
+                    'requirements': list(active.values())}, part)
+                part['inline_claim_refs'] = inline_products(validated, part['requirement_ids'])
         render_context_ids = {cid for r in active.values() for cid in r["claim_ids"] + r.get("context_claim_ids", [])}
         render_context = [c for cid, c in claims.items() if cid in render_context_ids]
         renderer = Renderer()
@@ -499,7 +465,7 @@ class PublicationService:
                               "semantic_reviewed": bool(requires_review and disposition == "accepted"
                                   and decisions.get(pid, {}).get("disposition") == "accept"),
                               "source_turns":[active[r]["source_turn"] for r in rids]} if kind == "text" else {})
-            origin = (node.get('_assembly_origin') or _assembly_origin(node)) if kind == 'text' else None
+            origin = _assembly_origin(node) if kind == 'text' else None
             renderer.add(value,part_id=pid,kind=kind,ref=node.get("ref"),requirement_ids=rids,
                          disposition=disposition,reason=reason, text_origin=origin, **text_identity)
             if kind=='text':
@@ -507,7 +473,6 @@ class PublicationService:
                 renderer.trace[-1]['inline_claim_refs']=list(node.get('inline_claim_refs', []))
                 parent_trace=renderer.trace[-1]
                 for binding in node.get('host_bindings', []) if disposition=='accepted' else []:
-                    from .answer_references import selected_inline_claim_refs
                     selected_inline=inline_products([binding],rids)
                     if not selected_inline or parent_trace['start'] is None:continue
                     span=binding['source']
