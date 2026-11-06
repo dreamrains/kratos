@@ -54,7 +54,23 @@ def scoped_request(request):
             if bound['rules']:
                 part['review_rule_ids'] = bound['rules']
         part['review_claim_refs'] = refs
+    # Bindings are frozen once at the dispatch boundary; the post-return
+    # settlement consumes these exact rows instead of re-deriving them.
+    active['_duty_bindings'] = [
+        {'part_id': part['part_id'], 'duty': deepcopy(duty),
+         'groups': {key: list(ids) for key, ids in groups.items()}}
+        for part, duty, groups in _duty_bindings(active)]
     return active
+
+
+def _request_duty_bindings(request):
+    """Dispatch-frozen rows first; derive only for unscoped direct callers."""
+    parts = {part['part_id']: part for part in request['parts']}
+    stored = request.get('_duty_bindings')
+    if stored is None:
+        return list(_duty_bindings(request))
+    return [(parts[row['part_id']], row['duty'], row['groups'])
+            for row in stored if row['part_id'] in parts]
 
 
 def _describes_claim(context, claim):
@@ -196,7 +212,7 @@ def review_view(request):
 
     by_id = {part['part_id']: parts[slot] for slot, part in decision_slots(request).items()}
     duties = {}
-    for part, duty, groups in _duty_bindings(request):
+    for part, duty, groups in _request_duty_bindings(request):
         if not groups:
             continue
         start, end = (duty['source'][name] for name in ('start', 'end'))
@@ -311,7 +327,7 @@ def settle_reviewed_duties(request, verdicts, parts):
     """Build each coverage trace from actual admitted text and host products."""
     from .audit import _failed, require_obligation_checks
     rows = {}
-    for part, duty, groups in _duty_bindings(request):
+    for part, duty, groups in _request_duty_bindings(request):
         part_id = part['part_id']
         row = rows.setdefault(part_id, {'disposition': 'accept', 'reason': '原义务由已保留正文及实际交付结算。',
                                         'obligation_checks': [], 'evidence_refs': []})
