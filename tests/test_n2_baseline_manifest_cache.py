@@ -1,0 +1,33 @@
+from tests.test_trusted_publication_semantics import engine
+
+
+"""Identical sealed baselines are read once per loop (P6 item b)."""
+
+
+def test_expected_views_read_each_sealed_answer_once(engine):
+    from data_agent.agent.publication import runtime
+    from tests.test_native_business_contracts import seed
+    from tests.test_n2_request_delivery import DirectMain
+    from tests.support.publication_runtime import _NativeProductModel
+    loop, _ = engine
+    seed(loop)
+    loop.client = loop.auxiliary_llm_client = DirectMain(
+        'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
+    loop.run_turn_structured('只报告当前orders记录数。')
+    ref = loop.context.analysis_state.accepted_answers[-1]
+
+    calls = {'n': 0}
+    original = runtime.read_answer
+
+    def counting(session_id, answer_ref):
+        calls['n'] += 1
+        return original(session_id, answer_ref)
+
+    runtime.read_answer = counting
+    try:
+        first = runtime._baseline_expected_views(loop, ref)
+        second = runtime._baseline_expected_views(loop, ref)
+    finally:
+        runtime.read_answer = original
+    assert first == second
+    assert calls['n'] == 1, calls

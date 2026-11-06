@@ -261,6 +261,14 @@ def _baseline_expected_views(loop, registered_answer_ref):
                   if ref.get('answer_id') == registered_answer_ref.get('answer_id')]
     if registered != [registered_answer_ref]:
         raise ContractError('answer_baseline', '原接受答案没有唯一登记身份。')
+    # The sealed file is immutable; identical bytes return the identical
+    # manifest, so frame-pinned candidates no longer re-read full answers.
+    cache = getattr(loop, '_baseline_manifest_cache', None)
+    if cache is None:
+        cache = loop._baseline_manifest_cache = {}
+    key = (registered_answer_ref.get('path'), registered_answer_ref.get('sha256'))
+    if key in cache:
+        return deepcopy(cache[key])
     answer = read_answer(loop.session_id, registered_answer_ref)
     expected = _product_maps(answer['source_snapshot']['claims'], answer['source_snapshot']['artifacts'],
                              answer['source_snapshot'].get('effects', []))
@@ -303,6 +311,7 @@ def _baseline_expected_views(loop, registered_answer_ref):
             manifest['products'].append(row)
     if not rendered.issubset({(kind, ref) for kind, rows in products.items() for ref in rows}):
         raise ContractError('stale_answer_baseline', '准确原答案存在缺失的真实交付产品。')
+    cache[key] = (manifest, products)
     return manifest, products
 
 
