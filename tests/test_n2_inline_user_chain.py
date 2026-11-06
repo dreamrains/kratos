@@ -98,34 +98,19 @@ def test_original_m01_inline_scalars_publish_once_and_survive_cold_export(engine
             q = json.loads(messages[-1]['content'])
             assert q['protocol'] == PROTOCOL and 'requests' not in q
             self.audit_requests.append(q)
-            from tests.support.gate_evidence import gate1_numbers
-            count, _, _ = gate1_numbers(q)
-            assert count <= 20, 'M01-original-dispatch claims over bound'
-            rows = [c for c in q['claims'] if c.get('target', {}).get('statistic') == 'rows']
-            sums = [c for c in q['claims'] if c.get('target', {}).get('statistic') == 'sum'
-                    and c['target'].get('metric') == 'amount']
-            assert len(rows) == len(sums) == 1
-            assert rows[0]['value'] == 12 and sums[0]['value'] == 120
-            assert not any(c.get('target', {}).get('tool') == 'preview_data' for c in q['claims'])
+            assert all(c['label'] != '源表当前顺序前行预览' for c in q['claims'])
             if delivery == 'inline':
                 assert all(not part.get('quantities') for part in q['parts'].values())
             if delivery == 'review_timeout':
                 raise HardRequestTimeout('Controlled original M01 review deadline')
-            slot, coverage = next(iter(q['coverage'].items()))
-            refs = q['reference_slots']
-            products = {s: True for s, ref in refs.items() if ref in {rows[0]['id'], sums[0]['id']}}
-            assert len(products) == 2 and coverage['root']
             decisions = {s: ({'disposition':'accept', 'relation':'unresolved', 'limitations':[],
                               'reason':'固定作者交付验证'} if p['kind'] == 'hypothesis' else
                              {'disposition':'accept', 'reason':'固定作者交付验证'})
                          for s, p in q['parts'].items()}
-            residual = ''.join(o['text'] for o in coverage['obligations'])
+            residual = ''.join(q['duties'].values())
             assert '有条件的行动建议' in residual and '停止条件' in residual
             assert '关键业务事实' not in residual and '分析文件:' not in residual
-            outcomes = {o['id']: {'kind': o.get('kind') or 'explanation', 'outcome': 'satisfied'}
-                        for o in coverage['obligations']}
-            return Response(text=encode({'command':'submit_review', 'decisions':decisions,
-                                         'coverage':{slot:{'outcomes':outcomes}}}))
+            return Response(text=encode({'command':'submit_review', 'decisions':decisions}))
 
     # The reviewer checks only the unresolved language. Actual result
     # support and its final render trace belong to the host.

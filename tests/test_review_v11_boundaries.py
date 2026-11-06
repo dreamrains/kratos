@@ -7,7 +7,8 @@ import zipfile
 
 import pytest
 
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, admit_review, review_frame, review_parts
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+from tests.support.audit_return import admit_review, review_parts
 from data_agent.agent.publication.answer_references import part_reference_catalog
 from data_agent.agent.publication.contracts import digest, encode
 from data_agent.llm.client import Response, bind_request_frame, bind_request_purpose
@@ -149,7 +150,7 @@ def test_source_selection_cannot_turn_a_declared_missing_tail_into_completion():
 
 @pytest.mark.parametrize('typed', [False, True])
 def test_complete_current_identifier_with_numeric_suffix_is_not_a_scientific_claim(typed):
-    from data_agent.agent.publication.audit import review_view
+    from data_agent.agent.publication.historical_audit import review_view
     from data_agent.agent.publication.answer_references import compile_runs
     q = request('使用的数据集：sku1e')
     q['claims'][0]['scope']['dataset'] = 'sku1e'
@@ -190,7 +191,7 @@ def test_example_quantity_must_belong_to_its_own_proposition():
 
 
 def test_shared_history_requirement_is_projected_once_without_destroying_host_proof():
-    from data_agent.agent.publication.audit import review_view
+    from data_agent.agent.publication.historical_audit import review_view
     q = request('继续阅读旧结果。')
     identity = {'answer_id': 'original', 'content_sha256': digest('原正文'), 'snapshot_digest': digest('原快照')}
     inherited = {'answer_ref': identity, 'reply_id': 'original_reply', 'business_requirement_id': 'business',
@@ -213,7 +214,7 @@ def test_shared_history_requirement_is_projected_once_without_destroying_host_pr
 
 
 def test_malformed_curve_quantity_is_local_and_has_no_usable_numeric_prefix():
-    from data_agent.agent.publication.audit import review_view
+    from data_agent.agent.publication.historical_audit import review_view
     q = request('SSE=8.51e−。')
     q['claims'][0].update(value=[{'x': 1, 'y': .55}], unit=None,
         target={'tool': 'curve_fitting', 'business_product': {'kind': 'series'}})

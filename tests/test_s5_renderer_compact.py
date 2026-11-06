@@ -10,7 +10,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import HostSnapshot, encode
 from data_agent.agent.publication.renderer import Renderer, claim_text
-from data_agent.agent.publication.service import PublicationService
+from tests.support.audit_return import HistoricalPublicationService as PublicationService
 from tests.test_s5_retained_publication import fixed_review
 from tests.test_trusted_publication_semantics import engine
 

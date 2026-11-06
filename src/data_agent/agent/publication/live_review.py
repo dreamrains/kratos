@@ -1,35 +1,27 @@
 """One production review of authored segments, with host-owned result proofs.
 
 v6 target shape (plan §3.4.4 裁决协议目标形态): the message ships only
-per-part host-bound evidence (≤20 claims), and the model returns only a
-verdict per part plus an outcome lookup per host-enumerated obligation.
-Source selection, original-text range matching and coverage bookkeeping are
-host responsibilities; retired model-side proof fields are rejected.
+Each authored segment carries only its assigned evidence and unresolved duties.
+The return contains one verdict per segment. The host settles original duties.
 """
 from copy import deepcopy
 
 from .contracts import ContractError, encode, fields
 
 
-PROTOCOL = 'open_content_review.v6'
-MAX_REVIEW_CLAIMS = 20
-OUTCOMES = ('satisfied', 'legitimate_unknown', 'missing')
+PROTOCOL = 'open_content_review.verdict.v1'
 INSTRUCTIONS = (
     '只审核新增开放段与原问未决义务。claims 是宿主按段预筛的已核证据。'
     '不复算、复述或重新证明已核事实。判断段落有无错值、错源、错单位、越界、失实推论或缺必要前提。'
     '完整保留 AND、否定、触发和停止条件。拟合情景不是已验证预测，未知尺度不转换成百分比。'
     '观测值不能自行充当行动规则；硬门槛须有原用户规则或明确适用的规范。'
-    '只返回一次 JSON，形如 {"command":"submit_review","decisions":{"part_0":{"disposition":"accept"}},'
-    '"coverage":{"request":{"outcomes":{"<义务id>":{"kind":"explanation","outcome":"satisfied"}}}}}。'
-    '例中键须替换为本次实际槽位与义务。开放文字用 accept、reject、unassessed 或 correct。'
-    'correct 附 text 给整段修订文字；若保留段内已绑定数量，用原段列出的 {{b0}} 等标记原样引用。'
-    '只保留与解释相关的已核数字，不写新的无绑定数字。未绑定数字需要改写为有据的解释，不能直接接受。'
-    'reject 或 unassessed 用 reason 说明具体缺口。证据选择、原文定位与覆盖归档由宿主完成，不要返回。'
-    'coverage.outcomes 对 obligations 列出的每个义务返回 {"kind":…,"outcome":…}：kind 为 result、'
-    'operation、explanation 或 presentation（义务已声明 kind 时须一致）；outcome 为 satisfied、'
-    'legitimate_unknown 或 missing；缺口可用 reason 说明。表格是正式正文。'
-    '建议、触发、停止、方法和限制属于解释；只有原问要求实际执行的动作才是 operation。'
-    '未知判断不能代替必要操作；解释不能代替实际计算。'
+    '只返回一次 JSON，形如 {"command":"submit_review","decisions":{"part_0":{"disposition":"accept","reason":"依据与边界完整。"}}}。'
+    '用实际段槽。duties 是宿主交给该段的原义务。accept 表示文字有依据且满足这些要求；无法满足则用 gap 说明缺口。'
+    'fix 附 fixed_text 给可交付的修订文字；保留已绑定数值时用本段 {{b0}} 等原标记。'
+    'gap 可附一段可独立保留的真实缺口说明 fixed_text，该说明不满足所缺义务。'
+    '无需返回来源、原文坐标、数量证明或覆盖结果。没有实际结果或操作时不能用解释冒充交付。'
+    '假设关系段按其所列语义字段说明关系和限制。'
+
 )
 
 
@@ -39,35 +31,59 @@ def _retained_bindings(request, part):
 
 
 def scoped_request(request):
-    """The frame and validator receive exactly the same evidence allowance."""
+    """Bind the evidence each segment can actually use, before serialization."""
     from .literal_binding import bind_free_literals
     from .review_sources import mechanical_source_refs
 
     active = deepcopy(request)
-    selected = {ref for req in active['requirements'] if not req.get('inherited_answer')
-                for key in ('claim_ids', 'direct_product_refs') for ref in req.get(key, [])}
-    selected.update(n['ref'] for n in active['answer_context']['nodes'] if n['kind'] == 'claim')
-    # A referenced candidate or an actual open duty can need evidence that
-    # was not itself published. Never expose a completed turn's catalogue.
-    for part in active['parts']:
-        if part['kind'] == 'hypothesis':
-            selected.update(part['claim_refs'])
-        if part['kind'] == 'text' and part.get('host_bindings'):
-            selected.update(mechanical_source_refs(active, part, [], part['host_bindings'])['claims'])
-    for part in active['parts']:
-        part['claim_refs'] = [ref for ref in part['claim_refs'] if ref in selected]
-    for req in active['requirements']:
-        if 'context_claim_ids' in req:
-            req['context_claim_ids'] = [ref for ref in req['context_claim_ids'] if ref in selected]
-    active['claims'] = [c for c in active['claims'] if c['id'] in selected]
-    active['answer_context'].pop('business_history', None)
+    active['wire_protocol'] = PROTOCOL
     active['parts'] = [bind_free_literals(active, part) if part['kind'] == 'text' else part
                        for part in active['parts']]
-    active['wire_protocol'] = PROTOCOL
+    claims = {claim['id']: claim for claim in active['claims']}
+    for part in active['parts']:
+        if part['kind'] == 'request':
+            continue
+        refs = [ref for ref in part['claim_refs'] if ref in claims]
+        if part['kind'] == 'text':
+            bound = mechanical_source_refs(active, part, [], part.get('host_bindings', []))
+            context = part['text'].casefold()
+            refs = list(dict.fromkeys(bound['claims'] + [
+                ref for ref in refs if _describes_claim(context, claims[ref])
+            ]))
+            if bound['rules']:
+                part['review_rule_ids'] = bound['rules']
+        part['review_claim_refs'] = refs
     return active
 
 
-def _origin_ranges(request, part):
+def _describes_claim(context, claim):
+    """Use a named measure or an explicitly discussed structured result."""
+    import re
+    from .presentation_scope import QUANTITY_WORDS
+
+    target = claim.get('target', {})
+    product = target.get('business_product', {})
+    value = claim.get('value')
+    if product.get('kind') == 'scenario' and isinstance(value, list):
+        return any(isinstance(row, dict) and type(row.get('x')) in (int, float)
+                   and (re.search(rf'(?<![a-z0-9])d\s*{row["x"]:g}(?!\d)', context)
+                        or row.get('family') and row['family'].casefold() in context)
+                   for row in value)
+    label = claim.get('label', '')
+    if label and len(label) > 1 and label.casefold() in context:
+        return True
+    metric = target.get('metric')
+    terms = QUANTITY_WORDS.get(target.get('statistic'), ())
+    if not metric:
+        return any(term.casefold() in context for term in terms)
+    metric_name = re.escape(metric.casefold())
+    return any(re.search(rf'(?<![a-z0-9_]){metric_name}(?![a-z0-9_])\s*(?:的|[：:])?\s*{re.escape(term.casefold())}', context)
+               for term in terms)
+
+
+def _obligations(request, part):
+    if part.get('retained_obligations'):
+        return part['retained_obligations']
     if 'unsettled_ranges' in part:
         return part['unsettled_ranges']
     from .review_contract import part_numeric_atoms
@@ -75,92 +91,95 @@ def _origin_ranges(request, part):
     return request_ranges(part, atoms=part_numeric_atoms(request, part))
 
 
-def _part_evidence_union(request):
-    """Only claims some open part may actually use are review evidence."""
-    from .audit import decision_slots, review_evidence_refs
-    union = set()
-    for part in decision_slots(request).values():
-        union.update(review_evidence_refs(request, part))
-    return union
+def _duty_bindings(request):
+    """Bind textual duties to candidate segments before any verdict exists."""
+    from .audit import decision_slots
+
+    candidates = list(decision_slots(request).values())
+    for part in request['parts']:
+        if part['kind'] != 'request':
+            continue
+        owned = set(part.get('support_refs', []))
+        for duty in _obligations(request, part):
+            groups = {}
+            for candidate in candidates:
+                purpose = candidate.get('purpose')
+                if candidate['part_id'] in owned and (
+                        not duty.get('purposes') or purpose in duty['purposes']):
+                    groups.setdefault(purpose, []).append(candidate['part_id'])
+            yield part, duty, groups
 
 
-def _obligations(request, part):
-    """Host-enumerated unsettled duties: retained anchors or open ranges."""
-    from .review_ranges import obligation_catalog
-    anchors = obligation_catalog(part)
-    if anchors:
-        return {key: deepcopy(anchor) for key, anchor in anchors.items()}
-    return {row['id']: deepcopy(row) for row in _origin_ranges(request, part)}
-
-
-def _lean_claim(claim, source_labels):
-    row = {key: deepcopy(claim[key]) for key in ('id', 'label', 'value', 'unit') if key in claim}
-    target = claim.get('target', {})
-    identity = {key: target[key] for key in ('tool', 'dataset', 'metric', 'statistic')
-                if isinstance(target.get(key), str) and target[key]}
-    if identity:
-        row['target'] = identity
-    labels = source_labels.get(claim['id'])
-    if labels:
-        row['source_versions'] = labels
+def _lean_claim(claim, slot, source_versions):
+    row = {'id': slot, 'label': claim['label'], 'unit': claim.get('unit')}
+    value = claim.get('value')
+    if claim.get('target', {}).get('business_product', {}).get('kind') == 'scenario':
+        shared = {name: value[0][name] for name in ('x', 'status', 'validation', 'observed_x_range')
+                  if value and name in value[0] and all(item.get(name) == value[0][name] for item in value)}
+        value = {**shared, 'families': [{name: item[name]
+                  for name in ('family', 'value', 'x', 'status', 'validation', 'observed_x_range')
+                  if name in item and name not in shared} for item in value]}
+    row['value'] = value
+    scope = claim.get('scope', {})
+    if scope.get('dataset'):
+        row['dataset'] = scope['dataset']
+    if scope.get('time_scope'):
+        row['range'] = scope['time_scope']
+    if source_versions:
+        row['source_versions'] = source_versions
     return row
 
 
 def review_view(request):
-    from .audit import coverage_slots, decision_slots, reference_slots
-    from .review_sources import semantic_source_catalog
+    from .audit import decision_slots
 
-    references = reference_slots(request)
-    slots = {ref: slot for slot, ref in references.items()}
     parts = {}
     for slot, part in decision_slots(request).items():
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
                                          'limitations', 'measurement_scope') if key in part}
-        if part['part_id'] in slots:
-            row['support_ref'] = slots[part['part_id']]
+        row['sources'] = part.get('review_claim_refs', part['claim_refs'])
         if part['kind'] == 'text':
-            row['sources'] = list(semantic_source_catalog(request, part))
             retained = _retained_bindings(request, part)
             if retained:
                 row['retained_bindings'] = {key: item['literal'] for key, item in retained.items()}
-        else:
-            row['sources'] = [slots[ref] for ref in dict.fromkeys(
-                part['requirement_ids'] + part['claim_refs'] + part.get('support_refs', []))]
-            if part['kind'] == 'hypothesis':
-                row['decision_fields'] = ['relation', 'limitations']
+        elif part['kind'] == 'hypothesis':
+            row['decision_fields'] = ['relation', 'limitations']
         parts[slot] = row
 
-    coverage = {}
-    for slot, part in coverage_slots(request).items():
-        obligations = []
-        for key, duty in _obligations(request, part).items():
-            row = {'id': key, 'text': duty.get('text', '')}
-            for name in ('kind', 'purposes'):
-                if duty.get(name):
-                    row[name] = deepcopy(duty[name])
-            obligations.append(row)
-        coverage[slot] = {
-            'source_turn': part.get('source_turn'),
-            'root': bool(part.get('request_root')),
-            'obligations': obligations,
-        }
-        for key, value in (('scope', part.get('necessary_scope')),
-                           ('execution_boundary', part.get('execution_boundary'))):
-            if value:
-                coverage[slot][key] = value
-
-    allowed = _part_evidence_union(request)
-    source_labels = request.get('claim_source_labels', {})
-    claims = [_lean_claim(claim, source_labels) for claim in request['claims'] if claim['id'] in allowed]
-    if len(claims) > MAX_REVIEW_CLAIMS:
-        raise ContractError('review_evidence_bound',
-                            '单次审核证据须按段预筛且保持有界（≤%d 条）。' % MAX_REVIEW_CLAIMS)
-    context = request['answer_context']
-    rules = request.get('rule_context', {}).get('layers', [])
-    return {'protocol': PROTOCOL, 'parts': parts, 'coverage': coverage,
-            'reference_slots': references, 'claims': claims,
-            **({'project_rules': [layer['text'] for layer in rules]} if rules else {}),
-            **{key: context[key] for key in ('effects', 'artifacts', 'answer_baselines') if context.get(key)}}
+    by_id = {part['part_id']: parts[slot] for slot, part in decision_slots(request).items()}
+    duties = {}
+    for part, duty, groups in _duty_bindings(request):
+        if not groups:
+            continue
+        start, end = (duty['source'][name] for name in ('start', 'end'))
+        identity = (part['part_id'], start, end)
+        if identity not in duties:
+            duties[identity] = (f'd{len(duties)}', part['text'][start:end])
+        key, _ = duties[identity]
+        for ids in groups.values():
+            for part_id in ids:
+                by_id[part_id].setdefault('duties', []).append(key)
+    for slot, part in decision_slots(request).items():
+        if part['kind'] in {'style', 'constraint'}:
+            parts[slot]['segments'] = [other for other, row in decision_slots(request).items()
+                                       if row['part_id'] in part.get('support_refs', [])]
+    allowed = {ref for part in parts.values() for ref in part['sources']}
+    selected = [claim for claim in request['claims'] if claim['id'] in allowed]
+    slots = {claim['id']: f'c{index}' for index, claim in enumerate(selected)}
+    for part in parts.values():
+        part['sources'] = [slots[ref] for ref in part['sources'] if ref in slots]
+    labels = request.get('claim_source_labels', {})
+    claims = [_lean_claim(claim, slots[claim['id']], labels.get(claim['id'])) for claim in selected]
+    result = {'protocol': PROTOCOL, 'parts': parts, 'claims': claims,
+              'duties': dict(duties.values())}
+    if any(part.get('review_rule_ids') for part in request['parts']):
+        from .review_rules import rule_catalog
+        rules = rule_catalog(request)
+        for slot, part in decision_slots(request).items():
+            if part.get('review_rule_ids'):
+                parts[slot]['rules'] = [{name: rules[key][name] for name in ('kind', 'value', 'unit', 'authority')
+                                         if name in rules[key]} for key in part['review_rule_ids']]
+    return result
 
 
 def _rewrite(request, part, replacement):
@@ -184,82 +203,96 @@ def _rewrite(request, part, replacement):
 
 
 def prepare_decisions(request, document):
-    """Bind the small semantic return to the existing host verdict and trace."""
-    from .audit import coverage_slots, decision_slots, reference_slots
-    from .literal_binding import bind_free_literals
+    """Translate segment verdicts into host-bound assembly decisions."""
+    from .audit import decision_slots
     from .review_contract import quantity_atoms
-    from .review_sources import semantic_source_catalog
 
-    request, document = deepcopy(request), deepcopy(document)
-    request['parts'] = [bind_free_literals(request, part) if part['kind'] == 'text' else part
-                       for part in request['parts']]
-    decisions, coverage = document['decisions'], document['coverage']
-    if not isinstance(decisions, dict) or not isinstance(coverage, dict):
+    request, decisions = deepcopy(request), deepcopy(document['decisions'])
+    if not isinstance(decisions, dict):
         raise ContractError('audit_decisions', '审核须按本次宿主槽位分别返回裁决。')
     errors, corrections = {}, {}
     for slot, part in decision_slots(request).items():
         row = decisions.get(slot)
         if not isinstance(row, dict):
             continue
+        part_id = part['part_id']
         try:
+            disposition = row.get('disposition')
+            required = {'disposition'}
             if part['kind'] == 'hypothesis':
-                fields(row, {'disposition', 'relation', 'limitations'}, {'reason'})
-            elif row.get('disposition') == 'correct':
-                fields(row, {'disposition', 'text'}, {'reason'})
-                corrected = _rewrite(request, part, row.pop('text'))
-                corrections[part['part_id']] = corrected
+                required |= {'relation', 'limitations'}
+            if disposition == 'fix' and part['kind'] == 'text':
+                required.add('fixed_text')
+            optional = {'reason'}
+            if disposition == 'gap' and part['kind'] == 'text':
+                optional.add('fixed_text')
+            fields(row, required, optional)
+            if disposition not in {'accept', 'fix', 'gap'}:
+                raise ContractError('audit_disposition', '开放段须返回保留、纠偏或缺口。')
+            if disposition == 'fix':
+                corrected = _rewrite(request, part, row.pop('fixed_text'))
+                corrections[part_id] = corrected
                 row['disposition'] = 'accept'
-            else:
-                fields(row, {'disposition'}, {'reason'})
-                if row['disposition'] == 'accept' and quantity_atoms(request, part):
-                    raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
-            row['evidence_refs'] = dict.fromkeys(semantic_source_catalog(request, part), True)
+            elif disposition == 'gap':
+                replacement = row.pop('fixed_text', None)
+                if replacement is None:
+                    row['disposition'] = 'reject'
+                else:
+                    if replacement == part['text']:
+                        if quantity_atoms(request, part):
+                            raise ContractError('audit_numeric_coverage', '缺口说明含未绑定数量。')
+                    else:
+                        corrections[part_id] = _rewrite(request, part, replacement)
+                    row.update(disposition='accept', coverage_excluded=True)
+            elif part['kind'] == 'text' and quantity_atoms(request, part):
+                raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
+            owned = set(part.get('review_claim_refs', part['claim_refs'])) | set(part['requirement_ids'])
+            if part['kind'] in {'style', 'constraint'}:
+                owned.update(part.get('support_refs', []))
+            row['evidence_refs'] = sorted(owned)
             row.setdefault('reason', '本段通过语义审核。' if row['disposition'] == 'accept' else '本段语义未核定。')
         except (ValueError, TypeError, KeyError) as exc:
-            errors[part['part_id']] = {'code': getattr(exc, 'code', 'audit_return_schema'), 'reason': str(exc)}
-    for slot, part in coverage_slots(request).items():
-        row = coverage.get(slot)
-        if not part.get('request_root') or not isinstance(row, dict):
-            continue
-        try:
-            fields(row, {'outcomes'}, {'reason'})
-            outcomes = row['outcomes']
-            duties = _obligations(request, part)
-            if not isinstance(outcomes, dict) or not outcomes:
-                raise ContractError('audit_obligations', '原义务核对须为非空的义务结果表。')
-            unknown = set(outcomes) - set(duties)
-            if unknown:
-                raise ContractError('audit_obligation_origin', '义务结果必须使用宿主列出的原义务身份。')
-            owned = set(part.get('support_refs', []))
-            supports = {slot_id: True for slot_id, identity in reference_slots(request).items()
-                        if identity in owned}
-            checks = []
-            for key, answer in outcomes.items():
-                if not isinstance(answer, dict):
-                    raise ContractError('audit_obligations', '义务结果须为 kind 与 outcome 的对象。')
-                fields(answer, {'kind', 'outcome'}, {'reason'})
-                duty = duties[key]
-                kind = answer['kind']
-                if kind not in ('result', 'operation', 'explanation', 'presentation'):
-                    raise ContractError('audit_obligations', '义务类别须为 result、operation、explanation 或 presentation。')
-                if duty.get('kind') and duty['kind'] != kind:
-                    raise ContractError('audit_obligation_origin', '义务类别与宿主原义务不一致。')
-                if answer['outcome'] not in OUTCOMES:
-                    raise ContractError('audit_obligations',
-                                        '义务结果须为 satisfied、legitimate_unknown 或 missing。')
-                checks.append({'source': deepcopy(duty['source']), 'kind': kind,
-                               'outcome': answer['outcome'], 'support_refs': dict(supports),
-                               'reason': answer.get('reason') or '本次语义核对。'})
-            row['obligation_checks'] = checks
-            row['disposition'] = 'reject' if any(c['outcome'] == 'missing' for c in checks) else 'accept'
-            row.setdefault('reason', '本次未决原义务已核。' if row['disposition'] == 'accept'
-                           else '本次仍有未交付的原义务。')
-            row['evidence_refs'] = dict(supports)
-            del row['outcomes']
-        except (ValueError, TypeError, KeyError) as exc:
-            errors[part['part_id']] = {'code': getattr(exc, 'code', 'audit_return_schema'), 'reason': str(exc)}
+            errors[part_id] = {'code': getattr(exc, 'code', 'audit_return_schema'), 'reason': str(exc)}
     if errors:
-        request = dict(request, _review_preparation_errors=errors)
+        request['_review_preparation_errors'] = errors
     if corrections:
-        request = dict(request, _review_corrections=corrections)
-    return request, document
+        request['_review_corrections'] = corrections
+    return request, decisions
+
+
+def settle_reviewed_duties(request, verdicts, parts):
+    """Build each coverage trace from actual admitted text and host products."""
+    from .audit import _failed, require_obligation_checks
+    rows = {}
+    for part, duty, groups in _duty_bindings(request):
+        part_id = part['part_id']
+        row = rows.setdefault(part_id, {'disposition': 'accept', 'reason': '原义务由已保留正文及实际交付结算。',
+                                        'obligation_checks': [], 'evidence_refs': []})
+        retained = {purpose: [ref for ref in ids if verdicts[ref]['disposition'] == 'accept'
+                              and not verdicts[ref].get('coverage_excluded')]
+                    for purpose, ids in groups.items()}
+        supports = [ref for ids in retained.values() for ref in ids]
+        kind = duty.get('kind') or 'explanation'
+        if kind in {'result', 'operation', 'presentation'}:
+            supports.extend(ref for ref in part.get('support_refs', ()) if ref not in parts)
+        satisfied = bool(supports) and all(retained.get(purpose) for purpose in duty.get('purposes', ()))
+        row['obligation_checks'].append({'source': duty['source'], 'kind': kind,
+            'outcome': 'satisfied' if satisfied else 'missing', 'support_refs': list(dict.fromkeys(supports)),
+            'reason': '实际交付已保留。' if satisfied else '未保留与此项原义务对应的完整交付。'})
+        row['evidence_refs'].extend(ref for ref in supports if ref not in row['evidence_refs'])
+        if not satisfied:
+            row['disposition'] = 'reject'
+            gaps = [verdicts[ref]['reason'] for ids in groups.values() for ref in ids
+                    if verdicts[ref]['disposition'] == 'reject']
+            if gaps:
+                row['reason'] = gaps[0]
+            elif row['reason'] == '原义务由已保留正文及实际交付结算。':
+                row['reason'] = '本次仍有未交付的原义务。'
+    for part_id, row in rows.items():
+        part = parts[part_id]
+        if part.get('request_root'):
+            try:
+                require_obligation_checks(request, part, row, parts, verdicts)
+            except (ValueError, TypeError, KeyError) as exc:
+                rows[part_id] = _failed(row, exc, ['obligation_checks'] + getattr(exc, 'path', []))
+    return rows

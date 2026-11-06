@@ -24,7 +24,7 @@ def sdk(value):
 def test_diag12_complete_original_sdk_responses_and_publication_boundary(number):
     from data_agent.llm.client import LLMClient, StreamComplete
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.audit import admit_review, review_parts
+    from tests.support.audit_return import admit_review, review_parts
     folder = Path('tests/fixtures/s5-refactor-diag12')
     manifest = json.loads((folder/'manifest.json').read_text('utf-8'))
     def read(name):
@@ -136,7 +136,7 @@ def test_required_statistics_keep_their_meaning_without_model_restatement(engine
     from tests.test_s5_typed_terminal import _computed, _submission
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     loop, _ = engine
     frame = _computed(loop)
     draft = prepare_terminal_draft(loop, _submission(frame))
@@ -173,7 +173,7 @@ def test_first_request_style_and_rewrite_have_distinct_baseline_requirements(eng
 def test_original_request_coverage_cannot_be_defined_away_by_selected_deliveries():
     from tests.test_trusted_publication_pipeline import claim, requirement, snapshot
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.support.audit_return import bind
     original = '请交付记录数和amount总额。'
     req = {**requirement('original', claims=['rows']), 'source_request':original}
@@ -226,7 +226,7 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
 def test_diag11_complete_sdk_response_typed_authority_and_original_verdicts(number,text_length):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.audit import admit_review,review_parts
+    from tests.support.audit_return import admit_review, review_parts
     wire=original(f'{number:04}-request.json'); envelope=original(f'{number:04}-response.json')
     request=json.loads(wire['messages'][-1]['content'])
     seen=[]
@@ -261,7 +261,7 @@ def test_diag11_original_complete_main_stream_keeps_proposal_and_part_ownership(
     from data_agent.llm.client import LLMClient,StreamComplete
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from jsonschema import Draft7Validator
     wire=original('0006-request.json'); chunks=original('0006-response.json')
     client=LLMClient(model_id='private/diag11-offline',max_tokens=4096,
@@ -286,7 +286,7 @@ def test_diag11_original_complete_main_stream_keeps_proposal_and_part_ownership(
 def test_style_whole_answer_review_is_required_without_duplicate_content_refs(style_verdict):
     from tests.test_trusted_publication_pipeline import claim,requirement,snapshot
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.support.audit_return import bind
     source=requirement('source',claims=['fact'])
     style={**requirement('style'),'source_request':'改写给业务负责人，保留数字和限制',
@@ -310,7 +310,7 @@ def test_style_whole_answer_review_is_required_without_duplicate_content_refs(st
 
 def test_original_misaccepted_sentences_reach_same_audit_with_actual_method_authority():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.support.audit_return import bind
     answer=original('answer-2.json'); host=HostSnapshot(encode(answer['source_snapshot']))
     request=json.loads(original('0007-request.json')['messages'][-1]['content'])

@@ -6,11 +6,12 @@ from pathlib import Path
 import pytest
 from tests.test_trusted_publication_semantics import engine
 
-from data_agent.agent.publication.audit import (
-    AUDIT_REQUEST_SCHEMA, admit_review, review_frame, reference_slots, review_parts, review_view,
-)
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame, reference_slots
+from tests.support.audit_return import admit_review, review_parts
+from data_agent.agent.publication.historical_audit import review_view
 from data_agent.agent.publication.contracts import ContractError, digest, encode
-from data_agent.agent.publication.review_contract import quantity_atoms, RETURN_SCHEMA
+from data_agent.agent.publication.review_contract import quantity_atoms
+from data_agent.agent.publication.historical_review_contract import RETURN_SCHEMA
 from data_agent.agent.publication.answer_references import part_reference_catalog
 from data_agent.llm.client import Response, ToolCall, bind_request_purpose, bind_request_frame
 from tests.support.audit_return import bind as bind_review
@@ -43,15 +44,14 @@ def envelope(q,decisions,coverage=None):
     from tests.support.review_contract_author import current_text_wire, current_coverage_wire
     from data_agent.agent.publication.audit import decision_slots, coverage_slots
     slots=decision_slots(q)
-    from tests.support.review_contract_author import v6_live, v6_coverage, v6_decision
-    live=v6_live(q)
-    authored={key:(v6_decision(current_text_wire(q,slots[key],value)) if live else
-                   current_text_wire(q,slots[key],value)) if key in slots and slots[key]['kind']=='text'
-              else (v6_decision(value) if live else deepcopy(value))
-              for key,value in decisions.items()}
+    from tests.support.review_contract_author import live_verdict, segment_verdict
+    if live_verdict(q):
+        return {'command':'submit_review','decisions':{
+            key: segment_verdict(value) for key,value in decisions.items()}}
+    authored={key:current_text_wire(q,slots[key],value) if key in slots and slots[key]['kind']=='text'
+              else deepcopy(value) for key,value in decisions.items()}
     roots=coverage_slots(q)
-    checked={key:(v6_coverage(q,roots[key],value) if live else current_coverage_wire(roots[key],value))
-             if key in roots else deepcopy(value)
+    checked={key:current_coverage_wire(roots[key],value)
              for key,value in (coverage or {}).items()}
     return {'command':'submit_review','decisions':authored,'coverage':checked}
 
@@ -249,7 +249,7 @@ def test_invalid_partition_does_not_rewrite_text_or_clear_an_independent_parent(
 
 def test_offered_current_schema_and_envelope_are_the_same_one_shot_contract():
     from jsonschema import Draft7Validator
-    from data_agent.agent.publication.audit import json_review_schema
+    from data_agent.agent.publication.historical_audit import json_review_schema
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from types import SimpleNamespace as NS
@@ -273,7 +273,7 @@ def test_offered_current_schema_and_envelope_are_the_same_one_shot_contract():
 
 
 def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary_support(engine):
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from tests.test_trusted_publication_runtime import request as original_request,draft
     from data_agent.agent.publication.audit import decision_slots,coverage_slots

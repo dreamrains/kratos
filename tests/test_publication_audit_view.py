@@ -12,7 +12,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import encode,digest
 from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
-from data_agent.agent.publication.service import PublicationService
+from tests.support.audit_return import HistoricalPublicationService as PublicationService
 from data_agent.session.history import load_canonical_history,load_session
 from tests.test_trusted_publication_runtime import request,draft
 from tests.test_trusted_publication_semantics import engine,execute

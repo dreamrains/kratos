@@ -6,7 +6,7 @@ from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
 from tests.test_answer_content_coverage import _change
 from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
-from data_agent.agent.publication.service import PublicationService
+from tests.support.audit_return import HistoricalPublicationService as PublicationService
 
 
 def _accepted(loop):

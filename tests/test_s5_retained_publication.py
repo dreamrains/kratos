@@ -10,7 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from data_agent.agent.publication.contracts import digest, encode
-from data_agent.agent.publication.service import PublicationService
+from tests.support.audit_return import HistoricalPublicationService as PublicationService
 from tests.support.audit_return import bind
 from tests.test_trusted_publication_pipeline import claim, requirement, snapshot, draft, text_part, outcomes
 from tests.test_trusted_publication_semantics import engine
@@ -79,7 +79,9 @@ def test_optional_bad_reference_does_not_poison_independent_completed_coverage()
 
 
 def test_actual_audit_sdk_limits_support_to_this_body_and_retains_quality_reason():
-    from data_agent.agent.publication.audit import admit_review, review_frame, json_review_schema, review_view, review_parts
+    from tests.support.audit_return import admit_review, review_parts
+    from data_agent.agent.publication.audit import review_frame
+    from data_agent.agent.publication.historical_audit import json_review_schema, review_view
     from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
     from jsonschema import Draft7Validator

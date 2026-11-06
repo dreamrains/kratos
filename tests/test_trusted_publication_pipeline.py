@@ -56,7 +56,7 @@ def accept_all(request):
 
 
 def publish(snap, raw, auditor=None):
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     return PublicationService(snap, auditor=auditor).publish(raw).as_dict()
 
 
@@ -175,7 +175,7 @@ def test_model_knowledge_label_cannot_bypass_review_when_result_context_exists()
 
 
 def test_review_is_once_per_turn_and_repeat_publication_is_idempotent():
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     calls = []
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["interpretation"])])
     service = PublicationService(snap, auditor=lambda req: calls.append(req) or accept_all(req))
@@ -437,7 +437,8 @@ def test_local_protocol_fault_preserves_independent_explanation(bad):
 
 @pytest.mark.parametrize("mode", ["accept", "capacity", "oversized_response"])
 def test_audit_large_required_input_uses_client_capacity_and_keeps_parse_bound(mode):
-    from data_agent.agent.publication.audit import MAX_AUDIT_BYTES, review_parts
+    from data_agent.agent.publication.audit import MAX_AUDIT_BYTES
+    from tests.support.audit_return import review_parts
     from data_agent.agent.publication.contracts import encode
     from data_agent.llm.request_policy import RequestCapacityError
     request={"snapshot_digest":"sha256:source", "draft_digest":"sha256:draft",
@@ -473,7 +474,7 @@ def test_s4_reviewed_gap_guidance_keeps_host_status_and_one_existing_audit(gap_s
         {"requirement_ids":["r1"],"parts":[text_part("当前同范围分母尚未核定。", "limitation"),
             text_part("补充同范围分母并确认口径后再重算。", "conditional_action")]},
         {"requirement_ids":["r2"],"parts":[{"kind":"claim","ref":"total"}]}]}, ensure_ascii=False)
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     service = PublicationService(snap, auditor=reviewer)
     answer = service.publish(raw).as_dict()
     assert service.publish(raw).as_dict() == answer and len(calls) == 1

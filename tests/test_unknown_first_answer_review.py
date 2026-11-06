@@ -263,20 +263,20 @@ class _FixedFirstAnswer:
         if self.unavailable:
             return Response(text='Fixed unavailable review; no typed decision was returned.')
         decisions = {}
+        assert self.request == ''.join(request['duties'].values())
         for slot, part in request['parts'].items():
             assert part['kind'] == 'text'
-            rejected = self.case == 'false_1200'
-            if rejected:
+            if self.case == 'false_1200':
                 assert part['text'] == FALSE_TOTAL
-            decisions[slot] = {'disposition': 'reject' if rejected else 'accept',
-                               'reason': 'Fixed review of the original open text.'}
-        slot, root = next(iter(request['coverage'].items()))
-        assert root['root'] and self.request == ''.join(o['text'] for o in root['obligations'])
-        outcomes = {o['id']: {'kind': o.get('kind') or self.kind, 'outcome': self.outcome}
-                    for o in root['obligations']}
-        return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions, 'coverage': {
-            slot: {'outcomes': outcomes, 'reason': 'Fixed original input oracle.'}
-        }}, ensure_ascii=False))
+            if self.case in {'honest_gap', 'false_1200'}:
+                decisions[slot] = {'disposition': 'gap',
+                    'reason': HONEST_GAP if self.case == 'honest_gap' else '原始订单表未读取，所报金额无依据。'}
+                if self.case == 'honest_gap':
+                    decisions[slot]['fixed_text'] = HONEST_GAP
+            else:
+                decisions[slot] = {'disposition': 'accept', 'reason': 'Fixed review of the original open text.'}
+        return Response(text=json.dumps({'command':'submit_review', 'decisions':decisions}, ensure_ascii=False))
+
 
     def stream_chat_structured(self, *args, **kwargs):
         from data_agent.llm.client import StreamComplete
@@ -351,8 +351,8 @@ def test_one_review_corrects_open_text_before_formal_delivery(engine, fault):
             document = json.loads(ordinary.text)
             slot, = document['decisions']
             body = '留存率是37%。' if fault == 'unsupported_number' else corrected
-            document['decisions'][slot] = {'disposition':'correct', 'reason':'纠正分母和观察窗定义。',
-                                           'text':body}
+            document['decisions'][slot] = {'disposition':'fix', 'reason':'纠正分母和观察窗定义。',
+                                            'fixed_text':body}
             if fault == 'mixed_original_proof':
                 document['decisions'][slot]['quantity_bindings'] = [{'token':'n0','run':{'ref':'old'}}]
             return Response(text=json.dumps(document, ensure_ascii=False))
@@ -388,18 +388,18 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     _install(loop, author, client_route)
     body = _run(loop, author.request, streaming)
     state = loop.context.analysis_state
-    assert len(author.main_views) == 1 and len(author.audit_requests) == 1
+    expected_reviews = int(case != 'empty')
+    assert len(author.main_views) == 1 and len(author.audit_requests) == expected_reviews
     assert len(author.authorization_requests)==1
-    assert loop._publication_audit_used is True
+    assert bool(getattr(loop, '_publication_audit_used', False)) == bool(expected_reviews)
     assert not state.tool_receipts and not state.pending_confirmations and not state.analysis_plan
     assert state.route_proposals == [{"id": "old_route", "label": "Revenue trend", "direction": "trend"}]
     assert loop.context.workspace.get("orders").equals(source)
     roots = [r for r in state.answer_requirements if r.get("request_root")]
     assert len(roots) == 1 and roots[0]["original_text"] == author.request
-    reviewed = author.audit_requests[0]
-    reviewed_root, = [p for p in reviewed["coverage"].values() if p["root"]]
-    assert ''.join(o["text"] for o in reviewed_root["obligations"]) == author.request
-    assert reviewed_root["source_turn"] == roots[0]["source_message_ref"]
+    if expected_reviews:
+        reviewed, = author.audit_requests
+        assert ''.join(reviewed['duties'].values()) == author.request
     assert public_request_original(author.main_views[0])[1] == author.request
     assert len(state.accepted_answers) == 1
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -416,11 +416,11 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     if case == "false_1200":
         assert FALSE_TOTAL not in body and "1200" not in body
     if case == "empty":
-        assert not [p for p in reviewed["parts"].values() if p["kind"] == "text"]
+        assert answer["audit_status"] == "incomplete"
     if case == "review_unavailable":
         assert answer["audit_status"] == "unavailable" and CONCEPT_TEXT not in body
     assert read_answer(loop.session_id, state.accepted_answers[-1]) == answer
-    assert len(author.audit_requests) == 1, "Reading AcceptedAnswer adds no review"
+    assert len(author.audit_requests) == expected_reviews, "Reading AcceptedAnswer adds no review"
 
 
 @pytest.mark.parametrize("client_route", ["direct", "sdk"])

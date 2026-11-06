@@ -51,7 +51,7 @@ def test_complete_diag20_sdk_originals_replay(number):
 
 def test_exact_diag20_publisher_original_cannot_sign_missing_business_contract():
     from data_agent.agent.publication.contracts import HostSnapshot, encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     old=json.loads(original('sessions/fc66f78b490c/analyses/answer_4941a05c3f47a205f2868fb5.json'))
     review=json.loads(json.loads(original('provider-requests/0012-request.json'))['messages'][-1]['content'])
     sections=[]
@@ -60,7 +60,7 @@ def test_exact_diag20_publisher_original_cannot_sign_missing_business_contract()
             'parts':[{k:v for k,v in node.items() if k not in ('part_id','requirement_ids')}]})
     response=sdk_response(12)
     def original_review(request):
-        from data_agent.agent.publication.audit import admit_review
+        from tests.support.audit_return import admit_review
         return admit_review(request,response)
     answer=PublicationService(HostSnapshot(encode(old['source_snapshot'])),auditor=original_review).publish(
         encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).as_dict()
@@ -79,7 +79,7 @@ def replacement_review(request):
     return bind(request,document(request,rows))
 
 def test_review_accept_cannot_complete_missing_source_transition(engine):
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     req=dict(requirement(claims=['total'],purposes=['interpretation']),request_root=True,
         source_request='同一业务改用v2并保留v1历史',business_context={
             'original_request':'同一业务改用v2并保留v1历史','current_request':'同一业务改用v2并保留v1历史',

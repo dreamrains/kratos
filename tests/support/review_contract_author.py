@@ -43,7 +43,7 @@ def _unit_span(request, part, unit, cursor):
     if isinstance(source, dict) and set(source) == {'start', 'end'}:
         start, end = source['start'], source['end']
     elif isinstance(source, dict) and set(source) == {'first', 'last'}:
-        from data_agent.agent.publication.review_contract import proposed_units
+        from data_agent.agent.publication.historical_review_contract import proposed_units
         offered = {item['id']: item['source'] for item in proposed_units(request, part)}
         if (not isinstance(source['first'], str) or not isinstance(source['last'], str)
                 or source['first'] not in offered or source['last'] not in offered):
@@ -92,7 +92,7 @@ def current_text_wire(request, part, row):
     duplicate quantities and unknown fields stay invalid instead of disappearing.
     """
     from data_agent.agent.publication.audit import reference_slots
-    from data_agent.agent.publication.review_sources import semantic_source_catalog
+    from data_agent.agent.publication.historical_audit import semantic_source_catalog
     catalog = semantic_source_catalog(request, part)
     by_ref = {item['ref']: handle for handle, item in catalog.items()}
     aliases = reference_slots(request)
@@ -195,41 +195,17 @@ def selected_reference(request, part, claim_id, path, *, kind='quantity'):
     return 'invalid_fixture_reference:' + encode({'kind': kind, 'claim_id': claim_id, 'path': path})
 
 
-def v6_live(request):
-    """Whether the request rides the live verdict-protocol wire (v6)."""
-    from data_agent.agent.publication import live_review
-    return request.get('wire_protocol') == live_review.PROTOCOL
+def live_verdict(request):
+    from data_agent.agent.publication.live_review import PROTOCOL
+    return request.get('wire_protocol') == PROTOCOL
 
 
-def v6_decision(row):
-    """Minimal live verdict row: dispositions only, host owns evidence."""
-    keep = ('disposition', 'reason', 'text', 'relation', 'limitations')
-    return {key: deepcopy(row[key]) for key in keep if key in row}
-
-
-def v6_coverage(request, part, row):
-    """Convert authored span checks into outcomes over host obligation ids."""
-    from copy import deepcopy
-    from data_agent.agent.publication import live_review
-    duties = live_review._obligations(request, part)
-    outcomes = {}
-    for check in row.get('obligation_checks', []):
-        if not isinstance(check, dict):
-            continue
-        span, kind, outcome = check.get('source'), check.get('kind'), check.get('outcome')
-        key = None
-        for oid, duty in duties.items():
-            if span is not None and duty.get('source') == span and (duty.get('kind') or kind) == (duty.get('kind') or kind):
-                key = oid
-                break
-        if key is None:
-            for oid, duty in duties.items():
-                duty_span = duty.get('source') or {}
-                if (span is not None and duty_span.get('start') == span.get('start')
-                        and duty_span.get('end') == span.get('end')):
-                    key = oid
-                    break
-        assert key is not None, ('authored check has no matching host obligation', check)
-        outcomes[key] = {'kind': kind or duties[key].get('kind') or 'explanation',
-                         'outcome': outcome}
-    return {'outcomes': outcomes, 'reason': row.get('reason', '固定作者按宿主枚举义务作答。')}
+def segment_verdict(row):
+    """Translate an explicit fixed-author decision, leaving legacy wire tests alone."""
+    keep = ('disposition', 'reason', 'relation', 'limitations')
+    verdict = {key: deepcopy(row[key]) for key in keep if key in row}
+    if verdict.get('disposition') == 'correct':
+        verdict.update(disposition='fix', fixed_text=row['text'])
+    elif verdict.get('disposition') in {'reject', 'unassessed'}:
+        verdict['disposition'] = 'gap'
+    return verdict

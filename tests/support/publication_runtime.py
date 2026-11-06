@@ -9,7 +9,7 @@ _native_scope_guard = _NativeScopeLoop._current_task_scope_guard
 
 def is_publication_review(system):
     """Recognize the declared review purpose, not incidental prose in main."""
-    from data_agent.agent.publication.audit import AUDIT_INSTRUCTIONS
+    from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     return isinstance(system, str) and (system in {AUDIT_INSTRUCTIONS, INSTRUCTIONS}
         or system.startswith('审核数据相关开放片段'))
@@ -369,26 +369,17 @@ class _NativeProductModel:
         """Explicit test-author decision in the same original audit, no extra call."""
         return decision
     def review_live(self, view):
-        """Fixed transport witness answering the host-enumerated obligations."""
+        """Fixed transport verdicts. Test-specific semantics stay in the test."""
         from data_agent.llm.client import Response
         self.audit_requests.append(deepcopy(view))
         decisions = {}
         for slot, part in view['parts'].items():
+            row = {'disposition': 'gap' if self.expected_result_available is False else 'accept',
+                   'reason': '固定作者验证开放段传输'}
             if part['kind'] == 'hypothesis':
-                decisions[slot] = {'disposition': 'accept', 'relation': 'unresolved',
-                                   'limitations': [], 'reason': '固定作者验证候选传输'}
-            else:
-                decisions[slot] = {'disposition': 'accept', 'reason': '固定作者验证开放段传输'}
-        coverage = {}
-        for slot, scope in view['coverage'].items():
-            if not scope.get('root'):
-                continue
-            missing = self.expected_result_available is False
-            outcomes = {row['id']: {'kind': row.get('kind') or self.expected_root_kind,
-                                    'outcome': 'missing' if missing else self.expected_root_outcome}
-                        for row in scope['obligations']}
-            coverage[slot] = {'outcomes': outcomes, 'reason': '固定作者按宿主枚举义务作答'}
-        return Response(text=encode({'command':'submit_review', 'decisions': decisions, 'coverage': coverage}))
+                row.update(relation='unresolved', limitations=[])
+            decisions[slot] = row
+        return Response(text=encode({'command':'submit_review', 'decisions': decisions}))
 
     def chat_once(self,messages,system='',response_format=None,**kw):
         assert response_format=={'type':'json_object'}

@@ -87,7 +87,9 @@ def test_core_domain_operations_are_in_actual_first_sdk_view(engine):
     assert all(definitions[n]['parameters']==registry.get(n).argument_schema() for n in required)
 
 def test_diag19_original_review_is_readonly_and_current_return_preserves_same_owner_fact():
-    from data_agent.agent.publication.audit import AuditSubmission,audit_tool_definition,review_parts
+    from data_agent.agent.publication.audit import AuditSubmission
+    from data_agent.agent.publication.historical_audit import audit_tool_definition
+    from tests.support.audit_return import review_parts
     from data_agent.agent.publication.contracts import digest,encode
     request,response=review19()
     assert list(Draft7Validator(audit_tool_definition(request)['parameters']).iter_errors(response))
@@ -102,7 +104,8 @@ def test_diag19_original_review_is_readonly_and_current_return_preserves_same_ow
 
 @pytest.mark.parametrize('ref',['foreign-session-fact','other-business-fact'])
 def test_review_scope_does_not_become_all_visible_or_cross_business_evidence(ref):
-    from data_agent.agent.publication.audit import AuditSubmission,review_parts
+    from data_agent.agent.publication.audit import AuditSubmission
+    from tests.support.audit_return import review_parts
     from data_agent.agent.publication.contracts import digest,encode
     request,response=review19()
     if ref=='other-business-fact':
@@ -119,7 +122,7 @@ def test_review_scope_does_not_become_all_visible_or_cross_business_evidence(ref
 
 def test_original_repeated_gap_is_host_body_and_new_publish_has_one_original_request_block():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_s5_retained_publication import fixed_review
     state=original('sessions/c273ae2101fe/analysis_state.json')
     ref=state['accepted_answers'][-1]

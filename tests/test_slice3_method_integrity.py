@@ -2957,7 +2957,8 @@ class _HOriginalPublicReview:
         from tests.support.execution_authorization import is_authorization_request
         if is_authorization_request(tools):return self.front.chat(messages,system=system,tools=tools,**kwargs)
         from tests.support.audit_return import document,response
-        from data_agent.agent.publication.audit import AUDIT_INSTRUCTIONS,review_evidence_refs
+        from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
+        from data_agent.agent.publication.audit import review_evidence_refs
         from copy import deepcopy
         assert system==AUDIT_INSTRUCTIONS
         q=json.loads(messages[-1]['content']);self.audit_requests.append(deepcopy(q));assert len(self.audit_requests)==1
@@ -6164,7 +6165,7 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     from types import SimpleNamespace
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine;frame,code,literal,texts=_original_cp_numeric_input();loop.context.workspace.add('numeric_source',frame);good,bad=texts[case]
@@ -6258,7 +6259,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     from copy import deepcopy
     from tests.support.execution_authorization import FixedAuthorizationClient,is_authorization_request
     from tests.support.audit_return import document,response
-    from data_agent.agent.publication.audit import AUDIT_INSTRUCTIONS
+    from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
     from data_agent.agent.hypotheses import hydrate_hypothesis_refs
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.facts import load_receipt_result

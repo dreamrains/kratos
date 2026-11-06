@@ -13,7 +13,9 @@ FIXTURE = Path('tests/fixtures/s5rf02-m01')
 
 def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_valid():
     import hashlib
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, admit_review, review_frame, json_review_schema, review_parts
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+    from tests.support.audit_return import admit_review, review_parts
+    from data_agent.agent.publication.historical_audit import json_review_schema
     from data_agent.agent.publication.contracts import ContractError, encode
     from data_agent.llm.client import Response, ToolCall, bind_request_purpose, bind_request_frame
     from jsonschema import Draft7Validator

@@ -115,7 +115,7 @@ class TestUnitPollutionIsReceiptBound:
         return snapshot,claim
 
     def _answer(self,snapshot,claim,text,disposition,extra=None):
-        from data_agent.agent.publication.service import PublicationService
+        from tests.support.audit_return import HistoricalPublicationService as PublicationService
         from data_agent.agent.publication.contracts import encode
         row=snapshot.as_dict()["requirements"][0]
         parts=[{"kind":"claim","ref":claim["id"]},{"kind":"text","purpose":"interpretation","text":text,"claim_refs":[claim["id"]]}]
@@ -161,7 +161,7 @@ class TestUnitPollutionIsReceiptBound:
     def test_non_currency_word_elements_do_not_trigger(self,engine):
         from tests.test_trusted_publication_runtime import request
         from data_agent.agent.publication.runtime import snapshot_for_turn
-        from data_agent.agent.publication.service import PublicationService
+        from tests.support.audit_return import HistoricalPublicationService as PublicationService
         from data_agent.agent.publication.contracts import encode
         loop,_=engine
         request(loop,"说明数据列与数组元素的区别",kind="knowledge")

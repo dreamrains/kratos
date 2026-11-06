@@ -6,12 +6,12 @@ import pytest
 from data_agent.agent.publication.answer_references import (
     compile_runs, part_reference_catalog,
 )
-from data_agent.agent.publication.audit import (
-    AUDIT_REQUEST_SCHEMA, admit_review, audit_tool_definition, reference_slots,
-    review_parts, review_view,
-)
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, reference_slots
+from tests.support.audit_return import admit_review, review_parts
+from data_agent.agent.publication.historical_audit import audit_tool_definition, review_view
 from data_agent.agent.publication.contracts import ContractError, digest, encode
-from data_agent.agent.publication.review_contract import RETURN_SCHEMA, quantity_atoms
+from data_agent.agent.publication.historical_review_contract import RETURN_SCHEMA
+from data_agent.agent.publication.review_contract import quantity_atoms
 from data_agent.llm.client import Response
 from tests.support.audit_return import bind as bind_review
 
@@ -251,7 +251,7 @@ def test_ordinary_noncurve_prose_does_not_acquire_a_new_per_number_gate():
 
 def test_free_percentage_point_expression_keeps_its_own_display_constraints():
     from jsonschema import Draft7Validator
-    from data_agent.agent.publication.review_contract import quantity_binding_schema
+    from data_agent.agent.publication.historical_review_contract import quantity_binding_schema
     q = request('变化45个百分点。')
     q['claims'][0]['target']['curve_scale_binding'] = {'unit': 'proportion'}
     binding = {'token': 'n0', 'run': {
@@ -274,7 +274,7 @@ def test_free_percentage_point_expression_keeps_its_own_display_constraints():
 
 
 def test_host_unit_ranges_merge_without_rewriting_the_original_or_granting_candidates():
-    from data_agent.agent.publication.review_contract import proposed_units
+    from data_agent.agent.publication.historical_review_contract import proposed_units
     q = request('合法解释。原值0.55，尺度未知。')
     before = deepcopy(q)
     offered = proposed_units(q,q['parts'][0])

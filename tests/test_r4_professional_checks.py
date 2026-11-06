@@ -98,7 +98,7 @@ def _check(text=GOOD_GATE,kind='action_threshold'):
 
 def _review(request,checks,mutate=None):
     from tests.support.audit_return import document,bind
-    from data_agent.agent.publication.audit import review_parts
+    from tests.support.audit_return import review_parts
     raw=document(request,[{'part_id':'p','disposition':'accept','reason':'Fixed explicit professional witness.',
         'evidence_refs':request['parts'][0]['requirement_ids']+request['parts'][0]['claim_refs'],
         'professional_checks':checks}])
@@ -200,7 +200,8 @@ def test_current_text_cannot_use_old_missing_professional_field_or_change_host_s
 
 
 def test_historical_audit_tuple_cannot_bind_a_current_v6_request():
-    from data_agent.agent.publication.audit import AuditSubmission,review_parts
+    from data_agent.agent.publication.audit import AuditSubmission
+    from tests.support.audit_return import review_parts
     from data_agent.agent.publication.contracts import digest,encode
     from tests.support.audit_return import document
     current=_request();old=deepcopy(current);old['schema']='publication_audit_request.v5'
@@ -299,7 +300,9 @@ def test_same_project_scalar_in_rule_and_comparison_is_not_an_interval(rhs):
 def test_current_sdk_schema_requires_professional_fields_without_an_extra_review():
     from types import SimpleNamespace as NS
     from jsonschema import Draft7Validator
-    from data_agent.agent.publication.audit import json_review_schema,review_view,admit_review,review_frame,review_parts,AUDIT_INSTRUCTIONS,AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.historical_audit import json_review_schema, review_view, AUDIT_INSTRUCTIONS
+    from tests.support.audit_return import admit_review, review_parts
+    from data_agent.agent.publication.audit import review_frame, AUDIT_REQUEST_SCHEMA
     from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
     from tests.support.audit_return import document

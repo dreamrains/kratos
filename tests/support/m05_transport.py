@@ -24,7 +24,7 @@ class ExplicitAuthorizationTransport:
         from tests.support.execution_authorization import is_authorization_request,authorization_response
         tools=kwargs.get('tools')
         front=is_authorization_request(tools)
-        from data_agent.agent.publication.audit import AUDIT_INSTRUCTIONS
+        from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
         system=kwargs['messages'][0]['content']
         role='authorization' if front else 'audit' if system==AUDIT_INSTRUCTIONS else 'main'
         self.physical_calls.append({'role':role,'stream':bool(kwargs.get('stream')),
@@ -100,7 +100,7 @@ class M05Transport:
         text, calls = "", []
         product_contracts = []
         from tests.support.execution_authorization import is_authorization_request,authorization_response
-        from data_agent.agent.publication.audit import AUDIT_INSTRUCTIONS
+        from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
         if is_authorization_request(kwargs.get('tools')):
             request=json.loads(messages[-1]['content'])
             from copy import deepcopy

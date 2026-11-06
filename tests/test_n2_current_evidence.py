@@ -53,11 +53,8 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == producers
     assert len(follow.audit_requests) == 1
     q, = follow.audit_requests
-    assert q['claims'] == [] and len(q['coverage']) == 1
-    current = next(r for r in answer['source_snapshot']['requirements'] if r.get('source_request') == '好的，继续。')
-    scope, = q['coverage'].values()
-    assert scope['source_turn'] == current['source_turn']
-    assert [o['text'] for o in scope['obligations']] == ['好的，继续。']
+    assert q['claims'] == []
+    assert set(q['duties'].values()) == {'好的，继续。'}
     assert 'requests' not in q
     assert all(not v['claims'] and not v['reusable_products'] and not v['product_slots'] for v in follow.views)
     assert all('body' not in b and 'published_products' not in b
@@ -137,20 +134,11 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
 
         def review_live(self, view):
             self.audit_requests.append(deepcopy(view))
-            from tests.support.gate_evidence import assert_gate1
-            assert_gate1(view, label='M03-rewrite-dispatch')
             decisions = {slot:({'disposition':'accept','relation':'unresolved','limitations':[],
                 'reason':'独立作者核候选边界保留。'} if part['kind']=='hypothesis' else
                 {'disposition':'accept','reason':'独立作者核原产品与描述性边界保留。'})
                 for slot,part in view['parts'].items()}
-            coverage = {}
-            for slot,part in view['coverage'].items():
-                if not part.get('root'):
-                    continue
-                outcomes = {row['id']:{'kind':row.get('kind') or 'presentation','outcome':'satisfied'}
-                            for row in part['obligations']}
-                coverage[slot] = {'outcomes':outcomes,'reason':'原保留交付与本轮重述分别核定。'}
-            return Response(text=json.dumps({'command':'submit_review','decisions':decisions,'coverage':coverage}))
+            return Response(text=json.dumps({'command':'submit_review','decisions':decisions}))
     model = Rewrite()
     loop.client = loop.auxiliary_llm_client = model
     loop.run_turn_structured('以简明方式保留原结果、单位和来源。')
@@ -213,9 +201,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     assert answer['answer_id'] != old['answer_id']
     assert len([r for r in state.tool_receipts if r['tool_name']=='read_file']) == (2 if complete else 1)
     assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==1
-    assert len(model.audit_requests) == 1
-    from tests.support.gate_evidence import assert_gate1
-    assert_gate1(model.audit_requests[0], label='M03-six-source-dispatch')
+    assert len(model.audit_requests) == int(complete)
     original_ids={c['id'] for c in old['source_snapshot']['claims']}
     viewed=[{c[0] for c in v['claims']} & original_ids for v in model.views]
     assert not viewed[0] and not viewed[1]

@@ -3,7 +3,7 @@ from tests.test_trusted_publication_pipeline import accept_all
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
 from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
-from data_agent.agent.publication.service import PublicationService
+from tests.support.audit_return import HistoricalPublicationService as PublicationService
 from data_agent.agent.publication.contracts import encode
 from data_agent.agent.publication.requirements import update_requirements
 from data_agent.session.history import save_session,load_canonical_history

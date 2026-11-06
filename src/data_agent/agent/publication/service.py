@@ -56,7 +56,7 @@ def _assembly_origin(node, unit=None):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 consultation_only=False, live_review=False):
+                 consultation_only=False, live_review=True):
         self.snapshot = snapshot
         self.consultation_only = consultation_only
         self.auditor = auditor
@@ -67,6 +67,11 @@ class PublicationService:
         self._review_digest = None
         self._review_result = None
         self._answer_cache = None
+
+    def _evaluate_review(self, request):
+        from .live_review import scoped_request
+
+        return review_parts(scoped_request(request), self.auditor)
 
     def publish(self, raw_draft):
         prepared = raw_draft if isinstance(raw_draft, PreparedDraft) else None
@@ -258,8 +263,6 @@ class PublicationService:
                         anchor = {k:deepcopy(origin[k]) for k in ('source','kind')}
                         if anchor not in anchors: anchors.append(anchor)
             if anchors: part['retained_obligations'] = anchors
-        from .audit import coverage_slots
-        for slot,part in coverage_slots({'parts':request_parts}).items():part['coverage_slot']=slot
         constraint_parts = [{"part_id":"constraint:"+rid,"kind":"constraint","purpose":"constraint",
             "requirement_ids":[rid],"claim_refs":[],"text":req["text"]}
             for rid,req in active.items() if req.get("answer_constraint")]
@@ -311,7 +314,11 @@ class PublicationService:
             if not settled or remainder:
                 review_requests.append(part)
         audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts
-        if audit_parts and requires_review and not self.model_view_issue:
+        if self.live_review and not (open_parts or hypothesis_parts or constraint_parts or style_parts):
+            decisions = {p['part_id']: {'disposition':'unassessed',
+                'reason':'原义务没有可审核的对应正文。'} for p in review_requests}
+            audit_status = 'incomplete' if review_requests else 'not_applicable'
+        elif audit_parts and requires_review and not self.model_view_issue:
             if self._review_digest is None:
                 # Reserve before dispatch so exceptions and malformed replies use
                 # the same one-turn budget as a successful review.
@@ -331,27 +338,8 @@ class PublicationService:
                            "claim_source_labels":{cid: sorted(source_version_labels(claims[cid])) for cid in review_claims},
                            "answer_context":{ "artifacts":[a for aid,a in artifacts.items() if ('artifact',aid) in product_owners],
                                               "effects":[e for eid,e in effects.items() if ('effect',eid) in product_owners],
-                                              "nodes":[n for n in nodes if selected_node(n)],
-                                             "answer_baselines":list({r['answer_baseline']['answer_id']:r['answer_baseline']
-                                                 for r in active.values() if r.get('answer_baseline')}.values()),
-                                             "business_history":list({a['answer_id']:a for r in active.values()
-                                                 for a in r.get('business_answer_baselines',[])}.values())}}
-                if self.live_review:
-                    from .live_review import scoped_request
-                    request = scoped_request(request)
-                else:
-                    # Only offline historical review consumers read this projection.
-                    shared = {}
-                    for req in active.values():
-                        if "source_request" not in req:
-                            continue
-                        text = req["source_request"]
-                        prior = shared.setdefault(req["source_turn"], text)
-                        if prior != text:
-                            raise ContractError("requirement_origin", "同一原用户请求身份存在冲突。")
-                    request["shared_user_requests"] = [
-                        {"source_turn": sid, "text": text} for sid, text in shared.items()]
-                self._review_result = review_parts(request,self.auditor)
+                                              "nodes":[n for n in nodes if selected_node(n)]}}
+                self._review_result = self._evaluate_review(request)
             if self._review_digest == raw_digest:
                 decisions, audit_status = self._review_result
             else:

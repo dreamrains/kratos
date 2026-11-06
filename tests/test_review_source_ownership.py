@@ -4,16 +4,13 @@ from copy import deepcopy
 import pytest
 
 from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
-from data_agent.agent.publication.audit import (
-    AUDIT_REQUEST_SCHEMA, reference_slots, require_professional_checks,
-)
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, reference_slots
+from data_agent.agent.publication.historical_audit import require_professional_checks
 from data_agent.agent.publication.contracts import ContractError, digest
 from tests.support.review_contract_author import selected_reference
-from data_agent.agent.publication.review_contract import require_quantity_bindings
-from data_agent.agent.publication.review_sources import (
-    mechanical_source_refs, semantic_source_catalog, semantic_source_schema,
-    select_semantic_sources,
-)
+from data_agent.agent.publication.historical_review_contract import require_quantity_bindings
+from data_agent.agent.publication.review_sources import mechanical_source_refs
+from data_agent.agent.publication.historical_audit import semantic_source_catalog, semantic_source_schema, select_semantic_sources
 
 
 def request(text='原值与边界。'):

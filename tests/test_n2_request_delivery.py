@@ -45,19 +45,11 @@ class RemainingReview(_NativeProductModel):
             return super().chat(messages, system=system, **kwargs)
         q = json.loads(messages[-1]['content'])
         self.wire.append(q)
-        from tests.support.gate_evidence import assert_gate1
-        assert_gate1(q, label='M01-remainder-dispatch')
         decisions = {slot: ({'disposition': 'accept', 'relation': 'unresolved', 'limitations': [],
                              'reason': 'Independent fixed prose witness.'} if part['kind'] == 'hypothesis' else
                             {'disposition': 'accept', 'reason': 'Independent fixed prose witness.'})
                      for slot, part in q['parts'].items()}
-        coverage = {}
-        for slot, part in q['coverage'].items():
-            outcomes = {row['id']: {'kind': row.get('kind') or 'explanation', 'outcome': 'satisfied'}
-                        for row in part['obligations']}
-            coverage[slot] = {'outcomes': outcomes, 'reason': 'Only the remaining explanation.'}
-        return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions,
-                                         'coverage': coverage}))
+        return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions}))
 
 
 @pytest.mark.parametrize('kind', ['rows', 'sum', 'mixed'])
@@ -91,9 +83,8 @@ def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(e
     if kind == 'mixed':
         q, = reviewer.wire
         assert 'requests' not in q
-        row, = q['coverage'].values()
-        assert [(o['id'], o['text']) for o in row['obligations']] == [('r1', '解释比较前应固定什么口径。')]
-        assert all('记录数' not in o['text'] for part in q['coverage'].values() for o in part['obligations'])
+        assert list(q['duties'].values()) == [
+            '解释比较前应固定什么口径。']
     from data_agent.agent.publication.renderer import claim_text
     extra, = [c for c in answer['source_snapshot']['claims']
               if c['target'].get('statistic') == ('rows' if kind == 'sum' else 'sum')]
@@ -122,7 +113,7 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
     loop.client, loop.auxiliary_llm_client = main, reviewer
     loop.run_turn_structured('报告orders记录数和amount合计。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    assert len(reviewer.audit_requests) == 1
+    assert not reviewer.audit_requests
     assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
     assert any(t['kind'] == 'claim' and t['disposition'] == 'accepted' for t in answer['render_trace'])
     assert not any(t.get('host_obligation_checks') for t in answer['render_trace'])

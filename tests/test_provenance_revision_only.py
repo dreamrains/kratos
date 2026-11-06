@@ -9,7 +9,7 @@ import json
 from tests.test_trusted_publication_semantics import engine, execute
 from tests.test_trusted_publication_runtime import request, draft
 from data_agent.agent.publication.runtime import snapshot_for_turn
-from data_agent.agent.publication.service import PublicationService
+from tests.support.audit_return import HistoricalPublicationService as PublicationService
 from data_agent.agent.publication.contracts import encode
 
 ORIGIN_CLAUSE="这份文件的取值特征表明它是典型模板/占位符特征的数据。"

@@ -10,9 +10,11 @@ from jsonschema import Draft7Validator
 
 from tests.test_trusted_publication_semantics import engine
 from tests.test_single_review_v8 import request, evaluate, row, operands, ratio_bindings
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_view, json_review_schema, coverage_slots
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, coverage_slots
+from data_agent.agent.publication.historical_audit import review_view, json_review_schema
 from data_agent.agent.publication.contracts import encode, digest
-from data_agent.agent.publication.review_contract import quantity_binding_schema, quantity_atoms, continuation_coverage_source
+from data_agent.agent.publication.historical_review_contract import quantity_binding_schema, continuation_coverage_source
+from data_agent.agent.publication.review_contract import quantity_atoms
 from data_agent.agent.publication.answer_references import part_reference_catalog, public_reference_catalog
 
 FIXTURE = Path('tests/fixtures/bounded-handoff-20261104')

@@ -8,7 +8,8 @@ from copy import deepcopy
 from decimal import Decimal
 
 from .contracts import ContractError, digest, encode, strict_loads
-from .review_ranges import range_schema, request_ranges, resolve_range
+from .historical_review_contract import range_schema, resolve_range
+from .review_ranges import request_ranges
 
 
 def _catalog(request, part):
@@ -32,7 +33,8 @@ def _quantity_schema(part, request):
 
 def check_schema(request, part):
     from .audit import reference_slots
-    from .review_contract import proposed_units, literal_evidence
+    from .historical_review_contract import proposed_units
+    from .review_contract import literal_evidence
     from .review_rules import rule_catalog
     from data_agent.tools.eda import constant_window_relation_schema
     catalog = _catalog(request, part)
@@ -82,7 +84,7 @@ def check_schema(request, part):
 def normalize_checks(request, part, checks):
     """Translate public parent positions once, never ask for child offsets."""
     from .audit import reference_slots
-    from .review_contract import proposed_units
+    from .historical_review_contract import proposed_units
     from .numeric_literals import numeric_atoms
     result = deepcopy(checks)
     if not isinstance(result, list):

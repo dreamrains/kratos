@@ -273,7 +273,7 @@ def test_s3_original_e09_cached_publication_refreshes_exact_evidence(engine,chan
  from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
  from data_agent.session.history import load_canonical_history
  from data_agent.agent.publication.contracts import PreparedDraft,ContractError
- from data_agent.agent.publication.service import PublicationService
+ from tests.support.audit_return import HistoricalPublicationService as PublicationService
  loop,cfg=engine;request(loop,'报告当前真实行数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}});rid,_=execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]});first=snapshot_for_turn(loop);before=first.as_dict();old_service=PublicationService(first);loop._publication_service=old_service;assert not getattr(loop,"_publication_audit_used",False)
  receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid);path=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];physical=path.read_bytes()
  if change=='new_receipt':execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})

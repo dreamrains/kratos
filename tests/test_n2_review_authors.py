@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from data_agent.agent.publication.audit import (
-    AUDIT_INSTRUCTIONS, AUDIT_REQUEST_SCHEMA, json_review_schema, review_parts,
-)
+from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS, json_review_schema
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+from tests.support.audit_return import review_parts
 from data_agent.agent.publication.contracts import ContractError, digest, encode
 from tests.support.audit_return import bind, document
 from tests.test_single_review_v8 import request, operands
@@ -73,21 +73,18 @@ def test_live_review_anchors_semantic_verdict_without_model_proofs(fault):
     from data_agent.agent.publication.audit import reference_slots
     from data_agent.agent.publication.live_review import PROTOCOL, scoped_request, review_view
 
-    base = request('比较之前应先核对分组和观察口径。', curve=False, root=True)
-    base['answer_context'] = {'nodes': []}
-    obligation = review_view(scoped_request(deepcopy(base)))['coverage']['request']['obligations'][0]['id']
-    q = deepcopy(base)
-    q['wire_protocol'] = PROTOCOL
+    q = request('比较之前应先核对分组和观察口径。', curve=False, root=True)
+    q = scoped_request(dict(q, answer_context={'nodes': []}))
+    assert review_view(q)['duties'] == {'d0': '说明所需字段和限制。'}
     refs = {identity: slot for slot, identity in reference_slots(q).items()}
-    row = {'disposition': 'accept', 'reason': '固定作者按宿主义务作答。'}
+    row = {'disposition': 'accept', 'reason': '固定作者核对本段原义务。'}
+    raw = {'command': 'submit_review', 'decisions': {'part_0': row}}
     if fault == 'source_map':
         row['semantic_sources'] = {refs['r']: True}
     elif fault == 'old_proof':
         row['professional_checks'] = []
-    answer = {'kind': 'limitation' if fault == 'invented_kind' else 'explanation',
-              'outcome': 'satisfied'}
-    raw = {'command': 'submit_review', 'decisions': {'part_0': row},
-           'coverage': {'request': {'outcomes': {obligation: answer}}}}
+    elif fault == 'invented_kind':
+        raw['coverage'] = {'request': {'outcomes': {'r0': {'kind': 'limitation', 'outcome': 'satisfied'}}}}
     decisions, status = review_parts(q, lambda actual: bind(actual, raw))
     assert (status == 'reviewed') == (fault == 'none'), decisions
     assert (decisions['root']['disposition'] == 'accept') == (fault == 'none')
@@ -112,6 +109,8 @@ def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(f
     if fault == 'wrong_literal':
         part['text'] = part['text'].replace('18.2%', '19.2%')
         part['host_bindings'][0]['text_sha256'] = digest(part['text'])
+    from data_agent.agent.publication.live_review import scoped_request
+    q = scoped_request(q)
     view = review_view(q)
     assert not {'reference_catalog', 'quantity_binding_examples', 'response_contract'} & view.keys()
     assert not {'quantities', 'professional_quantities'} & view['parts']['part_0'].keys()
@@ -120,7 +119,7 @@ def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(f
         row['quantity_bindings'] = []
     elif fault == 'bare_expression':
         row['quantity_bindings'] = {'n0': expression}
-    raw = {'command': 'submit_review', 'decisions': {'part_0': row}, 'coverage': {}}
+    raw = {'command': 'submit_review', 'decisions': {'part_0': row}}
     decisions, status = review_parts(q, lambda actual: bind(actual, raw))
     assert (status == 'reviewed') == (fault in {'none', 'unbound'}), decisions
     if fault == 'none':
@@ -146,13 +145,10 @@ def test_live_correction_keeps_exact_proven_ratio_without_reauthoring_it(keep):
     assert compiled['text'] == part['text']
     part['host_bindings'] = compiled['host_bindings']
     view = review_view(q)
-    from tests.support.gate_evidence import gate1_numbers
-    count, _, _ = gate1_numbers(view)
-    assert count <= 20, 'M02-curve-dispatch claims over bound'
     row = view['parts']['part_0']
     assert row['retained_bindings']['b0'] == '18.2%'
-    raw = {'command': 'submit_review', 'coverage': {}, 'decisions': {'part_0': {
-        'disposition': 'correct', 'text': '当前观测比值为{{' + keep + '}}，未来留存未知。'}}}
+    raw = {'command': 'submit_review', 'decisions': {'part_0': {
+        'disposition': 'fix', 'fixed_text': '当前观测比值为{{' + keep + '}}，未来留存未知。'}}}
     decisions, status = review_parts(q, lambda actual: bind(actual, raw))
     if keep == 'b0':
         assert status == 'reviewed', decisions
@@ -216,7 +212,8 @@ def test_historical_answer_bytes_remain_readable_without_new_write_permission(tm
 @pytest.mark.parametrize('fault', ['same_digest_new_object', 'missing_response_frame', 'missing_expected_frame',
     'foreign_frame', 'main_purpose', 'authorization_purpose', 'changed_request', 'old_echo'])
 def test_current_review_frame_is_host_identity_captured_at_response_creation(fault):
-    from data_agent.agent.publication.audit import admit_review, review_frame
+    from tests.support.audit_return import admit_review
+    from data_agent.agent.publication.audit import review_frame
     from data_agent.llm.client import Response, bind_request_frame, bind_request_purpose
     q=request('完整咨询。',curve=False)
     raw=document(q,[_decision(q)])

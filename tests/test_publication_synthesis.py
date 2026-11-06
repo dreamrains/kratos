@@ -1408,7 +1408,7 @@ def _v2_full_period(engine,*,overlap=False):
 
 # Actual source-backed fixtures shared only by the historical behavior tests.
 from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
-from data_agent.agent.publication.service import PublicationService
+from tests.support.audit_return import HistoricalPublicationService as PublicationService
 from data_agent.agent.publication.contracts import encode
 
 def _host_answer(host,payload=None,*,auditor=None):

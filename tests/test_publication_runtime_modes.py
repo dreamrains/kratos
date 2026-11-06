@@ -23,7 +23,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
     from data_agent.agent.publication.requirements import record_execution_targets
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     monkeypatch.setattr(go.Figure, "to_image", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("offline static unavailable")))
     loop, _ = engine
     material = json.loads(Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m03_delivery_collection"]
@@ -87,7 +87,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
 @pytest.mark.parametrize("scope", ["current", "other_dataset", "wrong_window"])
 def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, scope):
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     import pandas as pd
     loop, _ = engine
     bounds={"datasets":["orders"],"metrics":["amount"]}
@@ -129,7 +129,7 @@ def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, s
 @pytest.mark.parametrize("purpose", ["knowledge", "interpretation", "limitation", "conditional_action"])
 def test_pure_consultation_can_deliver_professional_roles_without_data_execution(engine, purpose):
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     loop, _ = engine
     request(loop, "请说明如何设计促销分析方案及其限制", kind="knowledge")
     snap = snapshot_for_turn(loop); req = snap.as_dict()["requirements"][0]
@@ -157,7 +157,7 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
     from data_agent.agent.confirmation.runtime import build_action_registry, build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from data_agent.session.history import load_canonical_history
     from tests.test_scoped_workspace import _stage3c0b_task
     from data_agent.session.task_manager import task_manager

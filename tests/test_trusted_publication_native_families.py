@@ -110,7 +110,7 @@ def test_grouped_integer_sum_does_not_overflow_original_result(engine):
 ])
 def test_remaining_actual_families_publish_original_results_and_current_sources(engine,tool,args,keys):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     from data_agent.session.history import load_session
     loop,_=engine
@@ -210,7 +210,7 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     # requirement accidentally inherits the model's 128-reference limit.
     from tests.test_publication_synthesis import _curve_actual
     from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_trusted_publication_runtime import draft
     loop,_,rid,result=_curve_actual(engine,days=365,scenarios=False)
     from data_agent.agent.publication.turns import ensure_request_root
@@ -332,7 +332,7 @@ def _oversized_program_review(request,original,*,professional=False):
 def test_original_oversized_required_group_remains_complete_in_model_context(engine,tmp_path):
     # VP-E05 / CP-AC12 / decision50: full program output, not professional proof.
     from data_agent.agent.publication.runtime import publication_prompt
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     loop,original,root,rid,result,host,claim,effect=_oversized_program_output_case(engine,tmp_path)
     assert claim['value']['first']==180 and len(claim['value']['oversized_group'])==280
     assert claim['value']['last_required_group']=={'name':'final','amount':999}
@@ -372,7 +372,7 @@ def test_original_oversized_required_group_remains_complete_in_model_context(eng
 
 
 def test_original_python_output_cannot_satisfy_professional_result_review(engine,tmp_path):
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     loop,original,root,rid,result,host,claim,effect=_oversized_program_output_case(engine,tmp_path)
     audits=[]
     def overclaim(request):
@@ -392,7 +392,7 @@ def test_original_python_output_cannot_satisfy_professional_result_review(engine
 
 def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unassessed(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn,model_publication_context
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine
     request(loop,'当前合计并解释',{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
@@ -1612,7 +1612,7 @@ def test_operation_prior_answer_keeps_effect_identity_and_invalidates_changed_fi
 def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import HostSnapshot
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     loop,_=engine;args={"path":"note.txt","content":"original"}
     native_operation_request(loop,"创建指定文件",["write_file"]);native_tool_receipt(loop,"registry","write_file",args)
     host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["effect_ids"]=[host["effects"][0]["id"]];req["withdrawn"]=True
@@ -2175,7 +2175,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     from data_agent.agent.publication.runtime import snapshot_for_turn,collect_products
     from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
     from data_agent.agent.publication.requirements import selected_business_owners,business_receipt_current
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_native_business_contracts import seed
     from tests.support.audit_return import document
     loop,cfg=engine

@@ -22,7 +22,9 @@ def original(number):
 
 @pytest.mark.parametrize('number,lengths,status', [(5,[732,626],'unavailable'),(7,[541,463],'incomplete')])
 def test_diag10_exact_decisions_keep_length_rejection_and_part_location(number,lengths,status):
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, _audit_document, review_parts, admit_review
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.historical_audit import _audit_document
+    from tests.support.audit_return import review_parts, admit_review
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.llm.client import Response, ToolCall
     from tests.support.audit_return import document, bind
@@ -54,7 +56,9 @@ def test_diag10_exact_decisions_keep_length_rejection_and_part_location(number,l
 
 
 def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, admit_review, review_frame, review_view, review_parts
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+    from tests.support.audit_return import admit_review, review_parts
+    from data_agent.agent.publication.historical_audit import review_view
     from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
     from jsonschema import Draft7Validator
@@ -90,7 +94,8 @@ def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
 
 @pytest.mark.parametrize('fault',['text','mixed','duplicate_json','wrong_tool'])
 def test_audit_channel_never_repairs_or_falls_back(fault):
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, admit_review,review_frame,review_parts
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+    from tests.support.audit_return import admit_review, review_parts
     from data_agent.llm.client import Response,ToolCall,bind_request_frame,bind_request_purpose
     request,_=original(7);request['schema']=AUDIT_REQUEST_SCHEMA
     args='{"decisions":[],"decisions":[]}' if fault=='duplicate_json' else '{"decisions":[]}'
@@ -107,7 +112,7 @@ def test_audit_channel_never_repairs_or_falls_back(fault):
 
 def test_diag10_purpose_and_scope_rejection_are_still_explicit():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     answer=json.loads((FIXTURE/'answer-two.json').read_text('utf-8'))
     host=HostSnapshot(encode(answer['source_snapshot']))  # Historical scope replay, no fresh proof grant.
     active=host.as_dict()['requirements']

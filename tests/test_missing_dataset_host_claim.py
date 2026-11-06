@@ -3,7 +3,7 @@ import json
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
 from data_agent.agent.publication.runtime import snapshot_for_turn
-from data_agent.agent.publication.service import PublicationService
+from tests.support.audit_return import HistoricalPublicationService as PublicationService
 from data_agent.agent.publication.contracts import encode
 
 

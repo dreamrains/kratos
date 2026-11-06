@@ -5,7 +5,7 @@ import pytest
 
 from data_agent.agent.publication.answer_references import part_reference_catalog
 from data_agent.agent.publication.contracts import ContractError, digest, encode
-from data_agent.agent.publication.review_contract import require_quantity_bindings
+from data_agent.agent.publication.historical_review_contract import require_quantity_bindings
 from data_agent.agent.publication.review_quantities import (
     normalize_quantity_choices, quantity_choice_schema, quantity_offer,
 )

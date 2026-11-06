@@ -164,7 +164,7 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
     from tests.test_upload_object_binding import _single_business_upload
     from tests.support.publication_runtime import native_tool_receipt
     from data_agent.agent.publication.runtime import snapshot_for_turn, publication_prompt
-    from data_agent.agent.publication.audit import review_parts
+    from tests.support.audit_return import review_parts
     from tests.support.audit_return import bind, document
     loop, _ = engine
     old, part, _ = _measured_candidate(loop, tmp_path)

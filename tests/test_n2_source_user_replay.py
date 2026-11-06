@@ -16,13 +16,13 @@ import pytest
 from jsonschema import Draft7Validator
 
 from data_agent.agent.publication.answer_references import part_reference_catalog
-from data_agent.agent.publication.audit import (
-    AUDIT_REQUEST_SCHEMA, admit_review, json_review_schema, review_parts,
-)
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+from tests.support.audit_return import admit_review, review_parts
+from data_agent.agent.publication.historical_audit import json_review_schema
 from data_agent.agent.publication.contracts import ContractError, digest, encode
-from data_agent.agent.publication.review_contract import RETURN_SCHEMA, proposed_units
+from data_agent.agent.publication.historical_review_contract import RETURN_SCHEMA, proposed_units
 from data_agent.agent.publication.review_quantities import quantity_offer
-from data_agent.agent.publication.review_sources import semantic_source_catalog
+from data_agent.agent.publication.historical_audit import semantic_source_catalog
 from data_agent.llm.client import Response
 
 

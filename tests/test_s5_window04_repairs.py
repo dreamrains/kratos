@@ -56,7 +56,9 @@ def test_same_archived_early_range_is_not_summarized_again(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("envelope", ["bare", "fence", "crlf", "oversize", "prose", "two_fences", "duplicate", "wrong_digest"])
 def test_audit_accepts_only_one_whole_json_envelope(envelope):
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA,review_parts,admit_review,review_frame,_audit_document
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+    from tests.support.audit_return import review_parts, admit_review
+    from data_agent.agent.publication.historical_audit import _audit_document
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.llm.client import Response,bind_request_frame,bind_request_purpose
     from tests.support.audit_return import document
@@ -110,7 +112,7 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
     from data_agent.agent.analysis_state import AnalysisSessionState
     from data_agent.agent.publication.requirements import update_requirements, bind_requirements, project_requirements
     from data_agent.agent.publication.contracts import HostSnapshot, encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     content = "说明缺口；只给一个补证动作；不要编造已完成结果"
     state = AnalysisSessionState("offline")
     ids = update_requirements(state, history(content), source_ref(content), [

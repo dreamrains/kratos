@@ -26,7 +26,7 @@ def _quantity(text,operation='ratio',result=18.2,unit='percent',indices=(6,0),de
 
 
 def _request(text,unit=None):
-    from data_agent.agent.publication.audit import LEGACY_PROFESSIONAL_SCHEMA as AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.historical_audit import LEGACY_PROFESSIONAL_SCHEMA as AUDIT_REQUEST_SCHEMA
     target={'tool':'curve_fitting','business_product':{'kind':'series'}}
     if unit:target['curve_scale_binding']={'unit':unit,'receipt_id':'component_only'}
     return {'schema':AUDIT_REQUEST_SCHEMA,'parts':[{'part_id':'p','kind':'text',
@@ -39,7 +39,7 @@ def _request(text,unit=None):
 
 
 def _review(q,check):
-    from data_agent.agent.publication.audit import review_parts
+    from tests.support.audit_return import review_parts
     from tests.support.audit_return import document,bind
     raw=document(q,[{'part_id':'p','disposition':'accept','reason':'Explicit bounded independent case.',
         'evidence_refs':['root','curve'],'professional_checks':[check]}])
@@ -127,7 +127,7 @@ def test_original_text_unit_partition_never_repairs_missing_or_changed_content(f
 
 def test_exact_old_m02_mixed_node_is_preserved_by_explicit_original_ranges(engine):
     from data_agent.agent.publication.contracts import encode,digest
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from tests.test_trusted_publication_runtime import request,draft
     from tests.support.audit_return import document,bind
@@ -173,7 +173,7 @@ def _observers():
 @pytest.mark.parametrize('split',[False,True])
 def test_original_once_review_sees_and_conditions_and_retained_units_do_not_bypass_it(engine,split):
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from tests.test_trusted_publication_runtime import request,draft
     from tests.support.audit_return import document,bind

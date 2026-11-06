@@ -12,7 +12,7 @@ import pytest
 @pytest.mark.parametrize('case', ['selected_missing','unselected','satisfied','unassessed','explanation_missing','invalid_span','foreign_reference'])
 def test_unavailable_source_product_only_explains_the_reviewed_original_result(case):
     from data_agent.agent.publication.contracts import source_gap_id
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, outcomes
     from tests.support.audit_return import bind, document
     original='交付当前orders的amount合计。'
@@ -54,7 +54,7 @@ def test_closed_count_scope_does_not_make_a_broken_amount_product_necessary():
 @pytest.mark.parametrize('missing', [False,True])
 def test_unavailable_optional_product_preserves_independent_actual_result(missing):
     from data_agent.agent.publication.contracts import source_gap_id
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, claim, outcomes
     from tests.support.audit_return import bind, document
     scope={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
@@ -95,7 +95,7 @@ def test_unavailable_product_context_cannot_forge_a_proof_identity(fault):
 @pytest.mark.parametrize('case',['complete','unresolved','contested','missing_value','method_gap','foreign_evidence','mixed_gap'])
 def test_full_hypothesis_result_requires_current_complete_measurement_and_cannot_borrow_auxiliary_success(case):
     from tests.support.audit_return import bind,document
-    from data_agent.agent.publication.audit import review_parts
+    from tests.support.audit_return import review_parts
     measure={'id':'measurement','value':60,'target':{}}
     if case=='missing_value':measure['value']=None
     if case in {'method_gap','mixed_gap'}:measure['target']['completion_gap']={'status':'evidence_insufficient','reason':'Original method not validated.'}
@@ -129,7 +129,8 @@ def test_full_hypothesis_result_requires_current_complete_measurement_and_cannot
 
 @pytest.mark.parametrize('fault',['foreign_hypothesis_id','foreign_business_ref'])
 def test_hypothesis_review_identity_and_foreign_business_evidence_are_host_bound(fault):
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA,review_parts,reference_slots
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, reference_slots
+    from tests.support.audit_return import review_parts
     from tests.support.audit_return import document,bind
     request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[{'id':'current-measurement','value':1},{'id':'foreign-measurement','value':1}],
         'requirements':[{'id':'original-business','claim_ids':['current-measurement']},
@@ -305,7 +306,7 @@ def test_request_projection_does_not_invent_a_business_owner(engine):
 
 
 def test_coverage_identity_belongs_to_host_slots_not_repeated_part_ids():
-    from data_agent.agent.publication.audit import audit_tool_definition
+    from data_agent.agent.publication.historical_audit import audit_tool_definition
     request = {'claims':[], 'requirements':[], 'parts':[{'part_id':'request:origin','kind':'request','request_root':True,
         'source_turn':'origin','text':'原问题','requirement_ids':['root'],'claim_refs':[],
         'support_refs':['fact'],'business_task':{'owner_id':'root'}}]}
@@ -320,7 +321,7 @@ def test_coverage_identity_belongs_to_host_slots_not_repeated_part_ids():
 @pytest.mark.parametrize('prose_disposition',['accept','reject'])
 def test_available_internal_detail_is_not_automatically_published_or_required(prose_disposition,selected):
     from tests.test_trusted_publication_pipeline import requirement,claim,snapshot,draft,text_part,outcomes
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.support.audit_return import bind,document
     req=dict(requirement(),request_root=True,source_request='报告当前总额；说明它仅限已上传记录。',
         context_claim_ids=['total','internal_detail'],product_claim_ids=['total','internal_detail'])
@@ -348,11 +349,13 @@ def test_available_internal_detail_is_not_automatically_published_or_required(pr
 
 
 def test_review_slots_are_frozen_sets_and_duplicate_json_is_never_repaired():
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA,audit_tool_definition,review_parts,admit_review,review_frame,reference_slots
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame, reference_slots
+    from data_agent.agent.publication.historical_audit import audit_tool_definition
+    from tests.support.audit_return import review_parts, admit_review
     from data_agent.agent.publication.contracts import ContractError,encode
     from tests.support.audit_return import bind,document
     from data_agent.llm.client import Response,bind_request_frame,bind_request_purpose
-    from data_agent.agent.publication.review_sources import semantic_source_catalog
+    from data_agent.agent.publication.historical_audit import semantic_source_catalog
     request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[{'id':'exact-long-proof-identity','value':120}],
         'requirements':[{'id':'root','claim_ids':['exact-long-proof-identity']}],
         'parts':[{'part_id':'exact-long-text-identity','kind':'text','text':'原值120。',
@@ -375,7 +378,7 @@ def test_review_slots_are_frozen_sets_and_duplicate_json_is_never_repaired():
 def test_partial_original_can_be_rewritten_without_completing_missing_analysis():
     from tests.test_trusted_publication_pipeline import requirement,claim,snapshot,draft,text_part,outcomes
     from data_agent.agent.publication.contracts import digest
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.support.audit_return import bind,document
     source=dict(requirement('source',claims=['total']),
         source_request='报告当前总额并验证未来增长。')
@@ -484,7 +487,7 @@ def test_failed_source_change_retains_predispatch_necessary_effect(engine):
 
 
 def test_fixed_required_effect_cannot_be_omitted_by_audit_accept():
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_trusted_publication_pipeline import requirement, snapshot, claim, draft, text_part, outcomes
     from tests.support.audit_return import bind, document
     req = dict(requirement(claims=['total'],purposes=['interpretation']),request_root=True,
@@ -512,7 +515,7 @@ def test_fixed_required_effect_cannot_be_omitted_by_audit_accept():
 @pytest.mark.parametrize('fault',[None,'missing_slot','foreign_slot','repeated_id','added_operation','snapshot'])
 def test_coverage_slots_preserve_locality_and_cannot_add_operation_requirements(fault):
     from dataclasses import replace
-    from data_agent.agent.publication.audit import review_parts
+    from tests.support.audit_return import review_parts
     from tests.support.audit_return import bind, document
     request={'claims':[{'id':'fact','value':1}],'requirements':[{'id':'root','claim_ids':['fact']}],
         'parts':[{'part_id':'request:origin','kind':'request','request_root':True,'source_turn':'origin',
@@ -928,7 +931,7 @@ def test_failed_confirmation_continuation_cannot_reexecute_or_reset_budget(engin
 
 @pytest.mark.parametrize('case',['necessary_known','necessary_unknown','mixed_unknown','allowed_unknown'])
 def test_result_coverage_keeps_optional_gap_separate_from_necessary_proof(case):
-    from data_agent.agent.publication.audit import review_parts
+    from tests.support.audit_return import review_parts
     from tests.support.audit_return import bind,document
     original='报告原完整对齐数值。' if case!='necessary_known' else '仅报告原行数；其他探索产品不作本项必要结果。'
     if case=='allowed_unknown':original='报告原数值是否可核，允许如实说明未知。'

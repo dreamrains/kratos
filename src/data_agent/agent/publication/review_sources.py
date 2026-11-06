@@ -31,32 +31,6 @@ def _allowed(request, part):
     return claims, requirements
 
 
-def semantic_source_catalog(request, part):
-    """Filter the one review reference dictionary to this part's sources."""
-    from .audit import reference_slots
-    claims, requirements = _allowed(request, part)
-    return {slot: {'ref': ref, 'kind': 'claim' if ref in claims else 'requirement'}
-            for slot, ref in reference_slots(request).items() if ref in claims or ref in requirements}
-
-
-def semantic_source_schema(request, part):
-    catalog = semantic_source_catalog(request, part)
-    return {'type': 'array', 'minItems': 0, 'maxItems': 128, 'uniqueItems': True,
-            'items': {'type': 'string', 'enum': list(catalog)} if catalog else {'not': {}}}
-
-
-def select_semantic_sources(request, part, selection):
-    """An explicit empty choice stays empty; no requirement/all-claim defaults."""
-    if (not isinstance(selection, list) or len(selection) > 128
-            or any(not isinstance(item, str) for item in selection)
-            or len(set(selection)) != len(selection)):
-        _fail('额外语义来源必须为本片段唯一有界的显式选择。')
-    catalog = semantic_source_catalog(request, part)
-    if any(item not in catalog for item in selection):
-        _fail('额外语义来源不属于该片段允许的来源目录。')
-    return [catalog[item]['ref'] for item in selection]
-
-
 def _span(part, source, expected_digest):
     if (not isinstance(source, dict) or set(source) != {'start', 'end'}
             or type(source['start']) is not int or type(source['end']) is not int

@@ -91,7 +91,7 @@ def test_action_request_keeps_independent_comparisons_and_binds_one_gap(engine):
 
 def test_multiple_user_action_clauses_are_quoted_without_choosing_a_branch(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_r3_comparison_action_inputs import reviewer
     loop,_=_actual_comparisons(engine)
     condition="只有下一同口径窗口达到目标且成本不高于本期时才小试"

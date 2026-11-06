@@ -3,7 +3,8 @@
 This helper supplies no semantic oracle. Explicit v7 component diagnostics keep
 their historical envelope; only the current contract reaches current admission.
 """
-from data_agent.agent.publication.audit import admit_review, review_frame, AUDIT_REQUEST_SCHEMA, LEGACY_PROFESSIONAL_SCHEMA
+from data_agent.agent.publication.audit import review_frame, AUDIT_REQUEST_SCHEMA
+from data_agent.agent.publication.historical_audit import LEGACY_PROFESSIONAL_SCHEMA
 from data_agent.agent.publication.contracts import encode
 from data_agent.llm.client import Response,ToolCall
 
@@ -16,9 +17,12 @@ def document(request, decisions):
     """Construct current fixture output explicitly; bind never migrates responses."""
     from copy import deepcopy
     from data_agent.agent.publication.audit import coverage_slots,decision_slots,reference_slots
-    from tests.support.review_contract_author import v6_live, v6_decision
+    from tests.support.review_contract_author import live_verdict, segment_verdict
     requests = {p['part_id']:slot for slot,p in coverage_slots(request).items()}
     parts = {p['part_id']:slot for slot,p in decision_slots(request).items()}
+    if live_verdict(request):
+        return {'command': 'submit_review', 'decisions': {
+            parts[row['part_id']]: segment_verdict(row) for row in decisions if row['part_id'] in parts}}
     references={ref:slot for slot,ref in reference_slots(request).items()}
     originals={p['part_id']:p for p in request['parts']}
     def selected(refs):return {references.get(ref,ref):True for ref in refs}
@@ -54,14 +58,13 @@ def document(request, decisions):
         for check in row.get('obligation_checks',[]):
             check['support_refs']=selected(check['support_refs'])
         if request.get('schema')==AUDIT_REQUEST_SCHEMA and pid in requests:
-            from tests.support.review_contract_author import current_coverage_wire,v6_coverage
-            row=(v6_coverage(request,originals[pid],row) if v6_live(request)
-                 else current_coverage_wire(originals[pid],row))
+            from tests.support.review_contract_author import current_coverage_wire
+            row=current_coverage_wire(originals[pid],row)
 
         if pid in requests:
             coverage[requests[pid]] = row
         else:
-            fragments[parts.get(pid,pid)]=(v6_decision(row) if v6_live(request) else row)
+            fragments[parts.get(pid,pid)]=row
     value={'decisions':fragments,'coverage':coverage}
     if request.get('schema')==AUDIT_REQUEST_SCHEMA:
         for slot,row in coverage.items():
@@ -71,7 +74,7 @@ def document(request, decisions):
         # An explicit historical fixture stays a historical five-field tuple;
         # only the separately named v7 diagnostic bind may read it.
         from data_agent.agent.publication.contracts import digest
-        from data_agent.agent.publication.review_contract import return_schema
+        from data_agent.agent.publication.historical_review_contract import return_schema
         expected=request.get('response_contract',{}).get('properties',{}).get('request_digest',{}).get('const',digest(encode(request)))
         value.update(schema=return_schema(request),request_digest=expected)
     return value
@@ -83,7 +86,7 @@ def bind(request, document):
         # This never enters current admission or converts a historical body.
         from data_agent.agent.publication.audit import AuditSubmission, AUDIT_CHANNEL, MAX_AUDIT_BYTES
         from data_agent.agent.publication.contracts import ContractError, digest, fields, strict_loads
-        from data_agent.agent.publication.review_contract import LEGACY_RETURN_SCHEMA
+        from data_agent.agent.publication.historical_review_contract import LEGACY_RETURN_SCHEMA
         raw = encode(document)
         value = strict_loads(raw, max_bytes=MAX_AUDIT_BYTES)
         fields(value, {'schema','command','request_digest','decisions','coverage'})
@@ -107,3 +110,52 @@ def sdk_response(request, decisions):
     """Authored JSON-mode SDK body; no manufactured function call."""
     from types import SimpleNamespace as NS
     return NS(choices=[NS(message=NS(content=encode(document(request,decisions)),tool_calls=[],reasoning_content=''),finish_reason='stop')],usage=None)
+
+
+def review_parts(request, auditor):
+    from data_agent.agent.publication import audit, historical_audit
+    from tests.support.review_contract_author import live_verdict
+    evaluator = audit if live_verdict(request) else historical_audit
+    return evaluator.review_parts(request, auditor)
+
+
+def admit_review(request, response, *, expected_frame=None):
+    from data_agent.agent.publication import audit, historical_audit
+    from tests.support.review_contract_author import live_verdict
+    evaluator = audit if live_verdict(request) else historical_audit
+    return evaluator.admit_review(request, response, expected_frame=expected_frame)
+
+
+from data_agent.agent.publication.service import PublicationService as _LivePublicationService
+
+
+class HistoricalPublicationService(_LivePublicationService):
+    """Offline-only rendering witnesses on the saved historical envelope."""
+
+    def __init__(self, snapshot, **kwargs):
+        super().__init__(snapshot, live_review=False, **kwargs)
+
+    def _evaluate_review(self, request):
+        from data_agent.agent.publication.historical_audit import review_parts
+        from data_agent.agent.publication.contracts import ContractError
+
+        from data_agent.agent.publication.audit import coverage_slots
+
+        for slot, part in coverage_slots(request).items():
+            part['coverage_slot'] = slot
+        active = request['requirements']
+        request['answer_context'].update(
+            answer_baselines=list({r['answer_baseline']['answer_id']: r['answer_baseline']
+                                   for r in active if r.get('answer_baseline')}.values()),
+            business_history=list({a['answer_id']: a for r in active
+                                  for a in r.get('business_answer_baselines', [])}.values()))
+        shared = {}
+        for req in request['requirements']:
+            if 'source_request' not in req:
+                continue
+            sid, text = req['source_turn'], req['source_request']
+            if shared.setdefault(sid, text) != text:
+                raise ContractError('requirement_origin', '同一原用户请求身份存在冲突。')
+        request['shared_user_requests'] = [
+            {'source_turn': sid, 'text': text} for sid, text in shared.items()]
+        return review_parts(request, self.auditor)
