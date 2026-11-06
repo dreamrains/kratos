@@ -1698,9 +1698,51 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         lost = lost or originals.keys() != remaining.keys()
     if not lost:
         raise ContractError('publication_snapshot', '终局生成后当前交付快照已变化。')
+    fresh_ids = {'claim': {row['id'] for row in current.get('claims', [])},
+                 'artifact': {row['id'] for row in current.get('artifacts', [])},
+                 'effect': {row['id'] for row in current.get('effects', [])}}
+    seeded = seed_prior_delivery(current['requirements'], answer, fresh_ids)
+    if any(req.get('prior_delivery') for req in seeded):
+        fresh = fresh.with_requirements(seeded)
     return _publish_verified_results(loop, fresh,
         {'code': 'publication_product_invalidated', 'reason': '部分来源或产物在提交前失效，相关结果和解释未完成。'},
         answer.get('submission_trace', {}))
+
+
+def _published_product_refs(answer):
+    """The accepted rows of a prior answer, by product kind."""
+    published = {'claim': [], 'artifact': [], 'effect': []}
+    for row in answer.get('render_trace', ()):
+        if row.get('disposition') == 'accepted' and row.get('kind') in published and row.get('ref'):
+            published[row['kind']].append(row['ref'])
+    for artifact in answer.get('artifact_refs', ()):
+        if isinstance(artifact, dict) and artifact.get('id'):
+            published['artifact'].append(artifact['id'])
+    return {kind: list(dict.fromkeys(refs)) for kind, refs in published.items()}
+
+
+def seed_prior_delivery(requirements, answer, fresh_ids):
+    """Carry a not-yet-committed answer's still-valid products into a republish.
+
+    The invalidation republish rebuilds from an empty draft; without seeding,
+    the previous answer's still-valid optional selections are lost because
+    snapshot prior_delivery only knows earlier committed answers.
+    """
+    published = _published_product_refs(answer)
+    seeded = []
+    for req in requirements:
+        if (req.get('withdrawn') or req.get('inherited_answer') or req.get('gap')
+                or not req.get('request_root')):
+            seeded.append(req)
+            continue
+        carried = {kind: [ref for ref in published[kind] if ref in fresh_ids[kind]]
+                   for kind in ('claim', 'artifact', 'effect')}
+        direct = set(req.get('direct_product_refs', ()))
+        if not direct or not direct <= set(carried['claim']):
+            seeded.append(req)
+            continue
+        seeded.append(dict(req, prior_delivery={'answer_id': answer['answer_id'], 'products': carried}))
+    return seeded
 
 
 def _publish_verified_results(loop, snapshot, issue, submission_trace):

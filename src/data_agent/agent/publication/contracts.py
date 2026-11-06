@@ -876,6 +876,16 @@ class HostSnapshot:
     def as_dict(self):
         return json.loads(self._encoded)
 
+    def with_requirements(self, requirements):
+        """Re-freeze with replaced requirements; full freeze validation applies."""
+        payload = self.as_dict()
+        payload['requirements'] = requirements
+        keys = ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'mode',
+                'requirements', 'claims', 'artifacts', 'data_identities', 'plan_id',
+                'uses_result_context', 'confirmation_refs', 'effects', 'hypotheses',
+                'current_use_views', 'current_use_requirements')
+        return HostSnapshot.freeze(**{key: payload[key] for key in keys if key in payload})
+
 
 def text_unit_spans(original, units):
     """Validate explicit original ranges; never infer sentences or repair gaps."""
