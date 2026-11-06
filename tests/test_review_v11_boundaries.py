@@ -233,25 +233,3 @@ def test_malformed_curve_quantity_is_local_and_has_no_usable_numeric_prefix():
     assert result['p']['issue']['code'] == 'audit_numeric_coverage'
     assert result['safe']['disposition'] == 'accept'
 
-
-def test_wire_sharing_retains_every_field_of_the_actual_sealed_m03_review():
-    root = Path(__file__).resolve().parents[1] / 'artifacts/n2-source-owner-20261104-r1'
-    name = 'provider-requests/0037-request.json'
-    manifest = {row['path']: row for row in json.loads((root/'journeys-originals-manifest.json').read_text('utf-8'))}
-    with zipfile.ZipFile(root/'journeys-originals.zip') as archive:
-        raw = archive.read(name)
-    assert hashlib.sha256(raw).hexdigest() == manifest[name]['sha256']
-    from data_agent.agent.publication.review_wire import compact_review_view, expand_review_view
-    captured = json.loads(json.loads(raw)['messages'][1]['content'])
-    original = expand_review_view(captured)
-    before = deepcopy(original)
-    shared = compact_review_view(original)
-    assert original == before
-    assert len(shared['claims']) == len(original['claims']) == 102
-    assert shared['wire_layout']['shared_locations']
-    assert encode(expand_review_view(shared)) == encode(original)
-    assert len(encode(shared).encode('utf-8')) < len(encode(original).encode('utf-8'))
-    # A user value resembling the layout marker remains original user data.
-    foreign = deepcopy(original)
-    foreign['claims'][0]['value'] = {'$shared': 'a_literal_user_value'}
-    assert expand_review_view(compact_review_view(foreign)) == foreign

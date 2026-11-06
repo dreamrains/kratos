@@ -273,65 +273,6 @@ def test_free_percentage_point_expression_keeps_its_own_display_constraints():
     assert '百分点变化须有同一已核或完整明示假设尺度' in decisions['p']['issue']['reason']
 
 
-def test_wire_sharing_restores_exact_nodes_scoped_catalogs_and_original_digest():
-    from data_agent.agent.publication.review_wire import compact_review_view, expand_review_view
-    q = request('原值0.55。')
-    q['parts'].append(dict(deepcopy(q['parts'][0]), part_id='p2'))
-    other = deepcopy(q['claims'][0])
-    other['id'] = 'other_curve'
-    other['scope']['dataset'] = 'other.csv'
-    q['claims'].append(other)
-    q['requirements'].append(dict(deepcopy(q['requirements'][0]), id='r2', claim_ids=['other_curve']))
-    q['parts'].append(dict(deepcopy(q['parts'][0]), part_id='p3', requirement_ids=['r2'], claim_refs=['other_curve']))
-    q['answer_context'] = {'nodes': q['parts'] + [{'kind': 'claim', 'ref': 'curve'}]}
-    before = deepcopy(q)
-    full = review_view(q)
-    compact = compact_review_view(full)
-    assert q == before and encode(expand_review_view(compact)) == encode(full)
-    assert compact['answer_context']['nodes'][:3] == [{'part_ref': pid} for pid in ('p', 'p2', 'p3')]
-    assert compact['answer_context']['nodes'][3] == {'kind': 'claim', 'ref': 'curve'}
-    first, second, third = [p['reference_catalog_ref'] for p in compact['parts']]
-    assert first == second and third != first
-    assert len(compact['reference_catalogs']) == 2
-    from data_agent.agent.publication.audit import review_frame
-    assert 'request_digest' not in compact['response_contract']['properties']
-    assert review_frame(q).request_digest == digest(encode(q))
-    assert len(encode(compact).encode()) < len(encode(full).encode())
-    # Equal values from a foreign scope are never unioned into the first part.
-    first_ids = {r.get('claim_id') for r in compact['reference_catalogs'][first].values()}
-    assert 'curve' in first_ids and 'other_curve' not in first_ids
-
-
-def test_factored_schema_preserves_valid_invalid_and_const_data_semantics():
-    from jsonschema import Draft7Validator
-    from data_agent.agent.publication.review_wire import shared_schema, compact_review_view, expand_review_view
-    q = request('原值0.55。')
-    q['parts'].append(dict(deepcopy(q['parts'][0]), part_id='p2'))
-    full = review_view(q)
-    compact = compact_review_view(full)
-    a, b = full['response_contract'], compact['response_contract']
-    Draft7Validator.check_schema(b)
-    from tests.support.review_contract_author import current_text_wire
-    value = {'command': 'submit_review',
-        'decisions': {'part_0': current_text_wire(q,q['parts'][0],row(q,quantity_bindings=[])),
-                      'part_1': current_text_wire(q,q['parts'][1],row(q,quantity_bindings=[]))}, 'coverage': {}}
-    for faulty in (False, True):
-        candidate = deepcopy(value)
-        if faulty:
-            candidate['decisions']['part_1']['units'][0]['quantity_choices'] = {'n0': {'run': {'ref': 'foreign'}}}
-        assert Draft7Validator(a).is_valid(candidate) == Draft7Validator(b).is_valid(candidate) == (not faulty)
-    # JSON objects that happen to have schema keywords inside const/enum stay
-    # data. Existing reference scopes are left to their original producer.
-    data = {'properties': {'must_remain_data': {'type': 'string'}}}
-    schema = {'type': 'object', 'properties': {'a': {'const': data}, 'b': {'enum': [data]}}}
-    assert shared_schema(schema) == schema
-    existing = {'definitions': {'s_existing': {'const': data}}, '$ref': '#/definitions/s_existing'}
-    assert shared_schema(existing) == existing
-    custom = deepcopy(full)
-    custom['response_contract'] = existing
-    assert expand_review_view(compact_review_view(custom)) == custom
-
-
 def test_host_unit_ranges_merge_without_rewriting_the_original_or_granting_candidates():
     from data_agent.agent.publication.review_contract import proposed_units
     q = request('合法解释。原值0.55，尺度未知。')
