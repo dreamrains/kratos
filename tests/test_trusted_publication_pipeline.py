@@ -1,4 +1,5 @@
 """New publication behavior: model text cannot own host facts or coverage."""
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import has_numeric_literal
 import json
 from copy import deepcopy
@@ -37,7 +38,7 @@ def snapshot(*, requirements=(), claims=(), mode="analysis", uses_result_context
 
 
 def draft(snap, parts, refs=("r1",)):
-    return json.dumps({"schema": "answer_bindings.v3",
+    return json.dumps({"schema": CURRENT_ANSWER_SCHEMA,
                        "sections": [{"requirement_ids": list(refs), "parts": parts}]}, ensure_ascii=False)
 
 
@@ -468,7 +469,7 @@ def test_s4_reviewed_gap_guidance_keeps_host_status_and_one_existing_audit(gap_s
         requirement("r1", gap={"status": gap_status, "reason": "原交付仍缺独立分母。"}),
         requirement("r2", claims=["total"]),
     ])
-    raw = json.dumps({"schema":"answer_bindings.v3","sections":[
+    raw = json.dumps({"schema":CURRENT_ANSWER_SCHEMA,"sections":[
         {"requirement_ids":["r1"],"parts":[text_part("当前同范围分母尚未核定。", "limitation"),
             text_part("补充同范围分母并确认口径后再重算。", "conditional_action")]},
         {"requirement_ids":["r2"],"parts":[{"kind":"claim","ref":"total"}]}]}, ensure_ascii=False)
@@ -541,7 +542,7 @@ def test_equal_reviewed_text_keeps_each_owner_without_repeating_one_origin(diffe
     b=requirement("r2",claims=["other"] if different=="evidence" else ["total"],purposes=["interpretation"])
     if different=="origin":b["source_turn"]="user-2"
     snap=snapshot(requirements=[a,b],claims=[claim(),claim("other",30)] if different=="evidence" else [claim()])
-    proposal={"schema":"answer_bindings.v3","sections":[{"requirement_ids":[r["id"]],"parts":[text_part("同一范围的已审解释。",refs=r["claim_ids"])]} for r in [a,b]]}
+    proposal={"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[r["id"]],"parts":[text_part("同一范围的已审解释。",refs=r["claim_ids"])]} for r in [a,b]]}
     calls=[]
     def reviewer(value):
         calls.append(value);response=decision_document(value)

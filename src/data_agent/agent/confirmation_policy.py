@@ -58,6 +58,10 @@ def is_obsolete_confirmation_record(record: Any) -> bool:
         confirmation_type in OBSOLETE_CONFIRMATION_TYPES
         or operation in OBSOLETE_CONFIRMATION_TYPES
         or resolution_action == "resolve_file_relationship"
+        # This retired upload bridge mutated data while answering its card.
+        # New C19 file_scope cards use a different producer and record-only action.
+        or _text(value("source", "")) == "host_upload_object.v1"
+        or resolution_action == "bind_uploaded_objects"
         or has_legacy_state_update
     )
 

@@ -381,6 +381,10 @@ class _Ac25Continue(_NativeProductModel):
                 expected_result_available=expected_result_available)
         self.pre_compute = None
     def chat(self, messages, system='', **kwargs):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, messages, system=system, tools=kwargs.get('tools'), **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
+        if _summary_response is not None:
+            return _summary_response
         response = super().chat(messages, system=system, **kwargs)
         if self.addition and any(c.name == 'distribution_analysis' for c in response.tool_calls):
             self.pre_compute = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -558,6 +562,10 @@ def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(e
     class Child(_NativeProductModel):
         def __init__(self):super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。','','describe_dataset',dict(name='ranked'),[dict(kind='measurement',scope=dict(datasets=['ranked'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))]);self.public_results=[]
         def chat(self,messages,system='',**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
@@ -703,6 +711,10 @@ def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_co
     class Child(_NativeProductModel):
         def __init__(self):super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。','','describe_dataset',dict(name='ranked'),[dict(kind='measurement',scope=dict(datasets=['ranked'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))]);self.public_results=[]
         def chat(self,messages,system='',**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
@@ -821,6 +833,10 @@ def test_ac25_normal_other_transform_cold_current_child_units_remain_independent
     class Child(_NativeProductModel):
         def __init__(self):super().__init__('仅核当前current_child的amount，单位字段currency；'+('同时独立核cost，单位字段cost_currency，不合并两种金额。' if case!='sort' else '不借父范围或父合同替代。'),'','describe_dataset',dict(name='current_child'),[dict(kind='measurement',scope=dict(datasets=['current_child'],metrics=[metric],quantity='sum',parameters=dict(source_unit_columns={metric:unit}))) for metric,unit in pairs],expected_result_available=case!='merge_mixed');self.public_results=[]
         def chat(self,messages,system='',**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)

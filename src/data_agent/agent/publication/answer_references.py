@@ -1,0 +1,656 @@
+"""Typed answer references over a caller-owned, current publication snapshot.
+
+This module performs no I/O, grants no source access and caches no proof.  The
+caller supplies already admitted claims and still owns the final fresh fence.
+Natural text is preserved, not certified, by the same compiler.
+"""
+from copy import deepcopy
+from datetime import date
+from decimal import Decimal, InvalidOperation, localcontext, ROUND_HALF_EVEN
+import re
+
+from .contracts import ContractError, digest, encode, public_claim_target
+from .answer_expressions import (assertion_schema, check_assertion, evaluate,
+                                 expression_schema, verified_scale)
+from .numeric_literals import literal_spec
+
+
+_FILE = re.compile(r'(?<![\w.\-])[\w\-]+(?:\.[\w\-]+)*\.(?:csv|tsv|xlsx?|json|parquet)(?![A-Za-z0-9_.])', re.I)
+_DATE = re.compile(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)')
+_DAY = re.compile(r'(?<![A-Za-z0-9_])D\d+(?![A-Za-z0-9_])')
+_MARKER = re.compile(r'(?m)(?:^|(?<=[。；;：:]))[ \t]*(?:(\d+)(?=[、)）]|\. )|[（(](\d+)[）)])')
+
+
+def _fail(code, reason):
+    raise ContractError('answer_reference_' + code, reason)
+
+
+def _number(value):
+    if type(value) not in (int, float):
+        _fail('number', '引用值不是有限原始数量。')
+    try:
+        result = Decimal(str(value))
+    except InvalidOperation:
+        _fail('number', '引用值不是有限原始数量。')
+    if not result.is_finite():
+        _fail('number', '引用值不是有限原始数量。')
+    return result
+
+
+def _handle(kind, identity):
+    prefix = 'k' if kind == 'confirmed_scope' else kind[0]
+    return prefix + '_' + digest(encode(identity)).split(':', 1)[1][:24]
+
+
+def _producer_role(claim, path, coordinate, curve):
+    target = claim.get('target', {})
+    kind = target.get('business_product', {}).get('kind')
+    if curve:
+        return {'kind': 'scenario_value' if kind == 'scenario' else 'observed_curve_value',
+                'producer': 'curve_fitting', 'product_kind': kind,
+                'validation': 'none' if kind == 'scenario' else 'observed_only'}
+    if target.get('tool') == 'curve_fitting' and kind == 'fit' and len(path) >= 2:
+        rows = claim.get('value')
+        if isinstance(rows, list) and type(path[0]) is int and 0 <= path[0] < len(rows):
+            row = rows[path[0]]
+            if isinstance(row, dict):
+                role = {'kind': 'fit_value', 'producer': 'curve_fitting',
+                        'family': row.get('family'), 'formula': row.get('formula'),
+                        'fit_path': [path[0]], 'x_coordinate': 'original_fit_coordinate',
+                        'validation': 'none'}
+                if (path[1:] == ['parameters', 'b'] and row.get('family') == 'exponential'
+                        and row.get('formula') == 'y = a*exp(b*x)'):
+                    role['kind'] = 'exponential_rate_parameter'
+                elif len(path) == 3 and path[1] == 'parameters':
+                    role.update(kind='fit_parameter', parameter=path[2])
+                elif len(path) == 2 and path[1] in {'r_squared', 'sse', 'max_abs_residual', 'mean_residual'}:
+                    role.update(kind='fit_statistic', statistic=path[1])
+                return role
+    return {'kind': 'producer_value', 'producer': target.get('tool')}
+
+
+def _public_claim(claim):
+    # Freshness uses the complete host object outside this compiler.  This
+    # identity is deliberately reproducible in the narrower semantic view.
+    return {key: public_claim_target(value) if key == 'target' else deepcopy(value)
+            for key, value in claim.items()
+            if key in {'id', 'label', 'value', 'unit', 'scope', 'limitations', 'target', 'derivation'}}
+
+
+def source_version_labels(claim):
+    return {identity['version_id'] for basis in claim.get('basis_refs', [])
+            for identity in basis.get('data_identities', {}).values()
+            if isinstance(identity.get('version_id'), str) and identity['version_id']}
+
+
+def build_reference_catalog(claims, product_slots=None, requirements=(), source_labels=()):
+    """Build stable handles; never infer a measurement from labels or prose.
+
+    Product slots annotate existing ownership only.  Selection remains explicit,
+    and an individual series leaf never selects its entire product.
+    """
+    from .source_units import comparison_leaf_unit
+    if not isinstance(claims, (list, tuple)):
+        _fail('catalog', '产品目录必须来自当前宿主快照。')
+    ids = [c.get('id') for c in claims if isinstance(c, dict)]
+    if len(ids) != len(claims) or any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
+        _fail('catalog', '产品身份须非空且唯一。')
+    slots = product_slots or {}
+    catalog = {}
+    claim_digests = {}
+
+    def add_quantity(claim, path, value, *, coordinate=None, curve=False):
+        if value is None or type(value) not in (int, float):
+            return
+        _number(value)
+        if claim['id'] not in claim_digests:
+            try:
+                claim_digests[claim['id']] = digest(encode(claim))
+            except (TypeError, ValueError):
+                _fail('catalog', '原产品含不可序列化或非有限值。')
+        sha = claim_digests[claim['id']]
+        key = _handle('quantity', [claim['id'], path, sha])
+        catalog[key] = {'kind': 'quantity', 'claim_id': claim['id'], 'path': deepcopy(path),
+            'value': value, 'unit': comparison_leaf_unit(claim, path), 'claim_sha256': sha,
+            'scope': deepcopy(claim.get('scope', {})), 'curve_operand': curve,
+            'coordinate': deepcopy(coordinate), '_claim': claim,
+            'product_slots': sorted(k for k, v in slots.items()
+                if isinstance(v, dict) and v.get('kind') == 'claim' and v.get('ref') == claim['id'])}
+        catalog[key]['producer_role'] = _producer_role(claim, path, coordinate, curve)
+        catalog[key]['arithmetic_group'] = claim['id'] + ':curve_value' if curve else None
+        if coordinate is not None and type(coordinate.get('x')) in (int, float):
+            _number(coordinate['x'])
+            xkey = _handle('coordinate', [claim['id'], path, sha])
+            catalog[xkey] = dict(catalog[key], kind='coordinate', value=coordinate['x'])
+
+    def scalars(claim, value, path):
+        if len(path) > 16:
+            _fail('path', '原产品值路径超过原合同范围。')
+        if isinstance(value, dict):
+            if (claim.get('target', {}).get('tool') == 'compare_periods'
+                    and {'aggregation', 'observation', 'period_a', 'period_b'}.issubset(value)
+                    and isinstance(value.get('aggregation'), dict)
+                    and value['aggregation'].get('operator') == 'sum'):
+                sha = digest(encode(claim))
+                handle = _handle('window_record', [claim['id'], path, sha])
+                catalog[handle] = {'kind': 'window_record', 'claim_id': claim['id'],
+                    'path': deepcopy(path), 'value': deepcopy(value), 'claim_sha256': sha,
+                    'scope': deepcopy(claim.get('scope', {})), '_claim': claim}
+            for key in sorted(value):
+                scalars(claim, value[key], path + [key])
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                scalars(claim, child, path + [index])
+        else:
+            add_quantity(claim, path, value)
+
+    labels = {('identifier', value) for value in source_labels}
+    def add_dates(value):
+        for match in _DATE.finditer(value):
+            try:
+                date.fromisoformat(match.group())
+            except ValueError:
+                continue
+            labels.add(('date', match.group()))
+
+    for original_claim in sorted(claims, key=lambda c: c['id']):
+        claim = _public_claim(original_claim)
+        target = claim.get('target', {})
+        if target.get('completion_gap') or claim.get('value') is None:
+            continue
+        dataset = claim.get('scope', {}).get('dataset')
+        if isinstance(dataset, str) and dataset:
+            labels.add(('identifier', dataset))
+        labels.update(('identifier', value) for value in source_version_labels(original_claim))
+        add_dates(claim.get('scope', {}).get('time_scope', ''))
+        kind = target.get('business_product', {}).get('kind')
+        if target.get('tool') == 'curve_fitting' and kind in {'series', 'scenario'}:
+            field = 'y' if kind == 'series' else 'value'
+            for index, row in enumerate(claim.get('value', [])):
+                if not isinstance(row, dict):
+                    continue
+                # A scenario remains unvalidated; it is never an observation.
+                if kind == 'scenario' and (row.get('status') != 'unvalidated' or row.get('validation') != 'none'):
+                    continue
+                add_quantity(claim, [index, field], row.get(field), coordinate=row, curve=True)
+        else:
+            scalars(claim, claim.get('value'), [])
+    for requirement in requirements:
+        original = requirement if isinstance(requirement, str) else requirement.get('source_request', requirement.get('original_text', ''))
+        if not isinstance(original, str):
+            _fail('catalog', '原请求标签来源不是文本。')
+        labels.update(('identifier', m.group()) for m in _FILE.finditer(original))
+        add_dates(original)
+        if isinstance(requirement, dict) and isinstance(requirement.get('necessary_scope'), dict):
+            necessary = requirement['necessary_scope']
+            sha = digest(encode(necessary))
+            def parameters(value, path):
+                if len(path) > 16:
+                    _fail('path', '已确认范围参数超过原合同路径界限。')
+                if isinstance(value, dict):
+                    for key, child in sorted(value.items()):
+                        parameters(child, path + [key])
+                    return
+                if (type(value) in (int, float) or isinstance(value, list) and len(value) == 2
+                        and all(type(item) in (int, float) for item in value)):
+                    for item in value if isinstance(value, list) else [value]:
+                        _number(item)
+                    handle = _handle('confirmed_scope', [requirement['id'], path, sha])
+                    catalog[handle] = {'kind': 'confirmed_scope', 'requirement_id': requirement['id'],
+                        'path': deepcopy(path), 'value': deepcopy(value), 'scope_sha256': sha,
+                        'source_turn': requirement.get('source_turn')}
+            for index, item in enumerate(necessary.get('results', [])):
+                if isinstance(item, dict) and isinstance(item.get('scope', {}).get('parameters'), dict):
+                    parameters(item['scope']['parameters'], ['results', index, 'scope', 'parameters'])
+    for kind, label in sorted(labels):
+        catalog[_handle(kind, [kind, label])] = {'kind': kind, 'text': label,
+            'authority': 'label_only', 'text_sha256': digest(label)}
+    return catalog
+
+
+def public_reference_catalog(catalog):
+    """Do not repeat complete claims, basis or source proofs in model input."""
+    keys = {'kind', 'claim_id', 'path', 'value', 'unit', 'coordinate', 'text', 'product_slots',
+            'producer_role', 'requirement_id', 'source_turn', 'scope_sha256'}
+    result = {key: {k: deepcopy(v) for k, v in row.items() if k in keys}
+              for key, row in catalog.items()}
+    for key, row in catalog.items():
+        if row['kind'] in {'identifier', 'date', 'coordinate'}:
+            result[key]['display_styles'] = ['coordinate' if row['kind'] == 'coordinate' else 'label']
+        if row['kind'] != 'quantity':
+            continue
+        unit = verified_scale(row)
+        result[key]['display_styles'] = ['raw'] + (['percent'] if row.get('unit') == 'percent'
+            or unit in {'proportion', 'percent'} else [])
+        if row.get('curve_operand'):
+            result[key]['expression_operations'] = ['raw', 'difference', 'ratio', 'percent_change', 'negate', 'abs'] + (
+                ['percentage_display', 'percentage_point_change'] if unit in {'proportion', 'percent'} else [])
+            result[key]['hypothetical_scales'] = ['assume_fraction', 'assume_percentage_points']
+        else:
+            result[key]['expression_operations'] = ['raw', 'negate', 'abs']
+            if unit in {'proportion', 'percent'}:
+                result[key]['expression_operations'].append('percentage_display')
+        if row.get('producer_role', {}).get('kind') == 'exponential_rate_parameter' or row.get('unit') in {'dimensionless', 'ratio', 'proportion'}:
+            result[key]['expression_operations'].append('exp')
+    return result
+
+
+def terminal_reference_catalog(catalog):
+    """Only operands the author can render; keep proof identities private."""
+    return compact_terminal_reference_view(public_reference_catalog(catalog))
+
+
+def reference_slots(catalog):
+    """Use short, typed wire slots without changing the underlying identities.
+
+    Unlike positional indexes, a slot cannot move to an unrelated operand when
+    the catalog changes. Extend the digest when two offered slots collide.
+    """
+    prefixes = {'quantity': 'q', 'coordinate': 'x', 'date': 'd',
+                'identifier': 'i', 'window_record': 'w', 'confirmed_scope': 's'}
+    slots = {}
+    for ref, row in sorted(catalog.items()):
+        prefix = prefixes[row['kind']]
+        token = digest(ref).split(':', 1)[1]
+        length = 8
+        while prefix + token[:length] in slots:
+            length += 1
+            if length > len(token):
+                _fail('catalog', '本次引用槽冲突。')
+        slots[prefix + token[:length]] = ref
+    return slots
+
+
+def resolve_run_slots(run, slots):
+    """Decode only an actual wire reference; persisted runs use stable refs."""
+    if 'ref' in run:
+        key = run['ref']
+        if not isinstance(key, str) or key not in slots:
+            _fail('foreign', '引用不在本次允许的宿主目录。')
+        return {**run, 'ref': slots[key]}
+    if 'expression' in run:
+        return {**run, 'expression': resolve_run_slots(run['expression'], slots)}
+    if 'inputs' in run:
+        return {**run, 'inputs': [resolve_run_slots(node, slots) for node in run['inputs']]}
+    return run
+
+
+def compact_terminal_reference_view(view):
+    """Share representation defaults without renaming or changing any operands."""
+    return {
+        key: {field: value for field, value in row.items()
+              if value is not None
+              and (field != 'producer_role' or value.get('kind') != 'producer_value')
+              and (field != 'product_slots' or row.get('path') == [] and value)
+              and (field != 'display_styles' or value != ['raw'])
+              and (field != 'expression_operations' or value != ['raw', 'negate', 'abs'])}
+        for key, row in view.items()
+        if row['kind'] in {'quantity', 'coordinate', 'date', 'identifier'}
+    }
+
+
+def run_schema():
+    ref = {'type': 'string', 'minLength': 1, 'maxLength': 128}
+    display = {'oneOf': [{'enum': ['raw', 'label', 'coordinate']},
+        {'type': 'object', 'additionalProperties': False, 'required': ['style', 'decimals'],
+         'properties': {'style': {'enum': ['raw', 'percent', 'percentage_points']},
+                        'decimals': {'type': 'integer', 'minimum': 0, 'maximum': 8}}}]}
+    return {'type': 'array', 'minItems': 1, 'maxItems': 256, 'items': {'oneOf': [
+        {'type': 'object', 'additionalProperties': False, 'required': ['text'],
+         'properties': {'text': {'type': 'string', 'minLength': 1, 'maxLength': 128000}}},
+        {'type': 'object', 'additionalProperties': False, 'required': ['ref'],
+         'properties': {'ref': ref, 'display': display}},
+        {'type': 'object', 'additionalProperties': False, 'required': ['expression', 'display'],
+         'properties': {'expression': expression_schema(),
+                        'display': display,
+                        'asserted_as': {'enum': ['factual', 'hypothetical']},
+                        'scale_binding': {'enum': ['current', 'assume_fraction', 'assume_percentage_points']},
+                        'assumption': {'type': 'string', 'minLength': 1, 'maxLength': 500}}}]}}
+
+
+def quantity_run_schema(catalog=None):
+    """Review selects source/expression; precision and unit come from the body."""
+    ref = ({'enum': [key for key, row in catalog.items() if row['kind'] in {'quantity', 'coordinate'}]}
+           if catalog is not None else {'type': 'string', 'minLength': 1, 'maxLength': 128})
+    if catalog is not None and not ref['enum']:
+        ref = {'not': {}}
+    return {'oneOf': [
+        {'type': 'object', 'additionalProperties': False, 'required': ['ref'],
+         'properties': {'ref': ref}},
+        {'type': 'object', 'additionalProperties': False, 'required': ['expression'],
+         'properties': {'expression': expression_schema(catalog), 'assertion': assertion_schema(),
+             'asserted_as': {'enum': ['factual', 'hypothetical']},
+             'scale_binding': {'enum': ['current', 'assume_fraction', 'assume_percentage_points']},
+             'assumption': {'type': 'string', 'minLength': 1, 'maxLength': 500}}}]}
+
+
+def _display(raw, default='raw'):
+    if raw is None:
+        return default, None
+    if isinstance(raw, str) and raw in {'raw', 'label', 'coordinate'}:
+        return raw, None
+    if (not isinstance(raw, dict) or set(raw) != {'style', 'decimals'}
+            or raw['style'] not in {'raw', 'percent', 'percentage_points'}
+            or type(raw['decimals']) is not int or not 0 <= raw['decimals'] <= 8):
+        _fail('display', '显示单位或精度不符合原合同。')
+    return raw['style'], raw['decimals']
+
+
+def _lookup(catalog, ref):
+    if not isinstance(ref, str) or ref not in catalog:
+        _fail('foreign', '引用不在本次允许的宿主目录。')
+    return catalog[ref]
+
+
+def resolve_reference(catalog, ref, kind=None):
+    """Resolve an explicit current handle without searching by value or label."""
+    row = _lookup(catalog, ref)
+    if kind is not None and row['kind'] != kind:
+        _fail('kind', '来源引用类型与当前用途不一致。')
+    return deepcopy(row)
+
+
+def _format(value, decimals, style):
+    with localcontext() as ctx:
+        ctx.prec = max(50, len(value.as_tuple().digits) + abs(value.as_tuple().exponent) + 12)
+        ctx.rounding = ROUND_HALF_EVEN
+        rounded = value if decimals is None else value.quantize(Decimal(1).scaleb(-decimals))
+    shown = str(rounded) if decimals is None else format(rounded, 'f')
+    return shown + ('%' if style == 'percent' else '个百分点' if style == 'percentage_points' else ''), rounded
+
+
+def _evaluate_run(run, catalog):
+    expression = run.get('expression', {'ref': run.get('ref')})
+    return evaluate(expression, catalog, asserted_as=run.get('asserted_as', 'factual'),
+                    scale_binding=run.get('scale_binding', 'current'), assumption=run.get('assumption'))
+
+
+def _expression_proof(run, evaluated, assertion):
+    hypothetical = evaluated['asserted_as'] == 'hypothetical'
+    return {'status': 'illustrative' if hypothetical else 'arithmetic_supported',
+        'bindings': deepcopy(evaluated['bindings']), 'expression': deepcopy(evaluated['expression']),
+        'operation': evaluated['expression'].get('op', 'raw'),
+        'source_roles': deepcopy(evaluated['roles']),
+        'method_limits': [deepcopy(row['method_limits']) for row in evaluated['bindings']],
+        'asserted_as': evaluated['asserted_as'], 'scale_binding': evaluated['scale_binding'],
+        'actual_scale_verified': evaluated['actual_scale_verified'],
+        'authority': 'hypothetical_only' if hypothetical else 'current_arithmetic_only',
+        'assertion': deepcopy(assertion), **assertion,
+        'result_unit': 'ratio' if evaluated['unit'] == 'ratio' and assertion['literal_unit'] == 'raw' else assertion['literal_unit'],
+        'mathematical_unit': evaluated['unit'], 'scenario_is_observed': False
+            if any(role.get('kind') == 'scenario_value' for role in evaluated['roles']) else None}
+
+
+def _render_evaluated(evaluated, style, decimals):
+    value = evaluated['exact_value']
+    if style == 'percent' and evaluated['unit'] == 'ratio':
+        with localcontext() as context:
+            context.prec = 90
+            value *= 100
+    literal, _ = _format(value, decimals, style)
+    assertion = check_assertion(evaluated, {'relation': 'eq'}, literal_spec(literal))
+    return literal, assertion
+
+
+def _compile_run(run, catalog):
+    if 'expression' in run:
+        style, decimals = _display(run.get('display'))
+        if decimals is None or style not in {'raw', 'percent', 'percentage_points'}:
+            _fail('display', '生成派生数量必须明确有界显示精度。')
+        evaluated = _evaluate_run(run, catalog)
+        literal, assertion = _render_evaluated(evaluated, style, decimals)
+        return literal, 'expression', _expression_proof(run, evaluated, assertion), [r['claim_id'] for r in evaluated['bindings']], []
+    row = _lookup(catalog, run['ref'])
+    style, decimals = _display(run.get('display'), 'label' if row['kind'] in {'identifier', 'date'} else 'raw')
+    if row['kind'] in {'identifier', 'date'}:
+        if style != 'label' or decimals is not None:
+            _fail('kind', '来源标签不能作为数量或单位使用。')
+        return row['text'], row['kind'], deepcopy(row), [], []
+    if row['kind'] == 'coordinate':
+        if style not in {'raw', 'coordinate'} or decimals is not None:
+            _fail('kind', '坐标引用不能作为测量值或变换单位。')
+        literal, _ = _format(_number(row['value']), None, 'raw')
+        return literal, 'coordinate', {k: deepcopy(v) for k, v in row.items() if k != '_claim'}, [row['claim_id']], []
+    if row['kind'] != 'quantity' or style not in {'raw', 'percent'}:
+        _fail('kind', '数量显示类型不符。')
+    if style == 'percent' and row.get('unit') != 'percent':
+        if verified_scale(row) is None:
+            _fail('unit', '原数量没有该显示单位，不能授予换算。')
+        converted = {'expression': {'op': 'percentage_display', 'inputs': [{'ref': run['ref']}]}, 'display': run['display']}
+        evaluated = _evaluate_run(converted, catalog)
+        literal, assertion = _render_evaluated(evaluated, style, decimals)
+        proof = _expression_proof(converted, evaluated, assertion)
+    else:
+        literal, _ = _format(_number(row['value']), decimals, style)
+        check_assertion(_evaluate_run(run, catalog), {'relation': 'eq'}, literal_spec(literal))
+        proof = {k: deepcopy(v) for k, v in row.items() if k != '_claim'}
+        proof['authority'] = 'original_producer_value_only'
+    selected = [row['claim_id']] if row['path'] == [] and proof.get('authority') == 'original_producer_value_only' else []
+    return literal, 'quantity', proof, [row['claim_id']], selected
+
+
+def compile_runs(runs, catalog, *, context_text=None, retained=None):
+    from jsonschema import Draft7Validator
+    schema = run_schema()
+    if retained:
+        schema['items']['oneOf'].append({
+            'type': 'object', 'additionalProperties': False, 'required': ['keep'],
+            'properties': {'keep': {'enum': list(retained)}}})
+    errors = list(Draft7Validator(schema).iter_errors(runs))
+    if errors:
+        _fail('schema', '答案片段不符合本次有类型引用合同。')
+    pieces, bindings, claims, selected = [], [], [], []
+    length = 0
+    for run in runs:
+        if 'text' in run:
+            literal = run['text']
+        elif 'keep' in run:
+            binding = deepcopy(retained[run['keep']])
+            literal = binding['literal']
+            binding['source'] = {'start': length, 'end': length + len(literal)}
+            bindings.append(binding)
+            selected.extend(selected_inline_claim_refs([binding]))
+        else:
+            literal, kind, proof, used, chosen = _compile_run(run, catalog)
+            claims.extend(used)
+            selected.extend(chosen)
+            bindings.append({'source': {'start': length, 'end': length + len(literal)},
+                'literal': literal, 'kind': kind, 'run': deepcopy(run), 'proof': proof})
+        pieces.append(literal)
+        length += len(literal)
+    text = ''.join(pieces)
+    if len(text.encode('utf-8')) > 128000:
+        _fail('size', '答案片段超过原草案字节边界。')
+    for binding in bindings:
+        assumption = binding['run'].get('assumption')
+        if assumption is not None:
+            context = text if context_text is None else context_text
+            if not isinstance(context, str) or context.count(assumption) != 1:
+                _fail('assumption', '假设须精确且唯一地出现在同段原文中。')
+        binding['text_sha256'] = digest(text)
+    return {'text': text, 'host_bindings': bindings,
+            'claim_refs': list(dict.fromkeys(claims)), 'selected_claim_refs': list(dict.fromkeys(selected))}
+
+
+def part_reference_catalog(request, part):
+    from .audit import review_evidence_refs
+    allowed = set(review_evidence_refs(request, part))
+    claims = [c for c in request['claims'] if c['id'] in allowed]
+    requirements = [r for r in request['requirements'] if r['id'] in part['requirement_ids'] and not r.get('withdrawn')]
+    versions = {value for claim in claims
+                for value in request.get('claim_source_labels', {}).get(claim['id'], [])}
+    return build_reference_catalog(claims, requirements=requirements, source_labels=versions)
+
+
+def validate_host_bindings(request, part):
+    """Recompile each bound run against allowed current claims, never its flags."""
+    bindings = part.get('host_bindings', [])
+    if not isinstance(bindings, list) or len(bindings) > 256:
+        _fail('bindings', '宿主绑定清单无效。')
+    catalog, text = part_reference_catalog(request, part), part['text']
+    cursor, proofs = 0, []
+    for binding in bindings:
+        if not isinstance(binding, dict) or set(binding) != {'source', 'literal', 'kind', 'run', 'proof', 'text_sha256'}:
+            _fail('bindings', '宿主绑定字段不完整。')
+        span = binding['source']
+        if (not isinstance(span, dict) or set(span) != {'start', 'end'}
+                or type(span['start']) is not int or type(span['end']) is not int
+                or not cursor <= span['start'] < span['end'] <= len(text)):
+            _fail('span', '宿主绑定位置越界或重叠。')
+        if text[span['start']:span['end']] != binding['literal'] or binding['text_sha256'] != digest(text):
+            _fail('identity', '宿主绑定不是当前完整原文。')
+        run = binding['run']
+        if 'expression' in run or 'ref' in run and _lookup(catalog, run['ref'])['kind'] in {'quantity', 'coordinate'}:
+            # A free-text quantity has the same numeric authority while retaining
+            # its original Unicode/decimal spelling.  Recheck that spelling with
+            # the shared numeric/unit/precision contract, never a model flag.
+            expected = verify_literal(run, catalog, binding['literal'], context_text=text)
+        else:
+            compiled = compile_runs([run], catalog, context_text=text)
+            if len(compiled['host_bindings']) != 1:
+                _fail('bindings', '自然文字不能伪装成宿主证明。')
+            expected = compiled['host_bindings'][0]
+        expected['source'] = deepcopy(span)
+        expected['text_sha256'] = digest(text)
+        # Product-slot display aliases are not proof authority and may be absent
+        # from a narrower audit view.  All actual product fields remain exact.
+        actual = deepcopy(binding)
+        for candidate in (actual, expected):
+            candidate['proof'].pop('product_slots', None)
+        if encode(actual) != encode(expected):
+            _fail('identity', '宿主绑定与当前真实引用或运算不一致。')
+        proofs.append(deepcopy(binding))
+        cursor = span['end']
+    return proofs
+
+
+def selected_inline_claim_refs(bindings):
+    """Use only independently validated bindings; a leaf is not a whole table."""
+    selected = []
+    for binding in bindings:
+        proof = binding.get('proof', {})
+        if (binding.get('kind') == 'quantity' and 'ref' in binding.get('run', {})
+                and proof.get('kind') == 'quantity' and proof.get('path') == []
+                and proof.get('authority') == 'original_producer_value_only'):
+            selected.append(proof['claim_id'])
+    return list(dict.fromkeys(selected))
+
+
+def verify_literal(run, catalog, literal, *, context_text=None):
+    """Use the same compiler for an unchanged, freely authored numeric token."""
+    from jsonschema import Draft7Validator
+    if (not Draft7Validator(quantity_run_schema()).is_valid(run)
+            and not Draft7Validator(run_schema()).is_valid([run])):
+        _fail('schema', '数量意图不符合当前引用/表达式合同。')
+    spec = literal_spec(literal)
+    if 'display' in run:
+        style, decimals = _display(run['display'])
+        if (style not in {spec['unit'], 'coordinate'}
+                or decimals is not None and (spec['notation'] != 'fixed' or decimals != spec['fraction_digits'])):
+            _fail('precision', '已生成数量必须保留其明确显示单位与精度。')
+    assumption = run.get('assumption')
+    if assumption is not None:
+        context = literal if context_text is None else context_text
+        if not isinstance(context, str) or context.count(assumption) != 1:
+            _fail('assumption', '假设须精确且唯一地出现在同段原文中。')
+    if 'expression' in run:
+        evaluated = _evaluate_run(run, catalog)
+        assertion = check_assertion(evaluated, run.get('assertion'), spec)
+        kind, proof = 'expression', _expression_proof(run, evaluated, assertion)
+    elif 'ref' in run:
+        row = _lookup(catalog, run['ref'])
+        kind = row['kind']
+        if kind == 'coordinate':
+            if spec['unit'] != 'raw' or spec['value'] != _number(row['value']):
+                _fail('literal', '坐标只能绑定原坐标值，不能作为测量或变换单位。')
+            proof = {key: deepcopy(value) for key, value in row.items() if key != '_claim'}
+        elif kind == 'quantity':
+            if (run.get('display') and spec['unit'] == 'percent' and row.get('unit') != 'percent'
+                    and verified_scale(row) is not None):
+                converted = {'expression': {'op': 'percentage_display', 'inputs': [{'ref': run['ref']}]}}
+                evaluated = _evaluate_run(converted, catalog)
+                assertion = check_assertion(evaluated, None, spec)
+                proof = _expression_proof(converted, evaluated, assertion)
+            else:
+                check_assertion(_evaluate_run(run, catalog), None, spec)
+                proof = {key: deepcopy(value) for key, value in row.items() if key != '_claim'}
+                proof['authority'] = 'original_producer_value_only'
+        else:
+            _fail('kind', '普通数字不能借标签或结构记录取得数量证明。')
+    else:
+        _fail('kind', '自然文字不能伪装成已核数量。')
+    return {'source': {'start': 0, 'end': len(literal)}, 'literal': literal,
+            'kind': kind, 'run': deepcopy(run), 'proof': proof, 'text_sha256': digest(literal)}
+
+
+def slice_host_bindings(text, bindings, start, end):
+    """Move already verified whole references into an exact retained substring."""
+    if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(text):
+        _fail('span', '分区不是原文非空区间。')
+    result = []
+    for raw in bindings:
+        span = raw['source']
+        if span['end'] <= start or span['start'] >= end:
+            continue
+        if not start <= span['start'] < span['end'] <= end:
+            _fail('span', '分区不能切断一个实际引用。')
+        if raw['text_sha256'] != digest(text) or text[span['start']:span['end']] != raw['literal']:
+            _fail('identity', '分区前绑定不属于当前原文。')
+        binding = deepcopy(raw)
+        binding['source'] = {'start': span['start'] - start, 'end': span['end'] - start}
+        binding['text_sha256'] = digest(text[start:end])
+        assumption = binding['run'].get('assumption')
+        if assumption is not None and text[start:end].count(assumption) != 1:
+            _fail('assumption', '分区不能丢失数量对应的明示假设。')
+        result.append(binding)
+    return result
+
+
+def literal_roles(request, part):
+    """Locate whole exact labels before scanning their interior digits.
+
+    These roles certify only literal identity or syntax, never measurements or
+    request completion.  Semantic use remains with the single review.
+    """
+    text, catalog = part['text'], part_reference_catalog(request, part)
+    candidates = []
+    for ref, row in catalog.items():
+        if row['kind'] not in {'identifier', 'date'}:
+            continue
+        label = row['text']
+        for match in re.finditer(re.escape(label), text):
+            a, b = match.span()
+            boundary = lambda char: char.isascii() and (char.isalnum() or char in '_.-')
+            if (a and boundary(text[a - 1])) or (b < len(text) and boundary(text[b])):
+                continue
+            candidates.append({'source': {'start': a, 'end': b}, 'literal': label,
+                'kind': row['kind'], 'proof': {'ref': ref, 'authority': 'label_only', 'text_sha256': digest(label)}})
+    # Overlapping distinct labels receive no automatic role.  An authored ref
+    # can still select the intended complete label explicitly.
+    safe = [r for r in candidates if not any(r is not s and r['source']['start'] < s['source']['end']
+        and s['source']['start'] < r['source']['end'] for s in candidates)]
+    roots = [r.get('source_request', '') for r in request['requirements'] if r['id'] in part['requirement_ids']]
+    if any(_DAY.search(original) for original in roots):
+        for match in _DAY.finditer(text):
+            safe.append({'source': {'start': match.start(), 'end': match.end()}, 'literal': match.group(),
+                'kind': 'coordinate_label', 'proof': {'authority': 'coordinate_label_only_not_observed'}})
+    markers = list(_MARKER.finditer(text))
+    for index, match in enumerate(markers):
+        group = 1 if match.group(1) is not None else 2
+        if group == 2:
+            # A parenthesized measurement is not a list just because a colon
+            # precedes it. Only an actual ordered enumeration provides this
+            # syntax identity; it still grants no measurement authority.
+            value = int(match.group(group))
+            previous = markers[index-1] if index else None
+            following = markers[index+1] if index+1 < len(markers) else None
+            if not ((previous is not None and previous.group(2) is not None
+                     and int(previous.group(2))+1 == value)
+                    or (following is not None and following.group(2) is not None
+                        and value+1 == int(following.group(2)))):
+                continue
+        a, b = match.span(group)
+        if not any(r['source']['start'] < b and a < r['source']['end'] for r in safe):
+            safe.append({'source': {'start': a, 'end': b}, 'literal': match.group(group),
+                'kind': 'list_marker', 'proof': {'authority': 'syntax_only'}})
+    return sorted(safe, key=lambda r: (r['source']['start'], r['source']['end']))

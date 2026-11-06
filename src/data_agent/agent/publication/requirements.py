@@ -169,6 +169,31 @@ def necessary_scope_schema():
                       'multi_select':{'type':'boolean'}}}]}
 
 
+def _necessary_scope_schema_diagnostic(error, proposal):
+    """Describe an existing schema error; never select or repair a proposal."""
+    issue = error
+    if error.validator == 'oneOf' and isinstance(proposal, dict):
+        # Only use an unambiguous structural branch already named by the payload.
+        # Ambiguous/missing branches retain the original oneOf error and rejection.
+        matches = [index for index, branch in enumerate(error.validator_value)
+                   if set(branch.get('required', ())).issubset(proposal)]
+        if len(matches) == 1:
+            candidates = [child for child in error.context
+                          if list(child.schema_path)[:1] == matches]
+            leaves = []
+            while candidates:
+                child = candidates.pop(0)
+                if child.context:
+                    candidates[0:0] = list(child.context)
+                else:
+                    leaves.append(child)
+            if leaves:
+                issue = max(leaves, key=lambda child: (len(child.absolute_path), child.validator == 'type'))
+    detail = '字段约束=' + str(issue.validator)
+    if issue.validator == 'type':
+        detail += '；需要类型=' + str(issue.validator_value) + '；实际类型=' + type(issue.instance).__name__
+    return list(issue.absolute_path), detail
+
 def necessary_scope_choices(payload):
     return payload.get('choices') or [dict(value='confirm_scope',label='确认此完整范围',
         results=payload['results'],explicit_limits=payload['explicit_limits'])]
@@ -203,6 +228,38 @@ def _necessary_scope_owner(state, root, owner_id):
     return (root,True) if owner_id==root['id'] else (None,False)
 
 
+def _preserve_explicit_comparison_windows(original, choices):
+    """A complete scope choice must retain each literally requested window."""
+    import re
+
+    # This reads a closed date-pair form only. Relative windows and prose
+    # aliases still belong to the existing semantic/confirmation owner.
+    date = r'\d{4}-\d{2}-\d{2}'
+    window = rf'({date})\s*(?:至|到|~|～|–|—|\bto\b)\s*({date})'
+    compare = rf'(?:^|[。；;！？!?\n])\s*(?:请\s*)?(?:比较|对比|compare\b)\s*{window}\s*(?:与|和|and\b|versus\b)\s*{window}'
+    windows = {(a, b) for pair in re.findall(compare, original, flags=re.I)
+               for a, b in (pair[:2], pair[2:])}
+    if not windows:
+        return
+    for choice in choices:
+        declared = set()
+        for result in choice['results']:
+            parameters = result['scope'].get('parameters', {})
+            for key in ('period_a', 'period_b'):
+                value = parameters.get(key, '')
+                match = re.fullmatch(window, value.strip(), flags=re.I)
+                if match:
+                    declared.add(match.groups())
+            if 'start_date' in parameters and 'end_date' in parameters:
+                declared.add((parameters['start_date'], parameters['end_date']))
+        if not windows <= declared:
+            missing = '、'.join(f'{a} 至 {b}' for a, b in sorted(windows - declared))
+            raise ContractError('necessary_scope_explicit_windows',
+                f'提议未保留原问明确要求比较的窗口（{missing}）。先交付独立可核的原窗口结果。'
+                '若未决项只影响未来行动条件，保留原条件与未观察边界，不能把它改成现在必做的窗口计算。',
+                path=['necessary_scope'], fault_scope='call', recoverability='correct_proposal')
+
+
 def propose_necessary_scope(loop, frame, proposal):
     """Resolve only the offered original spans; a valid proposal grants nothing."""
     from jsonschema import Draft202012Validator
@@ -214,8 +271,9 @@ def propose_necessary_scope(loop, frame, proposal):
         proposal = strict_loads(proposal)
     errors = list(Draft202012Validator(necessary_scope_schema()).iter_errors(proposal))
     if errors:
-        raise ContractError('necessary_scope_proposal', '必要范围须给出有原文出处的完整必要结果与明确限制。',
-            path=['necessary_scope',*errors[0].path], fault_scope='call', recoverability='correct_proposal')
+        path, detail = _necessary_scope_schema_diagnostic(errors[0], proposal)
+        raise ContractError('necessary_scope_proposal', '必要范围须给出有原文出处的完整必要结果与明确限制。 ' + detail,
+            path=['necessary_scope',*path], fault_scope='call', recoverability='correct_proposal')
     state = loop.context.analysis_state
     root = current_request_root(state, loop.messages)
     owners = selected_business_owners(state, [root['id']] if root else [])
@@ -265,6 +323,11 @@ def propose_necessary_scope(loop, frame, proposal):
             payload['multi_select']=True
     else:payload.update(resolve(proposal))
     choices=necessary_scope_choices(payload)
+    if payload.get('multi_select'):
+        _preserve_explicit_comparison_windows(root['original_text'], [
+            {'results': [result for choice in choices for result in choice['results']]}])
+    else:
+        _preserve_explicit_comparison_windows(root['original_text'], choices)
     if any(r.get('replaces') for c in choices for r in c['results']):
         effective=load_confirmed_scope_requirements(state,load_canonical_history(loop.session_id))
         selections=([r for c in choices for r in c['results']] if payload.get('multi_select') else None)
@@ -398,7 +461,154 @@ def _validate_necessary_replacement_set(requirements,results):
             raise ContractError('necessary_scope_choices','更替后原必要范围超过32项；不得落卡后截断或丢弃兄弟项。')
 
 
-def necessary_scope_binding(context, scope, payload, *, history=None, current_request=True, choices=None):
+METADATA_SCOPE_AUTHORITY = 'necessary_scope_metadata_authority.v1'
+
+
+def build_necessary_scope_metadata_authority(context, scope, owner, names):
+    """Fresh, record-only source identities; never widen WorkspaceScope.
+
+    The actual nonempty terminal plan, current independent C14 decision and
+    source receipts jointly authorize this one metadata card. An execution
+    scope with an empty allowed set never gains this alternative authority.
+    """
+    from types import SimpleNamespace
+    from data_agent.agent.execution_scope import resolve_workspace_scope
+    from data_agent.session.task_manager import task_manager
+    from data_agent.agent.execution_authorization import require_tool_permission
+    from data_agent.session.history import load_canonical_history
+    from .turns import current_request_root
+    from .facts import load_receipt_result
+    from .native import OPERATION_TOOLS
+    try:
+        actual = resolve_workspace_scope(task_manager, context.session_id, context.project_name or '')
+        if scope is None or scope != actual or actual.phase != 'synthesis':
+            return None
+        tasks = [t for t in task_manager.list_all(include_stale=True)
+                 if t.get('session_id') == context.session_id
+                 and (t.get('project_name') or '') == (context.project_name or '')
+                 and t.get('plan_id') == actual.plan_id
+                 and (t.get('analysis_plan_id') or t.get('step_id'))
+                 and t.get('status') not in {'deleted', 'archived', 'superseded'}]
+        if (not tasks or any(t.get('status') != 'completed'
+                or t.get('completed_by') != 'verified_deliveries' for t in tasks)):
+            return None
+        state = context.analysis_state
+        # A changed/malformed live method plan cannot borrow terminal tasks
+        # from the previous plan. Pure validation here checks the real plan
+        # digest; original receipt readers independently verify sealed plans.
+        from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
+        live_plan = state.analysis_plan or {}
+        # Reuse admission's current business/producer proof. Plan-declared
+        # inputs are candidates only; they cannot grant their own membership.
+        plan_inputs = {name for step in live_plan.get('method_plan', [])
+                       for name in step.get('dataset_inputs', [])}
+        business_inputs = {root['id']: {name for name in plan_inputs
+            if business_input_current(state, root, name,
+                context.workspace._publication_data_identity(name))}
+            for root in state.answer_requirements if root.get('request_root')
+            and root.get('business_requirement_id') == root['id']}
+        checked_plan = validate_analysis_plan_contract(deepcopy(live_plan),
+            answer_requirements=state.answer_requirements,
+            requirement_revision=live_plan.get('requirement_revision'),
+            business_inputs=business_inputs)
+        last_task = max(tasks, key=lambda t: int(t['id']))
+        if (not checked_plan.ok or checked_plan.plan.get('id') != last_task.get('analysis_plan_id')
+                or checked_plan.plan.get('plan_sha256') != last_task.get('plan_sha256')):
+            return None
+        # Terminal status is necessary, never sufficient. Retain exact original
+        # successful step receipts/current input proof for every real stage.
+        verified_tasks = {}
+        for task in tasks:
+            deliveries, references = set(), []
+            for receipt in state.tool_receipts:
+                if (receipt.get('task_id') != task['id']
+                        or receipt.get('task_plan_id') != task['plan_id']
+                        or receipt.get('plan_id') != task.get('analysis_plan_id')
+                        or receipt.get('plan_sha256') != task.get('plan_sha256')
+                        or receipt.get('step_id') != task.get('step_id')
+                        or receipt.get('exploration_only') or not business_receipt_current(state, receipt)):
+                    continue
+                _, checked, result, binding = load_receipt_result(session_id=context.session_id,
+                    receipt_id=receipt['id'], operation=receipt['tool_name'] in OPERATION_TOOLS)
+                if isinstance(result, dict) and result.get('status') == 'partial':
+                    return None
+                deliveries.update(checked.get('required_delivery_ids', []))
+                references.append({'receipt_id': checked['id'], 'detail_ref': deepcopy(checked['detail_ref']),
+                                   'result_sha256': binding['result_sha256']})
+            if not references or not set(task.get('required_delivery_ids', [])).issubset(deliveries):
+                return None
+            verified_tasks[str(task['id'])] = sorted(references, key=lambda item: item['receipt_id'])
+        history = load_canonical_history(context.session_id)
+        root = current_request_root(state, history.messages)
+        if (root is None or owner.get('lifecycle_status') != 'active'
+                or owner['id'] not in selected_business_owners(state, [root['id']])
+                or not set(names).issubset(owner.get('source_data_identities', {}))):
+            return None
+        # The original owner checks the actual canonical C14 originals and
+        # unchanged tool contract. No classifier, cached success or new call.
+        require_tool_permission(SimpleNamespace(session_id=context.session_id, context=context), 'ask_user_question', {})
+        sources = {}
+        for name in names:
+            identity = owner['source_data_identities'][name]
+            if (not context.workspace._receipt_identity_matches(name, identity)
+                    or not context.workspace._publication_persisted_identity_matches(name, identity)):
+                return None
+            matches = []
+            for receipt in state.tool_receipts:
+                if (receipt.get('data_identities', {}).get(name) != identity
+                        or not receipt.get('plan_id') or not receipt.get('step_id')
+                        or receipt.get('exploration_only') or not business_receipt_current(state, receipt)):
+                    continue
+                by_id = {r['id']: r for r in state.answer_requirements}
+                if not any(by_id.get(rid, {}).get('business_requirement_id', rid) == owner['id']
+                           for rid in receipt.get('requirement_ids', [])):
+                    continue
+                _, checked, _, binding = load_receipt_result(session_id=context.session_id,
+                    receipt_id=receipt['id'], operation=receipt['tool_name'] in OPERATION_TOOLS)
+                if binding['data_identities'].get(name) != identity:
+                    continue
+                matches.append({'receipt_id': checked['id'], 'detail_ref': deepcopy(checked['detail_ref']),
+                                'result_sha256': binding['result_sha256']})
+            if not matches:
+                return None
+            # All original matching receipts are recorded in stable identity
+            # order; a later read does not pick a newer/first arbitrary proof.
+            sources[name] = sorted(matches, key=lambda item: item['receipt_id'])
+        closure = [{k: deepcopy(t.get(k)) for k in ('id', 'plan_id', 'analysis_plan_id', 'plan_sha256',
+            'step_id', 'requirement_ids', 'required_delivery_ids', 'dataset_inputs',
+            'status', 'completed_by', 'completed_at')} for t in sorted(tasks, key=lambda t: int(t['id']))]
+        return {'schema': METADATA_SCOPE_AUTHORITY, 'request_id': root['source_message_ref'],
+            'business_requirement_id': owner['id'], 'plan_id': actual.plan_id,
+            'task_closure_sha256': digest(encode({'tasks': closure, 'receipts': verified_tasks})), 'scope_sha256': actual.fingerprint,
+            'authorization_sha256': digest(encode(root['execution_authorization'])),
+            'source_receipts': sources}
+    except (ValueError, OSError, KeyError, TypeError, PermissionError):
+        return None
+
+
+def _validate_metadata_scope_authority(authority, payload, objects):
+    """Pure historical shape, not current authorization or a new need grant."""
+    fields(authority, {'schema', 'request_id', 'business_requirement_id', 'plan_id',
+        'task_closure_sha256', 'scope_sha256', 'authorization_sha256', 'source_receipts'})
+    if (authority['schema'] != METADATA_SCOPE_AUTHORITY
+            or authority['request_id'] != payload['request_source']['source_message_ref']
+            or authority['business_requirement_id'] != payload['business_requirement_id']
+            or set(authority['source_receipts']) != set(objects)):
+        raise ContractError('necessary_scope_authority', '原元数据范围许可身份不可核。')
+    for key in ('plan_id', 'task_closure_sha256', 'scope_sha256', 'authorization_sha256'):
+        text(authority[key])
+    for receipts in authority['source_receipts'].values():
+        if not isinstance(receipts, list) or not receipts or len(receipts) > 2048:
+            raise ContractError('necessary_scope_authority', '原元数据许可缺少有界真实回执。')
+        for receipt in receipts:
+            fields(receipt, {'receipt_id', 'detail_ref', 'result_sha256'})
+            fields(receipt['detail_ref'], {'path', 'sha256'})
+            for value in (receipt['receipt_id'], receipt['result_sha256'],
+                          receipt['detail_ref']['path'], receipt['detail_ref']['sha256']):
+                text(value)
+
+
+def necessary_scope_binding(context, scope, payload, *, history=None, current_request=True, choices=None, metadata_authority=None, allow_metadata=True):
     """Freeze original request or selected-business ownership and read proof."""
     from data_agent.session.history import load_canonical_history
     from .turns import current_request_root
@@ -428,14 +638,23 @@ def necessary_scope_binding(context, scope, payload, *, history=None, current_re
     # source metadata. They do not copy a previous business's identity map.
     expected=(context.workspace._publication_source_identities() if request_owned
               else owner.get('source_data_identities',{}))
-    if (scope is None or scope.phase=='error' or (scope.phase!='legacy' and not set(names).issubset(scope.allowed_datasets))
-            or not set(names).issubset(expected)):return None
+    if scope is None or scope.phase == 'error' or not set(names).issubset(expected):return None
+    authority = None
+    raw_visible = scope.phase == 'legacy' or set(names).issubset(scope.allowed_datasets)
+    if metadata_authority is not None or not raw_visible:
+        # Only a fresh marked basis may use this explicit metadata alternative.
+        # Unmarked old cards must never be upgraded by a new replay/current read.
+        if request_owned or not allow_metadata:return None
+        authority = build_necessary_scope_metadata_authority(context, scope, owner, names)
+        if authority is None or (metadata_authority is not None and authority != metadata_authority):return None
     objects = {n:context.workspace._publication_data_identity(n) for n in names}
     if any(not i.get('version_id') or not i.get('fingerprint')
            or not context.workspace._receipt_identity_matches(n,expected[n]) for n,i in objects.items()):return None
-    return {'session_id':context.session_id, 'project_name':context.project_name or '',
+    binding = {'session_id':context.session_id, 'project_name':context.project_name or '',
         'proposal_sha256':digest(encode(payload)), 'objects':objects,
         'business_changes':deepcopy(owner.get('business_changes',[]))}
+    if authority is not None:binding['metadata_authority'] = authority
+    return binding
 
 
 def confirmed_scope_requirements(state, history, records, *, resolution_order=None):
@@ -468,6 +687,8 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
                 or necessary_scope_binding_version(binding) != record.data_version
                 or digest(encode(payload)) != binding.get('proposal_sha256')):
             raise ContractError('necessary_scope_identity','原范围确认身份不可核。')
+        if 'metadata_authority' in binding:
+            _validate_metadata_scope_authority(binding['metadata_authority'], payload, binding['objects'])
         root=by_id.get(payload.get('requirement_id'))
         owner,request_owned=_necessary_scope_owner(state,root,payload.get('business_requirement_id'))
         if owner is None:continue
@@ -618,8 +839,9 @@ def load_confirmed_scope_requirements(state, history, *, exclude_confirmation_id
         raise ContractError('necessary_scope_store','原确认记录完整性不可核；不能推定必要范围已确认。')
     order={event.confirmation_id:index for index,event_id in enumerate(loaded.event_ids)
         for event in [loaded.events_by_id[event_id]] if event.event_type=='resolved'}
-    return confirmed_scope_requirements(state,history,
-        [r for r in loaded.records.values() if r.confirmation_id!=exclude_confirmation_id],resolution_order=order)
+    records=[r for r in loaded.records.values() if r.confirmation_id!=exclude_confirmation_id]
+    effective=confirmed_scope_requirements(state,history,records,resolution_order=order)
+    return _project_scope_amendments(state,history,effective,records,order)
 
 
 def validate_confirmed_necessary_scope(value):
@@ -787,7 +1009,7 @@ def project_requirements(state, snapshot, bindings):
         if req.get("origin") != ORIGIN:
             raise ContractError("legacy_requirements", "旧需求不转换为当前运行协议。")
         binding = deepcopy(bindings.get(req["id"], {}))
-        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","artifact_ids","effect_ids","open_purposes","gap","gap_context"})
+        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context"})
         try:
             source = _source(snapshot, req["source_message_ref"])
             if source[req["source_start"]:req["source_end"]] != req["original_text"]:
@@ -822,6 +1044,14 @@ def project_requirements(state, snapshot, bindings):
             source_request=source,
             claim_ids=binding.get("claim_ids",[]),context_claim_ids=binding.get("context_claim_ids",[]),artifact_ids=binding.get("artifact_ids",[]),effect_ids=binding.get("effect_ids",[]),open_purposes=purposes,
             gap=gap,withdrawn=req["lifecycle_status"] == "withdrawn")
+        # Project the original denominator, never reconstruct it from matched
+        # products or a producer's current declarations/progress.
+        if req.get('necessary_deliveries'):
+            projected['required_delivery_contracts'] = [{key: deepcopy(delivery[key])
+                for key in ('id','requirement_id','kind','label','scope')}
+                for delivery in req['necessary_deliveries']]
+        if req.get('necessary_delivery_refs'):
+            projected['required_delivery_refs'] = deepcopy(req['necessary_delivery_refs'])
         business_id=req.get('business_requirement_id')
         transition=req.get('business_request')
         if transition:
@@ -844,6 +1074,8 @@ def project_requirements(state, snapshot, bindings):
                         for ref in state.hypothesis_sets if ref.get('business_requirement_id')==business_id],
                     'source_changes':[deepcopy(change) for change in business.get('business_changes',[])
                         if change.get('operation')=='replace_source']}
+                if req.get('recorded_scope_amendments'):
+                    projected['business_context']['scope_amendments']=deepcopy(req['recorded_scope_amendments'])
                 # This is provenance, not a semantic choice or an active-pointer
                 # guess. The current first producer cannot erase prior tasks.
                 projected['business_context']['prior_tasks']=[{
@@ -855,8 +1087,10 @@ def project_requirements(state, snapshot, bindings):
         if req.get('request_root'): projected['request_root'] = True
         if req.get('confirmed_necessary_scope'):
             projected['necessary_scope']=deepcopy(req['confirmed_necessary_scope'])
-        for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','gap_context'):
+        for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','direct_product_refs','gap_context'):
             if binding.get(key):projected[key] = binding[key]
+        if 'display_product_refs' in binding:
+            projected['display_product_refs'] = binding['display_product_refs']
         if is_style:
             projected['answer_style']={'style':req.get('presentation_style','plain'),
                 'scope':req.get('presentation_scope','turn'),
@@ -905,8 +1139,15 @@ def business_task_binding(context, *, unfinished=False, data=None):
         for reference in state.accepted_answers:
             answer=read_answer(context.session_id,reference)
             outcomes.update({r['requirement_id']:r['status'] for r in answer['requirement_outcomes']})
+    def has_unfinished_member(business):
+        # The original root may remain completed while a real continuation
+        # adds an unfulfilled duty. Never downgrade that original outcome or
+        # mix an unbound new request into another business's choice card.
+        members=[r for r in state.answer_requirements if r.get('lifecycle_status')=='active'
+            and (r['id']==business['id'] or r.get('business_requirement_id')==business['id'])]
+        return any(outcomes.get(r['id']) not in {'answered','withdrawn'} for r in members)
     roots=[r for r in state.answer_requirements if r.get('request_root') and r.get('lifecycle_status')=='active'
-        and r.get('business_requirement_id')==r['id'] and (not unfinished or outcomes.get(r['id'])!='answered')]
+        and r.get('business_requirement_id')==r['id'] and (not unfinished or has_unfinished_member(r))]
     if data is not None:
         roots=[r for r in roots if any(m.get('lifecycle_status')=='active'
             and m.get('business_requirement_id')==r['id']
@@ -1066,6 +1307,30 @@ def require_business_effects(requirement, effects):
             raise ContractError('business_effect_missing','原请求必要业务状态变更缺少本轮同业务、精确参数的已核效果。')
 
 
+def project_current_uses(state, bindings, delivery_projection):
+    """Only actual fulfilled necessary items select current subject uses.
+
+    This read-only projection neither changes original matching/first
+    fulfillment nor requires a need to have been present in an older answer.
+    The runtime view owner alone rebuilds these selectors from native facts.
+    """
+    uses = []
+    for req in state.answer_requirements:
+        if req.get('lifecycle_status') != 'active':
+            continue
+        owned = set(bindings.get(req['id'], {}).get('claim_ids', []))
+        for delivery in req.get('necessary_deliveries', []):
+            projection = delivery_projection.get(delivery['id'])
+            if (delivery['kind'] != 'measurement' or projection is None or projection['gap']):
+                continue
+            for ref in projection['claim_ids']:
+                if ref in owned:
+                    uses.append({'requirement_id': req['id'], 'delivery_id': delivery['id'],
+                        'kind': 'claim', 'ref': ref, 'scope': deepcopy(delivery['scope']),
+                        'data_identities': deepcopy(req.get('source_data_identities', {}))})
+    return uses
+
+
 def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=()):
     from .deliveries import project_deliveries, OPEN_KINDS
     _,projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,product_gaps=product_gaps)
@@ -1119,9 +1384,15 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             # choices. Scope/source/withdrawal checks above remain authoritative;
             # the same one review judges what the retained body actually covers.
             allowed = set(binding['context_claim_ids'])
+            products = catalogue(claims, artifacts, state=state)
             binding['product_claim_ids'] = list(dict.fromkeys(cid
-                for row in catalogue(claims, state=state)
+                for row in products
                 for cid in row['claim_ids'] if cid in allowed))
+            visible = allowed | set(binding['product_artifact_ids'])
+            from .presentation_scope import presentation_products
+            display, direct = presentation_products(req, products, [r for r in state.tool_receipts if r['id'] in owned], business=original)
+            binding['display_product_refs'] = [ref for ref in display if ref in visible]
+            binding['direct_product_refs'] = [ref for ref in direct if ref in visible]
             gaps = [p['gap'] for p in explicit if p['gap']]
             if gaps:
                 binding['gap'] = {'status': 'evidence_insufficient', 'reason': '；'.join(g['reason'] for g in gaps)}
@@ -1196,7 +1467,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
         sources=req.get('context_sources')
         if not sources or req.get('lifecycle_status')!='active': continue
         binding=bindings[req['id']]
-        inherited=[]; has_context=False
+        inherited=[]; has_context=False; matched_sources=set()
         for relation in sources:
             source=requirements.get(relation['requirement_id'])
             if (not source or source.get('lifecycle_status')!='active'
@@ -1205,6 +1476,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 continue
             origin=bindings.get(source['id'],{})
             if origin.get('gap') and req.get('source_answer_id') not in (source_answers or {}):continue
+            matched_sources.add(source['id'])
             has_context = has_context or bool(origin.get('context_claim_ids') or origin.get('claim_ids')
                 or origin.get('artifact_ids') or origin.get('effect_ids')
                 or origin.get('product_artifact_ids') or origin.get('product_effect_ids'))
@@ -1215,6 +1487,25 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             inherited.extend(cid for cid in origin.get('context_claim_ids',origin.get('claim_ids',[]))
                 if cid in by_id and by_id[cid]['basis_refs'] and all(
                     encode({k:v for k,v in p.items() if k!='result_path'}) in anchors for p in by_id[cid]['basis_refs']))
+        if req.get('source_answer_id'):
+            # Exact accepted reuse carries only products actually published by
+            # that selected answer. Current business receipts may include later
+            # or unselected facts; they are not a new answer context authority.
+            selected_answer=(source_answers or {}).get(req['source_answer_id'])
+            published={row['ref'] for row in selected_answer['render_trace']
+                if row['kind']=='claim' and row['disposition']=='accepted'} if selected_answer else set()
+            inherited=[cid for cid in inherited if cid in published]
+            # An exact selected accepted body is also presentation context when
+            # it published no products. Existing source/fresh qualification and
+            # the once review still apply; this grants no computational proof.
+            source_ids={r['id'] for r in selected_answer['source_snapshot']['requirements']
+                if not r['withdrawn']} if selected_answer else set()
+            if (selected_answer and selected_answer.get('body') and matched_sources
+                    and matched_sources=={s['requirement_id'] for s in sources}
+                    and matched_sources.issubset(source_ids)
+                    and not any(row['kind'] in {'claim','artifact','effect'}
+                        and row['disposition']=='accepted' for row in selected_answer['render_trace'])):
+                has_context=True
         allowed=list(dict.fromkeys(inherited))
         binding['context_claim_ids']=allowed
         # A prior multi-goal answer cannot import unrelated mandatory facts.
@@ -1223,3 +1514,343 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             binding['gap']={'status':'evidence_insufficient','reason':'明确复用的原目标尚无当前同来源、范围和执行身份的核验上下文。'}
     # Tool steps and auxiliary gaps never manufacture parent obligations.
     return bindings
+
+
+AMENDMENT_SCHEMA='necessary_scope_amendment.v1'
+AMENDMENT_SOURCE='host_necessary_scope_amendment.v1'
+
+
+def scope_amendment_schema():
+    """A named current delta, not confirmation of the old whole request."""
+    original=necessary_scope_schema()['oneOf'][0]
+    scope=deepcopy(original['properties']['results']['items']['properties']['scope'])
+    after={'type':'object','additionalProperties':False,'required':['meaning','scope'],
+        'properties':{'meaning':{'type':'string','minLength':1,'maxLength':512},'scope':scope}}
+    return {'type':'object','additionalProperties':False,'required':['schema','amendments','explicit_limit_refs'],
+        'properties':{'schema':{'const':AMENDMENT_SCHEMA},'amendments':{'type':'array','minItems':1,'maxItems':32,
+            'items':{'type':'object','additionalProperties':False,'required':['original_ref','source_ref','before','after'],
+                'properties':{'original_ref':{'type':'string','minLength':1},'source_ref':{'type':'string','minLength':1},
+                    'before':scope,'after':{'type':'array','minItems':1,'maxItems':32,'items':after}}}},
+            'explicit_limit_refs':deepcopy(original['properties']['explicit_limit_refs'])}}
+
+
+def _amendment_source(history, source):
+    fields(source,{'source_message_ref','source_start','source_end','original_text'})
+    original=_source(history,source['source_message_ref'])
+    a,b=source['source_start'],source['source_end']
+    if (type(a) is not int or type(b) is not int or not 0<=a<b<=len(original)
+            or original[a:b]!=source['original_text']):
+        raise ContractError('scope_amendment_origin','具名变更原文字节或位置不可核。')
+
+
+def _amendment_subject(left,right):
+    """Only exact original measurement subjects; no linguistic interpretation."""
+    return all(left.get(k)==right.get(k) for k in ('datasets','metrics','quantity'))
+
+
+def _amendment_overlap(left,right):
+    return (left.get('quantity')==right.get('quantity')
+        and bool(set(left.get('datasets',[]))&set(right.get('datasets',[])))
+        and (not left.get('metrics') or not right.get('metrics')
+             or bool(set(left['metrics'])&set(right['metrics']))))
+
+
+def _amendment_original(original):
+    fields(original,{'owner_requirement_id','business_requirement_id','source_message_ref',
+                     'source_start','source_end','original_text'})
+    return {k:deepcopy(original[k]) for k in ('source_message_ref','source_start','source_end','original_text')}
+
+
+def _amendment_original_owner(requirements,history,original):
+    """A whole old request root is stronger than a legal source fragment."""
+    source=_amendment_original(original)
+    old=next((r for r in requirements if r['id']==original['owner_requirement_id']),None)
+    if (old is None or not old.get('request_root') or old.get('lifecycle_status')!='active'
+            or old.get('business_requirement_id')!=original['business_requirement_id']
+            or any(old.get(k)!=source[k] for k in source)):
+        raise ContractError('scope_amendment_owner','具名旧项不是同业务仍有效的规范原请求。')
+    canonical=_source(history,source['source_message_ref'])
+    if (type(source['source_start']) is not int or type(source['source_end']) is not int
+            or source['source_start']!=0 or source['source_end']!=len(canonical)
+            or source['original_text']!=canonical):
+        raise ContractError('scope_amendment_origin','具名旧原请求全文身份已变化。')
+    return old
+
+
+def _scope_amendment_target(requirements,original,before):
+    """Actual previous selected delta, or one currently proposed unclosed item."""
+    old=next((r for r in requirements if r['id']==original['owner_requirement_id']),None)
+    if (old is None or not old.get('request_root') or old.get('lifecycle_status')!='active'
+            or old.get('business_requirement_id')!=original['business_requirement_id']
+            or any(old.get(k)!=original[k] for k in ('source_message_ref','source_start','source_end','original_text'))):
+        raise ContractError('scope_amendment_owner','具名旧项不是同业务仍有效的规范原请求。')
+    if any(_amendment_overlap(r['scope'],before)
+           for r in old.get('confirmed_necessary_scope',{}).get('results',[])):
+        raise ContractError('scope_amendment_target','真实已确认项继续原confirmation_id更替，不转成未封闭旧项。')
+    previous=[r for req in requirements for r in req.get('_scope_amendment_subjects',[])
+              if r['original']==original and _amendment_overlap(r['subject'],before)]
+    if not previous:return
+    candidates=[part for row in previous for part in row['parts'] if part['scope']==before]
+    if len(candidates)!=1:
+        raise ContractError('scope_amendment_target','before不等于本原项最新真实选择，或该项已撤回/重叠。')
+
+
+def propose_scope_amendment(loop,frame,proposal,*,validate_target=True):
+    from jsonschema import Draft202012Validator
+    from .deliveries import validate_business_scope
+    from .turns import current_request_root
+    from data_agent.session.history import load_canonical_history
+    errors=list(Draft202012Validator(scope_amendment_schema()).iter_errors(proposal))
+    if errors:
+        path, detail = _necessary_scope_schema_diagnostic(errors[0], proposal)
+        raise ContractError('scope_amendment_proposal','具名变更须给出原公开引用、typed before和完整after。 ' + detail,
+            path=['necessary_scope',*path],fault_scope='call',recoverability='correct_proposal')
+    frame.validate_admission(loop)
+    state=loop.context.analysis_state;history=load_canonical_history(loop.session_id)
+    root=current_request_root(state,history.messages)
+    owners=selected_business_owners(state,[root['id']] if root else [])
+    if root is None or frame.request_id!=root['source_message_ref'] or len(owners)!=1:
+        raise ContractError('scope_amendment_owner','先沿原业务事务选择实际同业务，不能借上一游标。')
+    business=next(iter(owners))
+    effective=load_confirmed_scope_requirements(state,history)
+    def source(reference):
+        span=frame.source_span(reference)
+        return {'source_message_ref':frame.request_id,'source_start':span['start'],
+            'source_end':span['end'],'original_text':span['text']}
+    amendments=[];total=0
+    for row in proposal['amendments']:
+        original=frame.original_span(loop,row['original_ref'])
+        _amendment_original_owner(effective,history,original)
+        before=validate_business_scope(row['before'],required=True,measurement=True)
+        after=[{'meaning':text(item['meaning'],limit=512),
+                'scope':validate_business_scope(item['scope'],required=True,measurement=True)} for item in row['after']]
+        if (original['business_requirement_id']!=business or not before.get('quantity')
+                or any(not _amendment_subject(before,r['scope']) for r in after)):
+            raise ContractError('scope_amendment_subject','具名范围变更不更换来源、度量、数量或方法。')
+        if any(a['original']==original and _amendment_overlap(a['before'],before) for a in amendments):
+            raise ContractError('scope_amendment_overlap','同次选择不能消费重叠旧项两次。')
+        if validate_target:_scope_amendment_target(effective,original,before)
+        amendments.append({'original':original,'change_source':source(row['source_ref']),
+                           'before':before,'after':after})
+        total+=len(after)
+    if total>32:
+        raise ContractError('scope_amendment_capacity','新必要项超过原32上限；不得截断。')
+    return {'schema':AMENDMENT_SCHEMA,'requirement_id':root['id'],'business_requirement_id':business,
+        'request_source':{k:deepcopy(root[k]) for k in ('source_message_ref','source_start','source_end','original_text')},
+        'amendments':amendments,'explicit_limits':[source(r) for r in proposal['explicit_limit_refs']]}
+
+
+def scope_amendment_binding(context,scope,payload):
+    from data_agent.session.history import load_canonical_history
+    from data_agent.config import get_config
+    from .turns import current_request_root
+    state=context.analysis_state;history=load_canonical_history(context.session_id)
+    root=current_request_root(state,history.messages)
+    owner=next((r for r in state.answer_requirements if r['id']==payload['business_requirement_id']),None)
+    if (root is None or root['id']!=payload['requirement_id'] or owner is None
+            or owner.get('lifecycle_status')!='active' or root.get('business_requirement_id')!=owner['id']
+            or any(root.get(k)!=v for k,v in payload['request_source'].items())):return None
+    names=sorted({n for row in payload['amendments'] for part in [row['before'],*[r['scope'] for r in row['after']]]
+                  for n in part['datasets']})
+    if (scope is None or scope.phase=='error' or (scope.phase!='legacy' and not set(names).issubset(scope.allowed_datasets))
+            or not set(names).issubset(owner.get('source_data_identities',{}))):return None
+    objects={n:context.workspace._publication_data_identity(n) for n in names}
+    if any(not i or i!=owner['source_data_identities'][n] or not context.workspace._receipt_identity_matches(n,i)
+           for n,i in objects.items()):return None
+    for row in payload['amendments']:
+        _amendment_original_owner(state.answer_requirements,history,row['original'])
+        _amendment_source(history,row['change_source'])
+    cfg=get_config()
+    return {'session_id':context.session_id,'project_name':context.project_name or '',
+        'proposal_sha256':digest(encode(payload)),'objects':objects,
+        'permission':{'project_root':str(cfg.project_resolved.resolve()),'sessions_root':str(cfg.sessions_resolved.resolve())},
+        'business_changes':deepcopy(owner.get('business_changes',[]))}
+
+
+def _scope_amendment_need_id(entry,index,original):
+    return 'need_'+digest(encode([entry['confirmation_id'],entry['response_id'],index,
+        original,entry['before']])).removeprefix('sha256:')[:24]
+
+
+def selected_amendment_delivery_ownership(state,history):
+    """Read exact selected v1 delivery ownership from the original Store."""
+    from data_agent.agent.context import get_current_context
+    ctx=get_current_context()
+    if (not getattr(state,'session_id',None) or ctx is not None and
+            (ctx.session_id!=state.session_id or ctx.analysis_state is not state)):
+        raise ContractError('scope_amendment_owner','具名必要项须由实际同会话原所有者读取。')
+    effective=load_confirmed_scope_requirements(state,history)
+    by_id={req['id']:req for req in effective};ownership={}
+    if len(by_id)!=len(effective):
+        raise ContractError('scope_amendment_ownership','真实具名必要项的原所有者身份重复。')
+    for business in effective:
+        entries=business.get('recorded_scope_amendments',[])
+        for row in business.get('_scope_amendment_subjects',[]):
+            for part in row['parts']:
+                entry=entries[part['entry']];owner=by_id[part['owner']]
+                nid=_scope_amendment_need_id(entry,part['index'],row['original'])
+                delivery={'id':nid,'requirement_id':owner['id'],'kind':'measurement',
+                    'label':part['meaning'],'scope':deepcopy(part['scope'])}
+                candidates=[d for d in owner.get('necessary_deliveries',[]) if d['id']==nid]
+                key=(owner['id'],nid)
+                if (key in ownership or candidates!=[delivery] or not owner.get('request_root')
+                        or entry['owner_requirement_id']!=owner['id']
+                        or owner.get('business_requirement_id')!=business['id']):
+                    raise ContractError('scope_amendment_ownership','真实具名必要项的原所有者或派生身份不唯一。')
+                ownership[key]={'delivery':delivery,'business_requirement_id':business['id'],
+                    'request_source':{k:deepcopy(owner[k]) for k in
+                        ('source_message_ref','source_start','source_end','original_text')},
+                    'source_data_identities':{n:deepcopy(part['identities'][n]) for n in part['scope']['datasets']},
+                    'confirmation_id':entry['confirmation_id'],'response_id':entry['response_id']}
+    return ownership
+
+
+def _project_scope_amendments(state,history,requirements,records,order):
+    """Pure replay of actual selected deltas; never close the whole old scope."""
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+    from data_agent.config import get_config
+    from .deliveries import validate_business_scope
+    staged=deepcopy(requirements);by_id={r['id']:r for r in staged};grouped={};chosen={}
+    for req in staged:
+        cached=req.pop('recorded_scope_amendments',None)
+        had_subjects='_scope_amendment_subjects' in req
+        req.pop('_scope_amendment_subjects',None)
+        if cached is None:
+            if had_subjects:
+                raise ContractError('scope_amendment_cache','具名变更缓存缺少可核的原投影身份。')
+            continue
+        try:
+            validate_scope_amendment_view(cached)
+            if not cached or any(not entry['after'] for entry in cached):
+                raise ValueError('cached amendment after identity is missing')
+            derived={_scope_amendment_need_id(entry,index,entry['original'])
+                     for entry in cached if entry['owner_requirement_id']==req['id']
+                     for index in range(len(entry['after']))}
+            deliveries=req.get('necessary_deliveries',[])
+            if not isinstance(deliveries,list) or any(not isinstance(d,dict) or 'id' not in d for d in deliveries):
+                raise ValueError('cached amendment deliveries have an unknown shape')
+            # Recover only exact IDs this projection created for this owner.
+            # Original after indexes survive source changes and withdrawal;
+            # effective_after indexes cannot identify the old derived needs.
+            if 'necessary_deliveries' in req:
+                req['necessary_deliveries']=[d for d in deliveries if d['id'] not in derived]
+        except (ValueError,KeyError,TypeError) as exc:
+            raise ContractError('scope_amendment_cache','具名变更缓存不可核；未把旧派生必要项当作真实选择。') from exc
+    for record in records:
+        if (record.source!=AMENDMENT_SOURCE or record.status!=ConfirmationStatus.RESOLVED
+                or record.resolution_action!='record_confirmation_answer' or not record.response_id):continue
+        if record.spec_version!=AMENDMENT_SCHEMA:
+            raise ContractError('scope_amendment_protocol','未知具名变更协议不转换为当前权威。')
+        if record.response!='confirm_amendment' or record.response not in {o.value for o in record.options}:continue
+        payload=record.resolution_params.get('necessary_scope_amendment',{})
+        binding=record.resolution_params.get('scope_amendment_binding',{})
+        fields(payload,{'schema','requirement_id','business_requirement_id','request_source','amendments','explicit_limits'})
+        fields(binding,{'session_id','project_name','proposal_sha256','objects','permission','business_changes'})
+        cfg=get_config()
+        if (payload['schema']!=AMENDMENT_SCHEMA or record.session_id!=state.session_id or binding['session_id']!=state.session_id
+                or binding['proposal_sha256']!=digest(encode(payload)) or necessary_scope_binding_version(binding)!=record.data_version
+                or binding['permission']!={'project_root':str(cfg.project_resolved.resolve()),'sessions_root':str(cfg.sessions_resolved.resolve())}
+                or record.confirmation_id not in order):
+            raise ContractError('scope_amendment_identity','真实具名选择原件、权限根、摘要或事件次序不可核。')
+        current=by_id.get(payload['requirement_id']);business=by_id.get(payload['business_requirement_id'])
+        if (current is None or business is None or current.get('lifecycle_status')!='active'
+                or business.get('lifecycle_status')!='active' or current.get('business_requirement_id')!=business['id']):continue
+        if any(current.get(k)!=v for k,v in payload['request_source'].items()):
+            raise ContractError('scope_amendment_origin','变更原请求身份已变化。')
+        _amendment_source(history,payload['request_source'])
+        for limit in payload['explicit_limits']:_amendment_source(history,limit)
+        changes=business.get('business_changes',[]);prefix=binding['business_changes']
+        if changes[:len(prefix)]!=prefix:
+            raise ContractError('scope_amendment_business','具名变更的原业务事件前缀已变化。')
+        if current['id'] in chosen and chosen[current['id']]!=binding['proposal_sha256']:
+            raise ContractError('scope_amendment_conflict','同一原请求不能形成冲突具名选择。')
+        chosen[current['id']]=binding['proposal_sha256']
+        grouped.setdefault(business['id'],[]).append((len(prefix),order[record.confirmation_id],record,payload,binding))
+    for business,decisions in grouped.items():
+        subjects=[];entries=[];stage=0;changes=by_id[business].get('business_changes',[])
+        def apply(change):
+            for row in subjects:
+                if change.get('operation')=='replace_source':
+                    old,new=change['data'],change['replacement']
+                    for scope in [row['subject'],*[p['scope'] for p in row['parts']]]:
+                        if old in scope['datasets']:
+                            names=[new if n==old else n for n in scope['datasets']]
+                            if len(names)!=len(set(names)):raise ContractError('scope_amendment_source','换源不能合并两个原来源角色。')
+                            scope['datasets']=names
+                    for part in row['parts']:
+                        if old in part['identities']:
+                            part['identities'].pop(old);part['identities'][new]=deepcopy(change['new_identity'])
+                elif change.get('operation')=='withdraw' and change.get('scope') and not change.get('source_request'):
+                    kept=[]
+                    for part in row['parts']:
+                        pieces,_=subtract_necessary_results([part],change['scope']);kept.extend(pieces)
+                    row['parts']=kept
+        for prefix,_,record,payload,binding in sorted(decisions,key=lambda r:(r[0],r[1])):
+            for change in changes[stage:prefix]:apply(change)
+            stage=prefix
+            by_id[business]['_scope_amendment_subjects']=subjects
+            for index,amendment in enumerate(payload['amendments']):
+                fields(amendment,{'original','change_source','before','after'})
+                original=amendment['original']
+                _amendment_original_owner(staged,history,original)
+                _amendment_source(history,amendment['change_source'])
+                before=validate_business_scope(amendment['before'],required=True,measurement=True)
+                after=amendment['after']
+                if (original['business_requirement_id']!=business or not isinstance(after,list) or not 1<=len(after)<=32
+                        or any(not _amendment_subject(before,validate_business_scope(r['scope'],required=True,measurement=True)) for r in after)):
+                    raise ContractError('scope_amendment_subject','具名变更真实选择中的前后来源或度量不一致。')
+                _scope_amendment_target(staged,original,before)
+                target=next((r for r in subjects if r['original']==original and _amendment_overlap(r['subject'],before)),None)
+                if target is None:
+                    target={'original':deepcopy(original),'subject':deepcopy(before),'parts':[]};subjects.append(target)
+                else:target['parts']=[p for p in target['parts'] if p['scope']!=before]
+                entry={'original':deepcopy(original),'change_source':deepcopy(amendment['change_source']),
+                    'before':deepcopy(before),'after':deepcopy(after),'confirmation_id':record.confirmation_id,
+                    'response_id':record.response_id,'full_scope_confirmed':False,
+                    'owner_requirement_id':payload['requirement_id'],'effective_after':[]}
+                entries.append(entry)
+                for j,result in enumerate(after):
+                    fields(result,{'meaning','scope'});text(result['meaning'],limit=512)
+                    target['parts'].append({'scope':deepcopy(result['scope']),'meaning':result['meaning'],
+                        'identities':deepcopy(binding['objects']),'entry':len(entries)-1,'index':j,
+                        'owner':payload['requirement_id']})
+        for change in changes[stage:]:apply(change)
+        for row in subjects:
+            for part in row['parts']:
+                entry=entries[part['entry']];req=by_id[part['owner']]
+                entry['effective_after'].append({'meaning':part['meaning'],'scope':deepcopy(part['scope'])})
+                nid=_scope_amendment_need_id(entry,part['index'],row['original'])
+                req.setdefault('necessary_deliveries',[]).append({'id':nid,'requirement_id':req['id'],
+                    'kind':'measurement','label':part['meaning'],'scope':deepcopy(part['scope'])})
+                for n in part['scope']['datasets']:req.setdefault('source_data_identities',{})[n]=deepcopy(part['identities'][n])
+        if sum(len(row['parts']) for row in subjects)>32:
+            raise ContractError('scope_amendment_capacity','有效具名必要结果超过原32项上限。')
+        for req in staged:
+            if req.get('business_requirement_id')==business:
+                req['recorded_scope_amendments']=deepcopy(entries)
+                req['_scope_amendment_subjects']=deepcopy(subjects) if req['id']==business else []
+    return staged
+
+
+def validate_scope_amendment_view(entries):
+    if not isinstance(entries,list) or len(entries)>32:
+        raise ContractError('scope_amendment_shape','具名变更投影必须有界。')
+    from .deliveries import validate_business_scope
+    for entry in entries:
+        fields(entry,{'original','change_source','before','after','confirmation_id','response_id',
+                      'full_scope_confirmed','owner_requirement_id','effective_after'})
+        if entry['full_scope_confirmed'] is not False:
+            raise ContractError('scope_amendment_shape','局部具名变更不确认整个旧范围。')
+        _amendment_original(entry['original'])
+        for source in [_amendment_original(entry['original']),entry['change_source']]:
+            fields(source,{'source_message_ref','source_start','source_end','original_text'})
+            if (type(source['source_start']) is not int or type(source['source_end']) is not int
+                    or source['source_end']-source['source_start']!=len(source['original_text'])):
+                raise ContractError('scope_amendment_shape','具名变更原文位置无效。')
+        validate_business_scope(entry['before'],required=True,measurement=True)
+        for parts in [entry['after'],entry['effective_after']]:
+            if not isinstance(parts,list) or len(parts)>32:raise ContractError('scope_amendment_shape','具名after必须完整有界。')
+            for part in parts:
+                fields(part,{'meaning','scope'});text(part['meaning'],limit=512)
+                validate_business_scope(part['scope'],required=True,measurement=True)
+        for key in ('confirmation_id','response_id','owner_requirement_id'):text(entry[key],limit=128)

@@ -1,0 +1,399 @@
+"""Current evidence through the normal loop, not a model quality oracle."""
+from copy import deepcopy
+import json
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+from tests.test_native_business_contracts import seed
+from tests.support.publication_runtime import _NativeProductModel
+from tests.test_n2_request_delivery import DirectMain
+
+
+class ContinueMain(_NativeProductModel):
+    def __init__(self, *, bind=True):
+        super().__init__('', None, None, None, [], [('continue_analysis', {})] if bind else [],
+            terminal_content=[{'purpose':'interpretation',
+                'text':'原请求已经完成，本轮没有新增计算结果。'}],
+            product_filters=[], expected_root_kind='explanation',
+            authorization_permissions=('continue_analysis',))
+        self.views, self.sent_messages = [], []
+
+    def chat(self, messages, system='', **kwargs):
+        if '</accepted_answer_contract>\n' in system:
+            self.views.append(json.loads(system.split('</accepted_answer_contract>\n', 1)[1]))
+            self.sent_messages.append(deepcopy(messages))
+            assert 'read_file' not in {t.get('function', t).get('name') for t in kwargs.get('tools', [])}
+        return super().chat(messages, system=system, **kwargs)
+
+
+@pytest.mark.parametrize('bind', [True, False])
+def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bind):
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    loop, cfg = engine
+    seed(loop)
+    first = DirectMain('describe_dataset', {'name':'orders', 'record_count':True,'sum_columns':['amount']})
+    loop.client = loop.auxiliary_llm_client = first
+    loop.run_turn_structured('报告orders记录数和amount合计。')
+    state = loop.context.analysis_state
+    reference = deepcopy(state.accepted_answers[-1])
+    old = read_answer(loop.session_id, reference)
+    assert old['audit_status'] == 'not_applicable'
+    assert all(r['status'] == 'answered' for r in old['requirement_outcomes'])
+    old_bytes = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
+    producers = [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
+    follow = ContinueMain(bind=bind)
+    loop.client = loop.auxiliary_llm_client = follow
+    loop.run_turn_structured('好的，继续。')
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert answer['answer_id'] != old['answer_id']
+    assert all(r['status'] == 'answered' for r in answer['requirement_outcomes']), answer['issues']
+    assert follow.calls == (['continue_analysis'] if bind else [])
+    assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == producers
+    assert len(follow.audit_requests) == 1
+    q, = follow.audit_requests
+    assert q['claims'] == [] and len(q['coverage']) == 1
+    current = next(r for r in answer['source_snapshot']['requirements'] if r.get('source_request') == '好的，继续。')
+    assert q['requests'] == [{'source_turn': current['source_turn'], 'text':'好的，继续。'}]
+    assert all(not v['claims'] and not v['reusable_products'] and not v['product_slots'] for v in follow.views)
+    assert all('body' not in b and 'published_products' not in b
+               for v in follow.views for b in v['reusable_answers'])
+    assert all(old['body'] not in str(messages) and not any(m.get('role') == 'tool'
+               and m.get('name') == 'describe_dataset' for m in messages) for messages in follow.sent_messages)
+    assert not [t for t in answer['render_trace'] if t['kind'] in {'claim','artifact'} and t['disposition'] == 'accepted']
+    assert read_answer(loop.session_id, reference) == old
+    assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == old_bytes
+    saved = load_session(loop.session_id)
+    message = next(m for m in saved['messages'] if m.get('answer_ref') == reference)
+    assert message['content'] == old['body']
+    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],
+                                      title='Original host result', include_charts=False)
+    assert not exported.get('error'), exported
+
+
+def test_partial_continuation_keeps_original_delivery_without_dispatching_it_again(engine):
+    from data_agent.agent.publication.runtime import read_answer
+
+    loop, _ = engine
+    seed(loop)
+    args = {'name': 'orders', 'record_count': True}
+    first = DirectMain('describe_dataset', args)
+    first.expected_root_outcome = 'missing'
+    first.expected_result_available = False
+    loop.client = loop.auxiliary_llm_client = first
+    loop.run_turn_structured('只报告orders记录数。解释比较前应固定什么口径。')
+    state = loop.context.analysis_state
+    reference = deepcopy(state.accepted_answers[-1])
+    original = read_answer(loop.session_id, reference)
+    assert original['requirement_outcomes'][0]['status'] == 'partial'
+    product, = [t['ref'] for t in original['render_trace'] if t['kind'] == 'claim'
+                and t['disposition'] == 'accepted']
+    receipts = [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
+    follow = ContinueMain()
+    follow.actions.append(('describe_dataset', args))
+    follow.authorization_permissions = ('continue_analysis', 'describe_dataset')
+    follow.terminal_content = [{'purpose': 'interpretation',
+                                'text': '旧答已有记录数，继续比较时应固定同一数据来源与统计口径。'}]
+    loop.client = loop.auxiliary_llm_client = follow
+    result = loop.run_turn_structured('好的，继续。')
+    latest = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert latest['answer_id'] != original['answer_id'], result
+    assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == receipts
+    assert any(v.get('prior_deliveries') and not v['claims'] for v in follow.views)
+    assert all(not q['claims'] for q in follow.audit_requests)
+    prior, = [r['prior_delivery'] for r in latest['source_snapshot']['requirements'] if r.get('prior_delivery')]
+    assert prior['answer_id'] == original['answer_id'] and prior['products']['claim'] == [product]
+    assert not any(t.get('ref') == product and t.get('rendered_text') for t in latest['render_trace'])
+    assert read_answer(loop.session_id, reference) == original
+
+
+def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_products(engine):
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import NativeRewriteModel, published_refs
+    from data_agent.llm.client import Response
+    loop, _ = engine
+    seed(loop)
+    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
+    loop.client = loop.auxiliary_llm_client = first
+    loop.run_turn_structured('报告orders记录数和amount合计。')
+    state = loop.context.analysis_state
+    reference = deepcopy(state.accepted_answers[-1])
+    old = read_answer(loop.session_id, reference)
+    receipts = deepcopy(state.tool_receipts)
+    class Rewrite(NativeRewriteModel):
+        def chat(self, messages, system='', **kwargs):
+            response = super().chat(messages, system=system, **kwargs)
+            for call in response.tool_calls:
+                if call.name=='rewrite_answer':
+                    view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                    assert all('body' not in b for b in view['reusable_answers'])
+                    call.arguments['content'] = [{'purpose':'interpretation',
+                        'text':'以下保留原始数值、来源、单位及描述性证据边界。'}]
+            return response
+
+        def review_live(self, view):
+            self.audit_requests.append(deepcopy(view))
+            decisions = {slot:{'disposition':'accept','reason':'独立作者核原产品与描述性边界保留。',
+                **({'evidence_refs':dict.fromkeys(part['sources'],True)} if part['kind']!='text' else {})}
+                for slot,part in view['parts'].items()}
+            coverage = {}
+            text_refs = {p['support_ref'] for p in view['parts'].values() if p['kind']=='text'}
+            for slot,part in view['coverage'].items():
+                supports = dict.fromkeys(part['supports'], True)
+                row = {'disposition':'accept','reason':'原保留交付与本轮重述分别核定。'}
+                if part['root']:
+                    anchors = part['retained_obligations']
+                    row['obligation_checks'] = ([{'obligation_id':anchor,'outcome':'satisfied',
+                        'support_refs':supports,'reason':'原义务的实际产品仍在正式正文。'} for anchor in anchors]
+                        if anchors else [{'kind':'presentation','outcome':'satisfied',
+                            'support_refs':{r:True for r in supports if r in text_refs},'reason':'新增重述实际保留。'}])
+                else:
+                    row['evidence_refs'] = supports
+                coverage[slot] = row
+            return Response(text=json.dumps({'command':'submit_review','decisions':decisions,'coverage':coverage}))
+    model = Rewrite()
+    loop.client = loop.auxiliary_llm_client = model
+    loop.run_turn_structured('以简明方式保留原结果、单位和来源。')
+    current = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert current['answer_id'] != old['answer_id']
+    assert all(o['status']=='answered' for o in current['requirement_outcomes']), current['issues']
+    assert set(published_refs(current,'claim')) == set(published_refs(old,'claim'))
+    assert state.tool_receipts == receipts and len(model.audit_requests)==1
+    assert read_answer(loop.session_id, reference) == old
+
+
+@pytest.mark.parametrize('complete', [False, True])
+def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
+    from data_agent.agent.publication.runtime import read_answer
+    loop, _ = engine
+    seed(loop)
+    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
+    loop.client = loop.auxiliary_llm_client = first
+    loop.run_turn_structured('报告orders记录数和amount合计。')
+    state = loop.context.analysis_state
+    reference = deepcopy(state.accepted_answers[-1])
+    old = read_answer(loop.session_id, reference)
+    receipt, = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
+    path, sha = receipt['detail_ref']['path'], receipt['detail_ref']['sha256'].removeprefix('sha256:')
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    old_catalog = build_reference_catalog(old['source_snapshot']['claims'])
+    unoffered = next(ref for ref, row in old_catalog.items() if row.get('value') == 180 and row.get('path') == [])
+    actions = [('continue_analysis', {}), ('read_file', {'path':path,'expected_sha256':sha,'max_chars':80})]
+    if complete:
+        actions += [('read_file', {'path':path,'expected_sha256':sha,'offset':80,'max_chars':2000})]
+    class ReadMain(_NativeProductModel):
+        def __init__(self):
+            super().__init__('',None,None,None,[],actions,product_filters=[],
+                terminal_content=[{'purpose':'interpretation','text':'原合计为180。'}],
+                expected_root_kind='explanation',authorization_permissions=('continue_analysis','read_file'))
+            self.views=[]
+        def chat(self,messages,system='',**kwargs):
+            response=super().chat(messages,system=system,**kwargs)
+            if '</accepted_answer_contract>\n' not in system:
+                return response
+            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]); self.views.append(view)
+            for call in response.tool_calls:
+                if call.name=='submit_answer' and not complete:
+                    assert unoffered not in view['answer_references']
+                    call.arguments = {'content':[{'purpose':'interpretation','runs':[{'ref':unoffered}]}]}
+                if call.name=='submit_answer' and complete:
+                    ids={p['ref'] for p in view['product_slots'].values() if p['kind']=='claim'
+                         and p.get('target',{}).get('statistic')=='sum' and p['target'].get('metric')=='amount'}
+                    references=[ref for ref,row in view['answer_references'].items() if row.get('claim_id') in ids
+                                and row.get('path')==[] and row.get('value')==180]
+                    assert len(references)==1
+                    call.arguments={'content':[{'purpose':'interpretation','runs':[
+                        {'text':'原合计为'},{'ref':references[0]},
+                        {'text':'，来自原数据全表的描述性求和，不表示因果。'}]}]}
+            return response
+    model=ReadMain()
+    loop.client=loop.auxiliary_llm_client=model
+    loop.run_turn_structured('请解释原amount合计的来源，不重新计算。')
+    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert answer['answer_id'] != old['answer_id']
+    assert len([r for r in state.tool_receipts if r['tool_name']=='read_file']) == (2 if complete else 1)
+    assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==1
+    assert len(model.audit_requests) == 1
+    original_ids={c['id'] for c in old['source_snapshot']['claims']}
+    viewed=[{c[0] for c in v['claims']} & original_ids for v in model.views]
+    assert not viewed[0] and not viewed[1]
+    assert bool(viewed[-1]) is complete
+    if complete:
+        assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
+        assert '180' in answer['body']
+    else:
+        current=next(r for r in answer['source_snapshot']['requirements']
+                     if r.get('source_request')=='请解释原amount合计的来源，不重新计算。')
+        assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])['status']!='answered'
+    assert read_answer(loop.session_id,reference)==old
+
+
+@pytest.mark.parametrize('chart_purpose', ['exploratory', 'evidence'])
+def test_original_m03_six_sources_survive_discovery_compaction_and_short_followup(engine, monkeypatch, tmp_path, chart_purpose):
+    import hashlib
+    from pathlib import Path
+    from zipfile import ZipFile
+    from data_agent.agent.compact import micro_compact
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from plotly.graph_objects import Figure
+    loop, cfg = engine
+    def png_unavailable(*args, **kwargs):
+        raise OSError('Optional PNG unavailable; actual HTML is required.')
+    monkeypatch.setattr(Figure, 'to_image', png_unavailable)
+    sealed = Path('artifacts/n2-convergence-20261104-r1')
+    manifest = {r['path']: r for r in json.loads((sealed/'real-originals-manifest.json').read_text('utf-8'))}
+    matrix = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M03']
+    inbox = cfg.workspace_resolved/'inbox'
+    inbox.mkdir(parents=True, exist_ok=True)
+    with ZipFile(sealed/'real-originals.zip') as archive:
+        for filename in matrix['fixtures']:
+            member = 'fixtures/'+filename
+            raw = archive.read(member)
+            assert hashlib.sha256(raw).hexdigest() == manifest[member]['sha256']
+            (inbox/filename).write_bytes(raw)
+    names = [Path(f).stem for f in matrix['fixtures']]
+    actions = [('tool_search', {'keyword':'create_chart'})]
+    actions += [('load_data', {'source':name+'.csv','name':name}) for name in names]
+    actions += [('start_analysis', {'datasets':names})]
+    actions += [('compare_periods', {'name':name,'date_col':'date','metrics':['amount'],
+        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for name in names]
+    actions += [('create_chart', {'data':name,'chart_type':'bar','x_col':'date','y_col':'amount',
+        'title':name, 'purpose':chart_purpose,'scale_mode':'raw'}) for name in names]
+    class SixSourceMain(_NativeProductModel):
+        def chat(self, messages, system='', **kwargs):
+            # Separate native calculation and chart batches so the normal
+            # between-response compaction boundary is actually exercised.
+            charts = []
+            if '</accepted_answer_contract>\n' in system and self.actions and self.actions[0][0]!='create_chart':
+                start = next((i for i, (name, _) in enumerate(self.actions) if name=='create_chart'), None)
+                if start is not None:
+                    charts, self.actions = self.actions[start:], self.actions[:start]
+            response = super().chat(messages, system=system, **kwargs)
+            if chart_purpose == 'evidence' and any(call.name == 'create_chart' for call in response.tool_calls):
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                for call in response.tool_calls:
+                    if call.name != 'create_chart':
+                        continue
+                    name = call.arguments['data']
+                    claim, = [slot['ref'] for slot in view['product_slots'].values()
+                        if slot['kind'] == 'claim' and slot.get('target', {}).get('dataset') == name
+                        and slot['target'].get('business_product', {}).get('kind') == 'table'
+                        and slot['target']['business_product'].get('parameters', {}).get('comparison_output') == 'comparison']
+                    call.arguments['evidence_ids'] = claim
+            self.actions.extend(charts)
+            return response
+    first = SixSourceMain('', None, None, None, [], actions, terminal_content=[],
+        product_filters=[], expected_root_kind='result', batch_actions=True,
+        authorization_permissions=('tool_search','load_data','start_analysis','compare_periods','create_chart'))
+    first.bind_new_business = False
+    loop.client = loop.auxiliary_llm_client = first
+    original_prepare = loop._prepare_provider_request
+    compacted_search = []
+    running_charts = []
+    def prepare():
+        receipts = loop.context.analysis_state.tool_receipts
+        if not compacted_search and sum(r['tool_name']=='compare_periods' for r in receipts)==6:
+            assert not any(r['tool_name']=='create_chart' for r in receipts)
+            micro_compact(loop.session_id, loop.messages)
+            compacted_search.extend(deepcopy(m) for m in loop.messages if m.get('name')=='tool_search'
+                and m.get('content','').startswith('[Compacted:'))
+            assert compacted_search
+            assert 'create_chart' in loop.context.turn_state.discovered_tools
+        if not running_charts and sum(r['tool_name']=='create_chart' for r in receipts)==6:
+            from data_agent.agent.publication.products import current_results
+            from data_agent.agent.publication.turns import current_request_root
+            state = loop.context.analysis_state
+            root = current_request_root(state, loop.messages)
+            results = current_results(state, current_request=root)
+            running_charts.extend(a for row in results for a in row.get('reply_artifacts', []))
+            assert len(running_charts)==6 and not state.accepted_answers
+        return original_prepare()
+    monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
+    events = list(loop.stream_turn(matrix['prompts'][0]))
+    assert not [e for e in events if e['type'] in {'error','suspended'}], events
+    state = loop.context.analysis_state
+    reference = deepcopy(state.accepted_answers[-1])
+    old = read_answer(loop.session_id, reference)
+    assert all(r['status']=='answered' for r in old['requirement_outcomes']), old['issues']
+    assert old['audit_status']=='not_applicable' and not first.audit_requests
+    assert compacted_search and len(old['artifact_refs']) == 6
+    assert {a['id']: a['sha256'] for a in running_charts} == {a['id']: a['sha256'] for a in old['artifact_refs']}
+    chart_searches = [r for r in state.tool_receipts if r['tool_name']=='tool_search'
+                     and r['arguments'].get('keyword')=='create_chart']
+    assert len(chart_searches)==1
+    assert len([r for r in state.tool_receipts if r['tool_name']=='compare_periods'])==6
+    published = {t['ref'] for t in old['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+    for number in range(1,7):
+        claims = [c for c in old['source_snapshot']['claims'] if c['id'] in published
+                  and c['target'].get('dataset') == f'M03-source-{number}'
+                  and c['target']['business_product']['kind']=='measurement']
+        assert len(claims)==10
+        assert sorted(c['value'] for c in claims)==sorted([number*10.,number*11.,number*1.,10.,1,1,1,1,2,2])
+    session = cfg.sessions_resolved/loop.session_id
+    originals = {p.relative_to(session).as_posix():p.read_bytes() for p in session.joinpath('charts').iterdir() if p.is_file()}
+    assert len([n for n in originals if n.endswith('.html')])==6
+    receipts = deepcopy(state.tool_receipts)
+    assert all(r.get('product_ref') for r in receipts if r['tool_name']=='compare_periods')
+    if chart_purpose == 'evidence':
+        from data_agent.agent.context import use_agent_context
+        from data_agent.agent.publication.contracts import ContractError
+        from data_agent.tools.visualization import verify_chart_product_evidence
+
+        assert not state.evidence_records
+        producers = {r['arguments']['name']: r for r in receipts if r['tool_name'] == 'compare_periods'}
+        chart_metadata = [json.loads(raw) for name, raw in originals.items() if name.endswith('.json')]
+        for metadata in chart_metadata:
+            ref, = metadata['evidence_ids']
+            proof = metadata['evidence_products'][ref]
+            assert metadata['purpose'] == 'evidence'
+            assert proof['receipt_ids'] == [producers[metadata['dataset']]['id']]
+        original = chart_metadata[0]
+        wrong_source = dict(original, dataset=chart_metadata[1]['dataset'])
+        other = next(r for r in receipts if r['tool_name'] == 'create_chart'
+                     and r['arguments']['data'] == original['dataset'])
+        wrong_result = dict(original, result_binding={'receipt_id': other['id'],
+            'result_sha256': other['structured_result_sha256']})
+        with use_agent_context(loop.context):
+            verify_chart_product_evidence(loop.context, original)
+            for invalid in (wrong_source, wrong_result):
+                with pytest.raises(ContractError) as rejected:
+                    verify_chart_product_evidence(loop.context, invalid)
+                assert rejected.value.code == 'chart_evidence_binding_mismatch'
+    from data_agent.tools import eda
+    def no_reaggregation(*args, **kwargs):
+        raise AssertionError('Completed original comparison was recalculated.')
+    monkeypatch.setattr(eda, '_period_comparison_result', no_reaggregation)
+    follow = ContinueMain()
+    loop.client = loop.auxiliary_llm_client = follow
+    loop.run_turn_structured(matrix['prompts'][1])
+    latest = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert all(r['status']=='answered' for r in latest['requirement_outcomes']), latest['issues']
+    assert follow.calls == ['continue_analysis'] and len(follow.audit_requests)==1
+    assert state.tool_receipts[:len(receipts)] == receipts
+    assert [r['tool_name'] for r in state.tool_receipts[len(receipts):]] == ['continue_analysis']
+    assert all(not v['claims'] and not v['product_slots'] and not v['reusable_products'] for v in follow.views)
+    assert follow.audit_requests[0]['claims']==[] and not follow.audit_requests[0].get('artifacts')
+    before = len(loop.messages)
+    loop.messages[:] = loop.compact_context(loop.messages, loop._compact_state, token_threshold=0)
+    assert loop._compact_state.has_compacted and len(loop.messages)<before
+    loop._last_jsonl_idx = len(loop.messages)
+    loop._auto_save()
+    saved = load_session(loop.session_id)
+    message = next(m for m in saved['messages'] if m.get('answer_ref')==reference)
+    assert message['content']==old['body'] and read_answer(loop.session_id, reference)==old
+    assert {n:(session/n).read_bytes() for n in originals} == originals
+    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],
+                                      title='Original six sources', include_charts=True)
+    assert not exported.get('error'), exported
+    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+    cold = _cold_refresh_export(cfg, loop.session_id, message, old)
+    assert cold['export']['status'] == 'exported'
+    (tmp_path/'actual-followup-requests.json').write_text(json.dumps({
+        'main_views':follow.views,'messages':follow.sent_messages,'review':follow.audit_requests,
+        'old_answer':reference,'new_answer':state.accepted_answers[-1],
+        'chart_sha256':{n:hashlib.sha256(raw).hexdigest() for n,raw in originals.items()},'export':exported,
+        'cold_export_sha256':cold['export_sha256']},
+        ensure_ascii=False,indent=2),encoding='utf-8')

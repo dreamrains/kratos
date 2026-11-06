@@ -51,8 +51,9 @@ class _CollectTrustReadProof:
     """One collect's successful reads, fenced by fresh original group proofs.
 
     No caller receives this object in a product, context, or persisted state.
-    Failed/unknown reads are never memoized. The original group projection
-    still runs on every use, including historical-version suppression.
+    Failed/unknown individual reads are never memoized. Delivery checks in
+    one collect may share a projected group; finish independently re-reads
+    every member, including unassessed records and historical suppression.
     """
     def __init__(self, state, session_id, *, reuse):
         self._state = state
@@ -78,13 +79,15 @@ class _CollectTrustReadProof:
                 or context.analysis_state is None or context.workspace_scope is None):
             return None
         config = get_config()
+        from data_agent.agent.publication.turns import current_baseline_metadata_owner
+        selection = current_baseline_metadata_owner(context)
         # The entire ledger preserves duplicate-ID detection, original method
         # parameters, business ownership and record/alias namespace changes.
         return (id(context), id(self._state), id(context.analysis_state),
             self._session_id, context.project_name,
             str(config.project_resolved.resolve()), str(config.sessions_resolved.resolve()),
             context.workspace_scope.fingerprint,
-            encode(context.turn_requirement_ids), encode(vars(self._state)),
+            encode(context.turn_requirement_ids), encode(selection), encode(vars(self._state)),
             encode(vars(context.analysis_state)),
             encode(context.workspace._publication_source_identities()),
             id(hydrate_refs), id(_hydrate_ref), id(_hydrate_current_trust_ref),
@@ -151,6 +154,17 @@ class _CollectTrustReadProof:
                 and view.get('trust_resolution', {}).get('status') == 'current'):
             self._cache[key] = deepcopy(view)
         return view
+
+    def _delivery_records(self, items):
+        """Share the same fenced group among read-only delivery checks."""
+        if self._reuse:
+            group = self.begin_group(items, trust_records=True)
+            if group is not None and not self._unstable:
+                view = self._groups[group]['view']
+                if view is not None:
+                    self._reused = True
+                    return view
+        return hydrate_refs(items, trust_records=True, read_proof=self)
 
     def observe_group(self, group, result):
         observed = self._groups[group]
@@ -269,7 +283,19 @@ def _receipt_bound_metadata_current(ctx, dataset, identity):
     from data_agent.agent.publication.facts import load_receipt_result
     state = getattr(ctx, 'analysis_state', None)
     if state is None:return False
+    from data_agent.agent.publication.turns import current_baseline_metadata_owner
+    selection = current_baseline_metadata_owner(ctx)
     owners = selected_business_owners(state, getattr(ctx, 'turn_requirement_ids', []))
+    if selection is not None and selection['data_identities'].get(dataset) == identity:
+        # Exact old source selection is independent of the mutable active
+        # business cursor. Preserve old-plan reuse, not a global owner union.
+        by_id = {r['id']: r for r in state.answer_requirements}
+        for rid in selection['root_ids']:
+            root = by_id.get(rid, {})
+            owner = by_id.get(root.get('business_requirement_id', rid))
+            if (root.get('lifecycle_status') == 'active' and owner is not None
+                    and owner.get('lifecycle_status') == 'active'):
+                owners = {**owners, owner['id']: owner}
     for owner in owners.values():
         if not business_input_current(state, owner, dataset, identity):continue
         members = {owner['id']} | {r['id'] for r in state.answer_requirements
@@ -784,9 +810,12 @@ def trust_delivery_gap(state, delivery, *, read_proof=None):
             and scope["quantity"] == "rows"):
         return None  # Exact current full-table cardinality has no field dependency.
     names = set(scope.get("datasets", []))
-    records = [r for name in ("dataset_contracts", "route_proposals", "cleaning_logs")
-               for r in hydrate_refs(getattr(state, name, []) or [], trust_records=True, read_proof=read_proof)
-               if _trust_record_concerns(r, names)]
+    records = []
+    for name in ("dataset_contracts", "route_proposals", "cleaning_logs"):
+        items = getattr(state, name, []) or []
+        views = (hydrate_refs(items, trust_records=True) if read_proof is None
+                 else read_proof._delivery_records(items))
+        records.extend(view for view in views if _trust_record_concerns(view, names))
     unresolved = [r for r in records if r.get("trust_resolution", {}).get("status") == "unassessed"]
     if unresolved:
         return {"status":"evidence_insufficient", "reason":"trust_record_unassessed: "
@@ -833,3 +862,46 @@ def verified_child_contract_producer(context, dataset, receipt_id):
         if any(not context.workspace._publication_persisted_identity_matches(n,i) for n,i in originals.items()):return None
         return effect
     except (ValueError,OSError,KeyError,TypeError):return None
+
+
+def verified_filter_scope_producer(context, dataset, describe_receipt):
+    """One original direct-filter proof for one actual describe resolution.
+
+    The first return value is a restrictive child-subject fence. An absent or
+    unsupported proof never converts a filtered child into its whole parent.
+    """
+    if context is None or context.session_id != describe_receipt.get('operation_binding', {}).get('session_id', context.session_id):
+        return False, None
+    identity = context.workspace._publication_data_identity(dataset)
+    if not identity:
+        return False, None
+    state = context.analysis_state
+    candidates = [r for r in state.tool_receipts
+                  if r.get('tool_name') == 'transform_data' and r.get('arguments', {}).get('operation') == 'filter'
+                  and r.get('data_identities', {}).get(dataset) == identity
+                  and dataset not in r.get('operation_binding', {}).get('source_data_identities', {})]
+    # The immutable execution expression only restricts missing-producer
+    # children; it is never used to grant a range or reconstruct a predicate.
+    filtered = bool(candidates) or identity.get('expression', '').startswith('filter: ')
+    if not filtered or len(candidates) != 1:
+        return filtered, None
+    producer = candidates[0]
+    effect = verified_child_contract_producer(context, dataset, producer['id'])
+    if effect is None or effect['action'] != 'transform_data' or effect['arguments'].get('operation') != 'filter':
+        return True, None
+    from data_agent.agent.publication.requirements import selected_business_owners, business_receipt_current
+    consumer_owners = selected_business_owners(state, describe_receipt.get('requirement_ids', []))
+    producer_owners = selected_business_owners(state, producer.get('requirement_ids', []))
+    if (not consumer_owners or set(consumer_owners) != set(producer_owners)
+            or not business_receipt_current(state, producer) or not business_receipt_current(state, describe_receipt)):
+        return True, None
+    sources = effect['before'].get('source_data_identities', {})
+    source = effect['arguments'].get('name')
+    if set(sources) != {source} or effect['permission_scope'] != 'current_task_dataset':
+        return True, None
+    proof = context.workspace._publication_filter_scope(source, dataset, effect['arguments'], sources[source], identity)
+    if proof is None:
+        return True, None
+    proof.update(producer_receipt_id=producer['id'], producer_result_sha256=effect['result_sha256'],
+                 producer_detail_ref=deepcopy(producer['detail_ref']))
+    return True, proof

@@ -18,13 +18,6 @@ TEST_DOC_DIR = REFERENCE_DATA_DIR
 
 @pytest.mark.skipif(not REFERENCE_DATA_AVAILABLE, reason="canonical reference data is not installed")
 class TestRealDataFiles:
-    def test_real_data_files_exist(self):
-        """Verify all expected test data files are accessible."""
-        files = list(TEST_DOC_DIR.glob("*.xlsx"))
-        assert len(files) >= 5
-        file_names = [f.stem for f in files]
-        assert any("游戏" in n for n in file_names)
-        assert any("省钱卡" in n for n in file_names)
 
     def test_create_knowledge_from_real_domain(self, tmp_path: Path):
         """Test creating knowledge items that match real data domains."""

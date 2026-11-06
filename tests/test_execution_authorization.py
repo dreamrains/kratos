@@ -2,6 +2,7 @@
 
 Fixed semantic decisions verify dispatch/ownership and raw SDK paths only.
 """
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import json
 
@@ -64,7 +65,7 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
         outside = original.parent.parent / original.name
         outside.write_bytes(raw)
         transcript['filename'] = '../' + transcript['filename']
-    save_session(compacted, loop.session_id, extra_meta={'publication_schema': 'answer_bindings.v3'}, merge_protect=False)
+    save_session(compacted, loop.session_id, extra_meta={'publication_schema': CURRENT_ANSWER_SCHEMA}, merge_protect=False)
     loop.messages = load_canonical_history(loop.session_id).messages
     before = deepcopy(state.tool_receipts)
     rewrite = NativeRewriteModel('analyst')
@@ -91,7 +92,14 @@ class PermissionClient:
             expected_result_available=self.explanation_request,
             expected_root_kind='explanation' if self.explanation_request else 'result')
     def for_purpose(self,**_kwargs):return self
+    def chat_once(self,messages,system='',response_format=None,**kwargs):
+        assert response_format=={'type':'json_object'}
+        return self.chat(messages,system=system,**kwargs)
     def chat(self,messages,system='',tools=None,**_kwargs):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in _kwargs.items() if k not in {'system', 'tools'}})
+        if _summary_response is not None:
+            return _summary_response
         from data_agent.llm.client import Response,ToolCall,HardRequestTimeout
         if is_authorization_request(tools):
             request=json.loads(messages[-1]['content']);self.authorizations.append(deepcopy(request))
@@ -100,23 +108,28 @@ class PermissionClient:
             if self.mode=='process_lost':raise LostAuthorizationCaller('Original caller lost after request dispatch')
             response=authorization_response(request,permitted=self.permitted)
             if self.mode=='unknown':
-                response.tool_calls[0].arguments['decisions']={s:'unknown' for s in request['tool_catalog']}
+                response.tool_calls[0].arguments['allowed_slots']=[]
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             elif self.mode=='wrong_channel':response.tool_calls[0].name='submit_answer'
             elif self.mode=='raw_mismatch':
-                response.tool_calls[0].raw_arguments=json.dumps({'decisions':{},'reason':'Different actual SDK original'})
+                response.tool_calls[0].raw_arguments=json.dumps({'allowed_slots':[],'reason':'Different actual SDK original'})
             elif self.mode=='duplicate_key':
                 raw=response.tool_calls[0].raw_arguments
                 response.tool_calls[0].raw_arguments=raw[:-1]+',"reason":"Duplicate original key"}'
             elif self.mode=='foreign_slot':
-                response.tool_calls[0].arguments['decisions']['another_request_slot']='allow'
+                response.tool_calls[0].arguments['allowed_slots'].append('another_request_slot')
+                response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments)
+            elif self.mode=='duplicate_slot':
+                slot=next(iter(request['tool_catalog']))
+                response.tool_calls[0].arguments['allowed_slots']=[slot,slot]
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             elif self.mode=='wrong_shape':
-                response.tool_calls[0].arguments={'decisions':{},'reason':'Incomplete original catalog'}
+                response.tool_calls[0].arguments={'reason':'current_request'}
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments)
             if self.after_authorization:self.after_authorization()
             return response
-        if '审核数据相关开放片段' in system:
+        from tests.support.publication_runtime import is_publication_review
+        if is_publication_review(system):
             return self.main.chat(messages,system=system,tools=tools) if self.main else self.review.chat(messages,system=system,tools=tools)
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]);self.main_views.append(deepcopy(view))
         self.offered_views.append({(tool.get('function') or tool)['name'] for tool in tools or []})
@@ -236,7 +249,7 @@ def test_authorized_original_normal_count_still_runs_native_method_and_once_revi
 
 @pytest.mark.parametrize('route',['direct','sdk'])
 @pytest.mark.parametrize('streaming',[False,True])
-@pytest.mark.parametrize('mode,status',[('unknown','decided'),('wrong_channel','rejected'),('wrong_shape','rejected'),('raw_mismatch','rejected'),('duplicate_key','rejected'),('foreign_slot','rejected')])
+@pytest.mark.parametrize('mode,status',[('unknown','decided'),('wrong_channel','rejected'),('wrong_shape','rejected'),('raw_mismatch','rejected'),('duplicate_key','rejected'),('foreign_slot','rejected'),('duplicate_slot','rejected')])
 def test_closed_unknown_or_invalid_authorization_never_grants_data_execution(engine,route,streaming,mode,status):
     loop,_=engine
     author=PermissionClient(request=ANALYSIS,mode=mode,bad=('describe_dataset',{'name':'orders'}))
@@ -525,7 +538,7 @@ def test_existing_original_sha_and_root_identity_mismatch_never_start_another_ca
     assert (len(author.authorizations),len(author.main_views),len(author.review.audit_requests))==before
 
 
-@pytest.mark.parametrize('changed',['description','callable'])
+@pytest.mark.parametrize('changed',['description','callable','code_filename'])
 def test_changed_tool_contract_cannot_inherit_an_old_allowed_slot(engine,monkeypatch,changed):
     from data_agent.tools.registry import registry
     loop,_=engine;author=PermissionClient(permitted=('describe_dataset',),bad=('describe_dataset',{'name':'orders'}))
@@ -536,6 +549,8 @@ def test_changed_tool_contract_cannot_inherit_an_old_allowed_slot(engine,monkeyp
         if author.bad_requests and response.tool_calls and response.tool_calls[0].name=='describe_dataset':
             tool=registry.get('describe_dataset')
             if changed=='description':monkeypatch.setattr(tool,'description',tool.description+' Changed contract.')
+            elif changed=='code_filename':
+                monkeypatch.setattr(tool.func,'__code__',tool.func.__code__.replace(co_filename=tool.func.__code__.co_filename+'.changed'))
             else:monkeypatch.setattr(tool,'func',lambda **_args:physical.append('changed_callable'))
         return response
     monkeypatch.setattr(author,'chat',chat)

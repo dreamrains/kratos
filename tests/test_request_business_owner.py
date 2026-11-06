@@ -129,9 +129,9 @@ def test_full_hypothesis_result_requires_current_complete_measurement_and_cannot
 
 @pytest.mark.parametrize('fault',['foreign_hypothesis_id','foreign_business_ref'])
 def test_hypothesis_review_identity_and_foreign_business_evidence_are_host_bound(fault):
-    from data_agent.agent.publication.audit import admit_review,review_parts,reference_slots
-    from tests.support.audit_return import document,response
-    request={'claims':[{'id':'current-measurement','value':1},{'id':'foreign-measurement','value':1}],
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA,review_parts,reference_slots
+    from tests.support.audit_return import document,bind
+    request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[{'id':'current-measurement','value':1},{'id':'foreign-measurement','value':1}],
         'requirements':[{'id':'original-business','claim_ids':['current-measurement']},
                         {'id':'other-business','claim_ids':['foreign-measurement']}],
         'parts':[{'part_id':'current-hypothesis-part','kind':'hypothesis','hypothesis_id':'current-hypothesis',
@@ -142,14 +142,14 @@ def test_hypothesis_review_identity_and_foreign_business_evidence_are_host_bound
     wire=document(request,[{'part_id':p['part_id'],'disposition':'accept','relation':'supported',
         'reason':'固定引用边界反例；不判断命题真实语义。','evidence_refs':p['claim_refs'],
         'limitations':['固定机械返回，不签自然语义。']} for p in request['parts']])
-    accepted,status=review_parts(request,lambda _:admit_review(request,response(wire)))
+    accepted,status=review_parts(request,lambda _:bind(request,wire))
     assert status=='reviewed' and all(r['disposition']=='accept' for r in accepted.values())
     changed=deepcopy(wire)
     if fault=='foreign_hypothesis_id':changed['decisions']['part_0']['hypothesis_id']='foreign-hypothesis'
     else:
         foreign=next(slot for slot,ref in reference_slots(request).items() if ref=='foreign-measurement')
         changed['decisions']['part_0']['evidence_refs']={foreign:True}
-    decisions,status=review_parts(request,lambda _:admit_review(request,response(changed)))
+    decisions,status=review_parts(request,lambda _:bind(request,changed))
     assert status=='incomplete'
     assert decisions['current-hypothesis-part']['disposition']=='unassessed'
     assert decisions['foreign-hypothesis-part']['disposition']=='accept'
@@ -192,7 +192,7 @@ def test_metadata_reuse_requires_current_business_and_original_receipt_without_r
     assert vars(ctx.workspace_scope)==scope
 
 
-def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_business(engine):
+def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_business(engine, monkeypatch):
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication.runtime import read_answer, source_lookups, answer_baselines
     from data_agent.session.history import load_canonical_history
@@ -228,13 +228,35 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     assert root['verified_limits'][0]['dataset']=='missing_orders'
     assert not answer['source_snapshot']['claims'] and answer['requirement_outcomes'][0]['status']=='partial'
     assert '请上传' in answer['body'] and len(model.audit_requests)==1
+    # Sealed history may stay offered. Only the actual selected-fresh owner
+    # can grant current reuse, including the original dataset-absence boundary.
+    import data_agent.agent.publication.runtime as publication
+    from data_agent.agent.publication.contracts import ContractError
+    baseline_ref = deepcopy(state.accepted_answers[-1])
+    original_sources_current = publication.answer_sources_current
+    source_observations = []
+    def observe_sources_current(owner, snapshot):
+        result = original_sources_current(owner, snapshot)
+        source_observations.append((snapshot == answer['source_snapshot'], result))
+        return result
+    monkeypatch.setattr(publication, 'answer_sources_current', observe_sources_current)
+    manifest, products = publication._baseline_product_views(loop, baseline_ref)
+    assert manifest['answer_ref'] == baseline_ref and not any(products.values())
+    assert source_observations == [(True, True)]
     # Absence is a live storage observation; a later object is not still absent.
     import pandas as pd
     loop.prepare_for_bound_upload()
     loop.context.workspace.add('missing_orders', pd.DataFrame({'amount':[10]}))
     lookups = source_lookups(loop, load_canonical_history(loop.session_id), root['source_turn'])
     assert lookups and all(item['kind']=='dataset_presence' for item in lookups)
-    assert answer['answer_id'] not in {item['answer_id'] for item in answer_baselines(loop)}
+    sealed = [item for item in answer_baselines(loop) if item['answer_id'] == answer['answer_id']]
+    assert len(sealed) == 1 and sealed[0]['body'] == answer['body']
+    source_observations.clear()
+    with pytest.raises(ContractError) as rejected:
+        publication._baseline_product_views(loop, baseline_ref)
+    assert rejected.value.code == 'stale_answer_baseline'
+    assert source_observations == [(True, False)], 'Reach the actual absence-currentness guard, not another earlier error.'
+    assert state.accepted_answers == [baseline_ref] and not state.tool_receipts
     assert read_answer(loop.session_id, state.accepted_answers[-1]) == answer
 
 
@@ -326,10 +348,12 @@ def test_available_internal_detail_is_not_automatically_published_or_required(pr
 
 
 def test_review_slots_are_frozen_sets_and_duplicate_json_is_never_repaired():
-    from data_agent.agent.publication.audit import audit_tool_definition,review_parts,admit_review,reference_slots
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA,audit_tool_definition,review_parts,admit_review,review_frame,reference_slots
     from data_agent.agent.publication.contracts import ContractError,encode
-    from tests.support.audit_return import response,document
-    request={'claims':[{'id':'exact-long-proof-identity','value':120}],
+    from tests.support.audit_return import bind,document
+    from data_agent.llm.client import Response,bind_request_frame,bind_request_purpose
+    from data_agent.agent.publication.review_sources import semantic_source_catalog
+    request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[{'id':'exact-long-proof-identity','value':120}],
         'requirements':[{'id':'root','claim_ids':['exact-long-proof-identity']}],
         'parts':[{'part_id':'exact-long-text-identity','kind':'text','text':'原值120。',
             'requirement_ids':['root'],'claim_refs':['exact-long-proof-identity']}]}
@@ -337,13 +361,15 @@ def test_review_slots_are_frozen_sets_and_duplicate_json_is_never_repaired():
         evidence_refs=['exact-long-proof-identity'])])
     schema=audit_tool_definition(request)['parameters']
     assert 'part_id' not in schema['properties']['decisions']['properties']['part_0']['properties']
-    assert set(wire['decisions']['part_0']['evidence_refs'])<=reference_slots(request).keys()
-    bound=admit_review(request,response(wire))
+    assert set(wire['decisions']['part_0']['units'][0]['semantic_sources'])<=semantic_source_catalog(request,request['parts'][0]).keys()
+    bound=bind(request,wire)
     result,status=review_parts(request,lambda _:bound)
     assert status=='reviewed' and result['exact-long-text-identity']['evidence_refs']==['exact-long-proof-identity']
-    bad=response(wire);raw=encode(wire)
-    bad.tool_calls[0].raw_arguments=raw.replace('"evidence_refs":{','"evidence_refs":{},"evidence_refs":{',1)
-    with pytest.raises(ContractError,match='重复'):admit_review(request,bad)
+    raw=encode(wire)
+    frame=review_frame(request)
+    with bind_request_purpose('publication_review'),bind_request_frame(frame):
+        bad=Response(text=raw.replace('"semantic_sources":[','"semantic_sources":[],"semantic_sources":[',1))
+    with pytest.raises(ContractError,match='重复'):admit_review(request,bad,expected_frame=frame)
 
 
 def test_partial_original_can_be_rewritten_without_completing_missing_analysis():
@@ -615,7 +641,7 @@ def test_same_response_producer_cannot_adopt_unowned_source_changes(engine,monke
 
 
 @pytest.mark.parametrize('fault',[None,'source_version','detail_bytes'])
-def test_cold_workbench_native_products_keep_original_owner_and_do_not_write(engine,tmp_path,fault):
+def test_cold_workbench_native_products_keep_original_owner_and_do_not_write(engine,tmp_path,monkeypatch,fault):
     import hashlib,json
     import pandas as pd
     from data_agent.agent.context import AgentContext,use_agent_context,get_current_context
@@ -636,8 +662,29 @@ def test_cold_workbench_native_products_keep_original_owner_and_do_not_write(eng
         target=root/receipt['detail_ref']['path'];(tmp_path/'original-detail.bin').write_bytes(target.read_bytes());target.write_bytes(target.read_bytes()+b' ')
     elif fault=='source_version':
         target=root/'workspace_meta.json';(tmp_path/'original-meta.bin').write_bytes(target.read_bytes())
-        metadata=json.loads(target.read_text('utf8'));metadata['orders']['data_identity']['version_id']='dv_external_replacement'
-        target.write_text(json.dumps(metadata,ensure_ascii=False),'utf8')
+        from data_agent.session.workspace_metadata import decode_workspace_metadata,encode_workspace_metadata
+        from data_agent.session.workspace import WorkspaceProxy
+        raw_metadata=json.loads(target.read_text('utf8'))
+        metadata,namespace=decode_workspace_metadata(raw_metadata)
+        metadata['orders']['data_identity']['version_id']='dv_external_replacement'
+        # Component fault: preserve structural codec validity so the same original
+        # source-version fault reaches receipt equality, not a checksum/map error.
+        # A checksum is integrity only; this does not grant current authority.
+        if namespace is not None:
+            raw_metadata=encode_workspace_metadata(metadata,namespace['lineage'],namespace['transform_log'],
+                lineage_known=namespace['lineage_known'])
+        else:
+            raw_metadata=metadata
+        target.write_text(json.dumps(raw_metadata,ensure_ascii=False),'utf8')
+        assert decode_workspace_metadata(raw_metadata)[0]['orders']['data_identity']['version_id']=='dv_external_replacement'
+        source_version_checks=[]
+        original_identity_match=WorkspaceProxy._receipt_identity_matches
+        def observe_original_source_identity(self,name,identity):
+            result=original_identity_match(self,name,identity)
+            if name=='orders' and identity==receipt['data_identities']['orders']:
+                source_version_checks.append({'result':result,'current':self._publication_data_identity(name),'original':identity})
+            return result
+        monkeypatch.setattr(WorkspaceProxy,'_receipt_identity_matches',observe_original_source_identity)
     def hashes():return {p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
     before=hashes()
     def independent_request():
@@ -655,6 +702,9 @@ def test_cold_workbench_native_products_keep_original_owner_and_do_not_write(eng
     view=Context().run(independent_request)
     assert get_current_context() is original_context
     assert hashes()==before
+    if fault=='source_version':
+        assert source_version_checks and any(not check['result'] and check['current']['version_id']=='dv_external_replacement'
+            and check['original']['version_id']!='dv_external_replacement' for check in source_version_checks)
     rows=[r for r in view['workbench']['current_results'] if r.get('receipt_id',r['id'])==receipt['id']]
     if fault is None:
         assert len(rows)==1 and rows[0]['status']=='ready'
@@ -689,10 +739,14 @@ def test_withdraw_exact_prior_request_keeps_business_and_accepted_originals(engi
             super().__init__('',None,'withdraw_current_analysis',{'scope':{}},[],expected_root_kind='operation')
             self.prefix=uuid4().hex;self.selected=None
         def chat(self,messages,system='',tools=None,**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
                 return super().chat(messages,system,tools,**kw)
-            if '审核数据相关开放片段' not in system and self.selected is None:
+            if not ('审核同一冻结答案' in system or '审核数据相关开放片段' in system) and self.selected is None:
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 offered=view['request_slots']
                 matches=[(slot,row) for slot,row in offered.items() if row['id']==target['id']]

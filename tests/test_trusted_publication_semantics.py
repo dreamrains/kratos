@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.audit_return import response as _review_response, bind as _bind_review
 """Expected publication behavior through canonical requests and actual tools."""
 from copy import deepcopy
@@ -598,7 +599,7 @@ def test_one_native_curve_receipt_across_sections_has_one_complete_visible_produ
         requirements=[r1,r2],claims=selected,artifacts=[],data_identities={'retention':loop.context.workspace.get_data_identity('retention')})
     sections=[{'requirement_ids':[r['id']],'parts':[{'kind':'claim','ref':cid} for cid in r['claim_ids']]+(
         [{'kind':'text','purpose':'interpretation','text':'仅说明当前观测；情景未验证。','claim_refs':r['claim_ids']}] if r['id']=='observed' else [])} for r in [r1,r2]]
-    answer=PublicationService(snap,auditor=accept_all).publish(json.dumps({'schema': 'answer_bindings.v3', 'sections': sections})).as_dict()
+    answer=PublicationService(snap,auditor=accept_all).publish(json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'sections': sections})).as_dict()
     assert answer['body'].count(selected[0]['limitations'][0])==1
     assert answer['body'].split('\n\n').count('实际观测')==1 and answer['body'].split('\n\n').count('拟合模型与误差')==1
     assert ('| 30 |' in answer['body']) is not withdrawn

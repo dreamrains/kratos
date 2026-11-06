@@ -261,56 +261,105 @@ def _parsed_evidence_ids(evidence_ids: str) -> list[str]:
     return [item.strip() for item in (evidence_ids or "").split(",") if item.strip()]
 
 
-def _unresolved_evidence_ids(evidence_ids: list[str]) -> list[str]:
-    """Return evidence ids that are not present in the active session state.
-
-    A chart is an artifact, not evidence by itself.  Allowing an LLM to attach
-    arbitrary strings here made a chart look source-bound even when no actual
-    evidence record existed.  Keep this lookup deliberately small and local:
-    the evidence record remains the authority for the claim and calculation.
-    """
-    try:
-        from data_agent.agent.context import get_current_context
-
-        context = get_current_context()
-        state = getattr(context, "analysis_state", None) if context is not None else None
-        records = getattr(state, "evidence_records", None) if state is not None else None
-        known_ids = {
-            str(record.get("id"))
-            for record in (records or [])
-            if isinstance(record, dict) and record.get("id")
-        }
-    except Exception:
-        known_ids = set()
-    return [evidence_id for evidence_id in evidence_ids if evidence_id not in known_ids]
+def _chart_source_matches(proof, receipt, dataset, identity, result_binding):
+    expected = receipt.get('structured_result_sha256') or receipt.get('result_sha256')
+    identities = receipt.get('data_identities') or {}
+    return (bool(expected and identity) and proof.get('result_sha256') == expected
+            and proof.get('data_identities') == identities
+            and identities.get(dataset) == identity
+            and (result_binding is None or (
+                receipt['id'] == result_binding.get('receipt_id')
+                and expected == result_binding.get('result_sha256'))))
 
 
-def _unbound_chart_evidence(evidence_ids, dataset, result_binding):
-    """Require the chart data version to appear in each evidence's receipts."""
+def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, result_binding):
+    """Reopen the original native product from its receipt, including on save."""
+    from data_agent.agent.publication.contracts import digest, encode
+    from data_agent.agent.publication.products import read_products
+
+    if not producer_ids or len(set(producer_ids)) != len(producer_ids):
+        raise ValueError('Chart product requires unique producer receipts')
+    products = {}
+    for rid in producer_ids:
+        receipt = receipts[rid]
+        if receipt.get('exploration_only'):
+            raise ValueError('Exploration does not prove a chart product')
+        claims, _ = read_products(state, receipt)
+        for claim in claims:
+            if claim['id'] == ref:
+                products.setdefault(encode(claim), claim)
+    if len(products) != 1:
+        raise ValueError('Chart product cannot be verified from its original receipts')
+    claim = next(iter(products.values()))
+    if (claim.get('scope', {}).get('dataset') != dataset or claim.get('value') is None
+            or claim.get('target', {}).get('completion_gap')
+            or set(producer_ids) != {p['receipt_id'] for p in claim['basis_refs']}
+            or not all(p.get('session_id') == state.session_id and _chart_source_matches(
+                p, receipts[p['receipt_id']], dataset, identity, result_binding) for p in claim['basis_refs'])):
+        raise ValueError('Chart product does not bind the actual chart source and result')
+    return {'receipt_ids': sorted(producer_ids), 'product_sha256': digest(encode(claim))}, claim
+
+
+def _chart_evidence(evidence_ids, dataset, result_binding):
+    """Resolve current product IDs and research annotations to source proofs."""
     from data_agent.agent.context import get_current_context
-    state = get_current_context().analysis_state
-    records = {r.get("id"): r for r in state.evidence_records}
-    receipts = {r.get("id"): r for r in state.tool_receipts}
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.turns import current_turn_owner
+
+    context = get_current_context()
+    state = getattr(context, 'analysis_state', None)
+    records = {r['id']: r for r in state.evidence_records} if state else {}
+    receipts = {r['id']: r for r in state.tool_receipts} if state else {}
     identity = workspace.get_data_identity(dataset)
-    unbound = []
-    for eid in evidence_ids:
-        matched = False
-        for binding in records[eid].get("result_bindings", []):
-            receipt = receipts.get(binding.get("receipt_id"), {})
-            expected_hash = receipt.get("structured_result_sha256") or receipt.get("result_sha256")
-            if not expected_hash or binding.get("result_sha256") != expected_hash:
-                continue
-            if not identity or receipt.get("data_identities", {}).get(dataset) != identity:
-                continue
-            if binding.get("data_identities") != receipt.get("data_identities"):
-                continue
-            if result_binding and receipt.get("id") != result_binding.get("receipt_id"):
-                continue
-            matched = True
-            break
-        if not matched:
-            unbound.append(eid)
-    return unbound
+    try:
+        _, frame = current_turn_owner()
+    except ContractError:
+        frame = None
+    offered = set(frame.visible_refs()['claim']) if frame is not None else set()
+    if frame is not None:
+        slots = json.loads(frame.view_json).get('product_slots', {})
+        offered.update(row['ref'] for row in slots.values() if row['kind'] == 'claim')
+    pinned = json.loads(frame.products_json).get('claim', {}) if offered else {}
+    products, unresolved, unbound = {}, [], []
+    for ref in evidence_ids:
+        if ref in offered and ref in pinned:
+            try:
+                if ref in records:
+                    raise ValueError('Ambiguous chart evidence identity')
+                original = pinned[ref]
+                proof, claim = _chart_product_proof(state, receipts, ref,
+                    [p['receipt_id'] for p in original['basis_refs']], dataset, identity, result_binding)
+                if claim['basis_refs'] != original['basis_refs'] or claim['value'] != original['value']:
+                    raise ValueError('Offered chart product changed')
+                products[ref] = proof
+            except (ValueError, TypeError, KeyError, OSError):
+                unbound.append(ref)
+        elif ref not in records:
+            unresolved.append(ref)
+        elif not any(_chart_source_matches(p, receipts.get(p.get('receipt_id'), {}),
+                        dataset, identity, result_binding) for p in records[ref].get('result_bindings', [])):
+            unbound.append(ref)
+    return products, unresolved, unbound
+
+
+def verify_chart_product_evidence(context, metadata):
+    """Validate persisted native source proof without requiring a live model view."""
+    bindings = metadata.get('evidence_products', {})
+    if not bindings:
+        return
+    from data_agent.agent.publication.contracts import ContractError
+    try:
+        state = context.analysis_state
+        receipts = {r['id']: r for r in state.tool_receipts}
+        dataset = metadata['dataset']
+        identity = context.workspace._publication_data_identity(dataset)
+        for ref, expected in bindings.items():
+            actual, _ = _chart_product_proof(state, receipts, ref, expected['receipt_ids'], dataset,
+                                             identity, metadata.get('result_binding'))
+            if ref not in metadata['evidence_ids'] or actual != expected:
+                raise ValueError('Persisted chart product identity changed')
+    except (AttributeError, ValueError, TypeError, KeyError, OSError) as exc:
+        raise ContractError('chart_evidence_binding_mismatch', '图表所引用的已核产品与原回执失配。') from exc
 
 
 def _funnel_step_is_amount(step: str) -> bool:
@@ -862,8 +911,8 @@ def chart_input_fields(context, arguments):
         "aggregation": {"description": "重复分组的聚合方式；pie显式sum/mean/median须单列y指标，缺指标写图前拒绝；仅x分类频数及等价count保留。scatter/box/histogram/heatmap/funnel不支持，显式指定会拒绝；sum全缺失组未知，count统计原指定列非缺失条数（非去重人数）；未知组饼图拒绝", "enum": ["", "sum", "mean", "median", "count"]},
         "scale_mode": {"description": "raw=原值；normalize=每序列绝对值最大值为100(折线/柱图)；index100=每序列首个观测值为100(仅折线，首值不可为0/缺失)。", "enum": ["", "raw", "normalize", "index100"]},
         "purpose": {"description": "exploratory 为探索图；evidence/insight 须引用当前会话证据及注册数据集", "enum": ["exploratory", "evidence", "insight"]},
-        "evidence_ids": {"description": "当前会话 evidence_id，多个 ID 使用英文逗号分隔；不是工具名。"},
-        "result_ref": {"description": "工具返回的 tool_outputs/..._detail.json 引用。须有唯一当前数据来源，直接绘制其chart_data；可附data作同源身份断言，不得与data_json并用。curve_fitting 使用 x_col=x、y_col=actual,power_fit（或工具返回的最佳族）。"},
+        "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。普通图表无需另登记研究备注。"},
+        "result_ref": {"description": "工具返回的 tool_outputs/..._detail.json 引用。须有唯一当前数据来源，直接绘制其chart_data；可附data作同源身份断言，不得与data_json并用。purpose=evidence/insight时所有evidence_ids须绑定本result_ref的同一生产者receipt、结果SHA及当前数据完整身份；仅同源同版不充分。curve_fitting 使用 x_col=x、y_col=actual,power_fit（或工具返回的最佳族）。"},
     },
 )
 def create_chart(
@@ -972,20 +1021,21 @@ def create_chart(
                     ["data_json may be used for exploratory charts only"],
                 )
             if normalized_purpose in {"evidence", "insight"}:
-                unresolved_ids = _unresolved_evidence_ids(metadata["evidence_ids"])
+                products, unresolved_ids, unbound_ids = _chart_evidence(metadata['evidence_ids'], data_name, result_binding)
                 if unresolved_ids:
                     return _chart_error(
                         "evidence_ids do not resolve in the active session",
                         [f"unknown evidence ids: {', '.join(unresolved_ids)}"],
                     )
-                unbound_ids = _unbound_chart_evidence(metadata["evidence_ids"], data_name, result_binding)
                 if unbound_ids:
                     return _chart_error(
                         "Evidence does not bind the chart's current data version and result",
                         [f"unbound evidence ids: {', '.join(unbound_ids)}"],
                         error_code="chart_evidence_binding_mismatch",
-                        recovery_options=[{"action": "recompute evidence for the current data version, or use exploratory purpose"}],
+                        recovery_options=[{"action": "select an offered product that matches this dataset version and result"}],
                     )
+                if products:
+                    metadata['evidence_products'] = products
 
         y_cols_for_plot = [c.strip() for c in y_col.split(",") if c.strip()]
         chart_source_df = df.copy()

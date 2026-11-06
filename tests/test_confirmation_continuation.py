@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import is_publication_review
 import json
 
 import pytest
@@ -122,10 +123,14 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
     malformed = {"question": "Choose time window", "confirmation_type": "time_window", "options": [{"label": "First", "value": "duplicate"}, {"label": "Second", "value": "duplicate"}]}
     class Model(_NativeProductModel):
         def chat(self,messages,system='',**kwargs):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kwargs.get('tools'), **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kwargs.get('tools')):
                 return super().chat(messages,system=system,**kwargs)
-            if '审核数据相关开放片段' not in system:
+            if not is_publication_review(system):
                 if len(self.actions)==2 and self.actions[0][0]=='ask_user_question':
                     original=next(m['content'] for m in messages if m.get('role')=='tool' and 'Suspended for user confirmation. confirmation_id=' in str(m.get('content')))
                     reference=original.partition('confirmation_id=')[2].strip()

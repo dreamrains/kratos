@@ -7,9 +7,9 @@ from typing import Any
 from data_agent.agent.workbench_view import build_workbench_view
 
 
-def build_trust_view(state: Any, session_id: str | None = None) -> dict[str, Any]:
+def build_trust_view(state: Any, session_id: str | None = None, *, current_request=None) -> dict[str, Any]:
     """Return the current Workbench without legacy Trust Inspector projections."""
-    workbench = build_workbench_view(state)
+    workbench = build_workbench_view(state, current_request=current_request)
     if state is None:
         return _view(
             status="empty",

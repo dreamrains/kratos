@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
 
 
@@ -117,7 +118,7 @@ def test_ac26_dates_versions_and_quoted_corrections_are_not_new_arithmetic_claim
     def audit(request):
         calls.append(request)
         return accept_all(request)
-    answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v3",
+    answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
         "sections":[{"requirement_ids":["rq_knowledge"],"parts":[{"kind":"text","purpose":"knowledge","text":text,"claim_refs":[]}]}]})).as_dict()
     assert answer["body"].startswith(text) and answer["source_snapshot"]["claims"]==[]
     assert answer["audit_status"]=="reviewed" and answer["issues"]==[]
@@ -153,7 +154,7 @@ def test_ac29_multiple_issue_classes_are_returned_together(engine):
     request(loop,"计算记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
     snapshot=snapshot_for_turn(loop);rid=snapshot.as_dict()["requirements"][0]["id"]
-    answer=PublicationService(snapshot).publish(encode({"schema":"answer_bindings.v3",
+    answer=PublicationService(snapshot).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
         "sections":[{"requirement_ids":["foreign_requirement"],"parts":[]},
                     {"requirement_ids":[rid],"parts":[{"kind":"claim","ref":"foreign_claim"}]}]})).as_dict()
     assert {i["code"] for i in answer["issues"]}=={"unknown_requirement_ref","unknown_claim_ref"}
@@ -182,7 +183,7 @@ def _actual_product(engine,rate,expected_rounded,wrong_display):
     value=host["claims"][0]["value"]
     assert value["rounded_count"]==expected_rounded==round(Decimal(22400)*Decimal(rate))
     assert abs(Decimal(str(value["raw_product"]))-Decimal(22400)*Decimal(rate))<Decimal("0.000000001")
-    bad=encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[rid],
+    bad=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[rid],
         "parts":[{"kind":"claim","ref":cid,"value":wrong_display}]}]})
     rejected=PublicationService(snapshot).publish(bad).as_dict()
     assert rejected["issues"] and rejected["source_snapshot"]["claims"][0]["value"]==value

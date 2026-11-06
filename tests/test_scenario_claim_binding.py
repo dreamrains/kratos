@@ -178,7 +178,7 @@ def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(en
     from data_agent.session.history import load_session
     import pandas as pd
     import math
-    loop, _ = engine
+    loop, cfg = engine
     loop.context.workspace.add('retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
     request(loop, '展示三个曲线族的未验证 D30 参数情景', {'kind': 'scenario', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
@@ -201,3 +201,33 @@ def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(en
     assert commit(loop, {'role': 'assistant'}, body) is None
     message = load_session(loop.session_id)['messages'][-1]
     assert read_answer(loop.session_id, message['answer_ref'])['body'] == message['content'] == body
+
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    raw=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
+    assert json.loads(raw)==result and 'sha256:'+hashlib.sha256(raw).hexdigest()==receipt['detail_ref']['sha256']
+    answer=read_answer(loop.session_id,message['answer_ref'])
+    product=next(c for c in answer['source_snapshot']['claims'] if c['id']==owned[0])
+    proof,=product['basis_refs']
+    assert proof['result_path']==['scenarios'] and proof['receipt_id']==rid and proof['session_id']==loop.session_id
+    assert proof['result_sha256']==receipt['structured_result_sha256'] and proof['data_identities']==receipt['data_identities']
+    assert product['target']['tool']=='curve_fitting' and product['target']['dataset']=='retention'
+    assert product['target']['parameters']==receipt['arguments'] and product['value']==result['scenarios']
+    assert not product['target'].get('completion_gap')
+    traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==product['id'] and t['disposition']=='accepted']
+    assert traces
+    for trace in traces:
+        shown=body[trace['start']:trace['end']]
+        assert shown==trace['rendered_text'] and shown
+        cells=[cell for table in table_rows(shown) for row in table for cell in row]
+        for row in result['scenarios']:
+            assert has_record(shown,{'模型族':row['family'],'x（原值）':30,'情景值（原值）':row['value']})
+            assert str(row['parameters']['a']) in cells and str(row['parameters']['b']) in cells
+        assert '未验证' in shown and '未来真实值未知' in shown
+    answer_raw=(cfg.sessions_resolved/loop.session_id/message['answer_ref']['path']).read_bytes()
+    assert 'sha256:'+hashlib.sha256(answer_raw).hexdigest()==message['answer_ref']['sha256'] and json.loads(answer_raw)==answer
+    assert answer['content_sha256']==message['answer_sha256']=='sha256:'+hashlib.sha256(body.encode()).hexdigest()
+
+    from pathlib import Path
+    import os
+    evidence=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
+    (evidence/'curve_unvalidated_d30_complete.json').write_text(json.dumps(dict(session_id=loop.session_id,receipt=receipt,result=result,raw_sha256=hashlib.sha256(raw).hexdigest(),host=host.as_dict(),answer=answer,message=message,scope='component publish/commit/read, explicit unvalidated scenario only'),ensure_ascii=False,indent=2),encoding='utf-8')

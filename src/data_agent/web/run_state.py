@@ -60,6 +60,12 @@ class RunStates:
                 self._active[sid] = self._write(sid, {**state, "status": "cancelling"})
             return self.snapshot(sid)
 
+    def products_changed(self, sid, turn_id):
+        with self._lock:
+            state = self._active.get(sid)
+            if state and state.get('turn_id') == turn_id and state.get('status') == 'running':
+                state['product_revision'] = state.get('product_revision', 0) + 1
+
     def finish(self, sid, turn_id, status, **details):
         with self._lock:
             state = self._active.get(sid)

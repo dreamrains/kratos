@@ -1,0 +1,9 @@
+{
+  "origin": "Exact pre-change pure public structure builders; no current validator or business execution output used as oracle",
+  "source_sha256": "ef13827e021de1aeb2f59ee379346b2a77ffe390035366fbe2cddceb543ba93b",
+  "canonical_sha256": {
+    "delivery_schema": "65867f5dd01c2db5dea40ad302d84e0f65b02bf81010fc76a9108cb258ef0122",
+    "analysis_plan_schema": "2ba5f7a71d5cf1cfe9a401d67fee148a459b9f76d2cbbae00daec5c9c08ba4a2",
+    "analysis_plan_tool_schema": "3b29a4cef5d49f0e9d80fb0f0e87b0797e505ad627ee058659fa746a889d2789"
+  }
+}

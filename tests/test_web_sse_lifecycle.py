@@ -42,7 +42,13 @@ const context = {
   fetch: (...args) => fetchImpl(...args),
   requestAnimationFrame: callback => callback(),
   setInterval,
-  setTimeout,
+  // A visible idle observer deliberately stays subscribed. Its long polling
+  // timer must not keep this isolated Node process alive after the assertions.
+  setTimeout: (callback, ms, ...args) => {
+    const timer = setTimeout(callback, ms, ...args);
+    if (ms >= 1000) timer.unref();
+    return timer;
+  },
   window: windowStub,
 };
 vm.createContext(context);
@@ -552,7 +558,300 @@ function acceptedWorkbenchFragmentsUseTablesWithoutArtifactAuthority() {
   assert(/white-space:\s*normal/.test(detailRule), 'HTML details must not preserve Markdown-generated whitespace');
 }
 
+async function savedAcceptedChartsRemainPerReplyWithoutErasingOtherArtifacts() {
+  const app = makeApp();
+  app.loadTrustView = async () => {};
+  app.currentSessionId = 'session-a';
+  const charts = Array.from({length:6}, (_, i) => ({id:'chart-'+i,type:'chart',
+    path:`sessions/session-a/charts/source_${i}_abc123.html`,description:'Source '+i,sha256:'sha256:'+String(i).repeat(64)}));
+  const report = {path:'sessions/session-a/reports/original.csv',type:'download',description:'Original export'};
+  const plugin = {path:'sessions/session-a/output/plugin.txt',type:'file',description:'Plugin output'};
+  const exploratory = {path:'sessions/session-a/charts/exploratory_abc123.html',type:'chart',description:'Supplemental exploration'};
+  const foreign = {...charts[0],path:'sessions/session-b/charts/source_0_abc123.html'};
+  const body = charts.map(a => `[${a.description}](/api/files/${a.path})`).join('\n\n');
+  app.sessionArtifacts = [foreign, exploratory, report, plugin];
+  const turns = app._reconstructTurns([
+    {role:'user',content:'Original chart request'},
+    {role:'assistant',content:'',reply_id:'first',tool_calls:[{id:'original-chart-call'}]},
+    {role:'tool',content:'Chart saved: '+exploratory.path},
+    {role:'assistant',content:body,reply_id:'first',accepted_artifacts:charts},
+    {role:'user',content:'Reuse the original accepted charts'},
+    {role:'assistant',content:'Retained context\n\n'+body,reply_id:'second',accepted_artifacts:charts},
+  ]);
+  const replies = turns.filter(turn => turn.role==='assistant');
+  assert.strictEqual(replies.length,2);
+  for (const reply of replies) {
+    assert.strictEqual(reply.acceptedChartArtifacts.length,6);
+    assert.strictEqual((app._renderAcceptedChartLinks(reply.content,reply).html.match(/<iframe/g)||[]).length,6);
+    assert(charts.every(a => reply.artifacts.some(b => b.path===a.path)));
+  }
+  assert(replies[0].artifacts.some(a => a.path===exploratory.path));
+  assert(!replies[1].toolCalls.length);
+  assert(!replies[1].artifacts.some(a => a.path===foreign.path));
+
+  const state = app._emptySessionState();
+  const live = {role:'assistant',content:'pending',replyId:'pending',artifacts:[report,plugin,exploratory],toolCalls:[]};
+  state.turns=[live];app._sessionStates['session-a']=state;
+  const payload = 'event: turn_end\ndata: '+JSON.stringify({session_id:'session-a',status:'completed',
+    reply_id:'second',reply_content:body,reply_artifacts:charts})+'\n\n';
+  await app._processSSE(streamResponse([payload]),live,state,'session-a');
+  assert.strictEqual(live.replyId,'second');
+  assert.strictEqual(live.content,body);
+  assert.strictEqual(live.acceptedChartArtifacts.length,6);
+  assert.strictEqual((app._renderAcceptedChartLinks(body,live).html.match(/<iframe/g)||[]).length,6);
+  for (const prior of [report,plugin,exploratory]) {
+    assert(live.artifacts.some(a => a.path===prior.path));
+    assert(app.supplementalArtifacts(live).some(a => a.path===prior.path));
+  }
+  // Explicit empty selected authority closes host links; prior tools and the
+  // session catalogue remain separate legitimate supplemental capabilities.
+  app._handleEvent('turn_end',{reply_id:'third',reply_content:body,reply_artifacts:[],status:'completed'},live,state,'session-a');
+  assert(Array.isArray(live.acceptedChartArtifacts) && live.acceptedChartArtifacts.length===0);
+  assert(!app._renderAcceptedChartLinks(body,live).html.includes('<iframe'));
+  assert([report,plugin,exploratory].every(prior => live.artifacts.some(a => a.path===prior.path)));
+  app._handleEvent('turn_end',{reply_id:'foreign',reply_content:`[foreign](/api/files/${foreign.path})`,reply_artifacts:[foreign],status:'completed'},live,state,'session-a');
+  assert(!app._renderAcceptedChartLinks(live.content,live).html.includes('<iframe'));
+  const invalid = app._reconstructTurns([{role:'assistant',content:body,reply_id:'invalid',accepted_artifacts:[]}])[0];
+  assert(!app._renderAcceptedChartLinks(body,invalid).html.includes('<iframe'));
+  // Historical payloads omit this projection and retain the original capability.
+  const legacy = {content:body,artifacts:charts};
+  assert.strictEqual((app._renderAcceptedChartLinks(body,legacy).html.match(/<iframe/g)||[]).length,6);
+}
+
+
+function observerFixture() {
+  const app = makeApp();
+  app.loadTrustView = async () => {};
+  app.currentSessionId = 'session-a';
+  const state = app._getSessionState('session-a');
+  const question = {role:'user',content:'分别比较六个来源，保留各来源原值、记录数和图表。'};
+  const answer = {role:'assistant',reply_id:'reply-first',content:'source_1：10 → 11；source_2：20 → 22；source_3：30 → 33；source_4：40 → 44；source_5：50 → 55；source_6：60 → 66。每期1条，原单位未知。'};
+  const followup = {role:'user',content:'好的，继续。'};
+  return {app,state,question,answer,followup};
+}
+
+async function runningObserverReadsProductsWithoutReloadingHistory() {
+  const {app,state,question} = observerFixture();
+  const run = {turn_id:'current',status:'running',updated_at:'same',product_revision:1};
+  state.turns = app._reconstructTurns([question]);
+  app._applyRunState('session-a',state,run);
+  state._historyRunKey = app._runStateKey(run);
+  const calls = [];
+  const content = '记录数 12；amount 合计 120（单位未知）';
+  app.loadTrustView = async sid => {
+    calls.push(sid);
+    app.trustView = {inflight_revision:{turn_id:'current',version:run.product_revision},
+      inflight_reply:{turn_id:'current',content}};
+  };
+  fetchImpl = async url => {
+    assert.strictEqual(url,'/api/sessions/session-a/run-state');
+    return jsonResponse(run);
+  };
+  await app._observeRunState('session-a',state);
+  assert.strictEqual(app.inflightReply(state.turns.at(-1)),content);
+  await app._observeRunState('session-a',state);
+  assert.deepStrictEqual(calls,['session-a']);
+  run.product_revision += 1;
+  await app._observeRunState('session-a',state);
+  assert.deepStrictEqual(calls,['session-a','session-a']);
+}
+
+async function observerSkipsTerminalButRetainsBothPublishedReplies() {
+  const {app,state,question,answer,followup} = observerFixture();
+  const oldRun = {turn_id:'first',status:'running',updated_at:'1'};
+  state.turns = app._reconstructTurns([question]);
+  app._applyRunState('session-a',state,oldRun);
+  state._historyRunKey = app._runStateKey(oldRun);
+  let run = {turn_id:'second',status:'running',updated_at:'2'};
+  let messages = [question,answer,followup];
+  let revision = 2, historyReads = 0;
+  fetchImpl = async url => {
+    if (url.endsWith('/run-state')) return jsonResponse(run);
+    assert.strictEqual(url,'/api/sessions/session-a');
+    historyReads += 1;
+    return jsonResponse({session_id:'session-a',messages,history_revision:revision,run_state:run});
+  };
+  await app._observeRunState('session-a',state);
+  assert.strictEqual(app.turns.find(t => t.replyId === 'reply-first').content,answer.content);
+  assert.strictEqual(app.turns.filter(t => t.replyId === 'reply-first').length,1);
+  assert.strictEqual(app.turns.at(-2).content,followup.content);
+  assert.strictEqual(app.turns.at(-1).content,'');
+  assert.strictEqual(app.turns.at(-1).isResponding,true);
+  assert.strictEqual(state.runId,'second');
+  assert.strictEqual(app.isLoading,true);
+  await app._observeRunState('session-a',state);
+  assert.strictEqual(historyReads,1,'unchanged active status must not reload large history');
+  const second = {role:'assistant',reply_id:'reply-second',content:'原六来源已交付；没有新增计算，六个原来源保持。'};
+  messages = [...messages,second]; revision = 3;
+  run = {turn_id:'second',status:'completed',updated_at:'3'};
+  await app._observeRunState('session-a',state);
+  assert.deepStrictEqual(Array.from(app.turns.filter(t => t.replyId),t => [t.replyId,t.content]),
+    [[answer.reply_id,answer.content],[second.reply_id,second.content]]);
+  assert.strictEqual(app.turns.some(t => t.isResponding),false);
+  assert.strictEqual(app.isLoading,false);
+  await app._observeRunState('session-a',state);
+  assert.strictEqual(historyReads,2);
+}
+
+async function idleObserverDiscoversExternalRunWithoutReloadingHistoryEveryPoll() {
+  const {app,state,question,answer,followup} = observerFixture();
+  let run = {turn_id:'first',status:'completed',updated_at:'1'};
+  let messages = [question,answer], revision = 1, historyReads = 0, polls = 0;
+  fetchImpl = async url => {
+    if (url.endsWith('/run-state')) { polls += 1; return jsonResponse(run); }
+    historyReads += 1;
+    return jsonResponse({messages,history_revision:revision,run_state:run});
+  };
+  await app._loadObservedSession('session-a',state,run);
+  app._watchRunState('session-a',state,false);
+  try {
+    await state._runWatcher.wake();
+    assert.strictEqual(historyReads,1);
+    assert.strictEqual(app.turns.at(-1).replyId,'reply-first');
+    run = {turn_id:'second',status:'running',updated_at:'2'};
+    messages = [...messages,followup]; revision = 2;
+    await state._runWatcher.wake();
+    assert.strictEqual(historyReads,2);
+    assert.strictEqual(app.turns.find(t => t.replyId === 'reply-first').content,answer.content);
+    assert.strictEqual(app.turns.at(-2).content,'好的，继续。');
+    assert.strictEqual(app.turns.at(-1).isResponding,true);
+    await state._runWatcher.wake();
+    assert.strictEqual(polls,3);
+    assert.strictEqual(historyReads,2);
+  } finally { app._stopRunObserver('session-a'); }
+}
+
+async function runStateToHistoryRaceFollowsTheNewRunAndRechecksItsHistory() {
+  const {app,state,question,answer,followup} = observerFixture();
+  let run = {turn_id:'first',status:'completed',updated_at:'1'};
+  const next = {turn_id:'second',status:'running',updated_at:'2'};
+  let historyReads = 0;
+  fetchImpl = async url => {
+    if (url.endsWith('/run-state')) return jsonResponse(run);
+    historyReads += 1;
+    // GET session can read history just before a new run begins, then see
+    // that run in its run_state field. The subsequent read must not be lost.
+    run = next;
+    return jsonResponse({history_revision:historyReads,messages:historyReads === 1
+      ? [question,answer] : [question,answer,followup],run_state:next});
+  };
+  await app._observeRunState('session-a',state);
+  assert.strictEqual(state.runId,'second');
+  assert.strictEqual(app.turns.find(t => t.replyId === 'reply-first').content,answer.content);
+  assert.strictEqual(app.turns.at(-1).isResponding,true);
+  await app._observeRunState('session-a',state);
+  assert.strictEqual(historyReads,2);
+  assert.strictEqual(app.turns.at(-2).content,followup.content);
+  await app._observeRunState('session-a',state);
+  assert.strictEqual(historyReads,2);
+}
+
+async function inFlightSnapshotCannotOverwriteLocalSendOrSwitchedView() {
+  for (const change of ['send','cancel','switch','switch_back','older_revision']) {
+    const {app,state,question,answer} = observerFixture();
+    state.turns = app._reconstructTurns([question,answer]);
+    app.turns = state.turns;
+    state._historyRevision = 10;
+    let release;
+    fetchImpl = async () => new Promise(resolve => { release = resolve; });
+    const pending = app._loadObservedSession('session-a',state);
+    if (change === 'send') {
+      state.runGeneration += 1;
+      state._localStreamActive = true;
+      state.isLoading = true; app.isLoading = true;
+      state.turns.push({role:'user',content:'本地新问题'},{role:'assistant',content:'本地正在接收',isResponding:true});
+      app.turns = state.turns;
+      assert.strictEqual(app._applyRunState('session-a',state,{turn_id:'old',status:'completed'}),false);
+    } else if (change === 'cancel') {
+      state._interruptPending = true;
+      state._snapshotGeneration += 1;
+      state.runStatus = 'cancelling';
+      state.isLoading = true; app.isLoading = true;
+    } else if (change.startsWith('switch')) {
+      app._sessionViewGeneration += 1;
+      app.currentSessionId = 'session-b';
+      app.turns = [{role:'user',content:'另一个会话'}];
+      if (change === 'switch_back') {
+        app._sessionViewGeneration += 1;
+        app.currentSessionId = 'session-a';
+        app.turns = [{role:'assistant',replyId:'new-view',content:'回到会话后的新快照'}];
+      }
+    }
+    const projected = app.turns;
+    release(jsonResponse({messages:[question,{...answer,content:'过期快照'}],
+      history_revision:change === 'older_revision' ? 9 : 11,run_state:{turn_id:'old',status:'completed'}}));
+    assert.strictEqual(await pending,false);
+    assert.strictEqual(app.turns,projected);
+    assert.strictEqual(app.turns.some(t => t.content === '过期快照'),false);
+    if (change === 'send') {
+      assert.strictEqual(app.turns.at(-1).content,'本地正在接收');
+      assert.strictEqual(app.turns.find(t => t.replyId === 'reply-first').content,answer.content);
+      assert.strictEqual(app.isLoading,true);
+    } else if (change === 'cancel') {
+      assert.strictEqual(state.runStatus,'cancelling');
+      assert.strictEqual(app.isLoading,true);
+    }
+  }
+}
+
+async function observerPreservesConfirmationAndNonSuccessStates() {
+  for (const status of ['cancelling','cancelled','failed','unknown','suspended']) {
+    const {app,state,question,answer,followup} = observerFixture();
+    const run = {turn_id:'second',status,updated_at:'2'};
+    const confirmation = status === 'suspended' ? {confirmation_id:'current-confirmation',version:2,
+      question:'当前版本扣除哪些成本？',options:[{label:'两种成本',value:'both'}]} : null;
+    fetchImpl = async () => jsonResponse({messages:[question,answer,followup],history_revision:2,
+      run_state:run,active_confirmation:confirmation});
+    await app._loadObservedSession('session-a',state,run);
+    assert.strictEqual(app.turns.find(t => t.replyId === 'reply-first').content,answer.content);
+    assert.strictEqual(app.isLoading,status === 'cancelling');
+    assert.strictEqual(state.runStatus,status);
+    if (confirmation) {
+      assert.strictEqual(app.turns.at(-1).confirmation.confirmation_id,'current-confirmation');
+      assert.strictEqual(app.turns.at(-1).confirmation.question,'当前版本扣除哪些成本？');
+    } else if (status !== 'cancelling') {
+      assert.ok(app.turns.at(-1).content.includes(status === 'failed' ? '执行失败' : status === 'cancelled' ? '已停止' : '终态尚未确认'));
+      assert.strictEqual(app.turns.at(-1).replyId,undefined);
+    }
+  }
+  const {app,state,question,answer} = observerFixture();
+  fetchImpl = async () => jsonResponse({messages:[question,answer],history_revision:1,read_only:true,
+    run_state:{status:'idle'},active_confirmation:{confirmation_id:'historical',question:'旧确认'}});
+  await app._loadObservedSession('session-a',state);
+  assert.strictEqual(app.sessionReadOnly,true);
+  assert.strictEqual(app.turns.some(t => t.confirmation),false);
+  assert.strictEqual(app.turns.at(-1).replyId,'reply-first');
+}
+
+async function localSSEKeepsItsOwnTurnAndIgnoresEventsAfterTerminal() {
+  const app = makeApp();
+  app.inputText = '本地请求';
+  const updates = [];
+  app.loadTrustView = async sid => updates.push(sid);
+  fetchImpl = async url => {
+    assert.strictEqual(url,'/api/chat');
+    return streamResponse([
+      'event: turn_start\ndata: {"session_id":"session-a","turn_id":"local"}\n\n' +
+      'event: turn_end\ndata: {"turn_id":"foreign","status":"completed","reply_id":"wrong","reply_content":"错误会话正文"}\n\n' +
+      'event: turn_end\ndata: {"turn_id":"local","status":"completed","reply_id":"local-reply","reply_content":"本地实际已保存正文"}\n\n' +
+      'event: turn_end\ndata: {"turn_id":"local","status":"failed","reply_id":"late","reply_content":"迟到终态不能改写"}\n\n'
+    ]);
+  };
+  await app.sendMessage();
+  assert.strictEqual(app.turns.at(-1).replyId,'local-reply');
+  assert.strictEqual(app.turns.at(-1).content,'本地实际已保存正文');
+  assert.strictEqual(app._getSessionState('session-a').runStatus,'completed');
+  assert.strictEqual(app.isLoading,false);
+  assert.deepStrictEqual(updates,['session-a']);
+}
+
 const scenarios = {
+  observer_local_sse_owner: localSSEKeepsItsOwnTurnAndIgnoresEventsAfterTerminal,
+  observer_skipped_terminal: observerSkipsTerminalButRetainsBothPublishedReplies,
+  observer_idle_external: idleObserverDiscoversExternalRunWithoutReloadingHistoryEveryPoll,
+  observer_snapshot_race: runStateToHistoryRaceFollowsTheNewRunAndRechecksItsHistory,
+  observer_local_view_guard: inFlightSnapshotCannotOverwriteLocalSendOrSwitchedView,
+  observer_confirmation_terminal: observerPreservesConfirmationAndNonSuccessStates,
   resolved_confirmation_history: () => {
     const app = makeApp();
     const option = {label:'两种成本',value:'{"costs":["coupon","channel"]}',description:'扣代金券及渠道成本'};
@@ -575,9 +874,11 @@ const scenarios = {
     assert.strictEqual(state.turns[1].confirmation.question, '新版确认？');
     assert(app._confirmationAnswerText(confirmation,'自由输入').endsWith('自由输入'));
   },
+  observer_live_products: runningObserverReadsProductsWithoutReloadingHistory,
   accepted_workbench_fragment: acceptedWorkbenchFragmentsUseTablesWithoutArtifactAuthority,
   r07_identity: r07OriginalReplyAndFailureNoticeRemainSeparate,
   accepted_host_chart_links: acceptedHostChartLinksRenderAtTheirExactBodyPosition,
+  saved_accepted_chart_projection: savedAcceptedChartsRemainPerReplyWithoutErasingOtherArtifacts,
   terminal_before_eof: terminalPublishesBeforeEOFAndOldEOFDoesNotUnlockNextRun,
   silent_sse_recovery: silentSSEFallsBackToDurableRunState,
   sse_keepalive: keepalivePreventsFalseSilentStreamRecovery,
@@ -606,6 +907,13 @@ const scenarios = {
 @pytest.mark.parametrize(
     "scenario",
     [
+        "observer_local_sse_owner",
+        "observer_skipped_terminal",
+        "observer_idle_external",
+        "observer_snapshot_race",
+        "observer_live_products",
+        "observer_local_view_guard",
+        "observer_confirmation_terminal",
         "resolved_confirmation_history",
         "normal_chat",
         "upload_file_refs",
@@ -621,6 +929,7 @@ const scenarios = {
         "reply_export_names",
         "r07_identity",
         "accepted_host_chart_links",
+        "saved_accepted_chart_projection",
         "accepted_workbench_fragment",
     ],
 )

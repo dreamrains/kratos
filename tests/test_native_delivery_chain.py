@@ -1,4 +1,5 @@
 """diag19 originals across discovery, publication and canonical request ownership."""
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import hashlib
 import json
@@ -59,7 +60,7 @@ def test_original_and_cross_interface_search_queries_find_actual_capability(engi
     assert expected in [t['name'] for t in result['tools']]
     assert result['matches']==result['returned']==len(result['tools'])
     found=next(t for t in result['tools'] if t['name']==expected)
-    assert found['tool_parameters']['type']=='object'
+    assert set(found)=={'name','description','description_truncated','relevance'} and len(found['description'])<=200
 
 def test_core_domain_operations_are_in_actual_first_sdk_view(engine):
     loop,_=engine
@@ -130,8 +131,17 @@ def test_original_repeated_gap_is_host_body_and_new_publish_has_one_original_req
     sections=[dict(requirement_ids=[r['id']],parts=[dict(kind='claim',ref=c) for c in r['claim_ids']])
               for r in old['source_snapshot']['requirements'] if not r['withdrawn']]
     answer=PublicationService(host,auditor=fixed_review([],coverage='reject')).publish(
-        encode(dict(schema='answer_bindings.v3',sections=sections))).as_dict()
-    assert answer['body'].count(root['source_request']+'：')==1
+        encode(dict(schema=CURRENT_ANSWER_SCHEMA,sections=sections))).as_dict()
+    assert answer['source_snapshot']==old['source_snapshot']
+    returned_requirements=answer['source_snapshot']['requirements']
+    assert len(returned_requirements)==3 and {r['id'] for r in returned_requirements}=={r['id'] for r in old['source_snapshot']['requirements']}
+    assert all(r['source_turn']==root['source_turn'] and r['source_request']==root['source_request'] for r in returned_requirements)
+    root_gaps=[t for t in answer['render_trace'] if t['kind']=='gap' and t['ref']==root['id']]
+    assert len(root_gaps)==1 and root_gaps[0]['requirement_ids']==[root['id']]
+    assert root_gaps[0]['rendered_text']=='原请求：部分完成；原请求必要交付尚未核定。'
+    assert answer['body'].count(root_gaps[0]['rendered_text'])==1
+    assert all(o['status']=='partial' for o in answer['requirement_outcomes'])
+    assert '| 记录数 | 3 条 |' in answer['body'] and '| amount：sum | 30（单位未知） |' in answer['body']
     gaps=[t for t in answer['render_trace'] if t['kind']=='gap']
     assert len(gaps)==3 and len({(t['start'],t['end']) for t in gaps})==1
     for t in gaps:assert answer['body'][t['start']:t['end']]==t['rendered_text']

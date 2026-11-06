@@ -1,4 +1,5 @@
 """Current main-client -> original plan/tool/receipt -> public M05 contracts."""
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import io
 import json
 from copy import deepcopy
@@ -86,7 +87,14 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         result=next(r for r in requirements if not r.get('answer_style'))
         presentation=next(r for r in requirements if r.get('answer_style'))
         assert len(result['context_claim_ids'])>2
-        assert set(presentation['context_claim_ids'])==set(result['context_claim_ids'])
+        selected_ids={t['ref'] for t in answer1['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+        assert len(selected_ids)==2 and set(presentation['context_claim_ids'])==selected_ids
+        assert presentation['answer_style']['source_requirement_ids']==[result['id']]
+        assert selected_ids=={t['ref'] for t in published}
+        assert selected_ids==set(result['context_claim_ids']).intersection(selected_ids)
+        original_claims={c['id']:c for c in answer1['source_snapshot']['claims']}
+        current_claims={c['id']:c for c in answer2['source_snapshot']['claims']}
+        assert all(current_claims[cid]==original_claims[cid] for cid in selected_ids)
         assert any(r.get('context_sources') for r in state2['answer_requirements'])
         assert all(r.get('source_answer_id') == answer1['answer_id'] for r in state2['answer_requirements'] if r.get('context_sources'))
         baseline = presentation['answer_baseline']
@@ -165,10 +173,10 @@ def test_v2_is_read_only_and_model_sha_cannot_replace_host_frame():
     from data_agent.agent.publication.contracts import parse_draft, ContractError
     from data_agent.agent.publication.runtime import is_read_only_session
     assert is_read_only_session({'publication_schema': 'answer_bindings.v2', 'messages': []})
-    assert not is_read_only_session({'publication_schema': 'answer_bindings.v3', 'messages': []})
+    assert not is_read_only_session({'publication_schema': CURRENT_ANSWER_SCHEMA, 'messages': []})
     with pytest.raises(ContractError): parse_draft(json.dumps({'schema': 'answer_bindings.v2', 'snapshot_digest': 'current', 'sections': []}), 'current')
-    with pytest.raises(ContractError): parse_draft(json.dumps({'schema': 'answer_bindings.v3', 'snapshot_digest': 'current', 'sections': []}), 'current')
-    assert parse_draft(json.dumps({'schema': 'answer_bindings.v3', 'sections': []}), 'host-only')['sections'] == []
+    with pytest.raises(ContractError): parse_draft(json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'snapshot_digest': 'current', 'sections': []}), 'current')
+    assert parse_draft(json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'sections': []}), 'host-only')['sections'] == []
 
 
 

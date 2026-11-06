@@ -86,3 +86,79 @@ def test_finite_sse_has_server_owned_framing_and_closes_on_real_http():
         server.server_close()
         thread.join(2)
     assert not thread.is_alive()
+
+
+def test_repeated_owned_chart_links_keep_all_instances_values_and_original_bytes(tmp_path, monkeypatch):
+    import hashlib
+    import re
+    from html.parser import HTMLParser
+    import plotly.graph_objects as go
+    from data_agent.session.history import session_charts_dir
+    from data_agent.tools.visualization import _save_chart
+    from data_agent.tools.report import export_conversation, _validated_chart_entries, _conversation_source
+    from data_agent.agent.publication.contracts import encode, digest
+    cfg = get_config()
+    monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
+    monkeypatch.setattr(cfg, "workspace_dir", tmp_path / "workspace")
+    sid = "repeated-owned-chart"
+    context = AgentContext(session_id=sid, workspace=Workspace())
+    with use_agent_context(context):
+        figure = go.Figure(data=[go.Scatter(x=[1, 2], y=[10, 11], name="actual")],
+                           frames=[go.Frame(name="current", data=[go.Scatter(x=[1, 2], y=[10, 11])])])
+        _save_chart(figure, "Same source retained", {"validation_status":"valid", "purpose":"exploratory",
+            "title":"Same source retained", "data_identity":{"dataset":"source-1", "version_id":"v1"}})
+        directory = session_charts_dir(sid)
+        metadata_path, = directory.glob("*.json")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        originals = {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir() if p.is_file()}
+        own_path = f"sessions/{sid}/charts/{metadata_path.stem}.html"
+        link = f"[Same owned source](/api/files/{own_path})"
+        markers = ["original first chart reference", "original second chart reference", "original third chart reference"]
+        save_session([{"role":"assistant", "content":marker + "\n\n" + link} for marker in markers], sid)
+        default_entries = _validated_chart_entries(sid)
+        assert len(default_entries) == 1 and set(default_entries[0]) == {"chart_id", "path", "markdown", "html"}
+        default_encoded = encode(default_entries)
+        assert json.loads(default_encoded) == default_entries
+        _, frozen = _conversation_source(sid, True)
+        assert frozen["chart_entries_sha256"] == digest(default_encoded)
+        exported = json.loads(export_conversation(format="html"))
+        assert exported["status"] == "exported" and exported["source_binding"] == frozen
+        assert _conversation_source(sid, True, frozen)[1] == frozen
+        assert encode(_validated_chart_entries(sid)) == default_encoded
+        # Change actual original chart metadata bytes without changing its figure.
+        # The real source reader must reject the changed owned chart, then recover
+        # after restoring the identical original bytes; no digest filtering.
+        metadata_raw = metadata_path.read_bytes()
+        try:
+            metadata_path.write_bytes(metadata_raw + b" ")
+            with pytest.raises(ValueError, match="^Conversation answer/chart source changed$"):
+                _conversation_source(sid, True, frozen)
+        finally:
+            metadata_path.write_bytes(metadata_raw)
+        assert _conversation_source(sid, True, frozen)[1] == frozen
+        text = (tmp_path / exported["artifact_path"]).read_text(encoding="utf-8")
+    class Elements(HTMLParser):
+        def __init__(self):super().__init__();self.ids=[];self.graphs=[]
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if attrs.get("id"):self.ids.append(attrs["id"])
+            if "plotly-graph-div" in attrs.get("class", "").split():self.graphs.append(attrs["id"])
+    elements = Elements();elements.feed(text)
+    assert len(elements.graphs)==3 and len(set(elements.graphs))==3
+    assert len(elements.ids)==len(set(elements.ids))
+    assert all(text.count(marker)==1 for marker in markers)
+    decoder = json.JSONDecoder();rendered=[]
+    for match in re.finditer(r'Plotly\.newPlot\(\s*("conversation-chart-[^"]+")\s*,', text):
+        target = json.loads(match.group(1));tail = text[match.end():].lstrip();values=[]
+        for index in range(3):
+            value, end = decoder.raw_decode(tail);values.append(value);tail=tail[end:].lstrip()
+            if index<2:assert tail.startswith(",");tail=tail[1:].lstrip()
+        rendered.append((target, values))
+    assert [target for target, _ in rendered]==elements.graphs
+    assert all(values[0]==metadata["figure"]["data"] and values[1]==metadata["figure"]["layout"] for _,values in rendered)
+    assert all(values[2]==rendered[0][1][2] for _,values in rendered)
+    frame_targets = re.findall(r"Plotly\.addFrames\('([^']+)'", text)
+    animate_targets = re.findall(r"Plotly\.animate\('([^']+)'", text)
+    assert frame_targets==animate_targets==elements.graphs
+    assert text.count("数据来源：source-1") == 3 and text.count("数据版本：v1") == 3
+    assert originals=={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir() if p.is_file()}

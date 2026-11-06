@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from functools import lru_cache
 
 from data_agent.session.history import CanonicalHistorySnapshot
 
@@ -21,7 +22,34 @@ MAX_DATASET_INPUTS_PER_STEP = 16
 MAX_SYNTHESIS_REQUIRED_EVIDENCE = 8
 
 
+def _structure_schema_key():
+    """Only structure inputs; no source, request, permission or verdict cache."""
+    from .publication import deliveries, native, requirements
+    return (STAGE3C0B_CONTRACT_VERSION, frozenset(DELIVERY_KINDS), frozenset(SUPPORTED_STAGE3C0B_MODES),
+            MAX_EXECUTABLE_STEPS_PER_BATCH, MAX_DATASET_INPUTS_PER_STEP,
+            MAX_SYNTHESIS_REQUIRED_EVIDENCE, frozenset(native.OPERATION_TOOLS),
+            frozenset(deliveries.OPEN_KINDS), frozenset(deliveries.QUANTITIES),
+            json.dumps(deliveries.CV_FOLDS_SCHEMA, sort_keys=True),
+            _build_delivery_schema, _analysis_plan_schema, business_spec_schema,
+            deliveries.business_scope_schema, deliveries._bounded_text,
+            requirements.scope_resolution_schema)
+
+
+@lru_cache(maxsize=4)
+def _structure_schemas(key):
+    # Private templates are never returned by public schema APIs or factored
+    # in place. Validators remain invocation-local and check every input.
+    declaration = _build_delivery_schema()
+    return declaration, _analysis_plan_schema(declaration)
+
+
 def delivery_schema():
+    # Public callers own a fresh tree. Copying a large cached tree was more
+    # expensive than construction; only the private host path reuses templates.
+    return _build_delivery_schema()
+
+
+def _build_delivery_schema():
     from data_agent.agent.publication.deliveries import business_scope_schema, OPEN_KINDS, _bounded_text
     declarations=[]
     for kind in sorted(DELIVERY_KINDS):
@@ -39,14 +67,23 @@ def normalize_delivery(delivery):
     return _normalize_delivery(delivery, None)
 
 
-def _normalize_delivery(delivery, declaration_schema):
+def _normalize_delivery(delivery, declaration_schema, *, declaration_validator=None):
     from jsonschema import Draft7Validator
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.deliveries import validate_business_scope, OPEN_KINDS
     if declaration_schema is None:
-        declaration_schema = delivery_schema()
-    errors=list(Draft7Validator(declaration_schema).iter_errors(delivery))
+        declaration_schema = _structure_schemas(_structure_schema_key())[0]
+    if declaration_validator is None:
+        declaration_validator = Draft7Validator(declaration_schema)
+    errors=list(declaration_validator.iter_errors(delivery))
     if errors:raise ContractError('invalid_required_delivery','Delivery does not satisfy the published typed declaration contract.',path=list(errors[0].path))
+    return _normalize_declared_delivery(delivery)
+
+
+def _normalize_declared_delivery(delivery):
+    # Only the adjacent schema-check owners call this private semantic tail.
+    # No verdict is retained or accepted from a public/model argument.
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.deliveries import validate_business_scope, OPEN_KINDS
     item={k:delivery[k] for k in ('requirement_id','kind','label')}
     try:
         item['scope']=validate_business_scope(delivery.get('scope',{}),required=item['kind'] not in OPEN_KINDS,
@@ -64,7 +101,7 @@ def _normalize_delivery(delivery, declaration_schema):
 
 
 def analysis_plan_schema():
-    return _analysis_plan_schema(None)
+    return _analysis_plan_schema(_build_delivery_schema())
 
 
 def _analysis_plan_schema(declaration_schema):
@@ -250,8 +287,11 @@ def validate_analysis_plan_contract(
     known_deliveries = {d["id"]: d for req in (answer_requirements or [])
                         if req.get("lifecycle_status") == "active"
                         for d in req.get("necessary_deliveries", [])}
-    # Share only this invocation's schema definitions; every check still runs.
+    # Reuse only private structure, never validation outcomes. Every semantic
+    # and identity check below still runs with fresh invocation-local validators.
+    structure_schemas = None
     declaration_schema = None
+    declaration_validator = None
     for index, raw_step in enumerate(method_plan, 1):
         if not isinstance(raw_step, dict):
             return _error("invalid_step", f"method_plan step {index} must be an object.")
@@ -359,14 +399,16 @@ def validate_analysis_plan_contract(
                 delivery = known_deliveries[did]
             from jsonschema import Draft7Validator
             if declaration_schema is None:
-                declaration_schema = delivery_schema()
-            declaration_errors=list(Draft7Validator(declaration_schema).iter_errors(delivery))
+                structure_schemas = _structure_schemas(_structure_schema_key())
+                declaration_schema = structure_schemas[0]
+                declaration_validator = Draft7Validator(declaration_schema)
+            declaration_errors=list(declaration_validator.iter_errors(delivery))
             if declaration_errors:
                 errors=declaration_errors[0].context or declaration_errors
                 return _error("invalid_required_delivery", "Delivery does not satisfy the published typed declaration contract.", step_id=step_id,
                     fields=[{"path":["method_plan",index-1,"required_deliveries",delivery_index]+list(e.path),"reason":e.message} for e in errors])
             try:
-                item=_normalize_delivery(delivery, declaration_schema)
+                item=_normalize_declared_delivery(delivery)
             except ValueError as exc:
                 return _error(getattr(exc,'code','invalid_delivery_scope'),str(exc),step_id=step_id)
             did=item['id']
@@ -510,7 +552,9 @@ def validate_analysis_plan_contract(
             active[rid]["necessary_deliveries"] = deepcopy(deliveries)
 
     from jsonschema import Draft7Validator
-    shape_errors=list(Draft7Validator(_analysis_plan_schema(declaration_schema)).iter_errors(plan))
+    if structure_schemas is None:
+        structure_schemas = _structure_schemas(_structure_schema_key())
+    shape_errors=list(Draft7Validator(structure_schemas[1]).iter_errors(plan))
     if shape_errors:
         return _error("invalid_plan_shape", "Plan does not satisfy its published structure contract.",
                       fields=[{"path":list(e.path),"reason":e.message} for e in shape_errors])

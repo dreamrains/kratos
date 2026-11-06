@@ -1,6 +1,7 @@
 """Strict model draft and immutable host-owned publication snapshot."""
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import json
@@ -9,8 +10,8 @@ from pathlib import PurePosixPath
 
 from data_agent.session.artifact_paths import ARTIFACT_DIRS
 
-SCHEMA = "answer_bindings.v3"
-READABLE_SCHEMAS = frozenset({SCHEMA, "answer_bindings.v2"})
+SCHEMA = "answer_bindings.v4"
+READABLE_SCHEMAS = frozenset({SCHEMA, "answer_bindings.v3", "answer_bindings.v2"})
 PURPOSES = frozenset({"knowledge", "interpretation", "limitation", "conditional_action"})
 GAP_STATUSES = frozenset({"not_computed", "evidence_insufficient", "needs_confirmation", "failed"})
 MAX_DRAFT_BYTES = 128_000
@@ -40,6 +41,7 @@ class PreparedDraft:
     """
     encoded: str
     snapshot_digest: str
+    snapshot: 'HostSnapshot | None' = None
 
     def as_dict(self):
         return strict_loads(self.encoded)
@@ -122,6 +124,165 @@ def _unique(items):
         raise ContractError("ambiguous_manifest", "宿主清单身份缺失或重复。")
 
 
+def validate_product_subject(subject):
+    """Bounded public selector; it grants neither source nor completion rights."""
+    fields(subject, {'kind', 'dataset', 'parent', 'child', 'metrics', 'quantity', 'parameters'})
+    if subject['kind'] not in {'child_self', 'parent_window'}:
+        raise ContractError('product_subject', '产品对象视图类型未知。')
+    for key in ('dataset', 'parent', 'child'):
+        text(subject[key], limit=128)
+    expected = subject['child'] if subject['kind'] == 'child_self' else subject['parent']
+    if subject['parent'] == subject['child'] or subject['dataset'] != expected:
+        raise ContractError('product_subject', '产品对象视图没有精确父子归属。')
+    refs(subject['metrics'])
+    if subject['quantity'] is not None:
+        text(subject['quantity'], limit=128)
+    parameters = subject['parameters']
+    if not isinstance(parameters, dict) or len(encode(subject).encode('utf-8')) > 16_000:
+        raise ContractError('product_subject', '产品对象视图参数超出有界合同。')
+    units = {'source_unit_columns', 'formula_unit_columns'}
+    ranges = {'start_date', 'end_date', 'filters'}
+    allowed = units | (ranges if subject['kind'] == 'parent_window' else set())
+    if set(parameters) - allowed or subject['kind'] == 'parent_window' and not ranges.issubset(parameters):
+        raise ContractError('product_subject', '产品对象视图含未知或缺失的原参数。')
+    if subject['kind'] == 'parent_window':
+        from datetime import date
+        for key in ('start_date', 'end_date'):
+            value = text(parameters[key], limit=10)
+            try:
+                valid = len(value) == 10 and date.fromisoformat(value).isoformat() == value
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ContractError('product_subject', '父窗口须保原闭区间日期字面值。')
+        fields(parameters['filters'], {'date_column'})
+        text(parameters['filters']['date_column'], limit=128)
+        if parameters['start_date'] > parameters['end_date']:
+            raise ContractError('product_subject', '父窗口起止日期顺序无效。')
+    for key in units.intersection(parameters):
+        mapping = parameters[key]
+        if not isinstance(mapping, dict) or not 1 <= len(mapping) <= 32:
+            raise ContractError('product_subject', '产品单位列映射超出原有界合同。')
+        for metric, column in mapping.items():
+            text(metric, limit=128)
+            if key == 'formula_unit_columns':
+                fields(column, {'numerator', 'denominator'})
+                for item in column.values(): text(item, limit=128)
+            else:
+                text(column, limit=128)
+    return subject
+
+
+def retained_use_claims(claims, current_use_views):
+    """Decode immutable host use selectors, never fresh facts or permissions.
+
+    Values and proofs come from the one snapshot claim. Only its independently
+    matched use's subject fields differ. Original native fresh fences still
+    reread real sources/receipts after this pure decoding step.
+    """
+    if not isinstance(current_use_views, (list, tuple)) or len(current_use_views) > 2048:
+        raise ContractError('current_use_view', '必要用途视图须为有界清单。')
+    by_id = {claim['id']: claim for claim in claims}
+    result, seen = [], set()
+    from .native import validate_filter_source_scope, filter_claim_current_identities
+    for use in current_use_views:
+        fields(use, {'requirement_id', 'delivery_id', 'kind', 'ref', 'subject', 'scope',
+                     'subject_data_identities', 'view_sha256'})
+        for key in ('requirement_id', 'delivery_id', 'ref'):
+            text(use[key], limit=128)
+        identity = (use['requirement_id'], use['delivery_id'], use['kind'], use['ref'])
+        if use['kind'] != 'claim' or identity in seen or use['ref'] not in by_id:
+            raise ContractError('current_use_view', '必要用途产品引用缺失或重复。')
+        seen.add(identity)
+        subject = validate_product_subject(use['subject'])
+        claim = deepcopy(by_id[use['ref']])
+        proof = validate_filter_source_scope(claim)
+        if (proof is None or subject['parent'] != proof['source_dataset']
+                or subject['child'] != proof['child_dataset'] or not isinstance(use['scope'], dict)
+                or not isinstance(use['subject_data_identities'], dict)):
+            raise ContractError('current_use_view', '必要用途没有同一事实的原筛选证明。')
+        fields(use['scope'], {'dataset', 'population', 'time_scope', 'grain'})
+        claim['scope'] = deepcopy(use['scope'])
+        claim['target'].update(dataset=subject['dataset'],
+            subject_data_identities=deepcopy(use['subject_data_identities']))
+        product = claim['target']['business_product']
+        if product.get('metrics', []) != subject['metrics'] or product.get('quantity') != subject['quantity']:
+            raise ContractError('current_use_view', '必要用途改变原产品指标或统计量。')
+        product['parameters'] = deepcopy(subject['parameters'])
+        # Structural identity validation is pure; accepting this selector never
+        # substitutes for the full native source/raw-byte fence.
+        filter_claim_current_identities(claim)
+        if digest(encode(claim)) != use['view_sha256']:
+            raise ContractError('current_use_view', '必要用途完整产品与冻结绑定不一致。')
+        result.append(claim)
+    return result
+
+
+def validate_hypothesis_execution_context(part, claims, plan_id):
+    """Check the host projection shape and its exact same-snapshot claim bases.
+
+    Original plan authenticity remains the existing native plan loader's duty.
+    """
+    value = part.get('execution_context')
+    if value is None:
+        return
+    from data_agent.agent.analysis_plan_contracts import MAX_EXECUTABLE_STEPS_PER_BATCH
+    fields(value, {'current_plan', 'candidate_plan_id', 'executions', 'claim_bases'})
+    if not isinstance(value['candidate_plan_id'], str):
+        raise ContractError('hypothesis_execution_context', '原候选计划身份类型无效。')
+    if value['candidate_plan_id']:
+        text(value['candidate_plan_id'])
+    current = value['current_plan']
+    fields(current, {'id', 'plan_sha256', 'steps'})
+    if current['id'] != plan_id:
+        raise ContractError('hypothesis_execution_context', '当前计划投影不属于同一冻结快照。')
+    text(current['id']);text(current['plan_sha256'])
+    if (not isinstance(current['steps'], list)
+            or len(current['steps']) > MAX_EXECUTABLE_STEPS_PER_BATCH):
+        raise ContractError('hypothesis_execution_context', '当前步骤投影必须沿原计划上限。')
+    _unique([{'id': step.get('step_id')} for step in current['steps'] if isinstance(step,dict)])
+    for step in current['steps']:
+        if not isinstance(step,dict) or not isinstance(step.get('step_id'),str):
+            raise ContractError('hypothesis_execution_context', '当前整步骤投影结构无效。')
+        text(step['step_id'])
+    if not isinstance(value['executions'], list) or not isinstance(value['claim_bases'], list):
+        raise ContractError('hypothesis_execution_context', '原执行及事实依据必须为实际清单。')
+    # The basis rows are bounded by the existing candidate refs and original
+    # host manifest. No new allowed references or invocation allowance is added.
+    if len(value['claim_bases']) != len(part['claim_refs']):
+        raise ContractError('hypothesis_execution_context', '执行投影没有逐项绑定当前候选测量。')
+    _unique([{'id': row.get('claim_id')} for row in value['claim_bases'] if isinstance(row,dict)])
+    executions = {}
+    for row in value['executions']:
+        fields(row, {'receipt_id','plan_id','plan_sha256','step','method','arguments','result_sha256','data_identities'})
+        for key in ('receipt_id','plan_id','plan_sha256','method','result_sha256'):text(row[key])
+        if row['receipt_id'] in executions or not isinstance(row['step'],dict):
+            raise ContractError('hypothesis_execution_context', '原执行身份重复或缺整步骤。')
+        if not isinstance(row['step'].get('step_id'),str) or not isinstance(row['arguments'],dict) or not isinstance(row['data_identities'],dict):
+            raise ContractError('hypothesis_execution_context', '原执行方法或来源结构无效。')
+        executions[row['receipt_id']] = row
+    host = {claim['id']: claim for claim in claims}
+    used = set()
+    for row in value['claim_bases']:
+        fields(row, {'claim_id','bases'})
+        if row['claim_id'] not in part['claim_refs'] or row['claim_id'] not in host or not isinstance(row['bases'],list):
+            raise ContractError('hypothesis_execution_context', '执行投影引用越出当前候选测量。')
+        claim = host[row['claim_id']]
+        expected = []
+        for proof in claim['basis_refs']:
+            original = executions.get(proof['receipt_id'])
+            if (original is None or original['method'] != proof['tool_name']
+                    or original['result_sha256'] != proof['result_sha256']
+                    or original['data_identities'] != proof['data_identities']):
+                raise ContractError('hypothesis_execution_context', '执行投影与同一原事实依据不一致。')
+            used.add(proof['receipt_id'])
+            expected.append(dict(receipt_id=proof['receipt_id'],result_path=proof['result_path']))
+        if encode(row['bases']) != encode(expected):
+            raise ContractError('hypothesis_execution_context', '执行投影改变了原事实读取路径。')
+    if set(executions) != used:
+        raise ContractError('hypothesis_execution_context', '执行投影不能夹带未引用的其他回执。')
+
+
 @dataclass(frozen=True)
 class HostSnapshot:
     _encoded: str
@@ -129,8 +290,11 @@ class HostSnapshot:
     @classmethod
     def freeze(cls, *, session_id, turn_id, history_revision, requirement_revision,
                mode, requirements, claims, artifacts, data_identities, plan_id="",
-               uses_result_context=False, confirmation_refs=(), effects=None, hypotheses=()):
+               uses_result_context=False, confirmation_refs=(), effects=None, hypotheses=(), current_use_views=(),
+               current_use_requirements=None):
         if effects is None:effects=[]
+        if not isinstance(current_use_views, (list, tuple)) or len(current_use_views) > 2048:
+            raise ContractError('current_use_view', '必要用途视图须为有界清单。')
         text(session_id, limit=128)
         text(turn_id, limit=128)
         if mode not in {"consultation", "analysis", "result_followup"}:
@@ -144,7 +308,92 @@ class HostSnapshot:
             if len(items) > limit:
                 raise ContractError("manifest_size", "宿主清单超过上限。")
         for req in requirements:
-            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","required_business_effects","necessary_scope"})
+            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery"})
+            if 'prior_delivery' in req:
+                prior = req['prior_delivery']
+                fields(prior, {'answer_id', 'products'})
+                text(prior['answer_id'], limit=128)
+                fields(prior['products'], {'claim', 'artifact', 'effect'})
+                carried = set()
+                for kind, rows in (('claim', claims), ('artifact', artifacts), ('effect', effects)):
+                    items = set(refs(prior['products'][kind], limit=2048 if kind == 'claim' else 128))
+                    if not items <= {item['id'] for item in rows}:
+                        raise ContractError('prior_delivery', '已交付引用没有当前同一产品。')
+                    carried.update(items)
+                direct = set(req.get('direct_product_refs', []))
+                if (not req.get('request_root') or req['withdrawn'] or req['gap'] or req.get('inherited_answer')
+                        or not direct or not direct <= carried):
+                    raise ContractError('prior_delivery', '已交付产品不属于同一有效原请求。')
+            required = req.get('required_delivery_contracts', [])
+            if not isinstance(required, list) or len(required) > 32:
+                raise ContractError('required_delivery_contracts', '原必要交付定义须为有界清单。')
+            _unique(required)
+            for delivery in required:
+                fields(delivery, {'id','requirement_id','kind','label','scope'})
+                from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
+                from .deliveries import OPEN_KINDS, validate_business_scope
+                if delivery['requirement_id'] != req['id'] or delivery['kind'] not in DELIVERY_KINDS:
+                    raise ContractError('required_delivery_contracts', '原必要交付定义不属于该原义务。')
+                text(delivery['label'], limit=512)
+                validate_business_scope(delivery['scope'], required=delivery['kind'] not in OPEN_KINDS,
+                    measurement=delivery['kind']=='measurement', operation=delivery['kind']=='operation',
+                    metadata=delivery['kind']=='table')
+            required_refs = refs(req.get('required_delivery_refs', []), limit=32)
+            if set(required_refs).intersection(delivery['id'] for delivery in required):
+                raise ContractError('required_delivery_contracts', '原必要交付定义与跨义务引用不能重复。')
+            if 'inherited_answer' in req:
+                inherited = req['inherited_answer']
+                fields(inherited, {'answer_ref','reply_id','business_requirement_id','requirement_id',
+                    'source_turn','source_snapshot_digest','requirement_identity_sha256','outcome','support','products'})
+                reference = inherited['answer_ref']
+                fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'})
+                for key in reference:
+                    text(reference[key], limit=512)
+                for key in ('reply_id','business_requirement_id','requirement_id','source_turn','source_snapshot_digest','requirement_identity_sha256'):
+                    text(inherited[key], limit=128)
+                outcome = inherited['outcome']
+                fields(outcome, {'requirement_id','source_turn','status','reason'})
+                if (req['withdrawn'] or req['gap'] or req.get('pending_deliveries')
+                        or inherited['requirement_id'] != req['id'] or inherited['source_turn'] != req['source_turn']
+                        or reference['snapshot_digest'] != inherited['source_snapshot_digest']
+                        or inherited['requirement_identity_sha256'] != digest(encode(continuation_requirement_identity(req)))
+                        or outcome != {'requirement_id':req['id'],'source_turn':req['source_turn'],'status':'answered','reason':''}
+                        or req.get('business_context', {}).get('owner_id', inherited['business_requirement_id']) != inherited['business_requirement_id']):
+                    raise ContractError('inherited_answer', '继承完成不属于该原义务或其原已完成对象。')
+                support = inherited['support']
+                if not isinstance(support, list) or not support or len(support) > 4096:
+                    raise ContractError('inherited_answer', '继承须保留原接受对象的有界实际支持。')
+                for row in support:
+                    fields(row, {'part_id','kind','ref','start','end','rendered_sha256'}, {'obligation_checks'})
+                    text(row['part_id'], limit=512)
+                    if row['kind'] not in {'request','text','claim','artifact','effect','hypothesis','constraint','style'}:
+                        raise ContractError('inherited_answer', '继承支持类型无效。')
+                    if row['start'] is None:
+                        if row['end'] is not None or row['rendered_sha256'] is not None:
+                            raise ContractError('inherited_answer', '原未渲染支持不能伪造正文区间。')
+                    elif (type(row['start']) is not int or type(row['end']) is not int
+                            or not 0 <= row['start'] < row['end'] or not isinstance(row['rendered_sha256'], str)):
+                        raise ContractError('inherited_answer', '原保留支持区间无效。')
+                if req.get('request_root') and not any(row['kind']=='request' and row.get('obligation_checks') for row in support):
+                    raise ContractError('inherited_answer', '原整问完成须有原一次审核的义务支持。')
+                if not isinstance(inherited['products'], list) or len(inherited['products']) > 2304:
+                    raise ContractError('inherited_answer', '继承产品证明须为有界原清单。')
+                for product in inherited['products']:
+                    fields(product, {'kind','ref','role','view_sha256'}, {'subject'})
+                    if product['kind'] not in {'claim','artifact','effect'} or product['role'] not in {'rendered','support'}:
+                        raise ContractError('inherited_answer', '继承产品角色无效。')
+                    refs([product['ref']]); text(product['view_sha256'], limit=128)
+                    if 'subject' in product:
+                        if product['kind'] != 'claim':
+                            raise ContractError('inherited_answer', '该继承产品类型没有筛选对象。')
+                        validate_product_subject(product['subject'])
+            if 'execution_boundary' in req:
+                boundary = req['execution_boundary']
+                fields(boundary, {'source_message_ref','status','error_code'})
+                text(boundary['error_code'], limit=128)
+                if (not req.get('request_root') or boundary['status'] != 'rejected'
+                        or boundary['source_message_ref'] != req['source_turn']):
+                    raise ContractError('execution_authorization_origin','执行边界不属于本规范原请求。')
             if 'necessary_scope' in req:
                 from .requirements import validate_confirmed_necessary_scope
                 validate_confirmed_necessary_scope(req['necessary_scope'])
@@ -169,16 +418,50 @@ class HostSnapshot:
             if not isinstance(historical,list) or len(historical)>128:
                 raise ContractError('answer_baseline','原业务历史答案必须是有界原件清单。')
             for baseline in ([req['answer_baseline']] if 'answer_baseline' in req else [])+historical:
-                fields(baseline, {'answer_id','session_id','turn_id','content_sha256','body','source_requirement_ids','requirements','data_identities'}, {'requirement_outcomes','published_products'})
+                fields(baseline, {'answer_id','session_id','turn_id','content_sha256','body','source_requirement_ids','requirements','data_identities'}, {'requirement_outcomes','published_products','obligation_origins'})
+                origins = baseline.get('obligation_origins', [])
+                if not isinstance(origins,list) or len(origins)>128 * 128:
+                    raise ContractError('answer_baseline','原义务出处必须为有界同一接受对象清单。')
+                originals = {r['id']:r for r in baseline['requirements']}
+                origin_counts, seen_origins = {}, set()
+                for origin in origins:
+                    fields(origin, {'requirement_id','source_turn','source','kind'})
+                    original = originals.get(origin['requirement_id'], {})
+                    span = origin['source']
+                    fields(span, {'start','end'})
+                    if (origin['requirement_id'] not in baseline['source_requirement_ids']
+                            or not original.get('request_root')
+                            or origin['source_turn'] != original.get('source_turn')
+                            or origin['kind'] not in {'result','operation','explanation','presentation'}
+                            or type(span['start']) is not int or type(span['end']) is not int
+                            or not 0 <= span['start'] < span['end'] <= len(original.get('source_request',''))):
+                        raise ContractError('answer_baseline','原义务出处不属于该原请求或其原文范围。')
+                    key = encode(origin)
+                    rid = origin['requirement_id']
+                    origin_counts[rid] = origin_counts.get(rid, 0) + 1
+                    if key in seen_origins or origin_counts[rid] > 128:
+                        raise ContractError('answer_baseline','同一原请求义务出处重复或超过原审核上限。')
+                    seen_origins.add(key)
                 if 'published_products' in baseline:
                     products=baseline['published_products']
                     if not isinstance(products,list):
                         raise ContractError('answer_baseline','原已交付产品须来自同一接受对象。')
                     for product in products:
-                        fields(product,{'kind','ref'})
+                        fields(product,{'kind','ref'},{'subject','requirement_ids','product_sha256'})
                         if product['kind'] not in {'claim','artifact','effect'}:
                             raise ContractError('answer_baseline','原已交付产品类型无效。')
                         refs([product['ref']])
+                        if 'requirement_ids' in product or 'product_sha256' in product:
+                            refs(product.get('requirement_ids'))
+                            sha = product.get('product_sha256')
+                            if (not product['requirement_ids'] or not isinstance(sha, str)
+                                    or not sha.startswith('sha256:') or len(sha) != 71
+                                    or any(char not in '0123456789abcdef' for char in sha[7:])):
+                                raise ContractError('answer_baseline','原交付产品缺少准确义务和对象摘要。')
+                        if 'subject' in product:
+                            if product['kind'] != 'claim':
+                                raise ContractError('product_subject', '该产品类型没有筛选对象视图。')
+                            validate_product_subject(product['subject'])
                 if 'requirement_outcomes' in baseline:
                     if not isinstance(baseline['requirement_outcomes'],list):raise ContractError('answer_baseline','原完成状态须来自同一接受对象。')
                     for outcome in baseline['requirement_outcomes']:
@@ -246,8 +529,16 @@ class HostSnapshot:
             if "source_request" in req: text(req["source_request"],limit=128_000)
             if 'business_context' in req:
                 business=req['business_context']
-                fields(business,{'original_request','effective_changes','current_request'},{'hypothesis_sets','source_changes','prior_tasks','owner_id','source_data_identities'})
+                fields(business,{'original_request','effective_changes','current_request'},{'hypothesis_sets','source_changes','prior_tasks','owner_id','source_data_identities','scope_amendments'})
                 if 'owner_id' in business:text(business['owner_id'])
+                if 'scope_amendments' in business:
+                    from .requirements import validate_scope_amendment_view
+                    validate_scope_amendment_view(business['scope_amendments'])
+                    for change in business['scope_amendments']:
+                        if (change['original']['business_requirement_id']!=business.get('owner_id')
+                                or not any(ref['confirmation_id']==change['confirmation_id'] and ref['response_id']==change['response_id']
+                                    and ref['response']=='confirm_amendment' for ref in confirmation_refs)):
+                            raise ContractError('scope_amendment_identity','具名变更没有本业务真实选择的原确认引用。')
                 if 'source_data_identities' in business and not isinstance(business['source_data_identities'], dict):
                     raise ContractError('business_context', '原业务输入来源身份必须是宿主映射。')
                 if 'prior_tasks' in business:
@@ -292,6 +583,18 @@ class HostSnapshot:
                 refs(req['product_claim_ids'], limit=2048)
                 if not req.get('request_root') or not set(req['product_claim_ids']).issubset(req.get('context_claim_ids', [])):
                     raise ContractError('display_product_ref', '展示产品越出原请求的当前已核事实。')
+            if 'display_product_refs' in req:
+                display = refs(req['display_product_refs'], limit=2048)
+                available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', []))
+                if not req.get('request_root') or not set(display).issubset(available):
+                    raise ContractError('display_product_ref', '展示范围越出当前已核产品。')
+                if not set(req.get('direct_product_refs', [])).issubset(display):
+                    raise ContractError('display_product_ref', '直达产品不属于本问展示范围。')
+            if 'direct_product_refs' in req:
+                direct = refs(req['direct_product_refs'], limit=2048)
+                available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', []))
+                if not req.get('request_root') or not set(direct).issubset(available):
+                    raise ContractError('display_product_ref', '直达交付越出本次已核产品范围。')
             for kind, products in (('artifact',artifacts),('effect',effects)):
                 key='product_'+kind+'_ids'
                 if key in req:
@@ -315,7 +618,10 @@ class HostSnapshot:
         for claim in claims:
             fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
             if "target" in claim:
-                fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities"})
+                fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope"})
+                if 'source_scope' in claim['target']:
+                    from .native import validate_filter_source_scope
+                    validate_filter_source_scope(claim)
                 from .source_units import validate_source_unit_target
                 validate_source_unit_target(claim)
                 if claim["target"]["dataset"] != claim["scope"]["dataset"] or not isinstance(claim["target"]["parameters"],dict):
@@ -345,6 +651,14 @@ class HostSnapshot:
                     text(gap["reason"])
                 if "deliverable" in claim["target"] and type(claim["target"]["deliverable"]) is not bool:
                     raise ContractError("invalid_target", "交付标识必须为布尔值。")
+                if 'curve_scale_binding' in claim['target']:
+                    proof=claim['target']['curve_scale_binding']
+                    fields(proof,{'unit','receipt_id','data_identities','mapping','confirmations'})
+                    if (claim['target']['tool']!='curve_fitting' or proof['unit'] not in {'proportion','percent'}
+                            or not isinstance(proof['confirmations'],list) or not proof['confirmations']
+                            or not isinstance(proof['data_identities'],dict) or not isinstance(proof['mapping'],dict)
+                            or proof['receipt_id'] not in {b['receipt_id'] for b in claim['basis_refs']}):
+                        raise ContractError('curve_scale_binding','尺度证明未绑定真实曲线回执。')
                 if "curve_display" in claim["target"]:
                     display=claim["target"]["curve_display"]
                     fields(display,{"value_scale","basis","source_unit_verified"})
@@ -426,7 +740,18 @@ class HostSnapshot:
                 if not isinstance(sha,str) or not sha.startswith("sha256:") or len(sha)!=71 or any(c not in "0123456789abcdef" for c in sha[7:]):
                     raise ContractError("invalid_basis_digest", "原结果摘要无效。")
                 identities = proof["data_identities"]
-                if proof["session_id"] != session_id or not isinstance(identities,dict) or not (catalog or file or skills or mcp) and dataset not in identities:
+                execution_dataset=dataset
+                filtered=claim.get('target',{}).get('source_scope')
+                if filtered and dataset==filtered['source_dataset']:
+                    from .native import filter_claim_current_identities
+                    filter_claim_current_identities(claim)
+                    if (proof['receipt_id']==claim['basis_refs'][0]['receipt_id']
+                            and proof['tool_name']=='describe_dataset'
+                            and identities=={filtered['child_dataset']:filtered['child_data_identity']}):
+                        # Business subject is the parent window; the actual
+                        # native read remains this exact child, not a fake parent read.
+                        execution_dataset=filtered['child_dataset']
+                if proof["session_id"] != session_id or not isinstance(identities,dict) or not (catalog or file or skills or mcp) and execution_dataset not in identities:
                     raise ContractError("basis_scope", "事实不属于当前会话或数据范围。")
                 if any(not isinstance(v,dict) or not v.get("version_id") or not v.get("fingerprint") or data_identities.get(k)!=v
                        for k,v in identities.items()):
@@ -502,7 +827,27 @@ class HostSnapshot:
                 raise ContractError("confirmation_scope", "确认引用缺少当前身份。")
         payload = dict(session_id=session_id,turn_id=turn_id,history_revision=history_revision,
             requirement_revision=requirement_revision,mode=mode,requirements=requirements,claims=claims,
-            artifacts=artifacts,effects=list(effects),data_identities=data_identities,plan_id=plan_id,uses_result_context=uses_result_context,confirmation_refs=list(confirmation_refs))
+            artifacts=artifacts,effects=list(effects),data_identities=data_identities,plan_id=plan_id,uses_result_context=uses_result_context,confirmation_refs=list(confirmation_refs),
+            current_use_views=list(current_use_views))
+        if current_use_views:
+            use_claims = retained_use_claims(claims, current_use_views)
+            requirements_by_id = {r['id']: r for r in requirements}
+            if not isinstance(current_use_requirements, list):
+                raise ContractError('current_use_view', '必要用途缺少本快照原所有者清单。')
+            owners = {r['id']: r for r in current_use_requirements}
+            if len(owners) != len(current_use_requirements):
+                raise ContractError('current_use_view', '必要用途原所有者身份重复。')
+            from .native import project_filter_claim_subject
+            for use, product in zip(current_use_views, use_claims):
+                req = requirements_by_id.get(use['requirement_id'])
+                owner = owners.get(use['requirement_id'], {})
+                deliveries = [d for d in owner.get('necessary_deliveries', []) if d['id'] == use['delivery_id']]
+                if (req is None or req['withdrawn'] or use['ref'] not in req['claim_ids']
+                        or owner.get('lifecycle_status') != 'active' or len(deliveries) != 1
+                        or deliveries[0]['kind'] != 'measurement'
+                        or any(data_identities.get(n) != i for n, i in use['subject_data_identities'].items())
+                        or project_filter_claim_subject(product, deliveries[0]['scope'], owner.get('source_data_identities', {})) != product):
+                    raise ContractError('current_use_view', '必要用途不属于该原请求的实际已核产品。')
         if hypotheses:
             _unique([{'id': h['hypothesis_id']} for h in hypotheses])
             if len(hypotheses) > 128:
@@ -513,6 +858,7 @@ class HostSnapshot:
                     raise ContractError('hypothesis_binding', '候选必须引用同一快照的当前测量。')
                 if part.get('source_artifact', {}).get('session_id') != session_id:
                     raise ContractError('hypothesis_binding', '候选原件不属于当前会话。')
+                validate_hypothesis_execution_context(part, claims, plan_id)
             payload['hypotheses'] = list(hypotheses)
         encoded = encode(payload)
         if len(encoded.encode("utf-8")) > 2_000_000:
@@ -527,11 +873,28 @@ class HostSnapshot:
         return json.loads(self._encoded)
 
 
+def text_unit_spans(original, units):
+    """Validate explicit original ranges; never infer sentences or repair gaps."""
+    if not isinstance(units,list) or not 1<=len(units)<=32:
+        raise ContractError('text_units','原文单元须为1至32个明确区间。')
+    cursor=0
+    for span in units:
+        fields(span,{'start','end'})
+        a,b=span['start'],span['end']
+        if (type(a) is not int or type(b) is not int or not cursor<=a<b<=len(original)
+                or original[cursor:a].strip() or not original[a:b].strip()):
+            raise ContractError('text_units','原文单元重叠、越界、空白或遗漏正文。')
+        cursor=b
+    if original[cursor:].strip():
+        raise ContractError('text_units','原文单元遗漏尾段。')
+    return units
+
+
 def parse_draft(raw, snapshot_digest):
     draft = strict_loads(raw)
     fields(draft,{"schema","sections"})
     if draft["schema"] != SCHEMA:
-        raise ContractError("unsupported_schema", "新会话只接受 answer_bindings.v3；历史协议仅供只读。")
+        raise ContractError("unsupported_schema", "新会话只接受当前 answer_bindings 合同；历史协议仅供只读。")
     sections = draft["sections"]
     if not isinstance(sections,list) or len(sections)>64:
         raise ContractError("invalid_sections", "终局 section 超过上限或格式无效。")
@@ -561,10 +924,11 @@ def parse_draft(raw, snapshot_digest):
                     fields(part,{"kind","ref"})
                     text(part["ref"],limit=128)
                 elif kind == "text":
-                    fields(part,{"kind","purpose","text"},{"claim_refs"})
+                    fields(part,{"kind","purpose","text"},{"claim_refs","text_units"})
                     if not isinstance(part["purpose"], str) or part["purpose"] not in PURPOSES:
                         raise ContractError("invalid_purpose", "未知开放片段用途。")
                     text(part["text"])
+                    if "text_units" in part:text_unit_spans(part["text"],part["text_units"])
                     part["claim_refs"] = refs(part.get("claim_refs",[]))
                 else:
                     raise ContractError("invalid_kind", "未知终局节点类型。")
@@ -662,3 +1026,92 @@ def validate_mcp_catalog_binding(value,session_id):
     for sha in [value["snapshot_sha256"],runtime["snapshot_sha256"]]+([config["sha256"]] if config["exists"] else []):
         if not isinstance(sha,str) or not sha.startswith("sha256:") or len(sha)!=71 or any(c not in "0123456789abcdef" for c in sha[7:]):raise ContractError("mcp_digest","MCP目录/配置/进程快照摘要无效。")
     return value
+
+
+def public_claim_target(target):
+    """Publish range meaning while retaining original proof only in the host."""
+    value=deepcopy(target)
+    proof=value.get('source_scope')
+    if proof is not None:
+        # HostSnapshot has already checked the complete proof. This pure view
+        # neither re-reads originals nor grants a different subject or range.
+        value['source_scope']={'schema':proof['schema'],'source_dataset':proof['source_dataset'],
+            'child_dataset':proof['child_dataset'],'parameters':deepcopy(proof['parameters']),
+            'subject_view':'parent_window' if value['dataset']==proof['source_dataset'] else 'child_self',
+            'date_column':proof['date_column'],'lower':proof['lower'],'upper':proof['upper'],
+            'inclusive_lower':proof['inclusive_lower'],'inclusive_upper':proof['inclusive_upper']}
+    return value
+
+
+def claim_is_result_product(claim, requirement=None):
+    """Pure product qualification after the original receipt/scope validation.
+
+    A source reference alone is not a selected result. Keep the native product
+    classification and the legacy scalar/table contract; never promote preview
+    metadata, a non-deliverable target, or a different requirement's candidate.
+    This function does not resolve proofs or grant execution permission.
+    """
+    if not isinstance(claim, dict):
+        return False
+    target = claim.get('target', {})
+    if not isinstance(target, dict) or target.get('deliverable', True) is not True:
+        return False
+    if requirement is not None:
+        if (requirement.get('withdrawn') or claim.get('id') not in
+                requirement.get('claim_ids', []) + requirement.get('product_claim_ids', [])):
+            return False
+    if 'business_product' in target:
+        from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
+        product = target['business_product']
+        return isinstance(product, dict) and product.get('kind') in DELIVERY_KINDS
+    # The legacy catalogue treats a verified scalar as a measurement, including
+    # a public review view which intentionally omits its receipt proof graph.
+    if not isinstance(claim.get('value'), (dict, list)):
+        return True
+    if target.get('tool') == 'analyze_time_series':
+        proofs = claim.get('basis_refs', [])
+        path = proofs[0].get('result_path', []) if proofs else []
+        return len(path) == 1 and path[0] in {'trend', 'statistics', 'metrics', 'change_points', 'seasonality', 'aligned_rows'}
+    return True
+
+
+def continuation_requirement_identity(requirement):
+    """Original duty identity, separate from offered execution candidates."""
+    keys = ('id', 'text', 'source_turn', 'source_request', 'withdrawn', 'request_root',
+        'answer_constraint', 'answer_style', 'necessary_scope',
+        'business_request', 'required_business_effects')
+    identity = {key: deepcopy(requirement[key]) for key in keys if key in requirement}
+    # Necessary definitions precede execution. Candidate product IDs change
+    # when another legal producer runs and cannot redefine the original duty.
+    # An old AA without a nonempty definition cannot guess that new duty;
+    # empty optional projections retain their historical absent equivalent.
+    for key in ('required_delivery_contracts', 'required_delivery_refs'):
+        if requirement.get(key):
+            identity[key] = deepcopy(requirement[key])
+    business = requirement.get('business_context')
+    if business is not None:
+        identity['business_context'] = {key: deepcopy(business[key]) for key in (
+            'owner_id', 'original_request', 'source_data_identities', 'effective_changes',
+            'source_changes', 'scope_amendments', 'hypothesis_sets') if key in business}
+    return identity
+
+
+def public_inherited_answer(inherited):
+    """Semantic view of host-verified inheritance, not reversible proof data.
+
+    The full original reference, support spans/hashes and product manifest stay
+    in HostSnapshot and the ReviewFrame-bound request. This view conveys which
+    original duty was completed without asking a model to re-prove receipts.
+    """
+    reference = inherited['answer_ref']
+    obligations = []
+    for support in inherited['support']:
+        for check in support.get('obligation_checks', []):
+            row = {key: deepcopy(check[key]) for key in ('source','kind','outcome','reason') if key in check}
+            if row not in obligations:
+                obligations.append(row)
+    return {'answer_id': reference['answer_id'], 'reply_id': inherited['reply_id'],
+        'content_sha256': reference['content_sha256'], 'source_snapshot_digest': inherited['source_snapshot_digest'],
+        'business_requirement_id': inherited['business_requirement_id'],
+        'requirement_id': inherited['requirement_id'], 'source_turn': inherited['source_turn'],
+        'outcome': deepcopy(inherited['outcome']), 'obligations': obligations}

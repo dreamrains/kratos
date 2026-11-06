@@ -21,6 +21,7 @@ class AgentManager:
     def __init__(self, *, auxiliary_client_factory: Callable[[], object] | None = None,
                  client_factory: Callable[..., object] | None = None):
         self._loops: dict[str, "AgentLoop"] = {}
+        self._deferred_workspaces: set[str] = set()
         self._lock = threading.RLock()
         self._auxiliary_client_factory = auxiliary_client_factory
         self._client_factory = client_factory
@@ -35,7 +36,19 @@ class AgentManager:
         with self._lock:
             return self._create_locked(session_id, model_id)
 
-    def _create_locked(self, session_id=None, model_id=None):
+    def get_or_create_deferred(self, session_id=None, model_id=None):
+        with self._lock:
+            return self._create_locked(session_id, model_id, restore_workspace=False)
+
+    def restore_deferred_workspace(self, loop):
+        """Restore only for a normal turn that already owns the session run."""
+        with self._lock:
+            if loop.session_id in self._deferred_workspaces:
+                loop.restore_object_context()
+                loop._restore_workspace()
+                self._deferred_workspaces.remove(loop.session_id)
+
+    def _create_locked(self, session_id=None, model_id=None, *, restore_workspace=True):
         """Get existing or create new AgentLoop for a session.
 
         When creating a new AgentLoop for a session_id that already exists
@@ -72,13 +85,17 @@ class AgentManager:
             if sdata and sdata.get("messages"):
                 loop.messages = sdata["messages"]
                 loop._last_jsonl_idx = len(loop.messages)
-                loop.restore_object_context()
-                loop._restore_workspace()
+                if restore_workspace:
+                    loop.restore_object_context()
+                    loop._restore_workspace()
+                else:
+                    # Keep the saved session binding for the append without
+                    # loading its project knowledge or data.
+                    loop.context.project_name = sdata.get("project_name")
+                    self._deferred_workspaces.add(sid)
                 logger.info("Session restored from disk",
                             extra={"extra_data": {"session_id": sid, "messages": len(loop.messages)}})
 
-        from data_agent.web.blueprints.uploads import configure_upload_confirmation
-        configure_upload_confirmation(loop)
 
         with self._lock:
             self._loops[sid] = loop
@@ -94,3 +111,4 @@ class AgentManager:
         """Remove AgentLoop from management."""
         with self._lock:
             self._loops.pop(session_id, None)
+            self._deferred_workspaces.discard(session_id)

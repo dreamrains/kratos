@@ -141,13 +141,104 @@ def time_series_deliveries(context, arguments):
                        'seasonality','observation','data_points','date_range')]
 
 
-def _comparison_selection(schema, arguments):
-    raw=arguments.get('metrics','')
-    metrics=[c.strip() for c in raw.split(',')] if raw else _numeric_schema_columns(schema)
-    if any(not c for c in metrics) or len(set(metrics))!=len(metrics):raise ValueError('显式指标不可重复或为空。')
+def constant_window_relation_schema():
+    """Only a hypothetical common constant on an already bound comparison."""
+    side={'type':'object','additionalProperties':False,'required':['period','aggregation'],
+        'properties':{'period':{'enum':['period_a','period_b']},
+                      'aggregation':{'enum':['sum','record_mean','calendar_mean']}}}
+    return {'type':'object','additionalProperties':False,
+        'required':['constant_domain','left','relation','right'], 'properties':{
+            'constant_domain':{'enum':['positive','negative','zero','unspecified']},
+            'left':side,'right':side,'relation':{'enum':['eq','ne','gt','ge','lt','le']}}}
+
+
+def check_constant_window_relation(item, periods, premises):
+    """Exact conditional coefficients, never new observed business values.
+
+    The publication owner supplies a currently verified comparison product;
+    this function performs no reads, inference from prose, or source changes.
+    """
+    from copy import deepcopy
+    from fractions import Fraction
+    from jsonschema import Draft7Validator
     from data_agent.agent.publication.contracts import ContractError
-    formulas={} if arguments.get('metric_formulas') is None else arguments['metric_formulas']
+    if list(Draft7Validator(constant_window_relation_schema()).iter_errors(premises)):
+        raise ContractError('window_arithmetic_premises','常数窗口算术前提不符合有界合同。')
+    if (not isinstance(item,dict) or item.get('aggregation')!={'operator':'sum'}
+            or not isinstance(periods,dict) or set(periods)!={'period_a','period_b'}):
+        raise ContractError('window_arithmetic_basis','仅原已核可加指标支持此条件算术。')
+    audits=item.get('observation',{})
+    if not isinstance(audits,dict) or set(audits) not in ({'period_a','period_b'},{'a','b'}):
+        raise ContractError('window_arithmetic_basis','原比较未给出完整两期观测范围。')
+    keys={'period_a':'period_a','period_b':'period_b'} if set(audits)=={'period_a','period_b'} else {'period_a':'a','period_b':'b'}
+    windows={}
+    for period,key in keys.items():
+        audit=audits.get(key,{})
+        count=audit.get('effective_rows')
+        if (type(count) is not int or count<=0 or type(audit.get('excluded_rows')) is not int
+                or audit['excluded_rows']!=0 or type(audit.get('source_rows')) is not int
+                or audit['source_rows']!=count):
+            raise ContractError('window_arithmetic_basis','有效观测为空或原范围有排除项，不能授予完整窗口关系。')
+        bounds=periods[period]
+        if not isinstance(bounds,list) or len(bounds)!=2 or any(not isinstance(v,str) for v in bounds):
+            raise ContractError('window_arithmetic_basis','原已核窗口范围缺失。')
+        # Same inclusive normalized day-count definition as the producer,
+        # without constructing another calendar/date directory per check.
+        start,end=(pd.Timestamp(value).normalize() for value in bounds)
+        days=(end-start).days+1
+        if type(days) is not int or days<=0:
+            raise ContractError('window_arithmetic_basis','原日历窗口不能确定。')
+        windows[period]={'effective_rows':count,'calendar_days':days}
+    def coefficient(side):
+        w=windows[side['period']]
+        return {'sum':Fraction(w['effective_rows']), 'record_mean':Fraction(1),
+                'calendar_mean':Fraction(w['effective_rows'],w['calendar_days'])}[side['aggregation']]
+    left,right=coefficient(premises['left']),coefficient(premises['right'])
+    delta=left-right
+    signs={'positive':(1,), 'negative':(-1,), 'zero':(0,), 'unspecified':(-1,0,1)}[premises['constant_domain']]
+    comparisons={'eq':lambda x:x==0,'ne':lambda x:x!=0,'gt':lambda x:x>0,
+                 'ge':lambda x:x>=0,'lt':lambda x:x<0,'le':lambda x:x<=0}
+    outcomes={comparisons[premises['relation']](delta*sign) for sign in signs}
+    status=('supported' if outcomes=={True} else 'invalid' if outcomes=={False} else 'unassessed')
+    return {'status':status,'assumption':'hypothetical_common_constant',
+        'actual_constant_verified':False,'premises':deepcopy(premises),'windows':windows,
+        'left_coefficient':[left.numerator,left.denominator],
+        'right_coefficient':[right.numerator,right.denominator]}
+
+
+def _comparison_metric_arguments(arguments, *, default_metrics=()):
+    """Bind explicit metric nodes once for producer and original-ref consumer."""
+    raw=arguments.get('metrics','')
+    from data_agent.agent.publication.contracts import ContractError
+    from copy import deepcopy
+    formulas={} if arguments.get('metric_formulas') is None else deepcopy(arguments['metric_formulas'])
     if not isinstance(formulas,dict) or len(formulas)>32:raise ContractError('invalid_metric_formula','指标公式必须为最多32项的结构化对象')
+    if isinstance(raw,str):
+        metrics=[c.strip() for c in raw.split(',')] if raw else list(default_metrics)
+    elif isinstance(raw,list) and 1<=len(raw)<=32:
+        metrics=[]
+        for item in raw:
+            if isinstance(item,str):
+                metrics.append(item)
+            elif isinstance(item,dict) and set(item)=={'name','formula'} and isinstance(item['name'],str):
+                name=item['name']
+                if name in formulas and formulas[name]!=item['formula']:
+                    raise ContractError('invalid_metric_formula','同一显式指标的公式声明冲突，不能覆盖原声明。')
+                formulas[name]=deepcopy(item['formula'])
+                metrics.append(name)
+            else:
+                raise ContractError('invalid_metric_selection','指标节点须为名称或{name,formula}，不从文字推断公式。')
+    else:
+        raise ContractError('invalid_metric_selection','metrics须为原逗号分隔字符串或1至32个显式指标节点。')
+    if any(not c for c in metrics) or len(set(metrics))!=len(metrics):raise ValueError('显式指标不可重复或为空。')
+    if len(formulas)>32:raise ContractError('invalid_metric_formula','指标公式必须为最多32项的结构化对象')
+    return metrics,formulas
+
+
+def _comparison_selection(schema, arguments):
+    from data_agent.agent.publication.contracts import ContractError
+    metrics,formulas=_comparison_metric_arguments(arguments,
+        default_metrics=_numeric_schema_columns(schema) if arguments.get('metrics','')=='' else ())
     for metric,formula in formulas.items():
         if (not isinstance(metric,str) or not metric or len(metric)>128 or not isinstance(formula,dict)
                 or set(formula)!={'operator','numerator','denominator'} or formula['operator']!='ratio_of_sums'
@@ -551,6 +642,13 @@ def cohort_analysis(name: str, user_col: str, time_col: str, event_col: str = ""
     if err:
         return err
 
+    # A known missing input column is a correctable call failure. Keep all
+    # other method/replay ValueError/TypeError contracts at their old owner.
+    missing=[(key,column) for key,column in [('user_col',user_col),('time_col',time_col)]+([('event_col',event_col)] if event_col else []) if column not in df.columns]
+    if missing:
+        from data_agent.agent.publication.contracts import ContractError
+        return json.dumps(ContractError('column_missing','列不存在：'+', '.join(column for _,column in missing),
+            path=[missing[0][0]],fault_scope='call',recoverability='correct_proposal').as_tool_error(phase='execution'),ensure_ascii=False)
     try:result=_cohort_result(df,{"user_col":user_col,"time_col":time_col,"event_col":event_col})
     except (ValueError,TypeError) as exc:return "Error: "+str(exc)
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
@@ -658,15 +756,21 @@ def _recommend_statistical_test(n_a: int, n_b: int, metric_cols: list, result: d
     schema_overrides={
         "name": {"description": "数据集名称"},
         "date_col": {"description": "日期列名"},
-        "metrics": {"description": "要比较的指标列，逗号分隔，为空则比较所有数值列"},
+        "metrics": {"type":["string","array"],"minItems":1,"maxItems":32,"uniqueItems":True,
+            "items":{"oneOf":[{"type":"string","minLength":1,"maxLength":128},
+                {"type":"object","additionalProperties":False,"required":["name","formula"],"properties":{
+                    "name":{"type":"string","minLength":1,"maxLength":128},
+                    "formula":{"type":"object","additionalProperties":False,"required":["operator","numerator","denominator"],
+                        "properties":{"operator":{"const":"ratio_of_sums"},"numerator":{"type":"string","minLength":1},"denominator":{"type":"string","minLength":1}}}}}]},
+            "description":"显式选择指标。一个原列可用字符串 amount；多个原列可用逗号字符串 amount,orders 或真正的JSON数组 [\"amount\",\"orders\"]。不要把数组编码为字符串：字符串 [\\\"amount\\\"] 不是列名或数组。空字符串仅比较真实数值列；数组节点也可用 {\"name\":\"cost_per_order\",\"formula\":{\"operator\":\"ratio_of_sums\",\"numerator\":\"campaign_cost\",\"denominator\":\"orders\"}} 同时选择别名与窗口公式。不自动选择另行声明的公式。"},
         "period_a": {"description": "时间段 A（基准期），格式: 'YYYY-MM-DD~YYYY-MM-DD' 或 'last_month'/'this_month'"},
         "period_b": {"description": "时间段 B（对比期），格式同上"},
         "dimensions": {"description": "可选维度列，逗号分隔，按维度分组对比"},
-        "metric_formulas": {"type":"object","description":"非可加指标须明确窗口聚合公式，例如 {cost_per_order:{operator:ratio_of_sums,numerator:campaign_cost,denominator:orders}}；不累计逐行比率。", "maxProperties":32,"additionalProperties":{"type":"object","required":["operator","numerator","denominator"],"properties":{"operator":{"type":"string","enum":["ratio_of_sums"]},"numerator":{"type":"string"},"denominator":{"type":"string"}}}},
+        "metric_formulas": {"type":"object","description":"另行声明窗口公式，别名仍须在metrics显式选入，例如metrics='campaign_cost,orders,cost_per_order'。只声明不会选择或计算该比率；也可用metrics中的{name,formula}节点同源选择并声明。不累计逐行比率。", "maxProperties":32,"additionalProperties":{"type":"object","required":["operator","numerator","denominator"],"properties":{"operator":{"type":"string","enum":["ratio_of_sums"]},"numerator":{"type":"string"},"denominator":{"type":"string"}}}},
         **{key:business_scope_schema()['properties']['parameters']['properties'][key] for key in ('source_unit_columns','formula_unit_columns')},
     },
 )
-def compare_periods(name: str,date_col: str="",metrics: str="",period_a: str="",period_b: str="",dimensions: str="",metric_formulas: dict | None=None,source_unit_columns: dict | None=None,formula_unit_columns: dict | None=None)->str:
+def compare_periods(name: str,date_col: str="",metrics: str | list="",period_a: str="",period_b: str="",dimensions: str="",metric_formulas: dict | None=None,source_unit_columns: dict | None=None,formula_unit_columns: dict | None=None)->str:
     frame,error=get_df(name)
     if error:return error
     args={"name":name,"date_col":date_col,"metrics":metrics,"period_a":period_a,"period_b":period_b,"dimensions":dimensions,"metric_formulas":metric_formulas}
@@ -835,6 +939,8 @@ def _period_comparison_result(frame,arguments,algebra=None):
 
     result["observation"]={"source_rows":len(frame),"valid_date_rows":len(df),"date_excluded_rows":len(frame)-len(df),"missing_date":int(frame[date_col].isna().sum()),"invalid_date":int((frame[date_col].notna() & parsed.isna()).sum()),"outside_windows_rows":int((~(mask_a | mask_b)).sum()),"period_a_rows":len(df_a),"period_b_rows":len(df_b)}
     result["parameters"]={"date_col":date_col,"metrics":metric_cols,"dimensions":dim_cols,"period_a":period_a,"period_b":period_b,"metric_formulas":formulas}
+    result["formula_selection"]={"selected":[m for m in metric_cols if m in formulas],
+        "unselected":sorted(m for m in formulas if m not in metric_cols)}
     result["completion_gaps"]=[f"原范围{len(frame)}条中{len(frame)-len(df)}条缺失/坏日期无法归入时段，原范围未完整覆盖。"] if len(frame)!=len(df) else []
     result["limitations"]=["原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。","窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。","比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"]
     result["status"]="partial" if result["completion_gaps"] or any(item["completion_gaps"] or item["percentage_limitation"] for item in (result.get("metrics",{}).values() if not dim_cols else [row[c] for row in result["comparisons"] for c in metric_cols])) else "complete"
@@ -1351,3 +1457,12 @@ def _funnel_steps_rows(frame,args,steps):
                 previous=chosen
             counts[i]+=1
     return [{"step":step,"count":count} for step,count in zip(steps,counts)]
+
+
+def review_method_preconditions():
+    """Finite mathematical necessities of existing methods; never execution grants."""
+    return {
+        'pearson_nonzero_variance': {'method':'correlation_analysis','predicate':'both_variables_have_nonzero_variance',
+            'value':0,'unit':'standard_deviation','relation':'greater_than','sufficient':False},
+        'comparison_multiple_groups': {'method':'ab_test','predicate':'distinct_groups_at_least_two',
+            'value':2,'unit':'distinct_groups','relation':'at_least','sufficient':False}}

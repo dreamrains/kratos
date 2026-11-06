@@ -4,7 +4,6 @@ M02 through the real streaming loop: explicit Python inputs/outputs or an
 original curve, D30 beyond observation, and one review of the retained boundary.
 Retired fallback prompts and fabricated claim selectors are not current owners.
 """
-
 import csv
 import json
 import os
@@ -54,7 +53,7 @@ def _run_boundary_turn(final_text, monkeypatch, substantive="run_python"):
     from data_agent.agent.loop import AgentLoop
     from data_agent.llm.client import Response
     from tests.support.publication_runtime import _NativeProductModel
-    from tests.support.audit_return import document,response
+    from data_agent.agent.publication.contracts import encode
     request="请计算并解释 D7 留存；判断当前数据是否可以预测 D30。若不能，请明确说明缺失证据与下一步。"
     boundary="当前只观察到第7天；需补充第8至30天的真实观测与独立验证窗口。"
     arguments=({'inputs':['ret7'],'outputs':[{'key':'D7_retention','kind':'table'}],
@@ -62,42 +61,42 @@ def _run_boundary_turn(final_text, monkeypatch, substantive="run_python"):
         'purpose':'compute D7 retention'} if substantive=='run_python' else
         {'name':'ret7','x_col':'day','y_col':'retention_rate'})
     class BoundaryModel(_NativeProductModel):
-        def chat(self,messages,system='',**kwargs):
-            if '审核数据相关开放片段' in system:
-                audit=json.loads(messages[-1]['content']);self.audit_requests.append(audit)
-                decisions=[]
-                for part in audit['parts']:
-                    bad=part['text']==UNBOUND_FINAL or part.get('request_root') and final_text==UNBOUND_FINAL
-                    row=dict(part_id=part['part_id'],disposition='reject' if bad else 'accept',
-                        reason='Fixed original boundary oracle: no D30 calculation or ordered validation exists.',
-                        evidence_refs=part.get('support_refs') or part['requirement_ids']+part.get('claim_refs',[]))
-                    if part.get('request_root'):
-                        cut=part['text'].index('；')
-                        source_refs=[c['id'] for c in audit['claims'] if c['id'] in part['claim_refs']
-                            and c['target'].get('tool')=='preview_data' and c['target'].get('dataset')=='ret7'
-                            and c['target'].get('business_product',{}).get('parameters',{}).get('preview_output')=='data'
-                            and not c['target'].get('completion_gap')]
-                        # The independent RET7 input oracle is visible here as
-                        # values and a public output target, never private proof.
-                        assert len(source_refs)==1
-                        source=next(c for c in audit['claims'] if c['id']==source_refs[0])
-                        assert source['value']==[
-                            {'day':1,'retention_rate':.5},{'day':2,'retention_rate':.3789},
-                            {'day':3,'retention_rate':.3222},{'day':4,'retention_rate':.2872},
-                            {'day':5,'retention_rate':.2627},{'day':6,'retention_rate':.2442},
-                            {'day':7,'retention_rate':.2296}]
-                        assert 'basis_refs' not in source
-                        explanation_refs=[p['part_id'] for p in audit['parts'] if p.get('kind')=='text'
-                            and p['part_id'] in part['support_refs']]
-                        row['obligation_checks']=[dict(source={'start':0,'end':cut},kind='result',
-                            outcome='missing' if final_text==UNBOUND_FINAL else 'satisfied',
-                            support_refs=source_refs,reason='Original day7 source row is retained, independently checked as .2296.'),
-                            dict(source={'start':cut+1,'end':len(part['text'])},kind='explanation',
-                            outcome='missing' if final_text==UNBOUND_FINAL else 'legitimate_unknown',
-                            support_refs=explanation_refs,reason='Original request explicitly permits an evidenced unknown prediction and next step.')]
-                    decisions.append(row)
-                return response(document(audit,decisions))
-            return super().chat(messages,system=system,**kwargs)
+        def review_live(self, view):
+            self.audit_requests.append(view)
+            source, = [claim for claim in view['claims']
+                if claim['target'].get('tool') == 'preview_data' and claim['target'].get('dataset') == 'ret7'
+                and view['claim_metadata'].get(claim['target']['business_product'].get('parameters_ref'), {}).get('preview_output') == 'data'
+                and not claim['target'].get('completion_gap')]
+            # The independent RET7 oracle receives the actual seven public
+            # rows and output target. The host keeps the private receipt proof.
+            assert source['value'] == [
+                {'day':1,'retention_rate':.5},{'day':2,'retention_rate':.3789},
+                {'day':3,'retention_rate':.3222},{'day':4,'retention_rate':.2872},
+                {'day':5,'retention_rate':.2627},{'day':6,'retention_rate':.2442},
+                {'day':7,'retention_rate':.2296}]
+            assert 'basis_refs' not in source
+            source_slot, = [slot for slot, ref in view['reference_slots'].items() if ref == source['id']]
+            decisions = {slot: {'disposition': 'reject' if part['text'] == UNBOUND_FINAL else 'accept',
+                'reason': 'No original D30 calculation or ordered validation.'} for slot, part in view['parts'].items()}
+            coverage = {}
+            for slot, part in view['coverage'].items():
+                assert part['root'] and source_slot in part['supports']
+                first, *remaining = part['origin_ranges']
+                assert remaining and 'D7' in part['origin_ranges'][first]
+                explanation = {p['support_ref']: True for p in view['parts'].values()
+                               if p['kind'] == 'text' and p['support_ref'] in part['supports']}
+                invalid = final_text == UNBOUND_FINAL
+                coverage[slot] = {'disposition': 'reject' if invalid else 'accept',
+                    'reason': 'The requested observed row and future boundary require distinct support.',
+                    'obligation_checks': [
+                        {'source': {'first': first, 'last': first}, 'kind': 'result',
+                         'outcome': 'missing' if invalid else 'satisfied', 'support_refs': {source_slot: True},
+                         'reason': 'Original day7 source row retained and checked as .2296.'},
+                        {'source': {'first': remaining[0], 'last': remaining[-1]}, 'kind': 'explanation',
+                         'outcome': 'missing' if invalid else 'legitimate_unknown', 'support_refs': explanation,
+                         'reason': 'Original request permits an evidenced unknown with a concrete next step.'},
+                    ]}
+            return Response(text=encode({'command': 'submit_review', 'decisions': decisions, 'coverage': coverage}))
     model=BoundaryModel(request,'ret7',substantive,arguments,[],
         preparatory_calls=[('load_data',{'source':'RET7.csv','name':'ret7'})],
         terminal_content=[{'purpose':'limitation','text':boundary}] if final_text==BOUNDARY_FINAL else

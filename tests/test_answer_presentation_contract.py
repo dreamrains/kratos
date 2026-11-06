@@ -35,13 +35,6 @@ def test_ac31_explicit_presentation_preferences_remain_in_prompt_source():
     assert "<user_requirements>" in prompt and preference in prompt
 
 
-def test_ac33_full_width_chart_wrapper_and_cross_session_filter_are_implemented():
-    js = (ROOT / "src/data_agent/web/static/js/app.js").read_text(encoding="utf-8")
-    assert "_normalizeChartWrappers" in js
-    assert "［［" in js and "chart\\s*：" in js
-    assert "_artifactBelongsToSession(art, this.currentSessionId)" in js
-    assert "Chart reference is ambiguous" in js
-    assert "_chartRefsFromContent(this._normalizeChartWrappers(turn.content || ''))" in js
 
 
 def test_ac34_tables_and_charts_have_desktop_keyboard_and_open_fallbacks():

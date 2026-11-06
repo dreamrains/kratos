@@ -1,0 +1,81 @@
+"""Replay incompatible live proposals at the production consumer boundaries."""
+from copy import deepcopy
+import json
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_runtime import kernel_request_frame, native_operation_request
+
+
+ORIGINALS = Path('artifacts/n2-request-delivery-20261105-r1/real-originals.zip')
+
+
+def original_call(session_id, tool, *, scope=False):
+    with ZipFile(ORIGINALS) as archive:
+        messages = json.loads(archive.read(f'sessions/{session_id}/conversation.json'))
+    calls = [json.loads(call['function']['arguments']) for message in messages
+             for call in message.get('tool_calls', []) if call['function']['name'] == tool]
+    if scope:
+        calls = [call for call in calls if call.get('necessary_scope')]
+    result, = calls
+    return result
+
+
+def test_original_python_bad_parameter_is_rejected_by_actual_sdk_schema():
+    from data_agent.tools import sandbox  # Register the actual Python tool.
+    from data_agent.tools.registry import registry
+
+    arguments = original_call('ea9a8e1369e5', 'run_python')
+    tool = registry.get(sandbox.run_python.__name__)
+    assert tool.argument_errors(arguments)[0]['path'] == ['business_parameters', 'business_params_declared']
+    result = registry.execute('run_python', arguments)
+    assert result.data['recoverability'] == 'correct_proposal'
+    assert result.data['fault_scope'] == 'call'
+    assert not tool.argument_errors(dict(arguments, business_parameters={'x_start': 1, 'x_end': 7}))
+    assert not tool.argument_errors(dict(arguments, business_parameters=None))
+
+
+def test_explicit_comparison_survives_scope_proposal_about_unobserved_action(engine):
+    import pandas as pd
+    from data_agent.agent.confirmation.runtime import build_necessary_scope_candidate
+    from data_agent.agent.publication.contracts import ContractError
+
+    loop, _ = engine
+    with ZipFile(ORIGINALS) as archive:
+        captured = json.loads(archive.read('provider-requests/0011-request.json'))
+    view = json.loads(captured['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+    prompt = view['answer_request']['text']
+    # Bind the original question to this occurrence. Its captured source refs
+    # are remapped by exact source text, never by choice label or position.
+    loop.context.workspace.add('M01-action', pd.read_csv('tests/fixtures/s5rf02-m01/M01-action.csv'))
+    native_operation_request(loop, prompt, ['ask_user_question'])
+    frame = kernel_request_frame(loop, ['ask_user_question'])
+    old = {row['ref']: row['text'] for row in view['request_source']['spans']}
+    new = {row['text']: row['ref'] for row in json.loads(frame.request_source_json)['spans']}
+    proposal = json.loads(original_call('456479081bf5', 'ask_user_question', scope=True)['necessary_scope'])
+    for choice in proposal['choices']:
+        choice['explicit_limit_refs'] = [new[old[ref]] for ref in choice['explicit_limit_refs']]
+        for result in choice['results']:
+            result['source_ref'] = new[old[result['source_ref']]]
+    state = loop.context.analysis_state
+    before = deepcopy(state.answer_requirements)
+    with pytest.raises(ContractError) as rejected:
+        build_necessary_scope_candidate(loop, frame, proposal, turn_id='scope_replay')
+    assert rejected.value.code == 'necessary_scope_explicit_windows'
+    assert rejected.value.recoverability == 'correct_proposal'
+    assert state.answer_requirements == before
+    assert not loop._confirmation_runtime()._store(loop.session_id).load_records()
+
+    # A real unresolved choice can still use the original card if the explicit
+    # independent comparison survives in both options.
+    for choice in proposal['choices']:
+        choice['results'].append({'source_ref': new[prompt], 'meaning': '保留原两个七日窗口的金额比较。',
+            'scope': {'datasets': ['M01-action'], 'metrics': ['amount'], 'quantity': 'sum',
+                      'parameters': {'period_a': '2026-09-07~2026-09-13', 'period_b': '2026-09-14~2026-09-20'}}})
+    candidate = build_necessary_scope_candidate(loop, frame, proposal, turn_id='scope_replay')
+    assert candidate.source == 'host_necessary_scope.v1'
+    assert len(candidate.resolution_params['necessary_scope']['choices']) == 2
+    assert state.answer_requirements == before

@@ -3,7 +3,7 @@ from copy import deepcopy
 from datetime import datetime
 import math
 
-from .contracts import ContractError, encode, digest, fields
+from .contracts import ContractError, encode, digest, fields, text
 from .facts import load_receipt_result, resolve_artifact, resolve_result_claim
 
 DESCRIBE_FIELD_STATISTICS = ("missing_count", "missing_pct", "unique_values", "top_values")
@@ -999,6 +999,8 @@ def resolve_native_products(*,session_id,receipt_id,result_paths=()):
                 add([key],result[key],"列级基础诊断："+key)
                 facts[-1]["limitations"].extend(result["limitations"])
     elif receipt["tool_name"] == "compare_periods":
+        from data_agent.tools.eda import _comparison_metric_arguments
+        _,declared_formulas=_comparison_metric_arguments(receipt['arguments'])
         for period in ("period_a","period_b"):
             part=result[period]
             if part["day_count"] != _days(*part["range"]) or type(part["rows"]) is not int or part["rows"]<0:
@@ -1020,7 +1022,7 @@ def resolve_native_products(*,session_id,receipt_id,result_paths=()):
             aggregation=item.get("aggregation",{"operator":"sum"})
             if aggregation.get("operator")=="ratio_of_sums":
                 fields(aggregation,{"operator","numerator","denominator","operand_sums"})
-                formula=receipt["arguments"].get("metric_formulas",{}).get(metric)
+                formula=declared_formulas.get(metric)
                 if not isinstance(formula,dict) or any(aggregation.get(k)!=formula.get(k) for k in ("operator","numerator","denominator")):
                     raise ContractError("native_ratio_definition","窗口比率公式与原执行参数不一致。")
                 unknown=[]
@@ -1386,7 +1388,8 @@ def resolve_native_products(*,session_id,receipt_id,result_paths=()):
             raise ContractError("result_contract_mismatch", "未请求敏感性比较，原件不能自报独立比较值。")
         if args.get("compare_weights") and result["sensitivity"]["max_absolute_difference"] is not None:
             add(["sensitivity","max_absolute_difference"],result["sensitivity"]["max_absolute_difference"],"最大绝对口径敏感性差")
-        unit=_confirmed_curve_unit(session_id,receipt)
+        scale_binding=_confirmed_curve_scale(session_id,receipt)
+        unit=scale_binding["unit"] if scale_binding else None
         declared=args.get("value_scale","unknown")
         if declared!="unknown" and unit and unit!={"fraction":"proportion","percentage_points":"percent"}.get(declared):
             raise ContractError("unit_scope_conflict", "声明呈现口径与有效原单位确认冲突。")
@@ -1428,6 +1431,7 @@ def resolve_native_products(*,session_id,receipt_id,result_paths=()):
         product=_minimal_business_product(claim,receipt,result)
         if product is not None: claim["target"]["business_product"]=product
         if receipt["tool_name"]=="curve_fitting":
+            if scale_binding:claim["target"]["curve_scale_binding"]=deepcopy(scale_binding)
             path=claim["basis_refs"][0]["result_path"]
             if path==["sensitivity","max_absolute_difference"]:
                 claim["label"]="最大绝对口径敏感性差"
@@ -1446,7 +1450,166 @@ def resolve_native_products(*,session_id,receipt_id,result_paths=()):
         from .facts import source_limitations
         claim['limitations']=source_limitations(binding,claim['limitations'])
     from .source_units import apply_source_units
-    return apply_source_units(context,receipt,result,facts)
+    facts, unit_gaps = apply_source_units(context,receipt,result,facts)
+    if receipt['tool_name'] == 'describe_dataset':
+        from data_agent.agent.artifact_refs import verified_filter_scope_producer
+        child = receipt['arguments']['name']
+        filtered, proof = verified_filter_scope_producer(context, child, receipt)
+        if filtered:
+            # A filtered child's own full-table statistics remain valid. Its
+            # ancestry alone cannot fulfill the unbounded original parent.
+            identity = binding['data_identities'][child]
+            producer = next((r for r in context.analysis_state.tool_receipts
+                             if proof and r.get('id') == proof['producer_receipt_id']), None)
+            for claim in facts:
+                claim['target']['subject_data_identities'] = {child: deepcopy(identity)}
+                if proof and claim.get('derivation', {}).get('operator') != 'inclusive_calendar_days':
+                    claim['target']['source_scope'] = deepcopy(proof)
+                    claim['basis_refs'].append({'receipt_id': producer['id'], 'session_id': session_id,
+                        'tool_name': 'transform_data', 'result_sha256': proof['producer_result_sha256'],
+                        'data_identities': deepcopy(producer['data_identities']),
+                        'result_path': ['parameters', 'condition']})
+    return facts, unit_gaps
+
+
+def validate_filter_source_scope(claim):
+    """Pure structural validation; actual originals are re-read at fresh fences."""
+    target = claim.get('target', {})
+    proof = target.get('source_scope')
+    if proof is None:
+        return None
+    from data_agent.tools.data_transform import literal_date_filter_scope
+    fields(proof, {'schema', 'session_id', 'source_dataset', 'source_data_identity', 'child_dataset',
+        'child_data_identity', 'producer_receipt_id', 'producer_result_sha256', 'producer_detail_ref',
+        'condition', 'condition_sha256', 'date_column', 'lower', 'upper', 'inclusive_lower', 'inclusive_upper', 'parameters'})
+    if proof['schema'] != 'native_filter_scope.v1' or target.get('tool') != 'describe_dataset':
+        raise ContractError('filter_scope', '日期范围证明必须来自原描述及原单源筛选。')
+    parsed = literal_date_filter_scope({'name': proof['source_dataset'], 'operation': 'filter', 'condition': proof['condition']})
+    if (parsed is None or proof['condition_sha256'] != digest(proof['condition'])
+            or parsed['date_column'] != proof['date_column'] or parsed['parameters'] != proof['parameters']
+            or proof['lower'] != proof['parameters']['start_date'] or proof['upper'] != proof['parameters']['end_date']
+            or proof['inclusive_lower'] is not True or proof['inclusive_upper'] is not True):
+        raise ContractError('filter_scope', '日期范围证明与真实字面条件不一致。')
+    source, child = proof['source_dataset'], proof['child_dataset']
+    si, ci = proof['source_data_identity'], proof['child_data_identity']
+    if (source == child or not isinstance(si, dict) or not isinstance(ci, dict)
+            or not si.get('version_id') or not ci.get('version_id')
+            or ci.get('parent_version_ids') != [si['version_id']]
+            or ci.get('source_fingerprint') != si.get('fingerprint') or ci.get('source_origins') != si.get('source_origins')):
+        raise ContractError('filter_scope', '筛选来源和实际直接子版本不一致。')
+    refs = claim.get('basis_refs', [])
+    if (not refs or refs[0].get('tool_name') != 'describe_dataset'
+            or refs[0].get('session_id') != proof['session_id'] or refs[0].get('data_identities') != {child: ci}
+            or target.get('parameters', {}).get('name') != child):
+        raise ContractError('filter_scope', '描述原回执没有读取该真实子表。')
+    producers = [ref for ref in refs if ref.get('receipt_id') == proof['producer_receipt_id']]
+    if (len(producers) != 1 or producers[0].get('session_id') != proof['session_id']
+            or producers[0].get('tool_name') != 'transform_data'
+            or producers[0].get('result_sha256') != proof['producer_result_sha256']
+            or producers[0].get('result_path') != ['parameters', 'condition']
+            or producers[0].get('data_identities', {}).get(source) != si
+            or producers[0].get('data_identities', {}).get(child) != ci):
+        raise ContractError('filter_scope', '筛选证明没有真实原生产者的完整来源。')
+    fields(proof['producer_detail_ref'], {'path', 'sha256'})
+    for value in (proof['session_id'], source, child, proof['producer_receipt_id'], proof['producer_result_sha256'],
+                  proof['producer_detail_ref']['path'], proof['producer_detail_ref']['sha256']):
+        text(value)
+    return proof
+
+
+def project_filter_claim_subject(claim, scope, expected):
+    """Select one existing claim's parent-window view from an actual host need."""
+    proof = validate_filter_source_scope(claim)
+    if proof is None or claim.get('derivation', {}).get('operator') == 'inclusive_calendar_days':
+        return None
+    parent, child = proof['source_dataset'], proof['child_dataset']
+    product = claim['target'].get('business_product', {})
+    if (not set(scope.get('metrics', [])).issubset(product.get('metrics', []))
+            or scope.get('quantity', product.get('quantity')) != product.get('quantity')):
+        return None
+    child_parameters = {k: deepcopy(v) for k, v in product['parameters'].items()
+                        if k not in {'start_date', 'end_date', 'filters'}}
+    if scope.get('datasets') == [child] and expected.get(child) == proof['child_data_identity']:
+        if any(child_parameters.get(key) != value for key, value in scope.get('parameters', {}).items()):
+            return None
+        selected = deepcopy(claim)
+        selected['target'].update(dataset=child, subject_data_identities={child: deepcopy(proof['child_data_identity'])})
+        selected['target']['business_product']['parameters'] = child_parameters
+        if claim['scope']['dataset'] != child:
+            selected['scope'].update(dataset=child, population='实际筛选子表全部记录（原来源 ' + parent + '）')
+        return selected
+    if scope.get('datasets') != [parent] or expected.get(parent) != proof['source_data_identity']:
+        return None
+    required = scope.get('parameters', {})
+    if any(required.get(key) != value for key, value in proof['parameters'].items()):
+        return None
+    # Unit/method selectors already present on this true child remain exact.
+    parameters = child_parameters
+    parameters.update(deepcopy(proof['parameters']))
+    if any(parameters.get(key) != value for key, value in required.items()):
+        return None
+    projected = deepcopy(claim)
+    projected['target'].update(dataset=parent, subject_data_identities={parent: deepcopy(proof['source_data_identity'])})
+    projected['target']['business_product']['parameters'] = parameters
+    projected['scope'].update(dataset=parent, population='原来源经实际筛选子表 ' + child + ' 覆盖的闭区间全部记录',
+                              time_scope=encode({'parameters': deepcopy(proof['parameters'])}))
+    return projected
+
+
+def revalidate_filter_source_scope(claim):
+    """Fresh original receipt, permission, full source/child and predicate fence."""
+    proof = validate_filter_source_scope(claim)
+    if proof is None:
+        return None
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.artifact_refs import verified_filter_scope_producer
+    context = get_current_context()
+    if context is None or context.session_id != proof['session_id']:
+        raise ContractError('filter_scope_current', '筛选证明没有本次真实会话上下文。')
+    receipts = [r for r in context.analysis_state.tool_receipts if r.get('id') == claim['basis_refs'][0]['receipt_id']]
+    if (len(receipts) != 1 or receipts[0].get('tool_name') != 'describe_dataset'
+            or receipts[0].get('arguments') != claim['target']['parameters']):
+        raise ContractError('filter_scope_current', '描述原回执不再唯一可核。')
+    _, _, _, binding = load_receipt_result(session_id=context.session_id, receipt_id=receipts[0]['id'])
+    if (binding['data_identities'].get(proof['child_dataset']) != proof['child_data_identity']
+            or binding['result_sha256'] != claim['basis_refs'][0]['result_sha256']):
+        raise ContractError('filter_scope_current', '描述来源版本或实际原件已经变化。')
+    child = proof['child_dataset']
+    current_identities = filter_claim_current_identities(claim)
+    if current_identities == {child: proof['child_data_identity']}:
+        # A genuine child whole-table request does not assert that its parent
+        # is still the current source/window. Retain its original own-source
+        # fresh guarantees; this branch returns no parent range authority.
+        if (not context.workspace._receipt_identity_matches(child, proof['child_data_identity'])
+                or not context.workspace._publication_persisted_identity_matches(child, proof['child_data_identity'])):
+            raise ContractError('filter_scope_current', '子表自身版本或持久原件无法重新核定。')
+        from .facts import load_filter_historical_basis
+        load_filter_historical_basis(claim, proof['producer_receipt_id'])
+        return None
+    filtered, actual = verified_filter_scope_producer(context, proof['child_dataset'], receipts[0])
+    if not filtered or actual != proof:
+        raise ContractError('filter_scope_current', '原筛选条件、完整来源/子表、原件或权限无法重新核定。')
+    return actual
+
+
+def filter_claim_current_identities(claim):
+    """Actual host-selected subject, never a caller-supplied freshness flag."""
+    proof = validate_filter_source_scope(claim)
+    if proof is None:
+        return None
+    target, scope = claim['target'], claim['scope']
+    parent, child = proof['source_dataset'], proof['child_dataset']
+    parameters = target['business_product']['parameters']
+    if (target['dataset'] == scope['dataset'] == child
+            and target.get('subject_data_identities') == {child: proof['child_data_identity']}
+            and not any(key in parameters for key in ('start_date', 'end_date', 'filters'))):
+        return {child: deepcopy(proof['child_data_identity'])}
+    if (target['dataset'] == scope['dataset'] == parent
+            and target.get('subject_data_identities') == {parent: proof['source_data_identity']}
+            and all(parameters.get(key) == value for key, value in proof['parameters'].items())
+            and scope['time_scope'] == encode({'parameters': proof['parameters']})):
+        return {parent: deepcopy(proof['source_data_identity']), child: deepcopy(proof['child_data_identity'])}
+    raise ContractError('filter_scope_subject', '筛选事实没有精确的实际子表或原来源闭区间对象。')
 
 
 def _validate_model_scenario(receipt,result,binding):
@@ -2031,6 +2194,11 @@ def _minimal_business_product(claim,receipt,result):
 
 
 def _confirmed_curve_unit(session_id,receipt):
+    proof=_confirmed_curve_scale(session_id,receipt)
+    return proof['unit'] if proof else None
+
+
+def _confirmed_curve_scale(session_id,receipt):
     """A real, current business choice may scale matching original points only."""
     from data_agent.agent.context import get_current_context
     from data_agent.agent.confirmation.store import ConfirmationStore
@@ -2039,7 +2207,7 @@ def _confirmed_curve_unit(session_id,receipt):
     ctx=get_current_context()
     loaded=ConfirmationStore(__import__("data_agent.config",fromlist=["get_config"]).get_config().sessions_resolved,session_id).read_only()
     if loaded.integrity_status!="ok": return None
-    units=[]
+    units=[];bindings=[]
     args=receipt["arguments"]
     for record in loaded.records.values():
         mapping=record.resolution_params.get("measurement_mapping",{})
@@ -2052,8 +2220,320 @@ def _confirmed_curve_unit(session_id,receipt):
             selected=resolve_confirmation(ConfirmationRequest.from_candidate(candidate))
             if selected["response"] in {"fraction","percentage_points"}:
                 units.append("proportion" if selected["response"]=="fraction" else "percent")
+                bindings.append(selected)
         except (ValueError,KeyError,TypeError): pass
-    return units[0] if units and len(set(units))==1 else None
+    if not units or len(set(units))!=1:return None
+    return {'unit':units[0],'receipt_id':receipt['id'],
+        'data_identities':deepcopy(receipt['data_identities']),
+        'mapping':{k:args.get(k,'') for k in ('name','x_col','y_col','series_columns')},
+        'confirmations':bindings}
+
+
+def _hypothesis_execution_context(context, hypothesis_set, measured):
+    """Project existing execution provenance for the same semantic review.
+
+    This grants no relation and changes no candidate or receipt. Only actual
+    current candidate claim bases and their owned, visible original steps enter.
+    """
+    from .facts import load_execution_plan
+    from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
+    state = context.analysis_state
+    before = encode(state.analysis_plan)
+    current = deepcopy(state.analysis_plan or {})
+    owner = hypothesis_set.get('business_requirement_id')
+    owned = {r['id'] for r in state.answer_requirements
+             if r.get('lifecycle_status') == 'active'
+             and r.get('business_requirement_id') == owner}
+    # No actual measurements means no closed relation can be granted by the
+    # existing audit_hypothesis_evidence guard; do not invent a plan for pending work.
+    if not measured:
+        return None
+    # This is host execution metadata for already retained current claims,
+    # not a model raw-read operation. Completed tasks intentionally make the
+    # public dataset list empty in synthesis. The real business/source proof
+    # still survives; it must not be replaced by that narrower raw-read view.
+    owners = [r for r in state.answer_requirements if r.get('id') == owner
+              and r.get('lifecycle_status') == 'active'
+              and r.get('business_requirement_id') == owner]
+    business = owners[0] if len(owners) == 1 else {}
+    sources = business.get('source_data_identities', {})
+    if not isinstance(sources, dict):sources = {}
+    from .requirements import business_input_current, business_receipt_current, receipt_input_identities
+    from data_agent.agent.artifact_refs import _receipt_bound_metadata_current, verified_child_contract_producer
+    # Candidate aliases come only from actual retained claim bases and current
+    # immutable plan inputs, never from all workspace names or model labels.
+    needed = set(sources)
+    for claim in measured:
+        for basis in claim.get('basis_refs', []):
+            needed.update(basis.get('data_identities', {}))
+    for step in current.get('method_plan', []):
+        if owned.intersection(step.get('requirement_ids', [])):
+            needed.update(step.get('dataset_inputs', []))
+    metadata_names = set()
+    if getattr(context.workspace_scope, 'phase', None) != 'error':
+        for name in needed:
+            identity = context.workspace._publication_data_identity(name)
+            if (not identity or not business or not business_input_current(state,business,name,identity)
+                    or not context.workspace._receipt_identity_matches(name,identity)
+                    or not context.workspace._publication_persisted_identity_matches(name,identity)
+                    or not _receipt_bound_metadata_current(context,name,identity)):
+                continue
+            if name not in sources:
+                producers = [r for r in state.tool_receipts
+                    if owned.intersection(r.get('requirement_ids', []))
+                    and r.get('data_identities', {}).get(name) == identity
+                    and receipt_input_identities(r).get(name) != identity
+                    and business_receipt_current(state,r)]
+                if not any(verified_child_contract_producer(context,name,r.get('id')) for r in producers):
+                    continue
+            metadata_names.add(name)
+    if (not owner or not owned or hypothesis_set['dataset'] not in metadata_names
+            or sources.get(hypothesis_set['dataset']) != hypothesis_set.get('source_data_identity')):
+        raise ContractError('hypothesis_execution_context', '候选执行适用范围没有当前真实业务或可见来源。')
+    # None is the original pre-plan/retired-plan state, not a broken claimed
+    # plan. All owned source and immutable receipt checks below still apply.
+    if state.analysis_plan is not None:
+        checked = validate_analysis_plan_contract(deepcopy(current),
+            answer_requirements=state.answer_requirements,
+            requirement_revision=current.get('requirement_revision'))
+        if not checked.ok or encode(checked.plan) != before:
+            raise ContractError('hypothesis_execution_context', '当前原执行计划没有同一可核合同。')
+    receipts = {}
+    for receipt in state.tool_receipts:
+        rid = receipt.get('id')
+        if rid in receipts:
+            raise ContractError('hypothesis_execution_context', '执行回执身份重复。')
+        receipts[rid] = receipt
+    execution, claim_bases = {}, []
+    for claim in measured:
+        bindings = []
+        for basis in claim.get('basis_refs', []):
+            rid = basis['receipt_id']
+            receipt = receipts.get(rid)
+            if (receipt is None or basis.get('session_id') != context.session_id
+                    or not owned.intersection(receipt.get('requirement_ids', []))
+                    or not set(receipt.get('data_identities', {})).issubset(metadata_names)
+                    or receipt.get('exploration_only')
+                    or receipt.get('tool_name') != basis.get('tool_name')
+                    or receipt.get('structured_result_sha256') != basis.get('result_sha256')
+                    or receipt.get('data_identities') != basis.get('data_identities')):
+                raise ContractError('hypothesis_execution_context', '测量原回执的业务、来源或结果身份不符。')
+            if rid not in execution:
+                original = load_execution_plan(context, receipt)
+                steps = [s for s in original.get('method_plan', [])
+                         if s.get('step_id') == receipt.get('step_id')]
+                if (not original or len(steps) != 1
+                        or original.get('id') != receipt.get('plan_id')
+                        or original.get('plan_sha256') != receipt.get('plan_sha256')
+                        or not owned.intersection(steps[0].get('requirement_ids', []))
+                        # The complete original step may declare peers not read
+                        # by this one receipt. Verify the actual pre-execution
+                        # footprint; produced children are not original inputs.
+                        or not set(receipt_input_identities(receipt)).issubset(
+                            steps[0].get('dataset_inputs', []))):
+                    raise ContractError('hypothesis_execution_context', '原回执不属于可核且获准的唯一原计划步骤。')
+                step = steps[0]
+                if ('method' in step and step['method'] != receipt.get('tool_name')
+                        or 'method_parameters' in step and any(
+                            key not in receipt.get('arguments', {})
+                            or encode(value) != encode(receipt['arguments'][key])
+                            for key, value in step['method_parameters'].items())):
+                    raise ContractError('hypothesis_execution_context', '执行方法或参数与原不可变步骤不符。')
+                execution[rid] = dict(receipt_id=rid,
+                    plan_id=original['id'], plan_sha256=original['plan_sha256'],
+                    step=deepcopy(step), method=receipt['tool_name'],
+                    arguments=deepcopy(receipt.get('arguments', {})),
+                    result_sha256=receipt['structured_result_sha256'],
+                    data_identities=deepcopy(receipt['data_identities']))
+            bindings.append(dict(receipt_id=rid, result_path=deepcopy(basis['result_path'])))
+        if not bindings:
+            raise ContractError('hypothesis_execution_context', '候选测量没有原回执依据。')
+        claim_bases.append(dict(claim_id=claim['id'], bases=bindings))
+    if context.analysis_state is not state or encode(state.analysis_plan) != before:
+        raise ContractError('hypothesis_execution_context', '投影期间当前原计划发生变化。')
+    if state.analysis_plan is None:
+        return None  # Historical measurements grant no current execution relation.
+    support_steps = {row['step']['step_id'] for row in execution.values()}
+    current_steps = [deepcopy(step) for step in current.get('method_plan', [])
+                     if owned.intersection(step.get('requirement_ids', []))
+                     and hypothesis_set['dataset'] in step.get('dataset_inputs', [])
+                     and (step['step_id'] in support_steps or any(
+                         delivery.get('kind') == 'hypothesis'
+                         and hypothesis_set['dataset'] in delivery.get('scope', {}).get('datasets', [])
+                         for delivery in step.get('required_deliveries', [])))]
+    return dict(current_plan=dict(id=current['id'], plan_sha256=current['plan_sha256'],
+                                  steps=current_steps),
+                candidate_plan_id=hypothesis_set.get('plan_id', ''),
+                executions=list(execution.values()), claim_bases=claim_bases)
+
+
+def _hypothesis_source_roles(state, dataset, contract_ids=()):
+    """Current original role evidence; no semantic hypothesis relation grant."""
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.artifact_refs import hydrate_refs, trust_delivery_gap
+    context = get_current_context()
+    unavailable = {'source_current':False,'field_roles':{}}
+    if context is None or context.session_id != state.session_id:
+        return unavailable
+    identity = context.workspace._publication_data_identity(dataset)
+    if not identity or trust_delivery_gap(state,{'kind':'hypothesis','scope':{'datasets':[dataset]}}):
+        return unavailable
+    records = [record for record in hydrate_refs(state.dataset_contracts,trust_records=True)
+               if record.get('dataset') == dataset
+               and record.get('trust_resolution',{}).get('status') == 'current'
+               and record.get('source_binding',{}).get('data_identity') == identity
+               and (not contract_ids or record.get('id') in contract_ids)]
+    roles = {}
+    for record in records:
+        value = record.get('field_roles')
+        if (not isinstance(value,dict) or any(not isinstance(items,list)
+                or any(not isinstance(name,str) or not name for name in items)
+                or len(items) != len(set(items)) for items in value.values())):
+            return unavailable
+        roles[encode(value)] = value
+    if len(roles) != 1 or context.workspace._publication_data_identity(dataset) != identity:
+        return unavailable
+    return {'source_current':True,'field_roles':deepcopy(next(iter(roles.values()))),
+            'columns':list(context.workspace._native_input_schema(dataset) or {})}
+
+
+def _hypothesis_action_roles_current(item, source):
+    """Only actual structured fields used by the original proposed action."""
+    if not source['source_current']:
+        return False
+    spec = item.get('distinguishing_test')
+    if not isinstance(spec,dict) or not spec.get('kind'):
+        return True
+    roles = source['field_roles']
+    metric_roles = set(roles.get('metrics',[])) | set(roles.get('rate_metrics',[]))
+    used = [(spec.get('metric'),metric_roles),(spec.get('date'),set(roles.get('date',[])))]
+    if spec['kind'] == 'metric_comparison':
+        used.append((spec.get('comparison_metric'),metric_roles))
+    if spec['kind'] == 'segment_comparison':
+        used.append((spec.get('dimension'),set(roles.get('dimensions',[]))))
+    # A missing role remains a useful explicit field-gap action; it is never
+    # filled from the column name. A concrete stale/foreign role is refused.
+    return all(not name or name in actual and name in source['columns'] for name,actual in used)
+
+
+def hypothesis_role_action_current(state, answer, requirement, trace):
+    """Read original generated role actions under the existing cold-read owner.
+
+    Generic independent reviewed guidance keeps its existing source guard.
+    Exact host-generated role actions additionally need current original roles.
+    """
+    # One accepted atomic part may bind both a generic request and its
+    # typed owner. Every projection of that same part inherits the owner's
+    # original source dependency; the generic route cannot bypass it.
+    # Only this trace's actual frozen requirement bindings participate.
+    bound_ids = set(trace.get('requirement_ids', []))
+    matched = [(owner,item) for owner in answer['source_snapshot']['requirements']
+               if owner['id'] in bound_ids
+               for item in owner.get('verified_limits',[])
+               if item.get('kind') == 'hypothesis_pending'
+               and item.get('candidate_action') == trace.get('rendered_text')]
+    if not matched:
+        return True
+    if (requirement.get('id') not in bound_ids
+            or any(not item.get('source_current') or not item.get('roles_current') for _,item in matched)):
+        return False
+    from pathlib import Path
+    from contextlib import nullcontext
+    import json
+    from data_agent.agent.analysis_state import AnalysisSessionState
+    from data_agent.agent.context import AgentContext, get_current_context, use_agent_context
+    from data_agent.session.history import load_canonical_history
+    from data_agent.session.workspace import persisted_receipt_identity_matches
+    from .facts import resolve_artifact
+    from data_agent.config import get_config
+    try:
+        history = load_canonical_history(state.session_id)
+        for owner,_ in matched:
+            originals = [m for m in history.messages if m.get('role') == 'user'
+                         and m.get('request_id') == owner['source_turn']]
+            if len(originals) != 1 or originals[0]['content'] != owner.get('source_request'):
+                return False
+        identities = answer['source_snapshot']['data_identities']
+        needed = {item['dataset']:identities[item['dataset']] for _,item in matched}
+        if not needed or any(not persisted_receipt_identity_matches(state.session_id,name,identity)
+                             for name,identity in needed.items()):
+            return False
+        context = get_current_context()
+        warm_state = None
+        if context is not None:
+            if (context.session_id != state.session_id
+                    or (context.project_name or '') != (state.project_name or '')
+                    or type(context.analysis_state) is not AnalysisSessionState):
+                return False
+            warm_state = context.analysis_state
+            current_state = warm_state.to_dict()
+            current_state.pop('updated_at',None)
+            state_image = json.dumps(current_state,sort_keys=True,ensure_ascii=False,separators=(',',':'))
+            # The real HTTP trust reader loads a persisted state copy while
+            # retaining its actual same-session owner. Its complete state
+            # must agree, including downstream receipt/baseline dependencies.
+            if warm_state is not state:
+                if type(state) is not AnalysisSessionState:
+                    return False
+                requested_state = state.to_dict()
+                requested_state.pop('updated_at',None)
+                # Match the existing state persistence representation; this
+                # comparison grants no source, numeric or completion rights.
+                if state_image != json.dumps(requested_state,sort_keys=True,ensure_ascii=False,separators=(',',':')):
+                    return False
+            binding = nullcontext(context)
+        else:
+            context = AgentContext(session_id=state.session_id,project_name=state.project_name,
+                                   analysis_state=deepcopy(state),mcp_visible=False)
+            binding = use_agent_context(context)
+        with binding:
+            for name,identity in needed.items():
+                # Host recovery may materialize only a missing same-owner
+                # snapshot. It never replaces existing, possibly newer RAM.
+                if (not context.workspace._publication_dataset_exists(name)
+                        and not context.workspace._restore_persisted_snapshot(name)):
+                    return False
+                if not context.workspace._receipt_identity_matches(name,identity):
+                    return False
+            own = (get_config().sessions_resolved/state.session_id).resolve()
+            for owner,original in matched:
+                found = []
+                for reference in state.hypothesis_sets:
+                    try:
+                        path = Path(reference['artifact_path']).resolve()
+                        if not path.is_relative_to(own):
+                            continue
+                        resolve_artifact(session_id=state.session_id,artifact_id=reference['id'],
+                            path=path.relative_to(own).as_posix(),kind='hypothesis_set',
+                            description='原待做检验候选',expected_sha256=reference['sha256'])
+                        import json
+                        payload = json.loads(path.read_text(encoding='utf-8'))
+                        if not payload.get('business_requirement_id'):
+                            from .runtime import _legacy_hypothesis_plan_owner
+                            if _legacy_hypothesis_plan_owner(context,payload) != owner['id']:
+                                continue
+                        found.extend(item for item in payload.get('hypotheses',[])
+                                     if item.get('id') == original['hypothesis_id']
+                                     and item.get('dataset') == original['dataset'])
+                    except (ValueError,OSError,KeyError,TypeError):
+                        continue  # An unrelated original cannot authorize this action.
+                if len(found) != 1:
+                    return False
+                source = _hypothesis_source_roles(context.analysis_state,original['dataset'])
+                from data_agent.agent.hypotheses import hypothesis_distinguishing_step
+                if (not _hypothesis_action_roles_current(found[0],source)
+                        or hypothesis_distinguishing_step(found[0]) != trace['rendered_text']):
+                    return False
+        if warm_state is not None:
+            if get_current_context() is not context or context.analysis_state is not warm_state:
+                return False
+            current_state = warm_state.to_dict()
+            current_state.pop('updated_at',None)
+            if json.dumps(current_state,sort_keys=True,ensure_ascii=False,separators=(',',':')) != state_image:
+                return False
+        return True
+    except (ValueError,OSError,KeyError,TypeError):
+        return False
 
 
 def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records):
@@ -2095,6 +2575,14 @@ def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records):
             'reason':'原候选已失效：'+h['claim']+'；持续业务任务已撤回或改用其他来源，旧关系不作当前结论。',
             'public_context':{'kind':'hypothesis_pending','hypothesis_id':h['id'],'dataset':hypothesis_set['dataset'],
                 'claim':'','source_current':False,'roles_current':False,'candidate_action':''}} for h in hypotheses]
+    contract_ids = {cid for step in (state.analysis_plan or {}).get('method_plan', [])
+                    if hypothesis_set['dataset'] in step.get('dataset_inputs', [])
+                    and any(delivery.get('kind') == 'hypothesis'
+                            and hypothesis_set['dataset'] in delivery.get('scope', {}).get('datasets', [])
+                            for delivery in step.get('required_deliveries', []))
+                    for cid in step.get('dataset_contract_ids', [])}
+    source_roles = (_hypothesis_source_roles(state, hypothesis_set['dataset'], contract_ids)
+                    if business_id or contract_ids else {'source_current':False,'field_roles':{}})
     valid=[]
     for record in evidence_records:
         try:
@@ -2129,6 +2617,7 @@ def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records):
     evidence_snapshot = candidate_evidence_snapshot(state, hypothesis_set)
     gaps = []
     for item in hypotheses:
+        roles_current = _hypothesis_action_roles_current(item, source_roles)
         part = {'part_id': 'hypothesis:' + item['id'], 'kind': 'hypothesis',
             'hypothesis_id': item['id'], 'hypothesis_set_id': hypothesis_set['id'],
             'business_requirement_id': business_id or '', 'dataset': hypothesis_set['dataset'],
@@ -2136,14 +2625,19 @@ def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records):
             'source_artifact': source_artifact, 'text': item['claim'],
             'claim_type': item.get('claim_type', 'descriptive'), 'claim_refs': refs,
             'decision_rule': deepcopy(item.get('decision_rule', {})), 'evidence_snapshot': evidence_snapshot,
+            'candidate_plan_id': hypothesis_set.get('plan_id', ''),
             'evidence_records': deepcopy(valid), 'limitations': list(item.get('limitations', []))}
         gaps.append({'hypothesis_id': item['id'], 'business_requirement_id': business_id,
             'dataset': hypothesis_set['dataset'], 'plan_id': (state.analysis_plan or {}).get('id', ''),
             'status': 'evidence_insufficient', 'reason': '候选关系等待原一次语义审核。',
             'semantic_part': part,
             'public_context': {'kind': 'hypothesis_pending', 'hypothesis_id': item['id'],
-                'dataset': hypothesis_set['dataset'], 'claim': item['claim'], 'source_current': True,
-                'roles_current': True, 'candidate_action': hypothesis_distinguishing_step(item)}})
+                'dataset': hypothesis_set['dataset'],
+                # The immutable candidate and semantic part retain the original
+                # statement; unavailable source cannot grant it as public scope.
+                'claim': item['claim'] if source_roles['source_current'] else '',
+                'source_current': source_roles['source_current'], 'roles_current': roles_current,
+                'candidate_action': hypothesis_distinguishing_step(item) if roles_current else ''}})
     return [], gaps
 
 

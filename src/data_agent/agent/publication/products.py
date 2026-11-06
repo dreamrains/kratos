@@ -12,14 +12,13 @@ from pathlib import Path
 from .contracts import ContractError, digest, encode
 
 CONTRACT = "receipt_products.v2"
-SEALABLE_TOOLS = frozenset({"describe_dataset"})
+SEALABLE_TOOLS = frozenset({"describe_dataset", "compare_periods"})
 
 
 def public_product_contracts(names=None):
-    """Producer meanings are independent of the early sealing optimization."""
+    """Describe produced values. Actual tool parameters are offered by the SDK."""
     from data_agent.tools.registry import registry
     return [{"method_ref": name, "early_sealable": name in SEALABLE_TOOLS,
-             **({"tool_parameters": registry.get(name).argument_schema()} if names is not None else {}),
              **{key: deepcopy(contract[key]) for key in ("kinds", "statistics", "parameters", "business_parameters", "dataset_count", "quantities") if key in contract}}
             for name in sorted(registry.tool_names)
             if (tool := registry.get(name)) is not None and tool.capability is not None
@@ -28,8 +27,20 @@ def public_product_contracts(names=None):
 
 def _implementation():
     # Changing a verifier invalidates reuse; no model-provided verified label.
-    return digest("".join(hashlib.sha256(Path(__file__).with_name(n).read_bytes()).hexdigest()
-                          for n in ("native.py", "facts.py", "source_units.py", "products.py")))
+    package = Path(__file__).parents[2]
+    files = [Path(__file__).with_name(n) for n in
+             ("native.py", "facts.py", "source_units.py", "products.py")]
+    files += [package / n for n in ("session/workspace.py", "tools/eda.py",
+                                   "tools/data_understand.py", "tools/_utils.py")]
+    return digest("".join(hashlib.sha256(path.read_bytes()).hexdigest() for path in files))
+
+
+def _input_binding(context, receipt):
+    if receipt['tool_name'] != 'compare_periods':
+        return None
+    name = receipt['arguments']['name']
+    return context.workspace._publication_comparison_input_binding(
+        name, receipt['data_identities'][name])
 
 
 def seal_products(loop, receipt):
@@ -43,7 +54,8 @@ def seal_products(loop, receipt):
         return False
     payload = {'schema': CONTRACT, 'implementation': _implementation(), 'session_id': loop.session_id,
         'receipt': deepcopy(receipt), 'claims': claims, 'gaps': gaps,
-        'source_unit_binding': source_unit_binding(loop.context.analysis_state, receipt)}
+        'source_unit_binding': source_unit_binding(loop.context.analysis_state, receipt),
+        'input_binding': _input_binding(loop.context, receipt)}
     path = persist_detail(loop.session_id, "receipt_" + receipt["id"], payload)
     receipt["product_ref"] = {"path": "tool_outputs/" + path.name,
         "sha256": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
@@ -57,23 +69,61 @@ def read_products(state, receipt):
     ref = receipt.get("product_ref")
     if sum(r.get("id") == receipt.get("id") for r in state.tool_receipts) != 1:
         raise ContractError("product_receipt_identity", "当前产品必须属于唯一原工具回执。")
-    if not ref:
-        from .native import resolve_native_products
-        from data_agent.agent.context import AgentContext, get_current_context, use_agent_context
-        current = get_current_context()
-        if current is not None and current.session_id == state.session_id:
-            return resolve_native_products(session_id=state.session_id,receipt_id=receipt['id'],result_paths=())
+    from .native import resolve_native_products
+    from data_agent.agent.context import AgentContext, get_current_context, use_agent_context
+    current = get_current_context()
+    if current is None or current.session_id != state.session_id:
+        # These live session/process states cannot be reconstructed from an
+        # owned dataset namespace. Preserve unknown rather than fabricate empty.
+        if (receipt.get("tool_name") in {"list_skills", "list_mcp_servers"}
+                or any(receipt.get(key) is not None for key in ("skills_binding", "mcp_binding"))):
+            raise ContractError("product_currentness_unknown", "缺少同会话实际扩展运行所有者，历史目录不授当前产品资格。")
         # A cold Workbench read has no live turn. Rehydrate only this receipt's
         # owned persisted inputs into an isolated existing context, then use the
         # same verifier. No tools, task changes, saves or additional grants.
         context = AgentContext(session_id=state.session_id, project_name=state.project_name,
                                analysis_state=deepcopy(state), mcp_visible=False)
         with use_agent_context(context):
+            if receipt.get('tool_name') == 'list_data':
+                # This is the existing cold-reader owner, reconstructed from
+                # actual owned snapshots and the same producer-owned asset.
+                # Captured scope is replayed only by the original verifier;
+                # it is never installed as a raw-read permission or new turn.
+                from data_agent.agent.publication.contracts import validate_catalog_binding
+                validate_catalog_binding(receipt.get('catalog_binding'), state.session_id)
+                from data_agent.session.workspace_metadata import decode_workspace_metadata
+                sessions = get_config().sessions_resolved.resolve()
+                own = (sessions / state.session_id).resolve()
+                path = (own / 'workspace_meta.json').resolve()
+                if own == sessions or not own.is_relative_to(sessions) or not path.is_relative_to(own):
+                    raise ContractError('product_original', '目录元数据不属于原会话。')
+                raw = path.read_bytes()
+                datasets, namespace = decode_workspace_metadata(json.loads(raw))
+                if namespace is None or not namespace['lineage_known']:
+                    raise ContractError('product_currentness_unknown', '旧格式或部分目录没有已持久化的完整血缘，不能假作空目录。')
+                for name in sorted(datasets):
+                    if not context.workspace._restore_persisted_snapshot(name):
+                        raise ContractError('product_source_stale', '目录来源的实际持久快照或身份不可核。')
+                if not context.workspace._restore_persisted_namespace_metadata():
+                    raise ContractError('product_source_stale', '完整目录身份、帧或血缘快照不一致。')
+                result = resolve_native_products(session_id=state.session_id, receipt_id=receipt['id'], result_paths=())
+                if (path.read_bytes() != raw or any(not persisted_receipt_identity_matches(
+                        state.session_id, name, info['data_identity']) for name, info in datasets.items())):
+                    raise ContractError('product_source_stale', '目录持久来源在读取期间变化。')
+                return result
             for name, identity in receipt.get('data_identities', {}).items():
                 if (not context.workspace._restore_persisted_snapshot(name)
                         or not context.workspace._receipt_identity_matches(name, identity)):
                     raise ContractError('product_source_stale', '原计算来源版本或原件不可核，不能冷读为当前产品。')
-            return resolve_native_products(session_id=state.session_id,receipt_id=receipt['id'],result_paths=())
+            return read_products(context.analysis_state, receipt)
+    if not ref:
+        return resolve_native_products(session_id=state.session_id,receipt_id=receipt['id'],result_paths=())
+    # Reuse arithmetic, never the original plan, path, permission or source
+    # decision. Reopen those exact originals on every current use.
+    from .facts import load_receipt_result
+    _, actual_receipt, _, _ = load_receipt_result(session_id=state.session_id, receipt_id=receipt['id'])
+    if actual_receipt != receipt:
+        raise ContractError('product_receipt_identity', 'Current receipt owner changed.')
     root = (get_config().sessions_resolved / state.session_id).resolve()
     path = (root / ref["path"]).resolve()
     if not path.is_relative_to(root / "tool_outputs") or not path.is_file() or path.stat().st_size > 8_000_000:
@@ -92,18 +142,29 @@ def read_products(state, receipt):
     if not receipt.get("data_identities") or any(not persisted_receipt_identity_matches(state.session_id, n, identity)
                                                 for n, identity in receipt["data_identities"].items()):
         raise ContractError("product_source_stale", "原计算来源版本或权限已变化。")
+    if sealed.get('input_binding') != _input_binding(current, receipt):
+        raise ContractError('product_input_binding', 'Original comparison metadata changed.')
     from .source_units import source_unit_binding
     if sealed['source_unit_binding'] != source_unit_binding(state, receipt):
         raise ContractError('product_unit_binding', '原单位声明或其业务归属已变化，不能复用旧产品。')
     return deepcopy(sealed["claims"]), deepcopy(sealed["gaps"])
 
 
-def current_results(state):
+def current_results(state, *, current_request=None):
     if state is None:
         return []
-    from .deliveries import project_deliveries
-    from .renderer import claim_text
+    from .deliveries import catalogue
+    from .presentation_scope import presentation_products
+    from .renderer import artifact_text, claim_text
     groups = []
+    business = None
+    if current_request:
+        from .requirements import load_confirmed_scope_requirements
+        from data_agent.session.history import load_canonical_history
+        effective = load_confirmed_scope_requirements(state, load_canonical_history(state.session_id))
+        current_request = next((r for r in effective if r['id'] == current_request['id']), None)
+        if current_request:
+            business = next((r for r in effective if r['id'] == current_request.get('business_requirement_id')), current_request)
     from .runtime import read_answer
     accepted_claims = set()
     for reference in state.accepted_answers:
@@ -114,13 +175,19 @@ def current_results(state):
         except (ValueError, OSError, KeyError, TypeError):
             pass
     active = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
+    from .requirements import business_receipt_current
+    chart_receipts = {}
     for receipt in state.tool_receipts:
+        if (current_request and receipt.get('tool_name') == 'create_chart'
+                and receipt.get('request_requirement_id') == current_request['id']
+                and active.intersection(receipt.get('requirement_ids', []))
+                and business_receipt_current(state, receipt)):
+            chart_receipts[receipt['id']] = receipt
         from .native import RESULT_FIELDS
         if (not receipt.get('product_ref') and receipt.get('tool_name') not in set(RESULT_FIELDS) | {'compare_periods','describe_dataset'}):
             continue
         if not active.intersection(receipt.get('requirement_ids', [])):
             continue
-        from .requirements import business_receipt_current
         if not business_receipt_current(state, receipt):
             continue
         try:
@@ -130,12 +197,37 @@ def current_results(state):
                 continue
             from .renderer import verified_limit_text
             limits = [verified_limit_text(g['public_context']) for g in gaps if g.get('public_context')]
-            groups.append({'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
+            result = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
                 'delivery_ids': [], 'label': ('已核计算与范围缺口；原请求完成另行裁决' if gaps
                                             else '已核计算产品；原请求完成另行裁决'),
-                'rendered_content': '\n\n'.join([*(claim_text(c) for c in visible), *limits]),
-                'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))})
+                'rendered_content': '\n\n'.join([*(claim_text(c, context=claims) for c in visible), *limits]),
+                'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))}
+            if current_request and receipt.get('request_requirement_id') == current_request['id']:
+                direct = set(presentation_products(current_request, catalogue(visible, state=state), [receipt], business=business)[1])
+                if direct:
+                    result['reply_content'] = '\n\n'.join([
+                        *(claim_text(c, context=claims) for c in visible if c['id'] in direct), *limits])
+            groups.append(result)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             groups.append({'id': receipt['id'], 'status': 'stale' if getattr(exc, 'code', '') == 'product_source_stale' else 'unavailable',
                 'label': '当前计算产品不可用', 'rendered_content': '', 'code': getattr(exc, 'code', 'product_unavailable')})
+    if chart_receipts:
+        # Same receipt, metadata, artifact SHA and source fence as final save.
+        from .runtime import collect_products
+        try:
+            _, artifacts, _, _, _ = collect_products(state, state.session_id, receipt_ids=set(chart_receipts))
+        except (ValueError, OSError, KeyError, TypeError):
+            artifacts = []
+        direct = set(presentation_products(current_request, catalogue([], artifacts, state=state),
+                                           chart_receipts.values(), business=business)[1])
+        for artifact in artifacts:
+            if artifact['id'] not in direct or artifact['type'] != 'chart' or artifact['target'].get('completion_gap'):
+                continue
+            rid = artifact['target']['receipt_id']
+            body = artifact_text(artifact)
+            chart = {**artifact, 'path': f"sessions/{state.session_id}/{artifact['path']}"}
+            groups.append({'id': rid, 'status': 'ready', 'receipt_id': rid, 'delivery_ids': [],
+                           'label': '已核图表', 'rendered_content': body, 'reply_content': body,
+                           'reply_artifacts': [{k: chart[k] for k in ('id', 'path', 'type', 'description', 'sha256')}],
+                           'view_digest': digest(encode(artifact))})
     return groups

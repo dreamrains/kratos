@@ -1,0 +1,12 @@
+def reconcile_deliveries(self, session_id):
+    """Receipt arrival advances factual steps only after every delivery closes."""
+    with self._authority_lock:
+        completed=[]
+        for task in self.list_active_for_scope(session_id=session_id):
+            if task.get("status") not in {"pending","in_progress"} or not self._is_stage3c0b_scoped_task(task): continue
+            required=task.get("required_delivery_ids",[])
+            projection=self._task_delivery_projection(task)
+            if required and all(d in projection and projection[d]["gap"] is None for d in required):
+                if self.update(task["id"],status="completed",completed_by="verified_deliveries"):
+                    completed.append(task["id"])
+        return completed

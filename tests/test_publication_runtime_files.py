@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import is_publication_review
 from tests.support.publication_runtime import published_refs
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: files. Shared fixtures have one owner."""
@@ -739,6 +740,10 @@ class _ReadPagingModel(_NativeProductModel):
         super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},specs,[("read_file",args)])
         self.reading=False;self.pages=[];self.page_args=args
     def chat(self,messages,system="",tools=None,**kw):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+        if _summary_response is not None:
+            return _summary_response
         from tests.support.execution_authorization import is_authorization_request
         if is_authorization_request(tools):
             return super().chat(messages,system,tools,**kw)
@@ -988,6 +993,10 @@ class _TaskScopeModel(_NativeProductModel):
         self.case,self.foreign_id = case,foreign_id
         self.task_step=0;self.own_id=None;self.task_results=[];self.pending_task=None
     def chat(self,messages,system="",tools=None,**kw):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+        if _summary_response is not None:
+            return _summary_response
         from tests.support.execution_authorization import is_authorization_request
         if is_authorization_request(tools):
             return super().chat(messages,system=system,tools=tools,**kw)
@@ -1124,13 +1133,17 @@ def test_rule_persistence_normal_app_context_read_upload_and_accepted_answer(eng
             super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("show_project_rules",{})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
             self.prompts=[];self.rule_result=None
         def chat(self,messages,system="",tools=None,**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
                 return super().chat(messages,system=system,tools=tools,**kw)
             # Capture the actual main requests; the public contract marker is
             # a presentation detail and must not decide whether rules reached
             # the model. The existing single review is recorded separately.
-            if not system.startswith('审核数据相关开放片段'):
+            if not is_publication_review(system):
                 self.prompts.append(system)
                 for message in messages:
                     if message.get("role")=="tool" and message.get("name")=="show_project_rules":self.rule_result=message.get("content")
@@ -1151,7 +1164,8 @@ def test_rule_persistence_normal_app_context_read_upload_and_accepted_answer(eng
     assert [name for name in script.calls if name!="tool_search"]==["show_project_rules","start_analysis","describe_dataset"]
     current=manager.get(sid);actual=[r['tool_name'] for r in current.context.analysis_state.tool_receipts]
     assert actual.index('show_project_rules')<actual.index('describe_dataset')
-    meta=json.loads((cfg.sessions_resolved/sid/'workspace_meta.json').read_text('utf-8'))['experiment']
+    from data_agent.session.workspace_metadata import workspace_metadata_datasets
+    meta=workspace_metadata_datasets(json.loads((cfg.sessions_resolved/sid/'workspace_meta.json').read_text('utf-8')))['experiment']
     assert meta['upload_binding']=={'_upload_id':ticket['upload_id'],'_original_filename':'experiment.csv','_source_sha256':ticket['sha256']}
     with use_agent_context(current.context):
         assert current.context.workspace.get('experiment')['amount'].tolist()==[10,20,30]

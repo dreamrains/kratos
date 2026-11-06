@@ -91,13 +91,70 @@ def _expanded_public_history(messages: list[dict], session_id: str, visited=None
     return messages
 
 
-def public_messages(messages: list[dict], session_id: str = "") -> list[dict]:
+def accepted_chart_artifacts(message: dict, session_id: str) -> list[dict]:
+    """Display only this saved reply's selected, still exact owned chart files."""
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.facts import artifact_identity_matches
+    from data_agent.session.artifact_paths import resolve_reference
+    from data_agent.session.history import list_artifacts
+    from data_agent.config import get_config
+    try:
+        cfg = get_config()
+        sessions = cfg.sessions_resolved.resolve()
+        own = (sessions / session_id).resolve()
+        charts = (own / "charts").resolve()
+        if own.parent != sessions or own.name != session_id or charts != own / "charts":
+            return []
+        answer = read_answer(session_id, message["answer_ref"])
+        if (answer["body"] != message.get("content")
+                or message.get("answer_id", answer["answer_id"]) != answer["answer_id"]
+                or message.get("answer_sha256", answer["content_sha256"]) != answer["content_sha256"]):
+            return []
+        selected = answer["artifact_refs"]
+        manifest = list_artifacts(session_id)
+        if not isinstance(selected, list) or not isinstance(manifest, list):
+            return []
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    candidates = {}
+    for artifact in selected:
+        try:
+            if (not isinstance(artifact, dict) or artifact.get("type") != "chart"
+                    or artifact.get("session_id") != session_id
+                    or not all(isinstance(artifact.get(key), str) and artifact[key]
+                               for key in ("id", "path", "description", "sha256"))):
+                continue
+            path = resolve_reference(artifact["path"], project=cfg.project_resolved,
+                                     sessions=cfg.sessions_resolved, session_id=session_id)
+            if not path.is_relative_to(charts) or path.suffix.lower() != ".html":
+                continue
+            relative = path.relative_to(own).as_posix()
+            public_path = "sessions/" + session_id + "/" + relative
+            records = [record for record in manifest if isinstance(record, dict)
+                       and record.get("path") == public_path
+                       and all(record.get(key) == artifact[key]
+                               for key in ("id", "type", "description", "sha256"))]
+            if len(records) != 1 or not artifact_identity_matches(session_id, dict(artifact, path=relative)):
+                continue
+            # The manifest verifies a selected identity; it never supplies extra
+            # charts, grants current-data access, or substitutes a title match.
+            projected = {key: artifact[key] for key in ("id", "type", "description", "sha256")}
+            projected["path"] = public_path
+            candidates.setdefault(public_path, []).append(projected)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return [items[0] for items in candidates.values() if len(items) == 1]
+
+
+def public_messages(messages: list[dict], session_id: str = "", *, include_accepted_artifacts: bool = False) -> list[dict]:
     messages = _expanded_public_history(messages, session_id) if session_id else messages
     projected = []
     current_reply = None
     accepted_replies = set()
     for index, message in enumerate(messages):
         item = dict(message)
+        if include_accepted_artifacts:
+            item.pop("accepted_artifacts", None)
         if item.get("publication_rejected") is True or item.get("execution_internal") is True:
             continue
         item.pop("execution_error", None)
@@ -122,6 +179,8 @@ def public_messages(messages: list[dict], session_id: str = "") -> list[dict]:
             else:
                 current_reply = current_reply or (stored_reply if stored_reply not in accepted_replies else None) or "legacy_" + hashlib.sha256(anchor.encode()).hexdigest()
             item["reply_id"] = current_reply
+        if include_accepted_artifacts and item.get("role") == "assistant" and item.get("answer_ref"):
+            item["accepted_artifacts"] = accepted_chart_artifacts(item, session_id)
         content = item.get("content")
         if item.get("role") == "user" and isinstance(content, str):
             value = content.strip()

@@ -8,7 +8,7 @@
     "M06"
   ],
   "matrix_plan": {
-    "path": "docs/superpowers/plans/2026-09-22-analysis-agent-trust-reset-plan.md"
+    "path": "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md"
   },
   "operator_protocol": {
     "control_route": "combined_http_api_browser",

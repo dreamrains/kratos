@@ -1,0 +1,61 @@
+"""Reuse verified arithmetic while re-opening current proof on each read."""
+from copy import deepcopy
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+from tests.test_native_business_contracts import seed
+from tests.test_n2_request_delivery import DirectMain
+
+
+@pytest.mark.parametrize('fault', ['result', 'seal', 'source', 'parameters', 'metadata', 'method', 'plan'])
+def test_sealed_comparison_keeps_current_original_fences(engine, monkeypatch, fault):
+    import pandas as pd
+    import json
+    import hashlib
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication import products
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.tools import eda
+    loop, cfg = engine
+    seed(loop)
+    model = DirectMain('compare_periods', {'name':'orders','date_col':'day','metrics':['amount'],
+        'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})
+    loop.client = loop.auxiliary_llm_client = model
+    loop.run_turn_structured('比较orders两个六日窗口的amount。')
+    state = loop.context.analysis_state
+    receipt, = [r for r in state.tool_receipts if r['tool_name']=='compare_periods']
+    assert receipt.get('product_ref')
+    before = deepcopy(read_products(state, receipt))
+    def no_reaggregation(*args, **kwargs):
+        raise AssertionError('A current read reran the original aggregation.')
+    monkeypatch.setattr(eda, '_period_comparison_result', no_reaggregation)
+    assert read_products(state, receipt) == before
+    session = cfg.sessions_resolved / loop.session_id
+    if fault in {'result', 'seal'}:
+        path = session / receipt['detail_ref' if fault=='result' else 'product_ref']['path']
+        path.write_bytes(path.read_bytes() + b' ')
+    elif fault == 'source':
+        path = session/'data/orders.parquet'
+        frame = pd.read_parquet(path)
+        frame.loc[0,'amount'] = 999
+        frame.to_parquet(path)
+        assert pd.read_parquet(path).loc[0,'amount'] == 999
+    elif fault == 'parameters':
+        receipt['arguments']['period_b'] = '2026-09-08~2026-09-12'
+    elif fault == 'metadata':
+        path = session/receipt['product_ref']['path']
+        value = json.loads(path.read_text('utf-8'))
+        value['input_binding'] = 'different-column-algebra'
+        raw = json.dumps(value).encode('utf-8')
+        path.write_bytes(raw)
+        receipt['product_ref']['sha256'] = 'sha256:'+hashlib.sha256(raw).hexdigest()
+    elif fault == 'method':
+        monkeypatch.setattr(products, '_implementation', lambda: 'changed-method')
+    else:
+        locator = receipt['plan_artifact_locator']['path']
+        path = session / locator.removeprefix('sessions/'+loop.session_id+'/')
+        assert path.exists()
+        path.write_bytes(path.read_bytes()+b' ')
+        state.analysis_plan = {}
+    with pytest.raises((ContractError, ValueError)):
+        read_products(state, receipt)

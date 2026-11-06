@@ -721,6 +721,7 @@ def audit_run_dir(run_dir: Path) -> dict:
     max_duration = 0.0
     pairs: dict[int, dict] = {}
     malformed_ledger=False
+    begun_scenarios=[]
     if ledger_path.exists():
         for line in ledger_path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
@@ -730,6 +731,18 @@ def audit_run_dir(run_dir: Path) -> dict:
                 entry = json.loads(line)
             except ValueError:
                 malformed_ledger=True;continue
+            if entry.get("event") == "scenario_started":
+                caps=frozen.get("scenario_call_caps", {})
+                remaining=[name for name in frozen.get("execution_scope", []) if name not in begun_scenarios]
+                name=entry.get("scenario")
+                if (set(entry)!={"at","event","scenario","cap"} or not remaining
+                        or name!=remaining[0] or name not in caps
+                        or type(entry.get("cap")) is not int or entry["cap"]!=caps[name]
+                        or type(entry.get("at")) not in (int,float)):
+                    malformed_ledger=True
+                else:
+                    begun_scenarios.append(name)
+                continue
             number=entry.get("call_number")
             if type(number) is not int or number<=0:
                 malformed_ledger=True;continue

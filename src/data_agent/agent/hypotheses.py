@@ -379,6 +379,140 @@ def receipt_verified_descriptive_directions(
     return {key: value for key, value in verified.items() if value}
 
 
+def _candidate_execution_scope(state, candidate):
+    """Identity/currentness of already reviewed scope; never a relation oracle.
+
+    Called only by the existing candidate_evidence_snapshot owner. Original
+    accepted bytes remain readable when a real current owner cannot be proved.
+    """
+    from copy import deepcopy
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.publication.contracts import encode, ContractError
+    from data_agent.agent.publication.facts import load_execution_plan
+    context = get_current_context()
+    if (context is None or context.session_id != state.session_id
+            or getattr(context, 'analysis_state', None) is None):
+        # Reuse the existing read_products cold-owner pattern, restoring only
+        # actual persisted inputs. No loop, model, tools, saves or empty fake
+        # namespace grants a positive result.
+        try:
+            from data_agent.agent.context import AgentContext, use_agent_context
+            from data_agent.session.history import load_canonical_history
+            from data_agent.session.workspace import persisted_receipt_identity_matches
+            from data_agent.agent.artifact_refs import trust_delivery_gap
+            owner_id = candidate['business_requirement_id']
+            owners = [r for r in state.answer_requirements if r.get('id') == owner_id
+                      and r.get('lifecycle_status') == 'active']
+            if len(owners) != 1:
+                raise ContractError('hypothesis_execution_context','冷读没有唯一原业务。')
+            owner = owners[0]
+            history = load_canonical_history(state.session_id)
+            messages = [m for m in history.messages if m.get('role') == 'user'
+                        and m.get('request_id') == owner.get('source_message_ref')]
+            if (len(messages) != 1 or not isinstance(owner.get('source_start'),int)
+                    or not isinstance(owner.get('source_end'),int)
+                    or messages[0]['content'][owner['source_start']:owner['source_end']] != owner.get('original_text')):
+                raise ContractError('hypothesis_execution_context','冷读原业务原文不能核定。')
+            needed = {candidate['dataset']: candidate['source_data_identity']}
+            if owner.get('source_data_identities',{}).get(candidate['dataset']) != needed[candidate['dataset']]:
+                raise ContractError('hypothesis_execution_context','冷读候选来源不属原业务当前版本。')
+            for execution in candidate['execution_context']['executions']:
+                matches = [r for r in state.tool_receipts if r.get('id') == execution['receipt_id']]
+                if len(matches) != 1 or matches[0].get('data_identities') != execution['data_identities']:
+                    raise ContractError('hypothesis_execution_context','冷读原回执来源不符。')
+                for name,identity in matches[0]['data_identities'].items():
+                    if name in needed and needed[name] != identity:
+                        raise ContractError('hypothesis_execution_context','冷读来源身份歧义。')
+                    needed[name] = identity
+            if not needed or any(not persisted_receipt_identity_matches(state.session_id,name,identity)
+                                 for name,identity in needed.items()):
+                raise ContractError('hypothesis_execution_context','冷读实际持久来源或权限不可核。')
+            cold = AgentContext(session_id=state.session_id,project_name=state.project_name,
+                                analysis_state=deepcopy(state),mcp_visible=False)
+            with use_agent_context(cold):
+                for name,identity in needed.items():
+                    if (not cold.workspace._restore_persisted_snapshot(name)
+                            or not cold.workspace._receipt_identity_matches(name,identity)):
+                        raise ContractError('hypothesis_execution_context','冷读实际来源未完整恢复。')
+                if trust_delivery_gap(cold.analysis_state,
+                        {'kind':'hypothesis','scope':{'datasets':sorted(needed)}}):
+                    raise ContractError('hypothesis_execution_context','冷读来源原件或权限尚未核定。')
+                return _candidate_execution_scope(state,candidate)
+        except (ValueError,OSError,KeyError,TypeError):
+            return {'state':'unassessed','reason':'原会话、计划、来源原件或权限不能完成冷核。'}
+    live = context.analysis_state
+    meta = candidate['execution_context']
+    before_plan = encode(live.analysis_plan or {})
+    before_active = live.active_business_requirement_id
+    owner_id = candidate['business_requirement_id']
+    owners = [r for r in live.answer_requirements if r.get('id') == owner_id
+              and r.get('lifecycle_status') == 'active']
+    stored_owners = [r for r in state.answer_requirements if r.get('id') == owner_id
+                     and r.get('lifecycle_status') == 'active']
+    active = [r for r in live.answer_requirements
+              if r.get('id') == live.active_business_requirement_id
+              and r.get('lifecycle_status') == 'active']
+    if (len(owners) != 1 or len(stored_owners) != 1 or len(active) != 1
+            or encode(owners[0]) != encode(stored_owners[0])
+            or state.active_business_requirement_id != live.active_business_requirement_id
+            or encode(state.analysis_plan or {}) != encode(live.analysis_plan or {})):
+        return {'state':'unassessed','reason':'当前业务或计划没有同一真实所有者。'}
+    try:
+        # Re-read the same original plan authority; old checksums are not a
+        # permission grant. No fake cold workspace/context is constructed.
+        receipts = {}
+        for receipt in live.tool_receipts:
+            rid = receipt.get('id')
+            if rid in receipts:
+                raise ContractError('hypothesis_execution_context','原回执身份重复。')
+            receipts[rid] = receipt
+        for original in meta['executions']:
+            receipt = receipts.get(original['receipt_id'])
+            stored = [r for r in state.tool_receipts if r.get('id') == original['receipt_id']]
+            if receipt is None or len(stored) != 1 or encode(stored[0]) != encode(receipt):
+                raise ContractError('hypothesis_execution_context','原回执没有同一持久及实际所有者。')
+            for field, key in [('tool_name','method'),('arguments','arguments'),
+                               ('structured_result_sha256','result_sha256'),
+                               ('data_identities','data_identities'),('plan_id','plan_id'),
+                               ('plan_sha256','plan_sha256')]:
+                if encode(receipt.get(field)) != encode(original[key]):
+                    raise ContractError('hypothesis_execution_context','原回执执行归属已变化。')
+            plan = load_execution_plan(context,receipt)
+            steps = [step for step in plan.get('method_plan', [])
+                     if step.get('step_id') == receipt.get('step_id')]
+            if len(steps) != 1 or encode(steps[0]) != encode(original['step']):
+                raise ContractError('hypothesis_execution_context','原不可变整步骤不能复核。')
+        header = meta['current_plan']
+        reviewed = load_execution_plan(context,dict(plan_id=header['id'],
+                                                  plan_sha256=header['plan_sha256']))
+        reviewed_steps = {step['step_id']:step for step in reviewed.get('method_plan', [])}
+        if not reviewed or any(encode(step) != encode(reviewed_steps.get(step['step_id']))
+                               for step in header['steps']):
+            raise ContractError('hypothesis_execution_context','原审核计划或步骤不能复核。')
+        # An unrelated selected business cannot expire this business's reviewed
+        # plan. Its own original plan/receipts were still fully revalidated above.
+        if live.active_business_requirement_id == owner_id:
+            current = live.analysis_plan or {}
+            from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
+            checked = validate_analysis_plan_contract(deepcopy(current),
+                answer_requirements=live.answer_requirements,
+                requirement_revision=current.get('requirement_revision'))
+            if not checked.ok or encode(checked.plan) != encode(current):
+                raise ContractError('hypothesis_execution_context','当前计划合同不能复核。')
+            current_steps = {step['step_id']:step for step in current.get('method_plan', [])}
+            if (current.get('id') != header['id'] or any(
+                    encode(step) != encode(current_steps.get(step['step_id']))
+                    for step in header['steps'])):
+                return {'state':'unassessed','reason':'同业务当前计划或原整步骤已变化，关系待原一次审核。'}
+        if (context.analysis_state is not live
+                or encode(live.analysis_plan or {}) != before_plan
+                or live.active_business_requirement_id != before_active):
+            raise ContractError('hypothesis_execution_context','读取期间当前计划或业务所有者变化。')
+        return {'state':'current'}
+    except (ValueError,OSError,KeyError,TypeError):
+        return {'state':'unassessed','reason':'原计划、步骤或执行权限不能复核。'}
+
+
 def candidate_evidence_snapshot(state, candidate):
     """Identity of current measurements offered to one semantic decision."""
     from .publication.native import RESULT_FIELDS
@@ -388,13 +522,23 @@ def candidate_evidence_snapshot(state, candidate):
               and (r.get('business_requirement_id') == business if business else True)}
     dataset = candidate['dataset']
     source = candidate.get('source_data_identity', {})
-    return [{'receipt_id': r['id'], 'detail_ref': r.get('detail_ref'),
+    result = [{'receipt_id': r['id'], 'detail_ref': r.get('detail_ref'),
              'result_sha256': r.get('structured_result_sha256'), 'data_identities': r.get('data_identities', {})}
             for r in state.tool_receipts if r.get('tool_name') in tools
             and not r.get('exploration_only')
             and owners.intersection(r.get('requirement_ids', []))
             and dataset in r.get('data_identities', {})
             and (not source or all(r['data_identities'][dataset].get(k) == source.get(k) for k in ('version_id', 'fingerprint')))]
+    if candidate.get('execution_context') is not None:
+        result.append({'execution_scope': _candidate_execution_scope(state, candidate)})
+    elif candidate.get('kind') == 'hypothesis' and candidate.get('part_id'):
+        # Historical accepted semantic parts stay readable, but their absent
+        # execution applicability is not reconstructed from a latest plan.
+        result.append({'execution_scope': {'state':'unassessed',
+            'reason':('当前执行计划尚未建立，保留历史测量而不授当前执行关系。'
+                      if state.analysis_plan is None else
+                      '原已审关系缺少可核执行适用元数据，保留历史正文而不授当前关系。')}})
+    return result
 
 
 def update_hypotheses_from_evidence(hypothesis_set, evidence_records, *,

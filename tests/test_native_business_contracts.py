@@ -1,4 +1,5 @@
 """Approved business contracts through the same actual native call kernel."""
+from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
 import json
 
@@ -44,16 +45,23 @@ class PublicModel(_NativeProductModel):
         self.call_prefix=uuid4().hex[:12]
 
     def chat(self, messages, system='', tools=None, **kw):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+        if _summary_response is not None:
+            return _summary_response
         from tests.support.execution_authorization import is_authorization_request
         if is_authorization_request(tools):
             return super().chat(messages, system, tools, **kw)
         assert self.step<20, 'Public contract test model exhausted its finite decision script.'
         response = super().chat(messages, system, tools, **kw)
         for call in response.tool_calls:call.id=self.call_prefix+'_'+call.id
-        if self.partial and '审核数据相关开放片段' in system:
-            document = response.tool_calls[0].arguments
+        if self.partial and is_publication_review(system):
+            document = json.loads(response.text)
             for decision in list(document['decisions'].values()) + list(document['coverage'].values()):
-                decision.update(disposition='reject', reason='Original request still has a required uncomputed amount sum.')
+                for row in decision.get('units', [decision]):
+                    row.update(disposition='reject', reason='Original request still has a required uncomputed amount sum.')
+            from data_agent.llm.client import Response
+            response = Response(text=json.dumps(document, ensure_ascii=False))
         return response
 
 

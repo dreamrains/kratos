@@ -1,0 +1,22 @@
+{
+  "schema": "actual_legacy_hypothesis_input_provenance.v1",
+  "source_archive": "artifacts/g3-completion-20261030-r1/independent-feedback-g3i02-originals.zip",
+  "archive_integrity_reuse": "Original sealed receipt archive_integrity_verified_once reused; only these two named original members read/checked, not full archive copied/rehash.",
+  "sealed_receipt": "artifacts/g3-completion-20261030-r1/independent-feedback-g3i02-sealed-receipt.json",
+  "sealed_receipt_sha256": "b5f3a3df86b2a417be7f91b301476abb839d61e2abdb55cf15fd5fdbd27d0577",
+  "files": [
+    {
+      "fixture": "original_answer.json",
+      "member": "service/sessions/39af18d6df92/analyses/answer_ad78a7688917e70a19856f15.json",
+      "bytes": 87510,
+      "sha256": "f8ecb3f176d7e30bdb920082c87a0a44da8bb3a444d1ca5981c5940033bc669f"
+    },
+    {
+      "fixture": "original_first_snapshot.json",
+      "member": "preparation/m01-m06/M04-1-snapshot.json",
+      "bytes": 203156,
+      "sha256": "686b10432a88550c70365b670f0e08be91167832c64d317a29f984708505c182"
+    }
+  ],
+  "limits": "Original AA bytes/ID/body/source paths unchanged; original_first_snapshot actual analysis.state only reconstructs original typed metadata object for missing-execution-context guard. No oldsource migration/current authority or fulloldsession replay; no fixture field edited."
+}

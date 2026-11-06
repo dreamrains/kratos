@@ -11,6 +11,7 @@ unit enforcement.
 """
 
 from __future__ import annotations
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 
 import threading
 
@@ -124,7 +125,7 @@ class TestUnitPollutionIsReceiptBound:
             calls.append(q)
             from tests.support.audit_return import bind,document
             return bind(q,document(q,[{"part_id":p["part_id"],"disposition":disposition,"reason":"frozen original unit oracle","evidence_refs":p["requirement_ids"]+p["claim_refs"]} for p in q["parts"]]))
-        answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v3",
+        answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
             "sections":[{"requirement_ids":[row["id"]],"parts":parts}]})).as_dict()
         assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
         assert any(t["ref"]==claim["id"] and t["disposition"]=="accepted" for t in answer["render_trace"])
@@ -171,7 +172,7 @@ class TestUnitPollutionIsReceiptBound:
         def audit(request):
             calls.append(request)
             return accept_all(request)
-        answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v3",
+        answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
             "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"text","purpose":"knowledge","text":text,"claim_refs":[]}]}]})).as_dict()
         assert text in answer["body"] and answer["source_snapshot"]["claims"]==[]
         assert answer["audit_status"]=="reviewed" and not answer["issues"]

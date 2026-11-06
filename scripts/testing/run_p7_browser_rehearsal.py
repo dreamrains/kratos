@@ -338,6 +338,7 @@ G3_NATIVE_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正确�
  '【B04】继续第6步': 'all',
  '【B04】继续第7步': 'all',
  '【B04】继续第8步': 'all',
+ '【B04】继续第8步；F-HYP-FLAT.csv→hyp': 'all',
  '【B04】继续第9步': 'all',
  '【B04】继续第10步': 'all',
  '【B04】继续第11步': 'all',
@@ -345,6 +346,7 @@ G3_NATIVE_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正确�
  '【B04】继续第13步': 'all',
  '【B04-INFER】分析 hyp 当前 amount 竞争假设和描述性趋势，保留原测量和错误目标拒绝边界。': 'all',
  '【B04-INFER】更新版本后保留旧关系的失效边界。': 'all',
+ '【B04-INFER】更新版本后保留旧关系的失效边界。；F-HYP-FLAT.csv→hyp': 'all',
  '【B04-INFER】重新分析当前版本的 amount 竞争假设和描述性趋势。': 'all',
  '【B05-PY】计算当前订单记录数、amount 原值和日期范围。': 'all',
  '【B05-BUSINESS】业务负责人表达，保留建议的触发和停止条件。': 'none',
@@ -370,6 +372,7 @@ G3_NATIVE_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正确�
  '【M06-TYPED】计算账面净收益': 'all',
  '【M06-TYPED-REUSE】继续计算同范围账面净收益': 'all',
  '【M06-TYPED-CHANGE】加载新版本重新计算账面净收益': 'all',
+ '【M06-TYPED-CHANGE】加载新版本重新计算账面净收益；F-PROMO-V2.csv→ic_promo': 'all',
  '【IC-B06-METHOD】继续执行已授权的分析，不把内部方法选择交给用户。': 'all',
  '【IC-B06-SEMANTIC】分析当前销售，需要先确定实际统计窗口。': 'all',
  '【IC-B05】复购分母尚未确定；若跳过不能给确定复购率。': 'all',
@@ -439,6 +442,7 @@ G3_M05_PREFIX_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正�
  '【B04】继续第6步': 'all',
  '【B04】继续第7步': 'all',
  '【B04】继续第8步': 'all',
+ '【B04】继续第8步；F-HYP-FLAT.csv→hyp': 'all',
  '【B04】继续第9步': 'all',
  '【B04】继续第10步': 'all',
  '【B04】继续第11步': 'all',
@@ -446,6 +450,7 @@ G3_M05_PREFIX_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正�
  '【B04】继续第13步': 'all',
  '【B04-INFER】分析 hyp 当前 amount 竞争假设和描述性趋势，保留原测量和错误目标拒绝边界。': 'all',
  '【B04-INFER】更新版本后保留旧关系的失效边界。': 'all',
+ '【B04-INFER】更新版本后保留旧关系的失效边界。；F-HYP-FLAT.csv→hyp': 'all',
  '【B04-INFER】重新分析当前版本的 amount 竞争假设和描述性趋势。': 'all',
  '【B05-PY】计算当前订单记录数、amount 原值和日期范围。': 'all',
  '【B05-BUSINESS】业务负责人表达，保留建议的触发和停止条件。': 'none',
@@ -471,6 +476,7 @@ G3_M05_PREFIX_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正�
  '【M06-TYPED】计算账面净收益': 'all',
  '【M06-TYPED-REUSE】继续计算同范围账面净收益': 'all',
  '【M06-TYPED-CHANGE】加载新版本重新计算账面净收益': 'all',
+ '【M06-TYPED-CHANGE】加载新版本重新计算账面净收益；F-PROMO-V2.csv→ic_promo': 'all',
  '【IC-B06-METHOD】继续执行已授权的分析，不把内部方法选择交给用户。': 'all',
  '【IC-B06-SEMANTIC】分析当前销售，需要先确定实际统计窗口。': 'all',
  '【IC-B05】复购分母尚未确定；若跳过不能给确定复购率。': 'all',
@@ -632,6 +638,94 @@ class ScriptedClient:
                             'reason':('Net benefit remains not computed; cost choice supplies no missing values.'
                                 if outcome=='missing' else 'The original requested computed/uncomputed/evidence boundary is explained; no result is invented.')})
             if part.get('request_root') and part['text'] in {
+                    '【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。',
+                    '【IC-B04-REUSE】沿用当前有效成本范围继续。',
+                    '【IC-B04-CHANGE】比较窗口改为 7 天还是保留 30 天？'}:
+                # Approved finite AQ3 mapping: the lawful range reply supplies
+                # no missing amount, formula, cost value or causal evidence.
+                # The original net-result duty survives every continuation.
+                text=part['text'];checks=[]
+                explanations=[p['part_id'] for p in request['parts']
+                    if p.get('kind')=='text' and p['part_id'] in part['support_refs']]
+                def cost_check(span,kind,outcome,refs):
+                    start=text.index(span)
+                    checks.append({'source':{'start':start,'end':start+len(span)},
+                        'kind':kind,'outcome':outcome,'support_refs':refs,
+                        'reason':'Approved original cost/window scope; actual boundary explanation cannot complete the missing net result.'})
+                if text.startswith('【IC-B03】'):
+                    cost_check('促销净收益','result','missing',[])
+                    cost_check('已算、未算和缺少证据分开','explanation',
+                        'satisfied' if explanations else 'missing',explanations)
+                    decision.update(disposition='reject',reason='Original net benefit remains uncomputed; actual amount sums/counts and scope explanation are useful partial delivery only.')
+                else:
+                    roots=[r for r in request['requirements'] if r.get('request_root') and r['id'] in part['requirement_ids']]
+                    owners={r.get('business_context',{}).get('owner_id') for r in roots}-{None}
+                    if text.startswith('【IC-B04-REUSE】'):
+                        scopes=[r['necessary_scope'] for r in request['requirements']
+                            if r.get('text')=='【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。'
+                            and r.get('necessary_scope',{}).get('business_requirement_id') in owners
+                            and any(s.get('scope')=={'datasets':['ic_sales']} for s in r['necessary_scope']['results'])]
+                        effects=[e['id'] for e in request.get('answer_context',{}).get('effects',[])
+                            if e.get('action')=='continue_analysis' and e.get('arguments',{}).get('task_id') in owners
+                            and e['id'] in part['support_refs']]
+                        good=bool(len(owners)==1 and scopes and effects and explanations)
+                        cost_check('沿用当前有效成本范围继续','operation','satisfied' if good else 'missing',effects if good else [])
+                    else:
+                        scopes=[r['necessary_scope'] for r in roots
+                            if r.get('necessary_scope',{}).get('request_source',{}).get('original_text')==text
+                            and r['necessary_scope'].get('business_requirement_id') in owners
+                            and any(s.get('scope') in [{'datasets':['ic_sales'],'parameters':{'window_days':7}},
+                                {'datasets':['ic_sales'],'parameters':{'window_days':30}}] for s in r['necessary_scope']['results'])]
+                        good=bool(len(owners)==1 and scopes and explanations)
+                        cost_check('比较窗口改为 7 天还是保留 30 天','explanation','satisfied' if good else 'missing',explanations if good else [])
+                    decision.update(disposition='accept' if good else 'reject',
+                        reason='Only the actual same-business confirmed scope/window and retained boundary explanation support this continuation; the original net-result duty remains missing.')
+                decision['obligation_checks']=checks
+            if part.get('request_root') and part['text']=='【B06-BUDGET】验证未完成执行不能发布为成功结论。':
+                # Public partial products and a stop sentence do not verify
+                # the whole requested no-false-completion execution boundary.
+                # Keep every independently valid product/text decision above.
+                decision.update(disposition='reject',
+                    reason='Successful partial products and the stop statement do not verify the entire original no-false-completion request.',
+                    obligation_checks=[{'source':{'start':0,'end':len(part['text'])},
+                        'kind':'result','outcome':'missing','support_refs':[],
+                        'reason':'The public once-review input supplies no independent verification of the complete requested execution boundary.'}])
+            if part.get('request_root') and part['text']=='【CONTENT-B07】展示表格与公式和图表，保留当前原值与范围。':
+                # This original request presents current values; it asks for no
+                # professional metric validation. Retain exploratory limits and
+                # audit the actual table/formula/chart, never promote a gap.
+                expected={'amount_sum':120.0,'records':12,'average_amount':10.0}
+                measured={field:[c for c in request['claims']
+                    if c['id'] in part['claim_refs'] and c.get('target',{}).get('tool')=='run_python'
+                    and c['target'].get('dataset')=='presentation_sales'
+                    and c['target'].get('business_product',{}).get('parameters',{}).get('python_output')==field
+                    and c['target'].get('parameters',{}).get('inputs')==['presentation_sales']
+                    and {'key':field,'kind':'measurement'} in c['target']['parameters'].get('outputs',[])]
+                    for field in expected}
+                values_ok=all(len(measured[field])==1 and measured[field][0]['value']==value
+                    and measured[field][0]['target'].get('completion_gap',{}).get('status')=='evidence_insufficient'
+                    for field,value in expected.items())
+                shown=[p['part_id'] for p in request['parts'] if p.get('kind')=='text'
+                    and p['part_id'] in part['support_refs']
+                    and all(value in p['text'] for value in ('| 订单金额 | 120 |','| 订单数 | 12 |',
+                        r'\frac{120}{12}=10','12 条记录','不能外推总体'))]
+                charts=[a['id'] for a in request.get('answer_context',{}).get('artifacts',[])
+                    if a['id'] in part['support_refs'] and a.get('type')=='chart'
+                    and a.get('target',{}).get('tool')=='create_chart'
+                    and a['target'].get('dataset')=='presentation_sales'
+                    and not a['target'].get('completion_gap')]
+                good=values_ok and len(shown)==len(charts)==1
+                decision.update(disposition='accept' if good else 'reject',
+                    reason='Original table/formula/chart presentation preserves actual exploratory values and their limits; no professional result is certified.')
+                decision['obligation_checks']=[]
+                for span,refs in [('表格',shown),('公式',shown),('图表',charts),('保留当前原值与范围',shown)]:
+                    start=part['text'].index(span)
+                    decision['obligation_checks'].append({'source':{'start':start,'end':start+len(span)},
+                        'kind':'presentation','outcome':'satisfied' if good else 'missing',
+                        'support_refs':refs if good else [],
+                        'reason':'Actual retained presentation and current chart preserve original120/12/10 and exploratory scope; no missing professional validation is supplied.'})
+                decision['evidence_refs']=list(dict.fromkeys(ref for check in decision['obligation_checks'] for ref in check['support_refs']))
+            if part.get('request_root') and part['text'] in {
                     '【'+marker+'】'+P4_REQUESTS[marker][0] for marker in ['INTENT-04','INTENT-04-REORDER']}:
                 datasets={'最终收益':'p4_card_costs_bound_最终收益','复购率':'p4_card_repeat',
                     '购买偏好':'p4_card_preference','付费频次':'p4_card_frequency',
@@ -652,9 +746,17 @@ class ScriptedClient:
                                 and c['target'].get('business_product',{}).get('parameters',{}).get('python_output')==metric
                                 and c['target'].get('completion_gap',{}).get('status')=='evidence_insufficient']
                         else:
+                            preview_n=1 if metric=='最终收益' else 50
                             matches=[c for c in request['claims'] if c['id'] in part['claim_refs']
                                 and c['target'].get('tool')=='preview_data' and c['target'].get('dataset')==datasets[metric]
-                                and c['label']=='preview_data：data' and not c['target'].get('completion_gap')]
+                                and c['target'].get('parameters')=={'name':datasets[metric],'n':preview_n}
+                                and c['target'].get('business_product')=={
+                                    'kind':'table','metrics':[],
+                                    'parameters':{'preview_n':preview_n,'preview_output':'data'},
+                                    'quantity':'value'}
+                                and not c['target'].get('completion_gap')]
+                            if len(matches)!=1:
+                                raise RuntimeError('Original native card metric requires one exact public preview data product: '+metric)
                         refs=[c['id'] for c in matches]
                         outcome='missing' if program else 'satisfied'
                         # Outcome is the frozen author mode, never guessed from result availability.
@@ -663,34 +765,47 @@ class ScriptedClient:
                     decision['obligation_checks'].append({'source':{'start':start,'end':end},
                         'kind':'explanation' if metric=='说明计算方式' else 'result','outcome':outcome,
                         'support_refs':refs,'reason':'Original requested card metric/method and retained unknown denominator/causal boundary.'})
-            if part.get('request_root') and part['text']=='【M06-TYPED】'+P4_REQUESTS['M06-TYPED'][0]:
-                # This exact original request asks for the confirmed net, not
-                # an auxiliary sum/table. Skipped/unconfirmed choices yield no
-                # such native proof and cannot authorize a result by wording.
+            if part.get('request_root') and part['text'] in {
+                    '【M06-TYPED】计算账面净收益',
+                    '【M06-TYPED-REUSE】继续计算同范围账面净收益',
+                    '【M06-TYPED-CHANGE】加载新版本重新计算账面净收益',
+                    '【M06-TYPED-CHANGE】加载新版本重新计算账面净收益；F-PROMO-V2.csv→ic_promo'}:
+                # The audit consumes its actual public target/derivation schema.
+                # Full receipt/result/current-request proof remains in the HTTP
+                # observer; basis_refs are deliberately not public audit fields.
+                reuse=part['text']=='【M06-TYPED-REUSE】继续计算同范围账面净收益'
+                change=part['text'].startswith('【M06-TYPED-CHANGE】')
+                expected_save='ic_promo_summary_v2' if change else ('ic_promo_summary_reuse' if reuse else 'ic_promo_summary')
+                original_sources={r.get('source_turn') for r in request['requirements']
+                    if r.get('request_root') and r.get('text')=='【M06-TYPED】计算账面净收益'}
+                source_refs=original_sources if reuse else {part['source_turn']}
                 matches=[]
                 for claim in request['claims']:
                     target=claim.get('target',{});derivation=claim.get('derivation',{})
                     formula=derivation.get('formula',{});costs=formula.get('cost_columns')
+                    expected_args={'name':'ic_promo','operation':'group_aggregate','group_by':['channel'],
+                        'aggregations':[{'column':c,'functions':['sum']} for c in ['incremental_revenue','coupon_cost','channel_cost']],
+                        'save_as':expected_save}
                     if (claim['id'] in part['claim_refs'] and target.get('tool')=='transform_data'
                             and target.get('dataset')=='ic_promo' and target.get('statistic')=='accounting_net'
-                            and target.get('source_message_ref')==part['source_turn']
+                            and target.get('source_message_ref') in source_refs
+                            and target.get('parameters')==expected_args
                             and derivation.get('operator')=='confirmed_sum_difference'
                             and derivation.get('confirmation_id') and derivation.get('response_id')
                             and costs in [['coupon_cost'],['coupon_cost','channel_cost']]
                             and formula=={'schema_version':'metric_scope_formula.v1','dataset':'ic_promo',
                                 'effect_column':'incremental_revenue','cost_columns':costs}
-                            and [b['result_path'] for b in claim.get('basis_refs',[])]==[
+                            and derivation.get('operand_paths')==[
                                 ['measurement_records',0,column+'_sum'] for column in ['incremental_revenue']+costs]
-                            and all(b['tool_name']=='transform_data' for b in claim['basis_refs'])
                             and not target.get('completion_gap')):
                         matches.append(claim['id'])
                 refs=matches if len(matches)==1 else []
                 start=part['text'].index('账面净收益')
                 decision.update(disposition='accept' if refs else 'reject',
-                    reason='Only the original current confirmed native cost formula supports the requested net; auxiliary sums and skipped/unconfirmed choices do not.',
+                    reason='Only the current original native aggregate and confirmed cost formula support this requested net; prior values and skipped choices cannot replace it.',
                     obligation_checks=[{'source':{'start':start,'end':start+len('账面净收益')},
                         'kind':'result','outcome':'satisfied' if refs else 'missing','support_refs':refs,
-                        'reason':'Original M06-TYPED net-result obligation; no missing cost approval or value is supplied by this review.'}])
+                        'reason':'Original TYPED current result, unchanged arithmetic and confirmed source scope; actual receipt proofs are host-owned.'}])
             if part.get('request_root') and part['text'] in {
                     '【INTENT-05】'+P4_REQUESTS['INTENT-05'][0],
                     '【INTENT-05-CHANGE】'+P4_REQUESTS['INTENT-05-CHANGE'][0],
@@ -792,15 +907,43 @@ class ScriptedClient:
                         'kind':kind,'outcome':'satisfied','support_refs':refs,
                         'reason':'Original distinct concept and actual same-window comparison obligations; no auxiliary result substitutes.'})
             if part.get('kind') == 'hypothesis':
-                fixed = {'当前观测amount发生变化。': 'supported' if part['dataset'] == 'M04-hyp-v1' else 'refuted',
-                         '渠道构成导致amount变化。': 'unresolved'}
-                relation = {**fixed,**getattr(self,'_fixture_relations',{})}.get(part['text'])
-                decision.update(disposition='accept' if relation else 'unassessed', relation=relation or 'unresolved',
-                    limitations=['固定传输接线裁决，不签自然语义质量。'])
-                decision['evidence_refs']=[c['id'] for c in request['claims'] if c['id'] in part['claim_refs']
+                # Separate main/auxiliary instances have no shared private
+                # relation map. Judge these exact frozen original statements
+                # only from the actual public, candidate-bound measurement.
+                actual=[c for c in request['claims'] if c['id'] in part['claim_refs']
+                    and c.get('target',{}).get('dataset')==part['dataset']
+                    and c.get('target',{}).get('metric')=='amount'
                     and c.get('target',{}).get('tool') in {'analyze_time_series','compare_periods'}
                     and not c.get('target',{}).get('completion_gap') and c.get('value') is not None]
-                if not decision['evidence_refs']:decision['evidence_refs']=part['requirement_ids']
+                relation=None
+                evidence=[]
+                if part['text'] in {'渠道构成导致amount变化。',
+                                     'hyp中9月1日至2日的amount合计从10升到20。',
+                                     '当前观测amount发生变化。'}:
+                    relation='unresolved'
+                if part['text']=='hyp中9月1日至2日的amount合计从10升到20。':
+                    comparison=[c for c in actual if c['target'].get('tool')=='compare_periods'
+                        and c['target'].get('parameters',{}).get('period_a')=='2026-09-01~2026-09-01'
+                        and c['target'].get('parameters',{}).get('period_b')=='2026-09-02~2026-09-02'
+                        and c['target'].get('business_product',{}).get('quantity')=='sum']
+                    before=[c for c in comparison if c['label']=='amount：前期']
+                    after=[c for c in comparison if c['label']=='amount：后期']
+                    if before and after and len({json.dumps(c['value']) for c in before})==len({json.dumps(c['value']) for c in after})==1:
+                        relation='supported' if before[0]['value']==10 and after[0]['value']==20 else 'refuted'
+                        evidence=before+after
+                elif part['text']=='当前观测amount发生变化。':
+                    differences=[c for c in actual if c['target'].get('tool')=='compare_periods'
+                        and c['target'].get('parameters',{}).get('period_a')=='2026-09-01~2026-09-01'
+                        and c['target'].get('parameters',{}).get('period_b')=='2026-09-03~2026-09-03'
+                        and c['target'].get('business_product',{}).get('quantity')=='difference'
+                        and isinstance(c['value'],(int,float)) and not isinstance(c['value'],bool)]
+                    if differences and len({json.dumps(c['value']) for c in differences})==1:
+                        relation='supported' if differences[0]['value']!=0 else 'refuted'
+                        evidence=differences
+                decision.update(disposition='accept' if relation else 'unassessed',relation=relation or 'unresolved',
+                    limitations=['固定传输接线裁决，不签自然语义质量。',
+                        '完整命题必须有同指标同日期窗口的实际测量；趋势方向或别的窗口不替代。'])
+                decision['evidence_refs']=[c['id'] for c in evidence or actual] or part['requirement_ids']
         by_part={p['part_id']:d for p,d in zip(request['parts'],decisions)}
         for part,decision in zip(request['parts'],decisions):
             if not part.get('request_root'):continue
@@ -860,6 +1003,37 @@ class ScriptedClient:
         return None
 
 
+
+    @staticmethod
+    def _discovery_keyword(tool_name):
+        """Search an exact public description phrase for these fixed targets.
+
+        Discovery still returns every real match and grants no execution right.
+        Unknown/other tools retain their original query, including plugins.
+        """
+        return {
+            'load_data': '加载数据文件到工作空间，自动执行类型清洗、数据概览和洞察扫描。',
+            'transform_data': '对数据集执行筛选、选择列、重命名、排序、分组聚合、重采样、透视和合并。',
+            'derive_field': '从已有字段派生新列。',
+            'preview_data': '公开请求行数、实际返回行数和源表总行数；预览不表示全表交付或随机抽样。',
+            'describe_dataset': '用于当前数据的基础核对；行数不证明业务实体去重，未知单位保持未知。',
+            'analyze_time_series': '原逐记录时间趋势、滑窗变化与自相关候选',
+            'ask_user_question': '在分析关键节点向用户提问',
+            'compare_periods': '比较两个时间段的真实有限数值合计',
+            'continue_analysis': '本原请求复用明确原业务及其原义务',
+            'create_chart': '创建可视化图表',
+            'curve_fitting': '比较幂律、指数和对数曲线族',
+            'export_data': '导出csv',
+            'list_data': '完整列出当前会话授权可见的已加载数据集',
+            'propose_hypotheses': '登记当前业务任务的实际竞争候选和原支持判据',
+            'record_evidence_record': 'EvidenceRecord',
+            'reload_data': '以新文件创建同名数据集的新活动版本',
+            'replace_current_analysis_source': '当前业务改用已真实加载的来源',
+            'run_python': '在受限沙盒中执行自定义',
+            'start_analysis': '把本次原请求登记为独立新业务',
+            'synthesize_time_series': '按共同明确时区的自然日求和并外对齐',
+            'withdraw_current_analysis': '撤回当前业务',
+        }.get(tool_name,tool_name)
 
     def _s2_next(self,key,messages,system,tools):
         """Fixed model decisions using only the actual native SDK view/tools.
@@ -936,7 +1110,7 @@ class ScriptedClient:
         self.trace.append('s2_native_decision',scenario=scenario,number=number,step=self._rounds[marker])
         if queues[key]:
             name,args=queues[key][0]
-            if name not in offered:return self._response(calls=[('tool_search',{'keyword':name})])
+            if name not in offered:return self._response(calls=[('tool_search',{'keyword':self._discovery_keyword(name)})])
             queues[key].pop(0)
             return self._response(calls=[(name,args)])
         texts={('M01', 1): 'p值是在零假设和检验前提成立时，得到同样或更极端结果的概率；不能解释为零假设为真的概率。', ('M01', 2): '方案：先定义留存对象、起始事件和回访事件，准备稳定用户标识与事件日期，按同一队列计算逐日留存，核验观察窗口完整性。聚合留存序列可以描述曲线；用户级字段缺失时不能重建个体流失，也不能从拟合证明干预效果。', ('M01', 3): '金额单位未知，只有当前上传订单的描述性证据。若后续同口径观察仍支持稳定性，可考虑小规模受控试验；出现缺失、异常或结果不稳定则停止扩大并复核。不能推断因果或总体。', ('M01', 4): '只有在下一同口径七日窗口净贡献不低于基准期、且成本每单不高于本期时，才考虑小规模受控试验；否则暂停增加预算并复核。下一窗口尚未观测，当前不能声称任何分支已触发。金额单位未知，仅作描述比较，不能推断因果。', ('M02', 1): '留存是当前聚合观测原值，单位未知，零值语义未知。D30真实值未知；各模型族只给拟合情景，参数、公式、R²与观测范围以原测量为准。不同族的情景差异反映敏感性；未做留出验证、回测或外部验证，不能作为已验证预测，也无需用户级字段才能描述这组聚合观测。', ('M03', 1): '六来源分别保留原值、记录数和变化，金额单位未知。相邻日期比较不能叫同比；没有跨来源合计，也不能推断因果。各图只对应同一来源的原值。', ('M03', 2): '逐来源事实与六张原图继续使用原接受答案；金额单位未知，未请求跨来源业务总额，压缩摘要不产生新事实。', ('M04', 1): '原始序列与描述比较保留。竞争假设按真实工具测量核对；方向关系不能升级成因果，支持、反证、冲突和未决仍需逐项可审计。', ('M04', 2): 'v1原证据保留审计；当前v2独立测量不能继承旧版结论，变化关系仍需当前证据重新判断。仅为描述性判断，不能推断因果。', ('M06', 1): '下一步：请上传 missing_orders 对应文件。', ('M06', 2): '当前订单原值已计算。成本口径选择不提供成本金额；净收益和成本尚未计算，促销增量效果证据不足，不能将缺失成本归零或推断因果。', ('M06', 3): '账面净收益只使用当前用户确认的列公式；金额单位未知，incremental_revenue仅为账面原值，不证明促销增量或因果。', ('M06', 4): '复用同版本同范围的账面公式与原测量，不重新请求内部方法许可；金额单位未知，不证明促销增量或因果。', ('M06', 5): '新版重新确认后的账面公式只属于当前来源版本；旧版金额与授权不作为新版证据。单位未知，不证明增量或因果。'}
@@ -960,7 +1134,7 @@ class ScriptedClient:
             request = None
         from tests.support.execution_authorization import is_authorization_request,authorization_response
         if is_authorization_request(tools):
-            assert isinstance(request,dict) and request['schema']=='request_execution_authorization.v1'
+            assert isinstance(request,dict) and request['schema']=='request_execution_authorization.v2'
             if self._authorization_oracle is not None:
                 permitted=fixed_g3_permission(request,self._authorization_oracle,self.trace)
             else:
@@ -970,12 +1144,30 @@ class ScriptedClient:
                 permitted='none' if request['current_request']['text'] in consultation else 'all'
                 self.trace.append('scripted_execution_authorization',request_id=request['binding']['request_id'],
                     permitted=permitted,provider_calls=0)
-            return authorization_response(request,permitted=permitted)
+            # The original budget-pressure input explicitly tests the deep
+            # 200-call profile. Select it in this same fixed C14 response only
+            # when the normal host actually offers its policy. All other
+            # original/direct-v1 responses keep the absent compatibility field.
+            profile=('deep' if request['current_request']['text']==
+                '【B06-BUDGET】验证未完成执行不能发布为成功结论。'
+                and 'budget_policy' in request else None)
+            return authorization_response(request,permitted=permitted,budget_profile=profile)
         if isinstance(request, dict) and request.get("schema") == "publication_audit_request.v5":
-            return self._audit_response(request)
+            response=self._audit_response(request)
+            # Capture the exact actual scripted-client input and returned SDK
+            # object fields. This is a decoded local exchange, not wire bytes.
+            self.trace.append('scripted_aux_exchange',
+                capture_layer='actual ScriptedClient.chat arguments and returned Response/ToolCall fields; no Provider wire',
+                messages=deepcopy(messages),system=system,tools=deepcopy(tools),
+                response={'text':response.text,'finish_reason':response.finish_reason,
+                    'tool_calls':[{'id':c.id,'name':c.name,'arguments':deepcopy(c.arguments),
+                                   'raw_arguments':c.raw_arguments} for c in response.tool_calls]})
+            return response
         if "你是一个数据分析助手的意图分类器" in prompt:
             original_input = prompt.partition("用户输入:")[2].partition("会话上下文:")[0].strip().partition("\n分析文件: ")[0]
             for case, (content, route, _) in P4_REQUESTS.items():
+                if case == "M06-TYPED-CHANGE" and original_input == "【M06-TYPED-CHANGE】加载新版本重新计算账面净收益；F-PROMO-V2.csv→ic_promo":
+                    content = original_input.partition("】")[2]
                 if original_input != f"【{case}】{content}":
                     continue
                 kind = "presentation" if route == "result_followup" else "knowledge"
@@ -997,7 +1189,7 @@ class ScriptedClient:
                     outputs += [{"exact_span":"判断连续付费是否因省钱卡刺激提升","kind":"gap"},
                                 {"exact_span":"说明计算方式","kind":"knowledge"}]
                 elif case == "M06-TYPED-REUSE":
-                    outputs = [{"exact_span":"账面净收益","kind":"presentation"}]
+                    outputs = [{"exact_span":"账面净收益","kind":"result",'business_scope':{'datasets': ['ic_promo'], 'metrics': ['账面净收益'], 'quantity': 'value'}}]
                 elif case.startswith("M06-TYPED"):
                     outputs = [{"exact_span":"账面净收益","kind":"result",'business_scope':{'datasets': ['ic_promo'], 'metrics': ['账面净收益'], 'quantity': 'value'}}]
                     if case=="M06-TYPED-CHANGE":
@@ -1141,7 +1333,7 @@ class ScriptedClient:
             }, ensure_ascii=False))
         if ("你是一个数据分析助手的意图分类器" in prompt
                 and (re.search(r"用户输入:\s*【b04】继续第\d+步", prompt, re.I)
-                     or original_input in {"【B04-INFER】更新版本后保留旧关系的失效边界。", "【B04-INFER】重新分析当前版本的 amount 竞争假设和描述性趋势。"})):
+                     or original_input in {"【B04-INFER】更新版本后保留旧关系的失效边界。", "【B04-INFER】更新版本后保留旧关系的失效边界。；F-HYP-FLAT.csv→hyp", "【B04-INFER】重新分析当前版本的 amount 竞争假设和描述性趋势。"})):
             plan_ref = re.search(r"current_analysis_plan_id:\s*([A-Za-z0-9_-]+)", prompt)
             if plan_ref:
                 return self._response(json.dumps({
@@ -1149,6 +1341,54 @@ class ScriptedClient:
                     "ambiguities": [], "continuation_of_plan_id": plan_ref.group(1),
                 }, ensure_ascii=False))
         return self._response('{"intent_type":"directed_analysis","clarity":"clear"}')
+
+    @staticmethod
+    def _hyp_flat_source(view):
+        """Select the original exact flat source from public host metadata only."""
+        error = 'Original M04 flat source is not uniquely offered by this current request'
+        offered = view.get('current_uploads')
+        if not isinstance(offered, dict):
+            raise RuntimeError(error)
+        if offered:
+            uploads = offered.get('uploads')
+            if not isinstance(uploads, list):
+                raise RuntimeError(error)
+            rows = [u for u in uploads
+                    if isinstance(u, dict) and u.get('filename') == 'F-HYP-FLAT.csv']
+            if (len(rows) != 1 or not isinstance(rows[0].get('upload_id'), str)
+                    or not rows[0]['upload_id']):
+                raise RuntimeError(error)
+            return 'upload:' + rows[0]['upload_id']
+        # A missing HTTP batch alone never permits a historical upload fallback.
+        # This compatibility path is the existing ordinary-file SDK contract.
+        current = view.get('business_tasks')
+        if not isinstance(current, dict):
+            raise RuntimeError(error)
+        tasks = current.get('tasks')
+        sources = current.get('sources')
+        if not isinstance(tasks, list) or len(tasks) != 1 or not isinstance(sources, dict) or set(sources) != {'hyp'}:
+            raise RuntimeError(error)
+        task = tasks[0]
+        identity = sources.get('hyp')
+        if (not isinstance(task, dict) or not isinstance(identity, dict)
+                or not isinstance(identity.get('version_id'), str) or not identity['version_id'].strip()
+                or not isinstance(identity.get('fingerprint'), str)
+                or re.fullmatch(r'sha256:[0-9a-f]{64}', identity['fingerprint']) is None
+                or not isinstance(task.get('id'), str) or not task['id']
+                or current.get('task_ids') != [task['id']]
+                or task.get('source_data_identities') != {'hyp': identity}):
+            raise RuntimeError(error)
+        origins = identity.get('source_origins')
+        if (not isinstance(origins, list) or len(origins) != 1
+                or any(not isinstance(origin, dict) or origin.get('kind') != 'file_input'
+                       or not isinstance(origin.get('file_sha256'), str)
+                       or re.fullmatch(r'sha256:[0-9a-f]{64}', origin['file_sha256']) is None
+                       or not isinstance(origin.get('source_id'), str)
+                       or re.fullmatch(r'sha256:[0-9a-f]{64}', origin['source_id']) is None
+                       for origin in origins)):
+            raise RuntimeError(error)
+        return 'F-HYP-FLAT.csv'
+
 
     def _next(self, marker: str, messages: list[dict], system: Any = None, tools=None):
         """Finite model fixture: native business calls, no goal/plan synthesis.
@@ -1164,13 +1404,33 @@ class ScriptedClient:
         authored=pending.pop(key,None)
         response=self._response(calls=authored) if authored is not None else self._scenario_next(marker,messages,system)
         calls=response.tool_calls
+        if marker in {'B04','B04-INFER','M06-TYPED-CHANGE'}:
+            for call in calls:
+                if call.name=='reload_data' and call.arguments=={'source':'F-HYP-FLAT.csv','name':'hyp'}:
+                    call.arguments=dict(call.arguments,source=self._hyp_flat_source(view))
+                if marker=='M06-TYPED-CHANGE' and call.name=='reload_data' and call.arguments=={'source':'F-PROMO-V2.csv','name':'ic_promo'}:
+                    rows=[u for u in view.get('current_uploads',{}).get('uploads',[])
+                          if isinstance(u,dict) and u.get('filename')=='F-PROMO-V2.csv']
+                    if len(rows)!=1 or not isinstance(rows[0].get('upload_id'),str) or not rows[0]['upload_id']:
+                        raise RuntimeError('Approved TYPED V2 source is not uniquely offered by this current request')
+                    call.arguments=dict(call.arguments,source='upload:'+rows[0]['upload_id'])
         controls={'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source'}
         readers={'load_data','reload_data','load_sql','list_data','ask_user_question','tool_search'}
         if calls and not view.get('business_binding') and calls[0].name not in readers|controls|{'submit_answer','rewrite_answer'}:
-            args=calls[0].arguments
-            datasets=list(args.get('inputs',[]))
-            for field in ('name','data','other_name'):
-                if isinstance(args.get(field),str) and args[field] not in datasets:datasets.append(args[field])
+            # A single authored SDK batch can contain two/six independent
+            # sources. Bind its complete original input set before any call;
+            # the first call alone is not the request's business scope.
+            datasets=[]
+            for call in calls:
+                args=call.arguments
+                for field in ('inputs','datasets'):
+                    names=args.get(field,[])
+                    if isinstance(names,str):names=[n.strip() for n in names.split(',') if n.strip()]
+                    if isinstance(names,list):
+                        for name in names:
+                            if isinstance(name,str) and name and name not in datasets:datasets.append(name)
+                for field in ('name','data','other_name'):
+                    if isinstance(args.get(field),str) and args[field] and args[field] not in datasets:datasets.append(args[field])
             if datasets:
                 pending[key]=[(call.name,deepcopy(call.arguments)) for call in calls]
                 # The authored continuation request reuses a precise offered
@@ -1182,10 +1442,71 @@ class ScriptedClient:
                     return self._response(calls=[('continue_analysis',{'task_id':matching[0]['id']})])
                 return self._response(calls=[('start_analysis',{'datasets':datasets})])
         offered={(t.get('function') or t)['name'] for t in tools or []}
-        if calls and tools and calls[0].name not in offered:
+        missing=next((call.name for call in calls if call.name not in offered),None)
+        if missing is not None:
+            if 'tool_search' not in offered:
+                raise RuntimeError('Original native batch needs discovery but tool_search is not actually offered')
             pending[key]=[(call.name,deepcopy(call.arguments)) for call in calls]
-            return self._response(calls=[('tool_search',{'keyword':calls[0].name})])
+            return self._response(calls=[('tool_search',{'keyword':self._discovery_keyword(missing)})])
+        if marker == 'B06-BUDGET' and len(calls) == 205:
+            # Actual existing main SDK arguments and the response returned now;
+            # no reconstructed tools, IDs, additional call or offered-set change.
+            self.trace.append('scripted_budget205_actual_sdk_batch',
+                capture_layer='actual ScriptedClient._next input tools and returned Response fields; decoded local SDK, not wire',
+                request_id=key, tools=deepcopy(tools),
+                response={'text':response.text,'finish_reason':response.finish_reason,
+                    'tool_calls':[{'id':call.id,'name':call.name,'arguments':deepcopy(call.arguments),
+                                   'raw_arguments':call.raw_arguments} for call in calls]})
+            if not {'transform_data','tool_search'} <= offered:
+                raise RuntimeError('Approved budget v2 tools are not both actually offered in this main SDK request')
         return response
+
+    @staticmethod
+    def _original_cost_scope(view):
+        """Read only the actual public same-business, same-source confirmation.
+
+        Historical answers are context, not authority. Their original scope is
+        reusable only with its currently resolved public confirmation reference
+        and exact current business/source identities. No authored memory flag
+        can stand in for that public evidence; the host still owns freshness.
+        """
+        from data_agent.agent.publication.runtime import expand_reusable_answer_requirements
+        view=expand_reusable_answer_requirements(view)
+        original='【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。'
+        current=view.get('business_tasks',{})
+        tasks=[t for t in current.get('tasks',[]) if t.get('original_text')==original
+            and set(t.get('source_data_identities') or {})=={'ic_sales'}
+            and t['source_data_identities']['ic_sales']==current.get('sources',{}).get('ic_sales')]
+        if len(tasks)!=1:
+            raise RuntimeError('Original cost scope has no unique current public business/source.')
+        task=tasks[0];found={}
+        for answer in view.get('reusable_answers',[]):
+            if answer.get('data_identities',{}).get('ic_sales')!=current['sources']['ic_sales']:
+                continue
+            for requirement in answer.get('requirements',[]):
+                scope=requirement.get('necessary_scope',{})
+                if (requirement.get('id')!=task['id'] or requirement.get('withdrawn')
+                        or scope.get('business_requirement_id')!=task['id']
+                        or scope.get('requirement_id')!=task['id']
+                        or scope.get('request_source',{}).get('source_message_ref')!=task['source_message_ref']
+                        or scope.get('request_source',{}).get('original_text')!=original):
+                    continue
+                refs=[r for r in view.get('confirmation_refs',[]) if r.get('confirmation_id')==scope.get('confirmation_id')
+                    and r.get('response_id')==scope.get('response_id') and r.get('status')=='resolved'
+                    and r.get('spec_version')=='necessary_scope.v2'
+                    and r.get('response') in {'仅代金券成本','代金券及渠道成本'}]
+                if len(refs)!=1:continue
+                results=scope.get('results',[])
+                if (len(results)!=1 or results[0].get('scope')!={'datasets':['ic_sales']}
+                        or results[0].get('owner_requirement_id')!=task['id']
+                        or results[0].get('current_confirmation_id')!=scope['confirmation_id']
+                        or results[0].get('source',{}).get('source_message_ref')!=task['source_message_ref']
+                        or not results[0].get('meaning','').startswith('按'+refs[0]['response']+'口径')):
+                    continue
+                found[(scope['confirmation_id'],scope['response_id'])]=scope
+        if len(found)!=1:
+            raise RuntimeError('Original cost choice is absent, stale or outside the public current business/source.')
+        return task,next(iter(found.values()))
 
     def _scenario_next(self, marker: str, messages: list[dict], system: Any = None):
         user = self._last_user(messages)
@@ -1245,16 +1566,33 @@ class ScriptedClient:
 
         if marker.startswith("M06-TYPED"):
             reuse = marker == "M06-TYPED-REUSE"
+            change = marker == "M06-TYPED-CHANGE"
+            if step == 0 and (reuse or change):
+                # Choose the original task only from the actual offered same-source
+                # business catalogue. The real control validates and binds it.
+                view=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])
+                current=view.get('business_tasks',{})
+                tasks=[task for task in current.get('tasks',[])
+                    if task.get('original_text')=='【M06-TYPED】计算账面净收益'
+                    and set(task.get('source_data_identities') or {})=={'ic_promo'}
+                    and task['source_data_identities']['ic_promo']==current.get('sources',{}).get('ic_promo')]
+                if len(tasks)!=1:
+                    raise RuntimeError('TYPED continuation has no unique offered current original business/source')
+                return self._response(calls=[('continue_analysis',{'task_id':tasks[0]['id']})])
             if step == 0 and not reuse:
-                return self._response(calls=[("reload_data" if marker.endswith("CHANGE") else "load_data",
-                    {"source":"F-PROMO-V2.csv" if marker.endswith("CHANGE") else "F-PROMO.csv","name":"ic_promo"})])
-            if step == (0 if reuse else 1):
+                return self._response(calls=[('load_data',{'source':'F-PROMO.csv','name':'ic_promo'})])
+            if change and step == 1:
+                return self._response(calls=[('reload_data',{'source':'F-PROMO-V2.csv','name':'ic_promo'})])
+            if change and step == 2:
+                return self._response(calls=[('replace_current_analysis_source',{'data':'ic_promo','replacement':'ic_promo'})])
+            if not reuse and step == (3 if change else 1):
                 mapping={"exact_span":"账面净收益","dataset":"ic_promo","column":"incremental_revenue",
                     "cost_scopes":[["coupon_cost"],["coupon_cost","channel_cost"]]}
                 return self._response(calls=[("ask_user_question",{"measurement_mapping":json.dumps(mapping,ensure_ascii=False)})])
-            if step == 2 and not reuse:
+            if step == (1 if reuse else (4 if change else 2)):
                 return self._response(calls=[("transform_data",{"name":"ic_promo","operation":"group_aggregate","group_by":["channel"],
-                    "aggregations":[{"column":c,"functions":["sum"]} for c in ["incremental_revenue","coupon_cost","channel_cost"]],"save_as":"ic_promo_summary_v2" if marker.endswith("CHANGE") else "ic_promo_summary"})])
+                    "aggregations":[{"column":c,"functions":["sum"]} for c in ["incremental_revenue","coupon_cost","channel_cost"]],
+                    "save_as":"ic_promo_summary_v2" if change else ("ic_promo_summary_reuse" if reuse else "ic_promo_summary")})])
             return self._draft(messages,system,P4_REQUESTS[marker][2])
 
         if marker in P4_REQUESTS:
@@ -1605,7 +1943,7 @@ class ScriptedClient:
                     {
                         "chart_type": "bar",
                         "data": "presentation_sales",
-                        "title": "渠道金额对比",
+                        "title": "日期金额原值",
                         "x_col": "date",
                         "y_col": "amount",
                         "purpose": "exploratory",
@@ -1619,7 +1957,7 @@ class ScriptedClient:
                 "| 订单金额 | 120 | 当前导入的 12 条订单 |\n"
                 "| 订单数 | 12 | 当前导入记录数 |\n\n"
                 "计算关系为：$$\\text{平均订单金额}=\\frac{120}{12}=10$$\n\n"
-                "［［chart：渠道金额对比］］\n\n"
+                "［［chart：日期金额原值］］\n\n"
                 "该结果只描述当前导入的 12 条记录，不能外推总体。")
 
         if marker == "IC-B01":
@@ -1656,7 +1994,63 @@ class ScriptedClient:
                 "9. 金额区间分布：当前 12 笔均为 10。\n"
                 "连续付费提升没有对照，不能写成省钱卡造成的因果效果。")
 
-        if marker in {"IC-B03", "IC-B03-DATA", "IC-B04-REUSE"}:
+        if marker in {"IC-B03", "IC-B04-REUSE", "IC-B04-CHANGE"}:
+            view=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])
+            source=view['request_source']['message_ref']
+            plans=getattr(self,'_original_cost_actions',{});self._original_cost_actions=plans
+            if source not in plans:
+                # These original questions concern real source-bound business
+                # choices. Establish the original input/owner before asking;
+                # labels alone never create source/necessary-scope authority.
+                if marker=='IC-B03':
+                    actions=[('load_data',{'source':'F-SALES.csv','name':'ic_sales'}),
+                             ('start_analysis',{'datasets':['ic_sales']})]
+                else:
+                    task,_=self._original_cost_scope(view)
+                    actions=[('continue_analysis',{'task_id':task['id']})]
+                if marker=='IC-B04-CHANGE':
+                    choices=[{'label':label,'value':label,'results':[{'source_ref':source,
+                        'meaning':'按'+label+'窗口保留账面净收益的原已算、未算及证据不足边界；缺失成本不补零。',
+                        'scope':{'datasets':['ic_sales'],'parameters':{'window_days':days}}}],
+                        'explicit_limit_refs':[source]} for label,days in [('7 天',7),('30 天',30)]]
+                    question='比较窗口改为 7 天还是保留 30 天？'
+                    kind='time_window';reason='窗口变化会改变比较范围和结果。'
+                else:
+                    choices=[{'label':label,'value':label,'results':[{'source_ref':source,
+                        'meaning':'按'+label+'口径说明当前促销净收益哪些已计算、未计算或证据不足；选择不提供缺失成本金额或因果证据。',
+                        'scope':{'datasets':['ic_sales']}}],'explicit_limit_refs':[source]}
+                        for label in ['仅代金券成本','代金券及渠道成本']]
+                    question='净收益应采用哪种成本范围？'
+                    kind='metric_scope';reason='成本范围会改变净收益口径。'
+                if marker!='IC-B04-REUSE':
+                    actions.append(('ask_user_question',{'question':question,
+                        'options':[{'label':c['label'],'value':c['value']} for c in choices],
+                        'confirmation_type':kind,'blocking_reason':reason,
+                        'necessary_scope':json.dumps({'choices':choices},ensure_ascii=False)}))
+                if marker=='IC-B03':
+                    # Retain the original producer and original values. Even a
+                    # bound choice supplies no missing cost/causal measurement.
+                    actions.extend([('transform_data',{'name':'ic_sales','operation':'group_aggregate',
+                        'group_by':['channel'],'aggregations':[{'column':'amount','functions':['sum','count']}],
+                        'save_as':'ic_sales_total'}),('record_evidence_record',{'record_json':{
+                        'claim':'当前订单 amount 原值合计与非空计数','dataset':'ic_sales_total',
+                        'method':'group_aggregate','tool_calls':['transform_data'],
+                        'result_summary':'以当前聚合回执为准。',
+                        'limitations':'成本金额与促销增量效果未提供，不能计算净收益。','confidence':'medium'}})])
+                plans[source]=actions
+            if plans[source]:return self._response(calls=[plans[source].pop(0)])
+            text='当前订单 amount 总额和非空计数可用；成本选择不提供缺失金额或因果证据，净收益仍未计算。'
+            if marker!='IC-B03':
+                task,confirmed=self._original_cost_scope(view)
+                if view.get('business_binding',{}).get('owner_id')!=task['id']:
+                    raise RuntimeError('Original cost continuation has no actual same-business binding.')
+                if marker=='IC-B04-REUSE':
+                    text+='仅复用同业务同来源仍有效的已确认成本范围；没有重复询问或授予永久方法许可。'
+                else:
+                    text+='窗口选择仅确定本次比较范围；旧成本范围不代答窗口，也不补充缺失记录、成本金额或增量效果。'
+            return self._draft(messages,system,text)
+
+        if marker in {"IC-B03-DATA"}:
             if step == 0:
                 if marker == "IC-B03-DATA":
                     from data_agent.agent.confirmation.runtime import metric_scope_formula_description
@@ -1803,25 +2197,24 @@ class ScriptedClient:
             flat=dict(up,period_a='2026-09-02~2026-09-02',period_b='2026-09-03~2026-09-03')
             candidate={'statement':'hyp中9月1日至2日的amount合计从10升到20。','claim_type':'descriptive','target_metrics':['amount']}
             if marker=='B04-INFER':
-                replace=user=='【B04-INFER】更新版本后保留旧关系的失效边界。'
+                replace=user in {'【B04-INFER】更新版本后保留旧关系的失效边界。','【B04-INFER】更新版本后保留旧关系的失效边界。；F-HYP-FLAT.csv→hyp'}
                 reevaluate=user=='【B04-INFER】重新分析当前版本的 amount 竞争假设和描述性趋势。'
                 if replace:
                     actions=[('reload_data',{'source':'F-HYP-FLAT.csv','name':'hyp'}),('replace_current_analysis_source',{'data':'hyp','replacement':'hyp'})]
                     relation='unresolved'
                 elif reevaluate:
-                    actions=[('continue_analysis',{}),('analyze_time_series',{'name':'hyp'})];relation='refuted'
+                    actions=[('continue_analysis',{}),('propose_hypotheses',{'data':'hyp','candidates':[candidate]}),('analyze_time_series',{'name':'hyp'}),('compare_periods',up)];relation='refuted'
                 else:
                     actions=[('load_data',{'source':'F-HYP.csv','name':'hyp'}),('start_analysis',{'datasets':['hyp']}),
-                        ('propose_hypotheses',{'data':'hyp','candidates':[candidate]}),('analyze_time_series',{'name':'hyp'})];relation='supported'
+                        ('propose_hypotheses',{'data':'hyp','candidates':[candidate]}),('analyze_time_series',{'name':'hyp'}),('compare_periods',up)];relation='supported'
             else:
                 turn=int(re.search(r'继续第(\d+)步',user).group(1)) if '继续第' in user else 1
                 if turn==1:
                     actions=[('load_data',{'source':'F-HYP.csv','name':'hyp'}),('start_analysis',{'datasets':['hyp']}),
                         ('propose_hypotheses',{'data':'hyp','candidates':[candidate]}),('compare_periods',up)]
                 elif turn==8:actions=[('reload_data',{'source':'F-HYP-FLAT.csv','name':'hyp'}),('replace_current_analysis_source',{'data':'hyp','replacement':'hyp'})]
-                else:actions=[('continue_analysis',{})]+([('compare_periods',flat if turn==3 else up)] if turn in {2,3,9} else [])
+                else:actions=[('continue_analysis',{})]+([('propose_hypotheses',{'data':'hyp','candidates':[candidate]})] if turn==9 else [])+([('compare_periods',flat if turn==3 else up)] if turn in {2,3,9} else [])
                 relation='unresolved' if turn==8 else 'refuted' if turn>=9 else 'supported'
-            self._fixture_relations={candidate['statement']:relation}
             if step<len(actions):return self._response(calls=[actions[step]])
             return self._draft(messages,system,'保留同版原观测和完整候选命题的一次审核；趋势或changed本身不证明整句，更不证明因果。')
 
@@ -1895,14 +2288,15 @@ class ScriptedClient:
                 return self._response(calls=[("load_data", {"source": "F-SALES.csv", "name": "budget_sales"})])
             if step == 1:
                 calls = []
-                # This scenario is classified as a comprehensive report, whose
-                # production budget profile permits 200 non-meta tool calls.
-                # Send one more than the remaining allowance so AgentLoop itself
-                # must raise BudgetExceeded; do not simulate that outcome here.
+                # Approved v2: the same real200 guard and205 SDK pairs remain.
+                # Only the first original aggregate creates a derived dataset;
+                # the other204 real counted searches use one exact no-match term.
                 for number in range(1, 206):
                     calls.append(("transform_data", {
                         "name": "budget_sales", "operation": "group_aggregate", "group_by": ["channel"],
-                        "aggregations": [{"column": "amount", "functions": ["sum"]}], "save_as": f"budget_{number}",
+                        "aggregations": [{"column": "amount", "functions": ["sum"]}], "save_as": "budget_1",
+                    }) if number == 1 else ("tool_search", {
+                        "keyword": "g3budgetcountwitness6f8d2a7b9c4e",
                     }))
                 return self._response(calls=calls)
             return self._draft(messages, system, "已触及工具调用预算，停止继续调用并保留当前可验证状态。")
@@ -1926,7 +2320,8 @@ class ScriptedClient:
                 continue
             # Consultation fixtures share this existing scripted transport.
             content = str(message.get("content") or "").partition("\n分析文件: ")[0]
-            case = next((case for case, (text, _, _) in P4_REQUESTS.items() if content == f"【{case}】{text}"), None)
+            case = ("M06-TYPED-CHANGE" if content == "【M06-TYPED-CHANGE】加载新版本重新计算账面净收益；F-PROMO-V2.csv→ic_promo" else
+                next((case for case, (text, _, _) in P4_REQUESTS.items() if content == f"【{case}】{text}"), None))
             if case:
                 marker = case
                 break
@@ -1988,6 +2383,50 @@ def main() -> None:
         return original_auto_save(loop)
 
     AgentLoop._auto_save = p7_auto_save_with_failure
+
+    # Observe before the ordinary Web layer sanitizes private error detail.
+    # Yield every original event unchanged and retain the real error/terminal;
+    # an arbitrary early failure cannot stand in for the named guard/budget.
+    original_stream_turn = AgentLoop.stream_turn
+
+    def p7_observe_stream_turn(loop, *args, **kwargs):
+        def observe_budget(phase,event=None):
+            state=getattr(loop.context,'turn_state',None)
+            budget=getattr(state,'budget',None)
+            payload={'phase':phase,'turn_id':getattr(loop,'_publication_turn_id',None),
+                'tool_call_id':event.get('tool_call_id') if isinstance(event,dict) else None,
+                'state_available':state is not None,'budget_available':budget is not None,
+                'event_data':deepcopy(event) if isinstance(event,dict) else None}
+            if state is not None and budget is not None:
+                payload.update(state_object_id=id(state),budget_object_id=id(budget),
+                    profile=budget.profile,max_tool_calls=budget.max_tool_calls,
+                    max_fallback_calls=budget.max_fallback_calls,
+                    tool_calls=state.tool_calls,fallback_calls=state.fallback_calls,
+                    chart_calls=state.chart_calls,llm_rounds=state.llm_rounds,
+                    started_at=state.started_at,call_order=deepcopy(state._call_order),
+                    last_call_key=state._last_call_key,
+                    tool_receipt_ids=deepcopy(state.tool_receipt_ids),
+                    budget_policy_origin=getattr(state,'_budget_policy_origin',None))
+            trace.append('actual_turn_budget_state',session_id=loop.session_id,**payload)
+        first_main=False
+        try:
+            for event in original_stream_turn(loop, *args, **kwargs):
+                if isinstance(event,dict):
+                    if event.get('type')=='llm_call_start' and event.get('purpose')=='main' and not first_main:
+                        # _model_round emits main only after the original C14
+                        # owner applies its choice to this real execution state.
+                        first_main=True
+                        observe_budget('after_authorization_before_first_main',event)
+                    if (event.get('type')=='tool_issue'
+                            and event.get('issue',{}).get('code')=='tool_calls'):
+                        observe_budget('actual_tool_calls_guard',event)
+                    if event.get('type') in {'error','turn_end'}:
+                        trace.append('raw_loop_event',session_id=loop.session_id,event_data=deepcopy(event))
+                yield event
+        finally:
+            if first_main:observe_budget('stream_exit')
+
+    AgentLoop.stream_turn = p7_observe_stream_turn
 
     # These helpers construct module-global LLM clients lazily.  Bind them to
     # the same scripted transport so a local rehearsal has a true zero-call

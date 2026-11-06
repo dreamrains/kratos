@@ -1,9 +1,25 @@
 """Public-input model and session fixtures shared by publication contract tests."""
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 from data_agent.agent.publication.contracts import encode
 from types import SimpleNamespace
 from data_agent.agent.loop import AgentLoop as _NativeScopeLoop
 _native_scope_guard = _NativeScopeLoop._current_task_scope_guard
+
+
+def is_publication_review(system):
+    """Recognize the declared review purpose, not incidental prose in main."""
+    from data_agent.agent.publication.audit import AUDIT_INSTRUCTIONS
+    from data_agent.agent.publication.live_review import INSTRUCTIONS
+    return isinstance(system, str) and (system in {AUDIT_INSTRUCTIONS, INSTRUCTIONS}
+        or system.startswith('审核数据相关开放片段'))
+
+
+def decode_review_request(messages):
+    """Read the complete declared wire view without changing source choices."""
+    import json
+    from data_agent.agent.publication.review_wire import expand_review_view
+    return expand_review_view(json.loads(messages[-1]['content']))
 
 
 def public_request_original(view):
@@ -38,7 +54,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     # tool view is built. Kernel tests exercise other owners with an explicit
     # maximum-permission semantic oracle, through the same typed front call.
     # Normal SDK/app authors retain their own independent purpose branch.
-    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v3"},merge_protect=False)
+    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
     ensure_request_root(loop)
     from data_agent.agent.execution_authorization import authorization_needed,authorize_once
@@ -55,15 +71,12 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     offered={t['name'] for t in loop._tools_for_current_round()}
     for name in sorted(set(tool_names)-offered):
         result=tool_search(name)
-        assert name in {t['name'] for t in json.loads(result)['tools']}
-        call_id='kernel_discovery_'+str(len(loop.messages))
-        loop.messages.extend([
-            {'role':'assistant','content':'','tool_calls':[{'id':call_id,'type':'function',
-                'function':{'name':'tool_search','arguments':json.dumps({'keyword':name})}}]},
-            {'role':'tool','tool_call_id':call_id,'name':'tool_search','content':result}])
-    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v3"},merge_protect=False)
-    loop._last_jsonl_idx=len(loop.messages)
-    ensure_request_root(loop)
+        discovered = [t['name'] for t in json.loads(result)['tools']]
+        assert name in discovered
+        # Kernel tests begin after discovery; normal SDK tests execute the
+        # actual search tool and populate this state themselves.
+        turn = loop.context.turn_state
+        turn.discovered_tools = list(dict.fromkeys([*turn.discovered_tools, *discovered]))
     loop._publication_request_source=request_source_view(loop)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
     loop._active_request_frame=frame
@@ -106,38 +119,43 @@ def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope
             data=({'status':'suspended',**suspension} if suspension is not None
                   else json.JSONDecoder().raw_decode(message['content'])[0])
         return receipt['id'] if receipt else '',data
-    try:
-        frame.validate_admission(loop)
-        from data_agent.agent.execution_authorization import require_tool_permission
-        require_tool_permission(loop,name)
-        admission=admit_native_call(loop,frame,call,registry.get(name),arguments)
-        from data_agent.agent.loop import SuspendedForConfirmation
-        if isinstance(admission,SuspendedForConfirmation):
-            return '',{'status':'suspended',**loop._suspended_event(admission)}
-        error=_scope_guard(loop,name,arguments)
-        if error:return '',json.loads(error)
-        definition = registry.get(name)
-        if admission is not True and definition.input_fields is not None:
-            declarations = admission.get('execution_deliveries', []) if isinstance(admission, dict) else []
-            suspension = loop._confirm_native_input_fields(definition, arguments, declarations,
-                guarded_scope=loop.context.workspace_scope)
-            if suspension is not None:
-                return '', {'status': 'suspended', **loop._suspended_event(suspension)}
-        binding=loop._capture_tool_execution_binding(name,arguments)
-        if isinstance(admission,dict):
-            binding.update(plan_id='',plan_sha256='',step_id='',task_id=0,task_plan_id='',**admission)
-        root=next(r for r in loop.context.analysis_state.answer_requirements
-            if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
-        binding['request_requirement_id']=root['id']
-        binding['requirement_ids']=list(dict.fromkeys([root['id']]+binding.get('requirement_ids',[])))
-        with bind_turn_owner(loop,frame):
-            result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
-        if isinstance(result,str):data=json.loads(result);summary=result
-        else:data=result.data or json.loads(result.summary);summary=result.summary
-        rid=loop._record_turn_tool_result(name,summary,arguments,call.id,data,execution_binding=binding)
-        return rid,data
-    except ContractError as error:
-        return '',error.as_tool_error(phase='admission')
+    with loop._input_preparation_transaction(frame, call) as (retain, finish):
+        try:
+            frame.validate_admission(loop)
+            from data_agent.agent.execution_authorization import require_tool_permission
+            require_tool_permission(loop,name)
+            admission=admit_native_call(loop,frame,call,registry.get(name),arguments,
+                on_input_preparation=retain)
+            from data_agent.agent.loop import SuspendedForConfirmation
+            if isinstance(admission,SuspendedForConfirmation):
+                return '',{'status':'suspended',**loop._suspended_event(admission)}
+            error=_scope_guard(loop,name,arguments)
+            if error:return '',json.loads(error)
+            definition = registry.get(name)
+            if admission is not True and definition.input_fields is not None:
+                declarations = admission.get('execution_deliveries', []) if isinstance(admission, dict) else []
+                suspension = loop._confirm_native_input_fields(definition, arguments, declarations,
+                    guarded_scope=loop.context.workspace_scope)
+                if suspension is not None:
+                    return '', {'status': 'suspended', **loop._suspended_event(suspension)}
+            binding=loop._capture_tool_execution_binding(name,arguments)
+            if isinstance(admission,dict):
+                binding.update(plan_id='',plan_sha256='',step_id='',task_id=0,task_plan_id='',**admission)
+            root=next(r for r in loop.context.analysis_state.answer_requirements
+                if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
+            binding['request_requirement_id']=root['id']
+            binding['requirement_ids']=list(dict.fromkeys([root['id']]+binding.get('requirement_ids',[])))
+            with bind_turn_owner(loop,frame):
+                result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
+            from data_agent.tools.registry import ToolResult
+            result=ToolResult.from_str(result) if isinstance(result,str) else result
+            data=result.data or json.loads(result.summary);summary=result.summary
+            rid=loop._record_turn_tool_result(name,summary,arguments,call.id,data,execution_binding=binding)
+            if rid:
+                finish(rid)
+            return rid,data
+        except ContractError as error:
+            return '',error.as_tool_error(phase='admission')
 
 
 def native_operation_request(loop, content, tool_names):
@@ -165,7 +183,7 @@ def request(loop,content,delivery=None,kind="result",purposes=None,source_answer
     from data_agent.agent.publication.requirements import update_requirements
     from data_agent.session.history import load_canonical_history
     loop.messages.append({"role":"user","content":content,"request_id":"msg_runtime_"+str(len(loop.messages))})
-    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v3"},merge_protect=False)
+    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
     proposed={"op":"add","start":0,"end":len(content),"kind":kind}
     if purposes: proposed["purposes"]=purposes
@@ -191,7 +209,7 @@ def request(loop,content,delivery=None,kind="result",purposes=None,source_answer
 
 def draft(snapshot):
     host=snapshot.as_dict()
-    return encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[r["id"] for r in host["requirements"] if not r["withdrawn"]],"parts":[{"kind":"claim","ref":c["id"]} for c in host["claims"] if any(c["id"] in r.get("claim_ids",[]) for r in host["requirements"] if not r["withdrawn"])]}]})
+    return encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[r["id"] for r in host["requirements"] if not r["withdrawn"]],"parts":[{"kind":"claim","ref":c["id"]} for c in host["claims"] if any(c["id"] in r.get("claim_ids",[]) for r in host["requirements"] if not r["withdrawn"])]}]})
 
 
 class AppClient:
@@ -217,13 +235,20 @@ class AppClient:
             self.native.expected_root_kind='explanation'
             self.native.expected_result_available=True
 
+    def chat_once(self,messages,system='',response_format=None,**kw):
+        assert response_format=={'type':'json_object'}
+        return self.chat(messages,system=system,**kw)
     def chat(self, *args, **kwargs):
         import json
         self.called += 1
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, *args, **kwargs)
+        if _summary_response is not None:
+            return _summary_response
         from tests.support.execution_authorization import is_authorization_request
         tools=kwargs.get('tools');system=kwargs.get('system') or ''
         if (self.authorization_permissions=='none' and self.tool is not None
-                and not is_authorization_request(tools) and '审核数据相关开放片段' not in system):
+                and not is_authorization_request(tools) and not is_publication_review(system)):
             from data_agent.llm.client import Response,ToolCall
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             marker=public_request_original(view)[0]
@@ -255,13 +280,14 @@ def intent_for_app(monkeypatch,kind,content,scope=None):
 
 class _NativeProductModel:
     """One public-only model fixture; never reads state, receipts or workspace."""
-    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=False,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all'):
+    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,business_datasets=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=False,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=()):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
         self.terminal_content=deepcopy(terminal_content)
         self.product_filters=deepcopy(product_filters)
         self.necessary_scope_proposal=deepcopy(necessary_scope_proposal)
         self.batch_actions=batch_actions
         self.authorization_permissions=authorization_permissions
+        self.reload_targets=frozenset(reload_targets)
         self.authorization_requests=[]
         self.preparatory_calls=list(preparatory_calls)
         # Explicit fixture declarations now travel through the producer's
@@ -319,12 +345,22 @@ class _NativeProductModel:
         uploads = view.get('current_uploads', {}).get('uploads', [])
         def loaded(name, ticket):
             return bool(ticket) and any(u.get('dataset') == name and u.get('sha256') == ticket['sha256']
-                and u.get('upload_id') == ticket['upload_id'] for u in uploads)
+                and u.get('upload_id') == ticket['upload_id'] and u.get('filename') == ticket['filename'] for u in uploads)
         if self.ticket and self.dataset and loaded(self.dataset, self.ticket):
             self.loaded = True
         for name, ticket in getattr(self, 'tickets', {}).items():
             if loaded(name, ticket):
                 self.loaded_names.add(name)
+
+    @staticmethod
+    def current_upload_source(view, ticket):
+        # Cached tickets select the independent original fixture only. The
+        # actual public current-request directory owns the executable source.
+        rows=[u for u in view.get('current_uploads',{}).get('uploads',[])
+              if isinstance(u,dict) and all(u.get(k)==ticket.get(k)
+                  for k in ('upload_id','filename','sha256'))]
+        assert len(rows)==1 and isinstance(rows[0].get('upload_id'),str) and rows[0]['upload_id'], 'Original upload is not uniquely offered by this actual request'
+        return 'upload:'+rows[0]['upload_id']
 
     def review_request_obligations(self, request, part, decision):
         """Allow an original multi-turn fixture to author each request's oracle."""
@@ -332,7 +368,45 @@ class _NativeProductModel:
     def review_publication_part(self, request, part, decision):
         """Explicit test-author decision in the same original audit, no extra call."""
         return decision
+    def review_live(self, view):
+        """Fixed transport witness using the actual authored slots and supports."""
+        from data_agent.llm.client import Response
+        self.audit_requests.append(deepcopy(view))
+        part_slots = {p['support_ref'] for p in view['parts'].values()
+                      if p.get('support_ref') and p['kind'] == 'text'}
+        typed = {c['id'] for c in view['claims'] + view.get('artifacts', []) + view.get('effects', [])
+                 if c.get('value', True) is not None and not c.get('target', {}).get('completion_gap')}
+        product_slots = {slot for slot, ref in view['reference_slots'].items() if ref in typed}
+        decisions = {}
+        for slot, part in view['parts'].items():
+            if part['kind'] == 'text':
+                decisions[slot] = {'disposition':'accept', 'reason':'固定作者验证开放段传输'}
+        coverage = {}
+        for slot, scope in view['coverage'].items():
+            kind = self.expected_root_kind
+            chosen = part_slots if kind in {'explanation', 'presentation'} else product_slots
+            refs = {ref: True for ref in scope['supports'] if ref in chosen}
+            missing = self.expected_result_available is False or not refs
+            row = {'disposition':'reject' if missing else 'accept', 'reason':'固定作者使用公开支持槽'}
+            if scope['root']:
+                result = {'outcome':'missing' if missing else self.expected_root_outcome,
+                          'support_refs':refs, 'reason':'独立业务断言另核完整度'}
+                anchors = scope['retained_obligations']
+                row['obligation_checks'] = ([dict(result, obligation_id=anchor) for anchor in anchors]
+                                            if anchors else [dict(result, kind=kind)])
+            else:
+                row['evidence_refs'] = refs or dict.fromkeys(scope['requirement_refs'], True)
+            coverage[slot] = row
+        return Response(text=encode({'command':'submit_review', 'decisions':decisions, 'coverage':coverage}))
+
+    def chat_once(self,messages,system='',response_format=None,**kw):
+        assert response_format=={'type':'json_object'}
+        return self.chat(messages,system=system,**kw)
     def chat(self,messages,system="",tools=None,**kw):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+        if _summary_response is not None:
+            return _summary_response
         from data_agent.llm.client import Response,ToolCall
         import json
         from tests.support.execution_authorization import is_authorization_request,authorization_response
@@ -340,12 +414,36 @@ class _NativeProductModel:
             request=json.loads(messages[-1]['content'])
             self.authorization_requests.append(deepcopy(request))
             return authorization_response(request,permitted=self.authorization_permissions)
-        if '审核数据相关开放片段' in system:
+        if is_publication_review(system):
             request=json.loads(messages[-1]['content'])
+            from data_agent.agent.publication.live_review import PROTOCOL
+            if request.get('protocol') == PROTOCOL:
+                return self.review_live(request)
+            from data_agent.agent.publication.review_wire import expand_review_view
+            request=expand_review_view(request)
             self.audit_requests.append(request)
             # Fixed transport decisions only. Numerical/method/source oracles
             # belong to each test, never to this model or the host matcher.
-            has_products=any(n.get('kind') in {'claim','artifact','effect'}
+            from data_agent.agent.publication.contracts import digest
+            inline_scalar_parts=set()
+            by_claim={claim['id']:claim for claim in request['claims']}
+            for part in request['parts']:
+                for binding in part.get('host_bindings',[]) if part.get('kind')=='text' else []:
+                    proof=binding.get('proof',{})
+                    claim=by_claim.get(proof.get('claim_id'))
+                    span=binding.get('source',{})
+                    if (claim is not None and type(claim.get('value')) in (int,float)
+                            and binding.get('kind')=='quantity' and 'ref' in binding.get('run',{})
+                            and proof.get('kind')=='quantity' and proof.get('path')==[]
+                            and proof.get('authority')=='original_producer_value_only'
+                            and proof.get('value')==claim['value']
+                            and proof.get('claim_sha256')==digest(encode(claim))
+                            and binding.get('text_sha256')==digest(part['text'])
+                            and type(span.get('start')) is int and type(span.get('end')) is int
+                            and 0<=span['start']<span['end']<=len(part['text'])
+                            and part['text'][span['start']:span['end']]==binding.get('literal')):
+                        inline_scalar_parts.add(part['part_id'])
+            has_products=bool(inline_scalar_parts) or any(n.get('kind') in {'claim','artifact','effect'}
                              for n in request['answer_context']['nodes'])
             decisions=[dict(part_id=p['part_id'],disposition='accept' if has_products or not self.tool else 'reject',
                             reason='Fixed publication wiring; independent business assertions remain required.',
@@ -372,6 +470,13 @@ class _NativeProductModel:
                         'outcome': 'missing' if missing else self.expected_root_outcome,
                         'support_refs': [] if missing else support,
                         'reason': 'Fixed transport coverage; independent original business oracle decides correctness.'}]
+                    if part.get('retained_obligations'):
+                        # The current wire supplies the sealed identity only.
+                        # Fixture outcome/support still use the authored oracle
+                        # above and pass the unchanged current-evidence guards.
+                        decision['obligation_checks'] = [dict(decision['obligation_checks'][0],
+                            source=deepcopy(anchor['source']), kind=anchor['kind'])
+                            for anchor in part['retained_obligations']]
                 if part.get('kind') == 'hypothesis':
                     relation = getattr(self, 'hypothesis_relations', {}).get(part['text'])
                     decision.update(disposition='accept' if relation else 'unassessed',
@@ -381,7 +486,8 @@ class _NativeProductModel:
                 for part,decision in zip(request['parts'],decisions)]
             decisions=[self.review_publication_part(request,part,decision) for part,decision in zip(request['parts'],decisions)]
             from tests.support.audit_return import document
-            return Response(tool_calls=[ToolCall('native_review','submit_review',document(request, decisions))])
+            from tests.support.audit_return import response
+            return response(document(request,decisions))
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
         self.original_request_source=deepcopy(view['request_source'])
         _, self.original_request=public_request_original(view)
@@ -399,9 +505,13 @@ class _NativeProductModel:
         loading=bool(pending_uploads or self.ticket and self.dataset and not self.loaded)
         if pending_uploads:
             dataset_name, ticket = pending_uploads[0]
-            name,args='load_data',{'source':ticket['filename'],'name':dataset_name}
+            name='reload_data' if dataset_name in self.reload_targets else 'load_data'
+            if name=='reload_data':assert dataset_name in view.get('current_uploads',{}).get('prior_objects',[]), 'Original replacement target is not a current public prior object'
+            args={'source':self.current_upload_source(view,ticket),'name':dataset_name}
         elif loading:
-            name,args='load_data',{'source':self.ticket['filename'],'name':self.dataset}
+            name='reload_data' if self.dataset in self.reload_targets else 'load_data'
+            if name=='reload_data':assert self.dataset in view.get('current_uploads',{}).get('prior_objects',[]), 'Original replacement target is not a current public prior object'
+            args={'source':self.current_upload_source(view,self.ticket),'name':self.dataset}
         elif self.actions:
             name,args=self.actions[0]
         else:
@@ -451,7 +561,9 @@ class _NativeProductModel:
         if self.batch_actions and not loading:
             # An authored SDK response may carry several normal calls. The
             # actual loop still admits every call and commits writes serially.
-            while self.actions and self.actions[0][0] in offered:
+            while (self.actions and self.actions[0][0] in offered
+                    and not (self.bind_new_business and not self.business_started
+                        and self.actions[0][0] not in {'load_data','reload_data','load_sql','list_data','ask_user_question'})):
                 next_name,next_args=self.actions.pop(0)
                 next_args=scope_arguments(next_name,next_args)
                 self.calls.append(next_name)
@@ -471,10 +583,14 @@ class NativeRewriteModel(_NativeProductModel):
         self.audience = audience
 
     def chat(self, messages, system='', tools=None, **kwargs):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
+        if _summary_response is not None:
+            return _summary_response
         from tests.support.execution_authorization import is_authorization_request
         if is_authorization_request(tools):
             return super().chat(messages,system,tools,**kwargs)
-        if '审核数据相关开放片段' in system:
+        if is_publication_review(system):
             return super().chat(messages, system, tools, **kwargs)
         import json
         from data_agent.llm.client import Response, ToolCall
@@ -602,8 +718,8 @@ def fault_native_operation_binding(monkeypatch, session_id, action, fault, repla
     """Inject loss/drift at the original guard after native SDK admission."""
     from data_agent.agent.publication import turns
     original=turns.admit_native_call;fired=[]
-    def admit(loop,frame,call,tool,arguments):
-        result=original(loop,frame,call,tool,arguments)
+    def admit(loop,frame,call,tool,arguments,*,on_input_preparation=None):
+        result=original(loop,frame,call,tool,arguments,on_input_preparation=on_input_preparation)
         if loop.session_id==session_id and call.name==action and not fired:
             fired.append({'fault':fault,'admitted_arguments':deepcopy(arguments)})
             if fault=='missing_binding':loop._native_admission_state=None

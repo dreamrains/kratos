@@ -7,8 +7,18 @@ import time
 from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Callable, Optional, get_type_hints, get_origin, get_args, Union
 from types import UnionType
+
+
+@lru_cache(maxsize=1)
+def _strict_integer_validator_class():
+    """Reuse only the schema-independent validator type, never tool validity."""
+    from jsonschema import Draft7Validator, validators
+
+    return validators.extend(Draft7Validator, type_checker=
+        Draft7Validator.TYPE_CHECKER.redefine('integer', lambda checker, value: type(value) is int))
 
 
 # === ToolResult: structured return value ===
@@ -431,7 +441,6 @@ class ToolDefinition:
         return schema
 
     def argument_errors(self, params, *, partial=False) -> list[dict]:
-        from jsonschema import Draft7Validator, validators
         import inspect
         schema = self.argument_schema()
         if partial:
@@ -439,8 +448,7 @@ class ToolDefinition:
         errors = []
         # Executable integer arguments must match the Python callable contract.
         # JSON Schema otherwise accepts 1.0, which reaches tools as a float.
-        validator = validators.extend(Draft7Validator, type_checker=
-            Draft7Validator.TYPE_CHECKER.redefine('integer', lambda checker, value: type(value) is int))
+        validator = _strict_integer_validator_class()
         for error in validator(schema).iter_errors(params):
             if error.validator == 'additionalProperties' and isinstance(error.instance, dict):
                 unknown = sorted(k for k in error.instance if k not in error.schema.get('properties', {})
@@ -936,8 +944,8 @@ def _tool_search_haystack(tool) -> str:
     description=(
         "搜索可用工具。当当前工具列表中没有需要的工具时，"
         "用关键词搜索所有已注册工具的名称和描述，返回匹配结果。"
-        "返回全部匹配工具、总数与返回数，以及同源完整说明和真实参数合同。"
-        "下次请求可提供发现的工具；搜索本身不授予执行权限。"
+        "返回全部匹配工具、总数、返回数、至多200字符的说明及截短标记。"
+        "下次请求可提供获准工具及其正式参数合同；搜索本身不授予执行权限。"
     ),
     schema_overrides={
         "keyword": {"description": "搜索关键词（中文或英文）"},
@@ -971,11 +979,11 @@ def tool_search(keyword: str) -> str:
             score += 2 * hit_tokens
             score += 1 if kw in (tool.description or "").lower() else 0
         if score > 0:
+            description = tool.description or ""
             matches.append({
                 "name": tool.name,
-                "description": tool.explanation(),
-                "description_truncated": False,
-                "tool_parameters": tool.argument_schema(),
+                "description": description[:200],
+                "description_truncated": len(description) > 200,
                 "relevance": score,
             })
 

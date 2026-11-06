@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: statistics. Shared fixtures have one owner."""
 from data_agent.agent.publication.contracts import encode
@@ -244,7 +245,7 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     if prior_message:
         from data_agent.session.history import save_session
         loop.messages.append({"role":"user","content":content,"request_id":"msg_prior_accounting"})
-        save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v3"},merge_protect=False)
+        save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop.client=AppClient(loop,"ask_user_question",{"question":"确认账面计算公式","options":[],"measurement_mapping":encode(mapping)})
     if streaming:
         events=list(loop.stream_turn(content))
@@ -351,7 +352,7 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
     assert result["success"]
     child_id=result["session_id"]
     saved=load_session(child_id)
-    assert saved["publication_schema"]=="answer_bindings.v3"
+    assert saved["publication_schema"]==CURRENT_ANSWER_SCHEMA
     assert saved["forked_from"]==loop.session_id and saved["data_file"]==""
     require_writable(child_id)
     assert any(b["session_id"]==child_id for b in list_branches(loop.session_id))
@@ -369,7 +370,7 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
         current=snapshot_for_turn(child);host=current.as_dict()
         assert host["claims"]==[] and host["mode"]=="consultation"
         rid=host["requirements"][0]["id"]
-        raw=encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[rid],"parts":[{"kind":"text","purpose":"knowledge","text":"相关关系不能独自识别因果。","claim_refs":[]}]}]})
+        raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[rid],"parts":[{"kind":"text","purpose":"knowledge","text":"相关关系不能独自识别因果。","claim_refs":[]}]}]})
         text,error=publish(child,raw);assert error is None and commit(child,{"role":"assistant"},text) is None
         assert read_answer(child_id,load_session(child_id)["messages"][-1]["answer_ref"])["source_snapshot"]["claims"]==[]
         assert load_session(child_id)["forked_from"]==loop.session_id
@@ -643,7 +644,7 @@ def test_actual_data_export_binds_immutable_current_download_and_not_analysis(en
     values=pd.read_csv(file) if fmt=="csv" else pd.read_json(file) if fmt=="json" else pd.read_excel(file)
     assert len(values)==12 and values["amount"].sum()==180
     snap=snapshot_for_turn(loop);assert snap.as_dict()["requirements"][0]["artifact_ids"]
-    host=snap.as_dict();raw=encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[host["requirements"][0]["id"]],"parts":[{"kind":"artifact","ref":a["id"]} for a in host["artifacts"]]}]})
+    host=snap.as_dict();raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[host["requirements"][0]["id"]],"parts":[{"kind":"artifact","ref":a["id"]} for a in host["artifacts"]]}]})
     body,error=publish(loop,raw);assert error is None
     assert commit(loop,{"role":"assistant"},body) is None
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
@@ -673,7 +674,7 @@ def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
     else:
         _,result=execute(loop,"export_data",{"name":"orders","path":"output/current.csv"})
         snap=snapshot_for_turn(loop)
-        host=snap.as_dict();raw=encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[host["requirements"][0]["id"]],"parts":[{"kind":"artifact","ref":a["id"]} for a in host["artifacts"]]}]})
+        host=snap.as_dict();raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[host["requirements"][0]["id"]],"parts":[{"kind":"artifact","ref":a["id"]} for a in host["artifacts"]]}]})
         body,error=publish(loop,raw);assert error is None
         if fault=="tampered_download": (cfg.sessions_resolved.parent/result["artifact_path"]).write_text("tampered",encoding="utf-8")
         else:
@@ -687,15 +688,58 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures,P4_REQUESTS
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
+    import csv
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent));loop.client=client;loop.auxiliary_llm_client=client
+    actual_sdk=[];original_next=client._next
+    def observed_next(marker,messages,system=None,tools=None):
+        offered=json.loads(json.dumps(tools))
+        response=original_next(marker,messages,system,tools)
+        actual_sdk.append({'offered':offered,'calls':[{'id':c.id,'name':c.name,
+            'arguments':json.loads(json.dumps(c.arguments))} for c in response.tool_calls]})
+        return response
+    client._next=observed_next
     events=list(loop.stream_turn("【INTENT-02】"+P4_REQUESTS["INTENT-02"][0]))
     assert not [e for e in events if e["type"] in {"error","suspended"}],events
     roots=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root') and r.get('original_text')=='【INTENT-02】'+P4_REQUESTS['INTENT-02'][0]]
     assert len(roots)==1
-    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['tool_search','load_data','start_analysis','export_data']
-    assert loop.context.analysis_state.tool_receipts[0]['arguments']=={'keyword':'load_data'}
+    receipts=loop.context.analysis_state.tool_receipts
+    assert [r['tool_name'] for r in receipts]==['tool_search','load_data','start_analysis','tool_search','export_data']
+    assert [r['arguments'] for r in receipts]==[
+        {'keyword':'加载数据文件到工作空间，自动执行类型清洗、数据概览和洞察扫描。'},
+        {'source':'F-SALES.csv','name':'f_sales'}, {'datasets':['f_sales']},
+        {'keyword':'导出csv'}, {'name':'f_sales','path':'output/current.csv','fmt':'csv'}]
+    calls=[c for row in actual_sdk for c in row['calls'] if c['name']!='submit_answer']
+    assert [(c['name'],c['arguments']) for c in calls]==[(r['tool_name'],r['arguments']) for r in receipts]
+    assert all(c['name'] in {(t.get('function') or t)['name'] for t in row['offered']} for row in actual_sdk for c in row['calls'])
+    stored=load_session(loop.session_id)
+    paired=[m for m in stored['messages'] if m.get('role')=='tool']
+    assert len(calls)==len(paired)==5 and [c['id'] for c in calls]==[m['tool_call_id'] for m in paired]
+    assert [c['name'] for c in calls]==[m['name'] for m in paired]
+    export_rounds=[(i,row) for i,row in enumerate(actual_sdk) if any(c['name']=='export_data' for c in row['calls'])]
+    assert len(export_rounds)==1
+    i,export_round=export_rounds[0]
+    assert i>0 and actual_sdk[i-1]['calls'][0]['name']=='tool_search' and actual_sdk[i-1]['calls'][0]['arguments']=={'keyword':'导出csv'}
+    assert 'export_data' not in {(t.get('function') or t)['name'] for t in actual_sdk[i-1]['offered']}
+    discovered=json.loads((cfg.sessions_resolved/loop.session_id/receipts[3]['detail_ref']['path']).read_text(encoding='utf-8'))
+    offered_export=next((t.get('function') or t) for t in export_round['offered'] if (t.get('function') or t)['name']=='export_data')
+    from data_agent.tools.registry import registry
+    assert offered_export['parameters']==registry.get('export_data').argument_schema()
+    assert 'tool_parameters' not in next(t for t in discovered['tools'] if t['name']=='export_data')
+    assert [step['method'] for step in loop.context.analysis_state.analysis_plan['method_plan']]==['export_data']
+    assert loop.context.turn_state.tool_calls==5 and loop.context.turn_state.budget.max_tool_calls==130
+    trace=[json.loads(line) for line in client.trace.path.read_text(encoding='utf-8').splitlines()]
+    assert sum(row['event']=='scripted_execution_authorization' for row in trace)==sum(row['event']=='scripted_semantic_audit' for row in trace)==1
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert answer["source_snapshot"]["artifacts"] and answer["requirement_outcomes"][0]["status"]=="answered"
+    assert answer['audit_status']=='reviewed'
+    artifact=answer['source_snapshot']['artifacts'][0]
+    assert len(answer['source_snapshot']['artifacts'])==1 and artifact['target']['tool']=='export_data'
+    assert artifact['target']['parameters']=={'name':'f_sales','path':'output/current.csv','fmt':'csv'}
+    raw=(cfg.sessions_resolved/loop.session_id/artifact['path']).read_bytes()
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==artifact['sha256']
+    assert raw==(cfg.sessions_resolved/loop.session_id/'output/current.csv').read_bytes()
+    rows=list(csv.DictReader(raw.decode('utf-8-sig').splitlines()))
+    assert len(rows)==12 and sum(int(r['amount']) for r in rows)==120
 

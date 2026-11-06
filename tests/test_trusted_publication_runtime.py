@@ -1,3 +1,5 @@
+from tests.support.publication_runtime import is_publication_review
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import has_numeric_literal
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: runtime. Shared fixtures have one owner."""
@@ -61,7 +63,7 @@ def test_pure_knowledge_remains_empty_facts_with_loaded_data(engine):
     snapshot=snapshot_for_turn(loop)
     assert snapshot.as_dict()["claims"]==[]
     rid=snapshot.as_dict()["requirements"][0]["id"]
-    body,error=publish(loop,encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[rid],"parts":[{"kind":"text","purpose":"knowledge","text":"回归描述变量间的条件关系，不证明因果。","claim_refs":[]}]}]}))
+    body,error=publish(loop,encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[rid],"parts":[{"kind":"text","purpose":"knowledge","text":"回归描述变量间的条件关系，不证明因果。","claim_refs":[]}]}]}))
     assert error is None and "回归" in body and loop._accepted_answer["audit_status"]=="reviewed"
 
 
@@ -538,7 +540,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
                 loop.context.workspace.add('orders',pd.DataFrame({'amount':[1,1]}));self.fired=True
             if not self.fired and status=='inconclusive' and terminal:
                 loop.context.analysis_state.evidence_records=[];self.fired=True
-            if not self.fired and status=='precommit_artifact' and '审核数据相关开放片段' in system:
+            if not self.fired and status=='precommit_artifact' and is_publication_review(system):
                 Path(loop.context.analysis_state.hypothesis_sets[0]['artifact_path']).write_text('{}',encoding='utf-8');self.fired=True
             return response
     model=Model();loop.client=loop.auxiliary_llm_client=model
@@ -578,9 +580,260 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     assert original_path.read_bytes()==original_bytes
 
 def _s3_distribution_id_save(name,value):
- import os
+ import hashlib,os
  from data_agent.config import get_config
  root=Path(os.environ.get('DATA_AGENT_S3_DISTRIBUTION_ID_EVIDENCE',str(get_config().sessions_resolved/'distribution_id_evidence')))
+ # A delegated original function and its own collected node may both write
+ # the same semantic capture name. Keep each actual pytest node's originals
+ # separate, while a duplicate within one node still fails open('x').
+ current=os.environ.get('PYTEST_CURRENT_TEST','').rsplit(' (',1)[0]
+ if current:root=root/('node_'+hashlib.sha256(current.encode('utf-8')).hexdigest())
  root.mkdir(parents=True,exist_ok=True)
  with (root/(name+'.json')).open('x',encoding='utf-8') as f:json.dump(value,f,ensure_ascii=False,indent=2,default=str)
 
+
+def test_distribution_capture_keeps_delegate_and_original_nodes_separate_without_overwrite(engine,tmp_path,monkeypatch):
+ import hashlib,os
+ root=tmp_path/'captures'
+ monkeypatch.setenv('DATA_AGENT_S3_DISTRIBUTION_ID_EVIDENCE',str(root))
+ # These are the actual two collected owners that reached the same capture
+ # in fullg3f01, not a second HTTP execution or a changed TopN oracle.
+ owners=[
+  'tests/test_publication_runtime_chart_axes.py::test_s3_business_tables_existing_real_app_boundaries[top_n-descending]',
+  'tests/test_publication_runtime_inference.py::test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export[descending]',
+ ]
+ payloads=[{'owner':owner,'value':.423456789012345} for owner in owners]
+ for owner,value in zip(owners,payloads):
+  monkeypatch.setenv('PYTEST_CURRENT_TEST',owner+' (call)')
+  _s3_distribution_id_save('normal_topn_descending',value)
+ captured=sorted(root.rglob('normal_topn_descending.json'))
+ assert len(captured)==2 and len({path.parent for path in captured})==2
+ assert all(path.resolve().is_relative_to(root.resolve()) for path in captured)
+ assert sorted(json.loads(path.read_text(encoding='utf-8'))['owner'] for path in captured)==sorted(owners)
+ originals={path:path.read_bytes() for path in captured}
+ for owner,value in zip(owners,payloads):
+  path=next(path for path in captured if json.loads(originals[path])['owner']==owner)
+  assert json.loads(originals[path])==value
+  monkeypatch.setenv('PYTEST_CURRENT_TEST',owner+' (teardown)')
+  with pytest.raises(FileExistsError):_s3_distribution_id_save('normal_topn_descending',{'overwritten':True})
+ assert {path:path.read_bytes() for path in captured}==originals
+
+
+
+def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_catalogue(engine, monkeypatch):
+    """Real saved AA reader/GET/SSE/export component; no two-turn/model/browser sign-off."""
+    from copy import deepcopy
+    from contextvars import Context
+    from html.parser import HTMLParser
+    import hashlib
+    import plotly.graph_objects as go
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    import data_agent.agent.publication.runtime as runtime
+    from data_agent.session.history import load_session, list_artifacts, session_charts_dir
+    from data_agent.session.public_messages import public_messages, assistant_replies, accepted_chart_artifacts
+    import data_agent.session.public_messages as projection
+    from data_agent.tools.visualization import _save_chart
+    from data_agent.tools.report import export_assistant_reply, export_conversation, _conversation_source
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.blueprints.chat import _feed_events
+    from data_agent.web.event_bus import EventQueue
+
+    loop, cfg = engine
+    sid = loop.session_id
+    monkeypatch.setattr(go.Figure, 'to_image', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('controlled first static failure')))
+    # Reuse the existing actual_chart_receipt setup, not a hand-built AcceptedAnswer.
+    request(loop, '画当前金额趋势', {'kind':'chart', 'scope':{'datasets':['orders']}}, kind='result')
+    execute(loop, 'create_chart', {'data':'orders', 'chart_type':'line', 'x_col':'day', 'y_col':'amount', 'purpose':'exploratory'})
+    snapshot = snapshot_for_turn(loop)
+    body, error = publish(loop, draft(snapshot))
+    assert error is None and commit(loop, {'role':'assistant'}, body) is None
+    saved = load_session(sid)
+    message = saved['messages'][-1]
+    answer = read_answer(sid, message['answer_ref'])
+    selected, = answer['artifact_refs']
+    selected_path = cfg.sessions_resolved / sid / selected['path']
+    public_path = 'sessions/' + sid + '/' + selected['path']
+    expected = [{key:selected[key] for key in ('id','type','description','sha256')} | {'path':public_path}]
+    assert answer['body'] == body == message['content']
+    assert message['answer_sha256'] == answer['content_sha256']
+    assert message['answer_ref']['sha256'] == 'sha256:' + hashlib.sha256((cfg.sessions_resolved/sid/message['answer_ref']['path']).read_bytes()).hexdigest()
+    # Real owned, registered extra chart has no selected AA authority.
+    _save_chart(go.Figure(go.Scatter(x=[1,2], y=[901,902])), 'Unselected catalogue chart',
+                {'title':'Unselected catalogue chart','purpose':'exploratory','validation_status':'valid'})
+    catalogue = list_artifacts(sid)
+    unselected, = [r for r in catalogue if r['type']=='chart' and r['path'] != public_path]
+    original_charts = {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in session_charts_dir(sid).iterdir() if p.is_file()}
+    original_receipts = deepcopy(loop.context.analysis_state.tool_receipts)
+    _, source = _conversation_source(sid, True)
+    reads = []
+    helper_calls = []
+    def observed_artifacts(item, owner_sid):
+        helper_calls.append((owner_sid, deepcopy(item.get('answer_ref')), item.get('content')))
+        return accepted_chart_artifacts(item, owner_sid)
+    original_read = runtime.read_answer
+    def observed_read(session_id, reference):
+        reads.append((session_id, deepcopy(reference)))
+        return original_read(session_id, reference)
+    with monkeypatch.context() as local:
+        local.setattr(runtime, 'read_answer', observed_read)
+        local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
+        default_public = public_messages(saved['messages'], sid)
+        grouped = assistant_replies(saved['messages'], sid)
+        assert reads == [] and all('accepted_artifacts' not in row for row in default_public)
+        assert all('accepted_artifacts' not in row for row in grouped)
+        grouped_owner, = [row for row in grouped if row.get('answer_ref') == message['answer_ref']]
+        # Shared execute records a real receipt but appends no tool history.
+        # This actual saved AA therefore has no legacy Chart saved display path.
+        assert grouped_owner['chart_paths'] == [] and helper_calls == []
+        assert Context().run(accepted_chart_artifacts, message, sid) == expected
+        assert reads == [(sid, message['answer_ref'])]
+    assert _conversation_source(sid, True, source)[1] == source
+
+    # Truly cold GET: empty manager and detached Context, not the live workspace.
+    app = create_app()
+    app.config['agent_manager'] = AgentManager(client_factory=lambda **kw: object())
+    def cold_get():
+        with app.test_client() as http:
+            response = http.get('/api/sessions/' + sid)
+            assert response.status_code == 200
+            return response.get_json()
+    helper_calls.clear()
+    with monkeypatch.context() as local:
+        local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
+        cold = Context().run(cold_get)
+        assert helper_calls == [(sid, message['answer_ref'], body)]
+    owner, = [m for m in cold['messages'] if m.get('answer_ref') == message['answer_ref']]
+    assert owner['content'] == body and owner['accepted_artifacts'] == expected
+    assert app.config['agent_manager'].get(sid) is None
+
+    # Actual terminal feeder, replaying this persisted reply without a tool/model call.
+    queue = EventQueue()
+    helper_calls.clear()
+    with monkeypatch.context() as local:
+        local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
+        _feed_events(queue, loop, 'component-replay', iter([{'type':'text_delta','text':body,'reply_id':message['reply_id']}]))
+        assert helper_calls == [(sid, message['answer_ref'], body)]
+    packets = [(block.split('\n',1)[0][7:], json.loads(block.split('\ndata: ',1)[1])) for block in queue.iter() if block.startswith('event:')]
+    terminal, = [data for event,data in packets if event=='turn_end']
+    assert terminal['status']=='completed' and terminal['reply_id']==message['reply_id']
+    assert terminal['reply_content']==body and terminal['reply_artifacts']==expected
+    assert not any(event in {'tool_call','tool_result'} for event,_ in packets)
+    assert loop.context.analysis_state.tool_receipts == original_receipts
+
+    class Graphs(HTMLParser):
+        def __init__(self):super().__init__();self.graphs=[]
+        def handle_starttag(self, tag, attrs):
+            attrs=dict(attrs)
+            if 'plotly-graph-div' in attrs.get('class','').split():self.graphs.append(attrs['id'])
+    def exported_text(result):
+        assert result['status']=='exported', result
+        return (cfg.sessions_resolved.parent/result['artifact_path']).read_text(encoding='utf-8')
+    for format in ('html','markdown'):
+        helper_calls.clear()
+        with monkeypatch.context() as local:
+            local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
+            reply = exported_text(Context().run(export_assistant_reply, sid, format=format, reply_id=message['reply_id']))
+            assert helper_calls == [(sid, message['answer_ref'], body)]
+            helper_calls.clear()
+            with use_agent_context(loop.context):whole = exported_text(json.loads(export_conversation(format=format)))
+            assert helper_calls == []
+        if format=='html':
+            reply_graphs=Graphs();reply_graphs.feed(reply)
+            whole_graphs=Graphs();whole_graphs.feed(whole)
+            assert len(reply_graphs.graphs)==1 and reply_graphs.graphs[0] in whole_graphs.graphs
+            assert 'Unselected catalogue chart' not in reply
+            # Whole export retains its existing include-all-charts scope.
+            assert 'Unselected catalogue chart' in whole
+        else:
+            assert body in reply and body in whole
+            assert 'Unselected catalogue chart' not in reply and 'Unselected catalogue chart' in whole
+    helper_calls.clear()
+    with monkeypatch.context() as local:
+        local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
+        without_charts = exported_text(Context().run(export_assistant_reply, sid, format='html', reply_id=message['reply_id'], include_charts=False))
+        assert helper_calls == []
+        hidden_graphs=Graphs();hidden_graphs.feed(without_charts);assert hidden_graphs.graphs==[]
+    assert read_answer(sid,message['answer_ref']) == answer
+    assert original_charts == {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in session_charts_dir(sid).iterdir() if p.is_file()}
+
+    # Incoming projection fields cannot mint chart identity; saved original owns it.
+    injected = deepcopy(message);injected['accepted_artifacts']=[unselected]
+    projected, = public_messages([injected], sid, include_accepted_artifacts=True)
+    assert projected['accepted_artifacts']==expected and projected['content']==body
+    wrong_body = dict(message,content=body+' foreign body')
+    wrong_id = dict(message,answer_id='foreign-answer')
+    wrong_body_sha = dict(message,answer_sha256='sha256:'+'0'*64)
+    assert Context().run(accepted_chart_artifacts,wrong_body,sid)==[]
+    assert Context().run(accepted_chart_artifacts,wrong_id,sid)==[]
+    assert Context().run(accepted_chart_artifacts,wrong_body_sha,sid)==[]
+    # Preserve actual AA bytes/refSHA under an isolated foreign owner directory:
+    # it must reach the real saved session identity guard, not FileNotFound.
+    foreign_sid='foreign-session'
+    aa_raw=(cfg.sessions_resolved/sid/message['answer_ref']['path']).read_bytes()
+    foreign_aa=cfg.sessions_resolved/foreign_sid/message['answer_ref']['path']
+    foreign_aa.parent.mkdir(parents=True,exist_ok=True);foreign_aa.write_bytes(aa_raw)
+    assert 'sha256:'+hashlib.sha256(foreign_aa.read_bytes()).hexdigest()==message['answer_ref']['sha256']
+    foreign_refusals=[]
+    def observed_foreign_read(owner_sid, reference):
+        try:return original_read(owner_sid,reference)
+        except Exception as exc:
+            foreign_refusals.append((owner_sid,deepcopy(reference),getattr(exc,'code',None)))
+            raise
+    with monkeypatch.context() as local:
+        local.setattr(runtime,'read_answer',observed_foreign_read)
+        assert Context().run(accepted_chart_artifacts,message,foreign_sid)==[]
+    assert foreign_refusals==[(foreign_sid,message['answer_ref'],'answer_identity')]
+    assert foreign_aa.read_bytes()==aa_raw
+    manifest_path=cfg.sessions_resolved/sid/'artifacts.json'
+    manifest_raw=manifest_path.read_bytes()
+    try:
+        records=json.loads(manifest_raw)
+        records=[r for r in records if r['path']!=public_path]
+        manifest_path.write_text(json.dumps(records,ensure_ascii=False),encoding='utf-8')
+        assert Context().run(accepted_chart_artifacts,message,sid)==[]
+    finally:manifest_path.write_bytes(manifest_raw)
+    assert manifest_path.read_bytes()==manifest_raw
+    raw=selected_path.read_bytes()
+    try:
+        selected_path.write_bytes(raw+b' changed original')
+        assert Context().run(accepted_chart_artifacts,message,sid)==[]
+        invalid_owner, = [m for m in Context().run(cold_get)['messages'] if m.get('answer_ref')==message['answer_ref']]
+        assert invalid_owner['content']==body and invalid_owner['accepted_artifacts']==[]
+        invalid_queue=EventQueue()
+        helper_calls.clear()
+        with monkeypatch.context() as local:
+            local.setattr(projection,'accepted_chart_artifacts',observed_artifacts)
+            _feed_events(invalid_queue,loop,'component-stale-replay',iter([{'type':'text_delta','text':body,'reply_id':message['reply_id']}]))
+            assert helper_calls==[(sid,message['answer_ref'],body)]
+        invalid_packets=[(block.split('\n',1)[0][7:],json.loads(block.split('\ndata: ',1)[1])) for block in invalid_queue.iter() if block.startswith('event:')]
+        invalid_terminal,=[data for event,data in invalid_packets if event=='turn_end']
+        assert invalid_terminal['reply_content']==body and invalid_terminal['reply_artifacts']==[]
+        assert not any(event in {'tool_call','tool_result'} for event,_ in invalid_packets)
+        # This real saved AA has no tool-log chart paths, so rejected selected
+        # metadata cannot obtain an embed from the unrelated catalogue chart.
+        invalid_export=Context().run(export_assistant_reply,sid,format='html',reply_id=message['reply_id'])
+        invalid_html=exported_text(invalid_export)
+        parsed=Graphs();parsed.feed(invalid_html);assert parsed.graphs==[]
+        selected_path.unlink()
+        assert Context().run(accepted_chart_artifacts,message,sid)==[]
+    finally:selected_path.write_bytes(raw)
+    assert Context().run(accepted_chart_artifacts,message,sid)==expected
+    assert read_answer(sid,message['answer_ref'])==answer
+    assert _conversation_source(sid,True,source)[1]==source
+    assert loop.context.analysis_state.tool_receipts==original_receipts
+    # The actual successful negative-case HTML export legitimately registers
+    # one new report. Every pre-existing manifest row stays exact and ordered.
+    previous_records=json.loads(manifest_raw)
+    current_records=json.loads(manifest_path.read_bytes())
+    assert current_records[:len(previous_records)]==previous_records
+    added_report,=current_records[len(previous_records):]
+    report_path=cfg.sessions_resolved.parent/invalid_export['artifact_path']
+    assert report_path.is_file() and report_path.resolve().parent==(cfg.sessions_resolved/sid/'reports').resolve()
+    report_sha='sha256:'+hashlib.sha256(report_path.read_bytes()).hexdigest()
+    assert added_report['path']==invalid_export['artifact_path'] and added_report['path'] not in {r['path'] for r in previous_records}
+    assert added_report['type']=='conversation_html' and added_report['description']=='Assistant Reply'
+    assert added_report['sha256']==report_sha and added_report['id']=='artifact_'+hashlib.sha256((added_report['path']+report_sha).encode()).hexdigest()[:24]
+    assert set(added_report)=={'id','sha256','path','type','description','registered_at'} and isinstance(added_report['registered_at'],str) and added_report['registered_at']
+    assert report_path.read_text(encoding='utf-8')==invalid_html

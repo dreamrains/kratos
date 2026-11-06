@@ -1,3 +1,5 @@
+from tests.support.publication_runtime import is_publication_review
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.publication_runtime import audit_execution_errors
 from tests.support.publication_runtime import published_refs
 from tests.support.rendered_text import has_numeric_literal
@@ -23,13 +25,16 @@ def _s3_original_authorization(model,messages,tools,*,permitted):
     """A named original-input oracle on the real independent typed call."""
     assert is_authorization_request(tools)
     value=json.loads(messages[-1]['content'])
-    assert value['schema']=='request_execution_authorization.v1'
+    assert value['schema']=='request_execution_authorization.v2'
     model.authorization_requests.append(deepcopy(value))
     return authorization_response(value,permitted=permitted)
 
 
 class _S3OriginalScopeProxy:
  active=None
+ def chat_once(self, messages, system='', response_format=None, **kwargs):
+     assert response_format == {'type': 'json_object'}
+     return self.chat(messages, system=system, **kwargs)
  def chat(self,*a,**kw):return self.active.chat(*a,**kw)
  def stream_chat_structured(self,*a,**kw):return self.active.stream_chat_structured(*a,**kw)
 
@@ -39,10 +44,14 @@ class _S3OriginalScopeFollowup(NativeRewriteModel):
  def __init__(self,text,answer):
   super().__init__();self.text=text;self.answer=answer
  def chat(self,messages,system='',**kw):
+  from tests.support.fixed_compaction import fixed_compaction_response
+  _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+  if _summary_response is not None:
+      return _summary_response
   if is_authorization_request(kw.get('tools')):
       # The original followup explicitly asks for exact re-delivery, no compute.
       return _s3_original_authorization(self,messages,kw['tools'],permitted=())
-  if '审核数据相关开放片段' in system:return super().chat(messages,system,**kw)
+  if is_publication_review(system):return super().chat(messages,system,**kw)
   from data_agent.llm.client import Response,ToolCall
   view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
   slots=[slot for slot,answer in view['answer_slots'].items() if answer==self.answer]
@@ -422,6 +431,10 @@ def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_m
  monkeypatch.setattr(AgentLoop,'_prepare_analysis_turn',prepare)
  class FinalizationModel(_S3OriginalBudgetModel):
   def chat(self,messages,system='',tools=None,**kw):
+   from tests.support.fixed_compaction import fixed_compaction_response
+   _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+   if _summary_response is not None:
+       return _summary_response
    names={(t.get('function') or t)['name'] for t in tools or []}
    if '<accepted_answer_contract>' in system and names and names<={'submit_answer','rewrite_answer'}:
     self.observe(messages,system,tools)
@@ -490,7 +503,7 @@ def test_distribution_business_table_actual_direct_and_registry(engine,route):
  from data_agent.agent.publication.contracts import encode
  loop,cfg=engine;loop.context.workspace.add('orders',pd.DataFrame({'amount':[1.,2.,3.,4.]}));scope={'datasets':['orders'],'metrics':['amount']};request(loop,'交付amount完整分布统计',{'kind':'table','scope':scope});args={'name':'orders','columns':'amount'}
  binding=loop._capture_tool_execution_binding('distribution_analysis',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
- result=registry.execute('distribution_analysis',args) if route=='registry' else distribution_analysis(**args);text=result.summary if hasattr(result,'summary') else result;data=result.data if hasattr(result,'data') and result.data else json.loads(text);loop._record_turn_tool_result('distribution_analysis',text,args,'display_'+route,data,execution_binding=binding);host=snapshot_for_turn(loop);body,error=publish(loop,encode({'schema':'answer_bindings.v3','sections':[]}));a=loop._accepted_answer;table=next(c for c in a['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['amount']);_s3_distribution_id_save("distribution_"+route,{'tool_result':data,'answer':a,'body':body,'source_table':table,'raw_structure_visible':'"quantile_interpolation"' in body and '"normality_test"' in body,'provider_calls':0,'display_implemented':True})
+ result=registry.execute('distribution_analysis',args) if route=='registry' else distribution_analysis(**args);text=result.summary if hasattr(result,'summary') else result;data=result.data if hasattr(result,'data') and result.data else json.loads(text);loop._record_turn_tool_result('distribution_analysis',text,args,'display_'+route,data,execution_binding=binding);host=snapshot_for_turn(loop);body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[]}));a=loop._accepted_answer;table=next(c for c in a['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['amount']);_s3_distribution_id_save("distribution_"+route,{'tool_result':data,'answer':a,'body':body,'source_table':table,'raw_structure_visible':'"quantile_interpolation"' in body and '"normality_test"' in body,'provider_calls':0,'display_implemented':True})
  assert error is None and table['value']['mean']==2.5 and [table['value']['quantiles'][k] for k in ['min','25%','50%','75%','max']]==[1.,1.75,2.5,3.25,4.]
  assert '"quantile_interpolation"' not in body and '"normality_test"' not in body
  assert '总体标准差' in body and '1.75' in body and '0.9718770585603881' in body and '未拒绝正态性' in body
@@ -564,15 +577,19 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
     class Model(_NativeProductModel):
         second=False;continued=False
         def chat(self,messages,system='',tools=None,**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             if is_authorization_request(tools):
                 permitted=(('tool_search','continue_analysis','compare_periods') if self.second else
                     ('load_data','tool_search','start_analysis','ask_user_question','compare_periods'))
                 return _s3_original_authorization(self,messages,tools,permitted=permitted)
-            if '审核数据相关开放片段' not in system and self.second and not self.continued:
+            if not is_publication_review(system) and self.second and not self.continued:
                 self.continued=True;self.bind_new_business=False
                 self.actions=[('continue_analysis',{}),('compare_periods',{'name':'experiment','date_col':'day','metrics':'amount','period_a':params['period_a'],'period_b':params['period_b']})]
             response=super().chat(messages,system=system,tools=tools,**kw)
-            if '审核数据相关开放片段' not in system and response.tool_calls[0].name=='submit_answer':
+            if not is_publication_review(system) and response.tool_calls[0].name=='submit_answer':
                 from tests.support.publication_runtime import public_product_slots
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 slots=public_product_slots(view,_comparison_products('experiment'))
@@ -651,8 +668,12 @@ def test_s3_normal_workbench_eight_facts_and_pending_gap_keep_one_accepted_answe
     specs=[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":q,**({"metrics":["amount"]} if q!="rows" else {})}} for q in expected]
     class Model(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             response=super().chat(messages,system=system,tools=tools,**kw)
-            if '审核数据相关开放片段' not in system and response.tool_calls and response.tool_calls[0].name=='submit_answer':
+            if not is_publication_review(system) and response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 selected=[slot for slot,p in view['product_slots'].items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('statistic') in expected]
                 assert len(selected)==8
@@ -804,11 +825,15 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
     class Model(_NativeProductModel):
         replacing=False;reconfigured=False;next_scope=None
         def chat(self,messages,system='',**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             if is_authorization_request(kw.get('tools')):
                 permitted=(('load_data','tool_search','replace_current_analysis_source','ask_user_question','compare_periods') if self.replacing else
                     ('load_data','tool_search','start_analysis','ask_user_question','compare_periods'))
                 return _s3_original_authorization(self,messages,kw['tools'],permitted=permitted)
-            if '审核数据相关开放片段' not in system and self.replacing and not self.reconfigured:
+            if not is_publication_review(system) and self.replacing and not self.reconfigured:
                 self.reconfigured=True;self.bind_new_business=False
                 self.actions=[('replace_current_analysis_source',{'data':'experiment','replacement':'experiment_v2'}),('ask_user_question',dict(question,necessary_scope=encode(self.next_scope))),('compare_periods',dict(self.args))]
             return super().chat(messages,system=system,**kw)
@@ -1008,13 +1033,17 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
     class Model(_NativeProductModel):
         phase=1;cost_asked=False;window_asked=False;reconfigured=False
         def chat(self,messages,system="",**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             if is_authorization_request(kw.get('tools')):
                 # Original phase1 says the common cost choice must be answered first.
                 # It receives only its pending full-scope question, no execution grant.
                 permitted=(('ask_user_question',) if self.phase==1 else
                     ('load_data','tool_search','start_analysis','ask_user_question','compare_periods'))
                 return _s3_original_authorization(self,messages,kw['tools'],permitted=permitted)
-            if '审核数据相关开放片段' not in system:self.observe_loaded_uploads(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
+            if not is_publication_review(system):self.observe_loaded_uploads(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
             if self.phase==1 and not self.cost_asked:
                 self.cost_asked=True;self.calls.append("ask_cost")
                 source=json.loads(system.split('</accepted_answer_contract>\n',1)[1])['request_source']['message_ref']

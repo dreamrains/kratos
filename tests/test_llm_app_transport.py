@@ -1,5 +1,6 @@
 """Main LLMClient raw sync/fragmented-stream boundary through normal app endpoints."""
 from __future__ import annotations
+from tests.support.publication_runtime import is_publication_review
 
 import hashlib
 import io
@@ -21,16 +22,19 @@ class RawTransport:
         messages = list(kwargs['messages'])
         system = messages.pop(0)['content'] if messages and messages[0]['role'] == 'system' else ''
         response = self.model.chat(messages, system=system, tools=kwargs.get('tools'))
-        if self.fault == 'malformed_arguments' and '审核数据相关开放片段' in system:
+        if self.fault == 'malformed_arguments' and is_publication_review(system):
             # Fixed external review of this injected failure. A successful
             # upload effect does not fulfill the original request for a mean.
             request = json.loads(messages[-1]['content'])
             kinds = {p['part_id']: p['kind'] for p in request['parts']}
-            for decision in response.tool_calls[0].arguments['coverage'].values():
+            document = json.loads(response.text)
+            for decision in document['coverage'].values():
                 decision.update(disposition='reject', reason='The required mean has not been computed; the input operation alone is insufficient.')
+            from data_agent.llm.client import Response
+            response = Response(text=json.dumps(document, ensure_ascii=False))
         from tests.support.execution_authorization import is_authorization_request
         purpose=('execution_authorization' if is_authorization_request(kwargs.get('tools')) else
-                 'publication_review' if '审核数据相关开放片段' in system else 'main')
+                 'publication_review' if is_publication_review(system) else 'main')
         self.calls.append({'purpose':purpose,'stream': bool(kwargs.get('stream')), 'num_retries': kwargs['num_retries'],
                            'tools': [c.name for c in response.tool_calls]})
         raw_calls = [NS(id=c.id, function=NS(name=c.name, arguments=json.dumps(c.arguments, ensure_ascii=False))) for c in response.tool_calls]

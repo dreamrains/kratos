@@ -1,0 +1,53 @@
+def _code_identity(value):
+    """Complete code data, independent of object sharing/reference counts."""
+    from types import CodeType
+    import struct
+    if isinstance(value, CodeType):
+        names = ('co_argcount', 'co_posonlyargcount', 'co_kwonlyargcount',
+            'co_nlocals', 'co_stacksize', 'co_flags', 'co_code', 'co_consts',
+            'co_names', 'co_varnames', 'co_filename', 'co_name', 'co_qualname',
+            'co_firstlineno', 'co_linetable', 'co_exceptiontable',
+            'co_freevars', 'co_cellvars')
+        return ['python_code_contract.v1',
+            {name: _code_identity(getattr(value, name)) for name in names}]
+    if value is None:
+        return ['none']
+    if value is Ellipsis:
+        return ['ellipsis']
+    if type(value) is bool:
+        return ['bool', value]
+    if type(value) is int:
+        return ['int', hex(value)]
+    if type(value) is float:
+        return ['float64', struct.pack('>d', value).hex()]
+    if type(value) is complex:
+        return ['complex128', struct.pack('>dd', value.real, value.imag).hex()]
+    if type(value) is str:
+        return ['str_utf8_surrogatepass', value.encode('utf-8', 'surrogatepass').hex()]
+    if type(value) is bytes:
+        return ['bytes', value.hex()]
+    if type(value) is tuple:
+        return ['tuple', [_code_identity(item) for item in value]]
+    if type(value) is frozenset:
+        return ['frozenset', sorted((_code_identity(item) for item in value), key=encode)]
+    if type(value) is slice:
+        return ['slice', [_code_identity(value.start), _code_identity(value.stop), _code_identity(value.step)]]
+    # A future unsupported constant cannot silently lose identity fields.
+    raise TypeError('Unsupported executable code constant: ' + type(value).__name__)
+
+
+def _tool_contract(definition):
+    def owner(callable_value):
+        if callable_value is None:
+            return None
+        value = getattr(callable_value, '__func__', callable_value)
+        code = getattr(value, '__code__', None)
+        if code is None:
+            code = getattr(getattr(type(value), '__call__', None), '__code__', None)
+        return {'module': getattr(value, '__module__', type(value).__module__),
+                'qualname': getattr(value, '__qualname__', type(value).__qualname__),
+                'code_sha256': hashlib.sha256(encode(_code_identity(code)).encode('utf-8')).hexdigest() if code is not None else None}
+    capability = definition.capability
+    return {'definition': definition.to_llm_schema(), 'origin': definition.origin,
+            'capability': capability.to_dict() if capability is not None else None,
+            'owners': {name: owner(getattr(definition, name)) for name in ('func', 'declare', 'input_fields')}}

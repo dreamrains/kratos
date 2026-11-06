@@ -26,6 +26,7 @@ NON_TEST_SUPPORT_MODULES = {
     "tests/support/execution_authorization.py",  # Explicit offline permission oracle; no test functions or local grants.
     "tests/support/plan_inputs.py",  # Canonical history/goal setup shared by plan tests.
     "tests/support/rendered_text.py",  # Visible Markdown/table observer only; no test functions or exclusions.
+    "tests/support/fixed_compaction.py",  # Shared fixed summary transport; no test definitions or exclusions.
 }
 
 

@@ -1,0 +1,463 @@
+"""Exact completed delivery survives a real content-only continuation.
+
+The normal AgentLoop, native tools, audit, save and cold read are exercised.
+Fixed reviewers supply semantics; these tests do not claim Provider evidence.
+"""
+from copy import deepcopy
+import json
+
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+from tests.test_native_business_contracts import run, seed
+from tests.support.publication_runtime import _NativeProductModel
+
+
+class ContentOnlyContinuation(_NativeProductModel):
+    def __init__(self, content, *, missing_result=False, reject_text=False):
+        super().__init__('', None, None, None, [], [('continue_analysis', {})],
+            terminal_content=[{'purpose':'interpretation', 'text':content}], product_filters=[],
+            expected_root_kind='result' if missing_result else 'explanation',
+            expected_root_outcome='missing' if missing_result else 'satisfied',
+            expected_result_available=False if missing_result else None,
+            authorization_permissions=('continue_analysis',))
+        self.submissions = []
+        self.main_views = []
+        self.reject_text = reject_text
+
+    def chat(self, *args, **kwargs):
+        system = kwargs.get('system', args[1] if len(args)>1 else '')
+        if '</accepted_answer_contract>\n' in system:
+            self.main_views.append(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
+        response = super().chat(*args, **kwargs)
+        for call in response.tool_calls:
+            if call.name == 'submit_answer':
+                # The real failed journey submitted ONLY content. Do not let
+                # the shared fixture's product selection hide this seam.
+                call.arguments = {'content': deepcopy(self.terminal_content)}
+                call.raw_arguments = json.dumps(call.arguments, ensure_ascii=False)
+                self.submissions.append(deepcopy(call.arguments))
+        return response
+
+    def review_publication_part(self, request, part, decision):
+        if self.reject_text and part['kind'] == 'text':
+            decision.update(disposition='reject', reason='Authored false-current-prose rejection witness.')
+        return decision
+
+
+def completed_original(loop, cfg):
+    from data_agent.agent.publication.runtime import read_answer
+    seed(loop)
+    original = '请报告 orders 的 amount 合计，并保留原来源。'
+    run(loop, original, [('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})])
+    reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, reference)
+    owner = loop.context.analysis_state.active_business_requirement_id
+    outcome = next(o for o in answer['requirement_outcomes'] if o['requirement_id'] == owner)
+    assert outcome['status'] == 'answered' and answer['audit_status'] == 'reviewed'
+    products = [t for t in answer['render_trace'] if owner in t['requirement_ids']
+                and t['kind'] == 'claim' and t['disposition'] == 'accepted']
+    assert products and any(c['id'] == t['ref'] and c['value'] == 180
+        for t in products for c in answer['source_snapshot']['claims'])
+    path = cfg.sessions_resolved / loop.session_id / reference['path']
+    return original, owner, reference, answer, path.read_bytes()
+
+
+@pytest.mark.parametrize('followup', ['same_completed', 'new_missing_result', 'rejected_prose'])
+def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_request(engine, followup):
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    loop, cfg = engine
+    original, owner, reference, old, old_bytes = completed_original(loop, cfg)
+    current = ('继续，并报告尚未计算的 amount 中位数。' if followup == 'new_missing_result' else '好的，继续。')
+    prose = ('原合计为180；新增中位数尚未计算。' if followup == 'new_missing_result' else
+             '原合计为999。' if followup == 'rejected_prose' else '原合计为180；上一轮原请求已完成，本轮没有新增计算。')
+    model = ContentOnlyContinuation(prose, missing_result=followup == 'new_missing_result',
+        reject_text=followup == 'rejected_prose')
+    loop.client = loop.auxiliary_llm_client = model
+    result = loop.run_turn_structured(current)
+    state = loop.context.analysis_state
+    assert model.submissions == [{'content':[{'purpose':'interpretation','text':prose}]}], result
+    assert model.calls == ['continue_analysis'], result
+    assert len(model.audit_requests) == 1
+    completion = model.main_views[-1]['business_completion']
+    assert completion['business_requirement_id']==owner and completion['prior_requirements_complete'] is True
+    assert completion['requires_current_review']==[] and completion['current_request']==current
+    assert any(r['requirement_id']==owner and r['answer_id']==old['answer_id'] for r in completion['inherited_prior'])
+    latest = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert latest['answer_id'] != old['answer_id']
+    old_outcome = next(o for o in old['requirement_outcomes'] if o['requirement_id'] == owner)
+    assert next(o for o in latest['requirement_outcomes'] if o['requirement_id'] == owner) == old_outcome
+    inherited = next(r for r in latest['source_snapshot']['requirements'] if r['id'] == owner)['inherited_answer']
+    assert inherited['answer_ref'] == reference and inherited['source_snapshot_digest'] == old['snapshot_digest']
+    assert inherited['business_requirement_id'] == owner and inherited['outcome'] == old_outcome
+    assert inherited['support'] and inherited['products']
+    from data_agent.agent.publication.contracts import public_inherited_answer
+    original_inherited = deepcopy(inherited)
+    public = public_inherited_answer(inherited)
+    assert inherited == original_inherited and set(public) == {'answer_id','reply_id','content_sha256',
+        'source_snapshot_digest','business_requirement_id','requirement_id','source_turn','outcome','obligations'}
+    assert public['answer_id'] == old['answer_id'] and public['content_sha256'] == old['content_sha256']
+    assert public['outcome'] == old_outcome and public['obligations']
+    assert 'products' not in public and 'support' not in public
+    original_traces = {t['part_id']:t for t in old['render_trace']}
+    from data_agent.agent.publication.contracts import digest
+    for support in inherited['support']:
+        trace = original_traces[support['part_id']]
+        assert trace['disposition'] == 'accepted' and owner in trace['requirement_ids']
+        assert {k:support[k] for k in ('kind','ref','start','end')} == {k:trace.get(k) for k in ('kind','ref','start','end')}
+        assert support['rendered_sha256'] == (digest(trace['rendered_text']) if trace.get('rendered_text') is not None else None)
+        if 'obligation_checks' in support:
+            assert support['obligation_checks'] == trace['obligation_checks']
+    audit = model.audit_requests[0]
+    assert all(owner not in p['requirement_ids'] for p in audit['parts'] if p['kind'] == 'request')
+    assert any(p['kind'] == 'request' and p['text'] == current for p in audit['parts'])
+    assert not any(t['kind'] in {'claim','artifact','effect'} and t['disposition'] == 'accepted'
+                   for t in latest['render_trace'])
+    assert latest['artifact_refs'] == []  # inheritance never silently reselects products
+    new_outcomes = [o for o in latest['requirement_outcomes'] if o['requirement_id'] != owner]
+    assert new_outcomes and all((o['status'] == 'answered') == (followup == 'same_completed') for o in new_outcomes)
+    from data_agent.agent.publication.requirements import business_task_binding
+    unfinished = business_task_binding(loop.context, unfinished=True)
+    assert (owner in unfinished['task_ids']) == (followup != 'same_completed')
+    if followup == 'rejected_prose':
+        assert '999' not in latest['body']
+        assert any(t['kind']=='text' and t['disposition']=='reject' for t in latest['render_trace'])
+    assert read_answer(loop.session_id, reference) == old
+    assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == old_bytes
+    saved = load_session(loop.session_id)
+    old_message = next(m for m in saved['messages'] if m.get('answer_id') == old['answer_id'])
+    current_message = next(m for m in saved['messages'] if m.get('answer_id') == latest['answer_id'])
+    assert old_message['content'] == old['body'] and old_message['answer_ref'] == reference
+    assert current_message['content'] == latest['body']
+    assert current_message['reply_id'] != old_message['reply_id'] == inherited['reply_id']
+    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=old_message['reply_id'],
+        title='Original completed delivery', include_charts=False)
+    assert not exported.get('error'), exported
+    assert read_answer(loop.session_id, reference) == old
+
+
+def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatch):
+    from contextvars import Context
+    from hashlib import sha256
+    from data_agent.agent import loop as loop_module
+    import pandas as pd
+    from data_agent.agent.publication.runtime import read_answer, snapshot_for_turn
+    from data_agent.agent.context import get_current_context, use_agent_context
+    from data_agent.session.workspace import persisted_receipt_identity_matches
+    from data_agent.web.agent_manager import AgentManager
+    loop, cfg = engine
+    monkeypatch.setattr(loop_module, '_interaction_mode', loop_module._interaction_mode)
+    _, owner, reference, old, old_bytes = completed_original(loop, cfg)
+    model = ContentOnlyContinuation('原合计为180；原请求已完成。')
+    loop.client = loop.auxiliary_llm_client = model
+    loop.run_turn_structured('好的，继续。')
+    before = snapshot_for_turn(loop)
+    assert next(r for r in before.as_dict()['requirements'] if r['id'] == owner).get('inherited_answer')
+    session = cfg.sessions_resolved / loop.session_id
+    backups = [path for path in (session/'data/orders.parquet', session/'data/orders.pkl') if path.is_file()]
+    assert len(backups)==1
+    backup, = backups
+    original_sha = sha256(backup.read_bytes()).hexdigest()
+    identity = loop.context.workspace._publication_data_identity('orders')
+    # An attempted source mutation inside synthesis must be refused.
+    assert loop.context.workspace.add('orders', pd.DataFrame({'amount':[900]})) == 'Error: synthesis_cannot_mutate_raw_data'
+    assert loop.context.workspace.persist_dataset(loop.session_id, 'orders') == 'Error: synthesis_cannot_mutate_raw_data'
+    assert loop.context.workspace.save_meta(loop.session_id) == 'Error: synthesis_cannot_mutate_raw_data'
+    assert loop.context.workspace._publication_data_identity('orders') == identity
+    assert sha256(backup.read_bytes()).hexdigest()==original_sha
+    assert persisted_receipt_identity_matches(loop.session_id, 'orders', identity)
+
+    # An external fault changes the actual persisted original. Recovery must
+    # reject the invalid backing file without granting the synthesis write.
+    read = pd.read_parquet if backup.suffix=='.parquet' else pd.read_pickle
+    tampered = read(backup)
+    assert tampered['amount'].sum()==180
+    tampered.loc[tampered.index[0], 'amount'] = 900
+    if backup.suffix=='.parquet':
+        tampered.to_parquet(backup)
+    else:
+        tampered.to_pickle(backup)
+    assert sha256(backup.read_bytes()).hexdigest()!=original_sha and read(backup).iloc[0]['amount']==900
+    assert not persisted_receipt_identity_matches(loop.session_id, 'orders', identity)
+    active_context = get_current_context()
+    assert active_context is loop.context
+
+    def cold_read():
+        manager = AgentManager(client_factory=lambda **_: object(), auxiliary_client_factory=object)
+        cold = manager.get_or_create(loop.session_id)
+        with use_agent_context(cold.context):
+            assert not cold.context.workspace._publication_dataset_exists('orders')
+            return snapshot_for_turn(cold)
+
+    after = Context().run(cold_read)
+    assert get_current_context() is active_context
+    changed = next(r for r in after.as_dict()['requirements'] if r['id'] == owner)
+    assert 'inherited_answer' not in changed and changed['gap']['status'] == 'evidence_insufficient'
+    assert after.digest != before.digest
+    assert read_answer(loop.session_id, reference) == old
+    assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == old_bytes
+
+
+def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
+    from data_agent.agent.publication.runtime import read_answer
+    loop, _ = engine
+    seed(loop)
+    first = _NativeProductModel('', 'orders', 'describe_dataset',
+        {'name':'orders','record_count':True,'sum_columns':[]}, [],
+        expected_result_available=False, expected_root_kind='result', expected_root_outcome='missing')
+    loop.client = loop.auxiliary_llm_client = first
+    loop.run_turn_structured('同时报告记录数和 amount 合计，两项缺一不可。')
+    state = loop.context.analysis_state
+    old = read_answer(loop.session_id,state.accepted_answers[-1])
+    owner = state.active_business_requirement_id
+    assert next(o for o in old['requirement_outcomes'] if o['requirement_id']==owner)['status'] != 'answered'
+    follow = ContentOnlyContinuation('本轮没有补算原缺少的合计。')
+    loop.client = loop.auxiliary_llm_client = follow
+    loop.run_turn_structured('好的，继续。')
+    answer = read_answer(loop.session_id,state.accepted_answers[-1])
+    assert answer['answer_id'] != old['answer_id'] and len(follow.audit_requests)==1
+    assert any(owner in p['requirement_ids'] for p in follow.audit_requests[0]['parts'] if p['kind']=='request')
+    assert 'inherited_answer' not in next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
+    assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status'] != 'answered'
+
+
+class ExactContinuationRewrite(_NativeProductModel):
+    def __init__(self, answer):
+        super().__init__('', None, None, None, [], expected_root_kind='presentation',
+            authorization_permissions='none')
+        self.answer = answer
+
+    def chat(self, messages, system='', tools=None, **kwargs):
+        marker = '</accepted_answer_contract>\n'
+        if marker not in system:
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+        from data_agent.llm.client import Response, ToolCall
+        view = json.loads(system.split(marker,1)[1])
+        slots = [slot for slot, aid in view['answer_slots'].items() if aid == self.answer['answer_id']]
+        assert len(slots) == 1
+        return Response(tool_calls=[ToolCall('rewrite_exact_continuation','rewrite_answer',{
+            'source_answer':slots[0], 'audience':'plain', 'scope':'turn',
+            'content':[{'purpose':'interpretation','text':self.answer['body']}]
+        })])
+
+
+def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor(engine):
+    from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_canonical_history
+    loop, cfg = engine
+    _, owner, reference, old, old_bytes = completed_original(loop, cfg)
+    anchors = []
+    for prompt in ('好的，继续。','继续查看原结果。'):
+        model = ContentOnlyContinuation('原合计为180；本轮只复述原结果，不新增计算。')
+        loop.client = loop.auxiliary_llm_client = model
+        loop.run_turn_structured(prompt)
+        answer = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        anchors.append(next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)['inherited_answer'])
+        assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
+    model = ExactContinuationRewrite(answer)
+    loop.client = loop.auxiliary_llm_client = model
+    loop.run_turn_structured('仅将刚才的复述按原口径重新表述，不新增计算。')
+    rewritten = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert rewritten['answer_id'] != answer['answer_id'] and len(model.audit_requests)==1
+    anchors.append(next(r for r in rewritten['source_snapshot']['requirements'] if r['id']==owner)['inherited_answer'])
+    assert all(anchor == anchors[0] and anchor['answer_ref']==reference for anchor in anchors)
+    assert all(o['status']=='answered' for o in rewritten['requirement_outcomes']), rewritten['requirement_outcomes']
+    assert read_answer(loop.session_id,reference)==old
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==old_bytes
+
+    messages = list(load_canonical_history(loop.session_id).messages)
+    query = CanonicalAnswerOrigins(loop.context.analysis_state,
+        lambda ref: read_answer(loop.session_id, ref), sessions_root=cfg.sessions_resolved)
+    original_reply = next(i for i, m in enumerate(messages) if m.get('answer_ref') == reference)
+    later_reply = next(i for i, m in enumerate(messages)
+                       if m.get('answer_id') == answer['answer_id'] and m.get('answer_ref'))
+    assert any(origin.message == messages[later_reply] for origin in query.scan(messages))
+    original_source = next(r['source_turn'] for r in old['source_snapshot']['requirements'] if r['id'] == owner)
+    assert any(r['id'] == owner for r in answer['source_snapshot']['requirements'])
+    displaced = messages[:original_reply] + [messages[later_reply]] + messages[original_reply+1:later_reply] + messages[later_reply+1:]
+    assert not list(query.scan(displaced, request_sources={original_source}))
+
+
+def test_continuation_identity_separates_original_duties_from_execution_progress():
+    from data_agent.agent.publication.contracts import continuation_requirement_identity
+    original = {'id':'original', 'text':'报告原 amount 合计。', 'source_turn':'request1',
+        'source_request':'报告原 amount 合计。', 'withdrawn':False, 'request_root':True,
+        'claim_ids':['sum1'], 'artifact_ids':[], 'effect_ids':[], 'open_purposes':[],
+        'execution_boundary':{'source_message_ref':'request1','status':'rejected','error_code':'sdk_rejected'},
+        'required_delivery_contracts':[{'id':'need1','requirement_id':'original','kind':'measurement',
+            'label':'原 amount 合计', 'scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}],
+        'required_delivery_refs':['need_owned_by_another_original'],
+        'business_context':{'owner_id':'original','original_request':'报告原 amount 合计。',
+            'source_data_identities':{'orders':{'version_id':'original_version'}},
+            'effective_changes':[], 'source_changes':[], 'hypothesis_sets':[]}}
+    progressed = deepcopy(original)
+    progressed.update(claim_ids=['sum1','sum2'], artifact_ids=['optional_chart'], effect_ids=['read2'],
+        open_purposes=['interpretation'], gap={'status':'not_computed','reason':'Optional later producer'},
+        pending_deliveries=[{'id':'optional_candidate'}])
+    progressed.pop('execution_boundary')
+    assert continuation_requirement_identity(progressed) == continuation_requirement_identity(original)
+    for field in ('required_delivery_contracts','required_delivery_refs'):
+        empty = deepcopy(original); empty[field] = []
+        absent = deepcopy(empty); absent.pop(field)
+        assert continuation_requirement_identity(empty) == continuation_requirement_identity(absent)
+        assert continuation_requirement_identity(absent) != continuation_requirement_identity(original)
+    for field in ('id','requirement_id','kind','label','scope'):
+        changed = deepcopy(original)
+        changed['required_delivery_contracts'][0][field] = (
+            {'datasets':['orders'],'metrics':['amount'],'quantity':'mean'} if field == 'scope' else 'changed')
+        assert continuation_requirement_identity(changed) != continuation_requirement_identity(original), field
+    changed = deepcopy(original)
+    changed['business_context']['source_data_identities']['orders']['version_id'] = 'replacement_version'
+    assert continuation_requirement_identity(changed) != continuation_requirement_identity(original)
+
+
+@pytest.mark.parametrize('fault', ['owner','duplicate','producer_id','refs_overlap'])
+def test_required_delivery_projection_is_strictly_an_original_contract(fault):
+    from data_agent.agent.publication.contracts import HostSnapshot, ContractError
+    delivery = {'id':'need1','requirement_id':'original','kind':'measurement','label':'原 amount 合计',
+        'scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}
+    requirement = {'id':'original','text':'报告原 amount 合计。','source_turn':'request1',
+        'source_request':'报告原 amount 合计。','request_root':True,
+        'claim_ids':[],'artifact_ids':[],'open_purposes':[],'gap':None,'withdrawn':False,
+        'required_delivery_contracts':[deepcopy(delivery)]}
+    arguments = dict(session_id='original_session',turn_id='request1',history_revision=1,
+        requirement_revision=1,mode='analysis',requirements=[requirement],claims=[],artifacts=[],data_identities={})
+    # A definition exists before any produced claim; a producer ID cannot be
+    # smuggled into it or substituted for the original owning requirement.
+    assert HostSnapshot.freeze(**arguments).as_dict()['requirements'][0]['required_delivery_contracts']==[delivery]
+    if fault=='owner':requirement['required_delivery_contracts'][0]['requirement_id']='another_original'
+    elif fault=='duplicate':requirement['required_delivery_contracts'].append(deepcopy(delivery))
+    elif fault=='producer_id':requirement['required_delivery_contracts'][0]['claim_ids']=['later_product']
+    else:requirement['required_delivery_refs']=['need1']
+    with pytest.raises(ContractError):
+        HostSnapshot.freeze(**arguments)
+
+
+def completed_confirmed_original(engine, monkeypatch):
+    """The required result is selected durably before the first producer runs."""
+    from data_agent.agent import loop as loop_module
+    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.test_native_business_contracts import PublicModel
+    loop, cfg = engine
+    seed(loop)
+    monkeypatch.setattr(loop_module, '_interaction_mode', 'web')
+    original = '报告 orders 全表 amount 合计；先确认此必要口径，再执行。'
+    scope = {'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
+    model = PublicModel([('start_analysis',{'datasets':['orders']}),
+        ('ask_user_question',{'question':'确认原 amount 合计口径后执行。'}),
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
+    model.content = original
+    model.necessary_scope_proposal = {'results':[{'source_ref':'$original_message',
+        'meaning':'orders 全表 amount 合计','scope':deepcopy(scope)}],
+        'explicit_limit_refs':['$original_message']}
+    loop.client = loop.auxiliary_llm_client = model
+    suspended = loop.run_turn_structured(original)
+    assert isinstance(suspended, SuspendedForConfirmation), suspended
+    assert 'describe_dataset' not in model.calls
+    record = loop._confirmation_runtime().checkpoint(loop.session_id)
+    result = loop.resume_turn(record.confirmation_id, 'confirm_scope', expected_version=record.version,
+        idempotency_key='complete_original_sum_scope')
+    state = loop.context.analysis_state
+    reference = deepcopy(state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, reference)
+    owner = state.active_business_requirement_id
+    requirement = next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
+    assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered', result
+    assert requirement['required_delivery_contracts'] == [{'id':requirement['necessary_scope']['results'][0]['need_id'],
+        'requirement_id':owner,'kind':'measurement','label':'orders 全表 amount 合计','scope':scope}]
+    assert requirement['claim_ids'] and answer['audit_status']=='reviewed'
+    original_bytes = (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    return owner, reference, answer, original_bytes, record
+
+
+class ContentOnlyContinuationWithProducer(ContentOnlyContinuation):
+    def __init__(self):
+        super().__init__('原 amount 合计仍为180；本轮另一次同口径读取不改变原已完成交付。')
+        self.actions.append(('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']}))
+        self.authorization_permissions = ('continue_analysis','describe_dataset')
+
+
+def test_completed_original_survives_another_real_same_scope_producer(engine, monkeypatch):
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.contracts import continuation_requirement_identity
+    from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
+    from data_agent.session.history import load_canonical_history
+    loop, cfg = engine
+    owner, reference, old, original_bytes, suspended_record = completed_confirmed_original(engine, monkeypatch)
+    prior = next(r for r in old['source_snapshot']['requirements'] if r['id']==owner)
+    model = ContentOnlyContinuationWithProducer()
+    loop.client = loop.auxiliary_llm_client = model
+    result = loop.run_turn_structured('好的，继续。')
+    latest = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    current = next(r for r in latest['source_snapshot']['requirements'] if r['id']==owner)
+    assert model.calls == ['continue_analysis','describe_dataset'], result
+    assert len(model.audit_requests)==1 and len(model.submissions)==1
+    assert set(prior['claim_ids']) < set(current['claim_ids'])
+    added = set(current['claim_ids']) - set(prior['claim_ids'])
+    old_products = {c['id']:c for c in old['source_snapshot']['claims']}
+    current_products = {c['id']:c for c in latest['source_snapshot']['claims']}
+    assert all(current_products[c]['value']==180 and current_products[c]['scope']==old_products[prior['claim_ids'][0]]['scope']
+        and current_products[c]['basis_refs'][0]['data_identities']==old_products[prior['claim_ids'][0]]['basis_refs'][0]['data_identities']
+        for c in added)
+    assert {current_products[c]['basis_refs'][0]['receipt_id'] for c in added}.isdisjoint(
+        c['basis_refs'][0]['receipt_id'] for c in old_products.values())
+    assert current['required_delivery_contracts']==prior['required_delivery_contracts']
+    assert continuation_requirement_identity(current)==continuation_requirement_identity(prior)
+    assert current['inherited_answer']['answer_ref']==reference
+    assert current['inherited_answer']['outcome']==next(o for o in old['requirement_outcomes'] if o['requirement_id']==owner)
+    assert next(o for o in latest['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
+    assert all(owner not in p['requirement_ids'] for p in model.audit_requests[0]['parts'] if p['kind']=='request')
+    assert not any(t['kind'] in {'claim','artifact','effect'} and t['disposition']=='accepted' for t in latest['render_trace'])
+    assert read_answer(loop.session_id,reference)==old
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_bytes
+
+    messages = list(load_canonical_history(loop.session_id).messages)
+    query = CanonicalAnswerOrigins(loop.context.analysis_state,
+        lambda ref: read_answer(loop.session_id, ref), sessions_root=cfg.sessions_resolved)
+    source = {prior['source_turn']}
+    origin, = query.scan(messages, request_sources=source)
+    assert origin.message['answer_ref']==reference and origin.message['reply_id']==current['inherited_answer']['reply_id']
+    index, = [i for i, message in enumerate(messages) if message.get('role')=='user'
+        and not message.get('request_id') and message.get('confirmation_display')]
+    raw = messages[index]['content']
+    confirmation, = [ref for ref in old['source_snapshot']['confirmation_refs']
+        if ref['confirmation_id']==suspended_record.confirmation_id]
+    terminal_header = f'<confirmation_response confirmation_id="{suspended_record.confirmation_id}" suspension_id="{suspended_record.confirmation_id}" version="{confirmation["record_version"]}">'
+    assert raw.startswith(terminal_header)
+    for header in (terminal_header.replace(f'version="{confirmation["record_version"]}"', f'version="{suspended_record.version}"'),
+            f'<confirmation_response suspension_id="{suspended_record.confirmation_id}">'):
+        compatible = deepcopy(messages)
+        compatible[index]['content'] = header + raw[len(terminal_header):]
+        recovered, = query.scan(compatible, request_sources=source)
+        assert recovered.message['answer_ref']==reference
+    for replacement in ('另一条没有规范请求身份的消息。', raw.replace('User answered: confirm_scope', 'User answered: revise_scope')):
+        invalid = deepcopy(messages)
+        invalid[index]['content'] = replacement
+        assert not list(query.scan(invalid, request_sources=source))
+    assert not list(query.scan(messages[:index]+[messages[index]]+messages[index:], request_sources=source))
+
+
+def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(engine, monkeypatch):
+    from data_agent.agent.publication.runtime import snapshot_for_turn, read_answer
+    from data_agent.agent.publication.contracts import continuation_requirement_identity
+    from tests.test_necessary_scope import answer as select_scope
+    from tests.test_necessary_scope_replacement import change_scope
+    loop, cfg = engine
+    owner, reference, old, original_bytes, record = completed_confirmed_original(engine, monkeypatch)
+    prior = next(r for r in old['source_snapshot']['requirements'] if r['id']==owner)
+    before_scope = prior['required_delivery_contracts'][0]['scope']
+    active, _, _ = change_scope(loop, record.confirmation_id, before_scope,
+        {'datasets':['orders'],'metrics':['amount'],'quantity':'mean'},
+        '把原 amount 合计必要项替换为 amount 均值，尚未补算。', turn_id='replace_completed_original_scope')
+    select_scope(loop,active,'confirm_scope')
+    current = next(r for r in snapshot_for_turn(loop).as_dict()['requirements'] if r['id']==owner)
+    assert current['required_delivery_contracts'][0]['id']==prior['required_delivery_contracts'][0]['id']
+    assert current['required_delivery_contracts'][0]['scope']['quantity']=='mean'
+    assert continuation_requirement_identity(current)!=continuation_requirement_identity(prior)
+    assert 'inherited_answer' not in current
+    assert read_answer(loop.session_id,reference)==old
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_bytes

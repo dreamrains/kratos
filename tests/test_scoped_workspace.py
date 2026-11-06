@@ -1341,7 +1341,8 @@ def test_execution_save_meta_serializes_only_scope_approved_dataset_details(
             workspace.save_meta("s1")
 
     payload = json.loads((tmp_path / "workspace_meta.json").read_text(encoding="utf-8"))
-    assert set(payload) == {"bound"}
+    from data_agent.session.workspace_metadata import workspace_metadata_datasets
+    assert set(workspace_metadata_datasets(payload)) == {"bound"}
     serialized = json.dumps(payload)
     assert "secret" not in serialized
     assert "secret_column" not in serialized

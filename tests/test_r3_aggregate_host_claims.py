@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.publication_runtime import audit_reasons
 """Current grouped frames keep source grain, methods and version identity."""
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
@@ -389,7 +390,7 @@ def _grouped(engine, *, dated=False):
 
 def _open_raw(snapshot,req,text):
     from data_agent.agent.publication.contracts import encode
-    return encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"claim","ref":cid} for cid in req["claim_ids"]]+[{"kind":"text","purpose":req["open_purposes"][0],"text":text,"claim_refs":req["claim_ids"]}]}]})
+    return encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"claim","ref":cid} for cid in req["claim_ids"]]+[{"kind":"text","purpose":req["open_purposes"][0],"text":text,"claim_refs":req["claim_ids"]}]}]})
 
 
 def _open(loop,snapshot,req,text):

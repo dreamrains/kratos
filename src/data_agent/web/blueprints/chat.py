@@ -20,6 +20,17 @@ def _token_usage(loop) -> dict | None:
     return request_budget_status(get_config(), loop.messages, getattr(loop,"_request_budget_estimate",None))
 
 
+def _restore_execution_workspace(manager, loop, turn_id, runs):
+    restore = getattr(manager, "restore_deferred_workspace", None)
+    if restore is not None:
+        try:
+            restore(loop)
+        except Exception:
+            if runs is not None:
+                runs.finish(loop.session_id, turn_id, "failed", reason="workspace_restore_failed")
+            raise
+
+
 def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
     """Drain a stream_turn/resume generator into the EventQueue (runs in background thread)."""
     def _pct_payload():
@@ -61,8 +72,12 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                     terminal_status = "failed"
             else:
                 notice = "；".join(filter(None, [notice, post_notice]))
-        loop._auto_save()
-        from data_agent.session.public_messages import assistant_replies
+        if getattr(loop, "_turn_consultation_isolated", False):
+            if terminal_status != "completed":
+                loop._auto_save(persist_workspace=False)
+        else:
+            loop._auto_save()
+        from data_agent.session.public_messages import assistant_replies, accepted_chart_artifacts
         from data_agent.session.history import load_session
         snapshot = load_session(loop.session_id) or {}
         replies = assistant_replies(snapshot.get("messages", []), loop.session_id)
@@ -75,10 +90,12 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             if len(owners) != 1:
                 raise ValueError("Replayed accepted reply identity is not unique")
             reply = owners[0]
+        reply_artifacts = accepted_chart_artifacts(reply, loop.session_id) if reply.get("answer_ref") else None
         state = runs.finish(loop.session_id, turn_id, terminal_status, notice=notice) if runs is not None else {}
         eq.put(SSEEvent("turn_end", {
             "session_id": loop.session_id, "turn_id": turn_id,
             "reply_id": reply.get("reply_id"), "reply_content": reply.get("content"),
+            "reply_artifacts": reply_artifacts,
             "status": terminal_status, "run_state": state, "execution_notice": notice, **_pct_payload(),
         }))
 
@@ -105,6 +122,11 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 if event["name"] in ("task_create", "task_update"):
                     eq.put(SSEEvent("task_update", {}))
             elif etype == "products_changed":
+                original = next((m['request_id'] for m in reversed(loop.messages)
+                                 if m.get('role') == 'user' and m.get('request_id')), None)
+                loop._web_inflight_product_owner = (turn_id, original)
+                if runs is not None:
+                    runs.products_changed(loop.session_id, turn_id)
                 eq.put(SSEEvent("products_changed", {"session_id": loop.session_id,
                     "turn_id": turn_id}))
             elif etype == "tool_issue":
@@ -184,9 +206,16 @@ def chat():
     session_id = data.get("session_id")
     model_id = data.get("model_id")
     upload_references = data.get("uploads", [])
+    consultation_only = data.get("consultation_only", False)
+    if type(consultation_only) is not bool:
+        return jsonify({"error": "仅咨询选项格式无效。"}), 400
+    if consultation_only and (upload_references != [] or not isinstance(message, str) or not message.strip()):
+        return jsonify({"error": "仅咨询需输入问题，且不能发送附件。"}), 422
 
     manager = current_app.config["agent_manager"]
-    agent_loop = manager.get_or_create(session_id=session_id, model_id=model_id)
+    open_deferred = getattr(manager, "get_or_create_deferred", None) if upload_references == [] else None
+    open_session = open_deferred or manager.get_or_create
+    agent_loop = open_session(session_id=session_id, model_id=model_id)
 
     turn_id = f"t_{uuid.uuid4().hex[:6]}"
     eq = EventQueue()
@@ -203,6 +232,9 @@ def chat():
     except SessionBusy as exc:
         return jsonify({"error": str(exc), "session_id": sid}), 409
 
+    if open_deferred is None:
+        _restore_execution_workspace(manager, agent_loop, turn_id, runs)
+    upload_turn_context = ""
     try:
         from data_agent.web.blueprints.uploads import (
             UploadBindingError,
@@ -211,8 +243,9 @@ def chat():
             ingest_bound_uploads,
         )
 
-        bound_uploads = bind_uploads_to_session(sid, upload_references)
-        upload_turn_context = ingest_bound_uploads(agent_loop, bound_uploads)
+        if not consultation_only:
+            bound_uploads = bind_uploads_to_session(sid, upload_references)
+            upload_turn_context = ingest_bound_uploads(agent_loop, bound_uploads)
     except (UploadBindingError, UploadIngestionError) as exc:
         if runs is not None:
             runs.finish(sid, turn_id, "failed", reason="upload_rejected")
@@ -227,11 +260,14 @@ def chat():
             "turn_id": turn_id,
             **(_token_usage(agent_loop) or {}),
         }))
-        stream = (
-            agent_loop.stream_turn(message, turn_context=upload_turn_context)
-            if upload_turn_context
-            else agent_loop.stream_turn(message)
-        )
+        stream_options = {}
+        if consultation_only:
+            stream_options["consultation_only"] = True
+        if upload_turn_context:
+            stream_options["turn_context"] = upload_turn_context
+        if open_deferred is not None and not consultation_only:
+            stream_options["prepare_execution"] = lambda: manager.restore_deferred_workspace(agent_loop)
+        stream = agent_loop.stream_turn(message, **stream_options)
         _feed_events(eq, agent_loop, turn_id, stream, runs=runs)
 
     t = threading.Thread(target=run_in_thread, daemon=True)
@@ -298,6 +334,8 @@ def resume_chat():
             clear()
     except SessionBusy as exc:
         return jsonify({"error": str(exc), "session_id": sid}), 409
+
+    _restore_execution_workspace(manager, agent_loop, turn_id, runs)
 
     def run_in_thread():
         eq.put(SSEEvent("turn_start", {

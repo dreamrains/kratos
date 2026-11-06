@@ -478,15 +478,19 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
         product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':'curve_readable','product_kind':kind}
             for kind in ('series','fit','scenario')],
         authorization_permissions=('tool_search','start_analysis','curve_fitting'))
-    loop.client=loop.auxiliary_llm_client=client
+    auxiliary=CurveReview('', 'curve_readable', 'curve_fitting', dict(arguments), [],
+        product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':'curve_readable','product_kind':kind}
+            for kind in ('series','fit','scenario')],
+        authorization_permissions=('tool_search','start_analysis','curve_fitting'))
+    loop.client=client;loop.auxiliary_llm_client=auxiliary
     events=list(loop.stream_turn(original_request))
     assert not [e for e in events if e['type'] in {'error','suspended'}]
     snapshot=loop._publication_service.snapshot; original=snapshot.as_dict()
     saved=load_session(loop.session_id); owner=saved['messages'][-1]
     answer=read_answer(loop.session_id,owner['answer_ref'])
     assert answer['requirement_outcomes'] and all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    assert answer['audit_status']=='reviewed' and len(client.audit_requests)==len(client.authorization_requests)==1
-    assert client.authorization_requests[0]['current_request']['text']==original_request
+    assert answer['audit_status']=='reviewed' and len(auxiliary.audit_requests)==len(auxiliary.authorization_requests)==1
+    assert auxiliary.authorization_requests[0]['current_request']['text']==original_request
     assert len(original['requirements'])==1 and original['requirements'][0]['request_root']
     assert original['requirements'][0]['text']==original_request
     assert answer['source_snapshot']==original and answer['body']==owner['content']
@@ -534,6 +538,36 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
     assert literal['value'] in visible_text(literal_body)
     assert not any(table and '模型族' in table[0] for table in table_rows(literal_body))
     assert snapshot.as_dict()==original
+
+    assert client is not auxiliary and loop.client is client and loop.auxiliary_llm_client is auxiliary
+    assert not client.audit_requests and not client.authorization_requests
+    final_products=[]
+    for claim in compound:
+        traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==claim['id'] and t['disposition']=='accepted']
+        assert traces
+        for trace in traces:
+            shown=answer['body'][trace['start']:trace['end']]
+            assert shown==trace['rendered_text'] and shown
+            cells=Cells();cells.feed(mistune.create_markdown(plugins=['table'])(shown))
+            assert all(value in cells.cells for value in leaves(claim['value']))
+        assert claim['target']['tool']=='curve_fitting' and claim['target']['dataset']=='curve_readable'
+        assert claim['target']['parameters']==arguments and not claim['target'].get('completion_gap')
+        final_products.append({'claim_id':claim['id'],'path':claim['basis_refs'][0]['result_path'],'traces':traces})
+    answer_raw=(cfg.sessions_resolved/loop.session_id/owner['answer_ref']['path']).read_bytes()
+    assert 'sha256:'+hashlib.sha256(answer_raw).hexdigest()==owner['answer_ref']['sha256'] and json.loads(answer_raw)==answer
+    assert answer['content_sha256']==owner['answer_sha256']=='sha256:'+hashlib.sha256(answer['body'].encode()).hexdigest()
+    from data_agent.tools.report import export_assistant_reply
+    exported=export_assistant_reply(loop.session_id,answer['body'],'md',reply_id=owner['reply_id'])
+    assert exported['status']=='exported' and exported['format']=='markdown'
+    markdown=cfg.sessions_resolved/loop.session_id/'reports'/exported['artifact_path'].split('/')[-1]
+    assert markdown.is_file()
+    markdown_raw=markdown.read_bytes();markdown_text=markdown_raw.decode('utf-8')
+    assert answer['body'].replace('\r\n','\n') in markdown_text.replace('\r\n','\n') and answer['answer_id'] in markdown_text
+
+    from pathlib import Path
+    import os
+    evidence=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
+    (evidence/'curve_stream_tables_complete.json').write_text(json.dumps(dict(session_id=loop.session_id,events=events,arguments=arguments,receipt=receipt,replay=replay,host=original,answer=answer,owner=owner,raw_sha256=hashlib.sha256(raw).hexdigest(),final_products=final_products,auxiliary_audit_requests=auxiliary.audit_requests,exported=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_raw),markdown_sha256=hashlib.sha256(markdown_raw).hexdigest(),scope='original actual stream_turn/full published curve tables; no HTTP/browser'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def test_s4_scalar_grouping_preserves_identity_owners_limits_and_body_positions(engine):

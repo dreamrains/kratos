@@ -79,7 +79,11 @@ def _session_record(session_dir: Path) -> dict[str, Any]:
     meta_path, workspace_path, analysis_path = (session_dir / "meta.json", session_dir / "workspace_meta.json", session_dir / "analysis_state.json")
     meta, workspace_meta, analysis_state = _read_json(meta_path), _read_json(workspace_path), _read_json(analysis_path)
     invalid_json = [name for name, path, payload in (("meta", meta_path, meta), ("workspace_meta", workspace_path, workspace_meta), ("analysis_state", analysis_path, analysis_state)) if path.exists() and payload is None]
-    workspace = workspace_meta if isinstance(workspace_meta, dict) else {}
+    from data_agent.session.workspace_metadata import workspace_metadata_datasets
+    try:workspace = workspace_metadata_datasets(workspace_meta) if workspace_meta is not None else {}
+    except (ValueError,TypeError):
+        workspace = {}
+        if "workspace_meta" not in invalid_json:invalid_json.append("workspace_meta")
     datasets, hashes = [], {}
     for name, info in sorted(workspace.items()):
         if not isinstance(info, dict):
@@ -133,7 +137,11 @@ def apply_route_a_migration() -> dict[str, Any]:
     applied = {"identity_records": 0, "read_only_statuses": 0, "status_records": 0, "already_migrated": 0}
     for record in audit["sessions"]:
         session_dir, workspace_path = Path(record["session_dir"]), Path(record["workspace_meta_path"])
-        workspace, changed = (_read_json(workspace_path) if record["workspace_meta_exists"] else {}), False
+        from data_agent.session.workspace_metadata import decode_workspace_metadata, encode_workspace_metadata
+        document = _read_json(workspace_path) if record["workspace_meta_exists"] else {}
+        try:workspace, namespace_state = decode_workspace_metadata(document)
+        except (ValueError,TypeError):raise ValueError("Cannot migrate invalid workspace metadata") from None
+        changed = False
         if isinstance(workspace, dict):
             by_name = {item["dataset"]: item for item in record["datasets"]}
             for name, info in workspace.items():
@@ -142,7 +150,11 @@ def apply_route_a_migration() -> dict[str, Any]:
                     info["data_identity"] = _identity_from_source(dataset["source_hash"])
                     changed, applied["identity_records"] = True, applied["identity_records"] + 1
             if changed:
-                workspace_path.write_text(json.dumps(workspace, ensure_ascii=False, indent=2), encoding="utf-8")
+                if namespace_state is not None:
+                    document=encode_workspace_metadata(workspace,namespace_state["lineage"],namespace_state["transform_log"],
+                        lineage_known=False,data_identities=namespace_state["data_identities"])
+                else:document=workspace  # Old flat stays old; migration invents no history.
+                workspace_path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
         if read_session_migration_status(record["session_id"]).get("schema") == MIGRATION_SCHEMA:
             applied["already_migrated"] += 1
             continue

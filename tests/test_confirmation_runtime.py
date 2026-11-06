@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import pytest
 from dataclasses import replace
 from types import SimpleNamespace
@@ -1538,7 +1539,7 @@ def test_s3_pending_question_request_domain_preserves_bound_open_and_expires_onl
         requirements=deepcopy(loop.context.analysis_state.answer_requirements)
         if new_request:
             loop.messages.append({"role":"user","content":"本轮继续确认当前统计窗口。","request_id":"msg_open_new_request"})
-            save_session(loop.messages,loop.session_id,merge_protect=False,extra_meta={"publication_schema":"answer_bindings.v3"})
+            save_session(loop.messages,loop.session_id,merge_protect=False,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA})
             loop._publication_turn_id="request_two"
         second=invoke();assert isinstance(second,SuspendedForConfirmation)
         assert loop.context.analysis_state.answer_requirements==requirements

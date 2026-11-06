@@ -269,6 +269,12 @@
                                 </div>
 
                                 <!-- Final markdown content (revealed after turn_end) -->
+                                <template x-if="inflightReply(turn)">
+                                    <div>
+                                        <div class="text-xs font-medium text-stone-500 mb-2">已核结果 · 解释待交付</div>
+                                        <div class="prose prose-sm dark:prose-invert max-w-none" x-html="renderInflightReply(turn)"></div>
+                                    </div>
+                                </template>
                                 <div x-show="turn.content" class="prose prose-sm dark:prose-invert max-w-none leading-7" x-html="renderMarkdown(turn.content, turn)"></div>
                                 <!-- Persistent active-response status after streamed text becomes visible -->
                                 <div x-show="turn.isResponding && turn.content" role="status" aria-live="polite"

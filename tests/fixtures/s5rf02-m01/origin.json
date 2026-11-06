@@ -1,0 +1,15 @@
+{
+  "archive": "D:\\Project\\Daily\\data-agent\\artifacts\\g3-completion-20261030-r1\\s5rf02-handoff-originals.zip",
+  "source_members": [
+    {
+      "path": "provider-requests/0018-response.json",
+      "bytes": 725189,
+      "sha256": "7f694a49f611ee134ef4640346fbcc9e0e084618bed39741aaeb86db5869ba61"
+    },
+    {
+      "path": "provider-requests/0019-response.json",
+      "bytes": 1039994,
+      "sha256": "fa23f0bff11da20d6cf9481a0834babcb598e4039a52469ac8bac91aa041439a"
+    }
+  ]
+}

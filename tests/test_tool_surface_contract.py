@@ -58,3 +58,38 @@ def test_read_file_receipt_sha_binds_original_crlf_bytes_without_changing_text_v
     assert page["sha256"]==hashlib.sha256(raw).hexdigest() and "\r" not in page["content"]
     wrong=hashlib.sha256(raw.replace(b"\r\n",b"\n")).hexdigest()
     assert "file_changed" in read_file("crlf.txt",expected_sha256=wrong)
+
+
+def test_argument_validation_keeps_strict_integers_and_current_schema_callable():
+    from data_agent.tools.registry import ToolDefinition
+
+    def count_rows(count):
+        return count
+
+    definition = ToolDefinition("count_rows", "Count rows", count_rows, {
+        "type": "object", "properties": {"count": {"type": "integer"}},
+        "required": ["count"],
+    })
+    assert definition.argument_errors({"count": 0}) == []
+    for value in (False, True, 1.0):
+        assert any(error["path"] == ["count"]
+                   for error in definition.argument_errors({"count": value}))
+    assert definition.argument_errors({}, partial=True) == []
+    assert definition.argument_errors({})
+
+    def count_total(total):
+        return total
+
+    definition.func = count_total
+    definition.parameters = {
+        "type": "object", "properties": {"total": {"type": "integer", "minimum": 2}},
+        "required": ["total"],
+    }
+    assert definition.argument_errors({"total": 2}) == []
+    assert definition.argument_errors({}, partial=True) == []
+    assert definition.argument_errors({})
+    assert any(error["path"] == ["total"]
+               for error in definition.argument_errors({"total": 1}))
+    assert any(error["path"] == ["count"]
+               for error in definition.argument_errors({"count": 2}))
+    assert "additionalProperties" not in definition.parameters

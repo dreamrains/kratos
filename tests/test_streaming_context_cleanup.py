@@ -13,10 +13,19 @@ def stream_loop(tmp_path,monkeypatch):
     cfg=get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
-    monkeypatch.setattr(module,"task_manager",module.TaskManager(tasks_dir=tmp_path/"tasks"))
+    monkeypatch.setattr(module.task_manager,"_dir",tmp_path/"tasks")
+    monkeypatch.setattr(module.task_manager,"_next_id_val",0)
     loop=AgentLoop(client=object(),session_id="stream-lifecycle")
+    from data_agent.tools import task_tools
+    assert task_tools.task_manager is module.task_manager
     intent_for_app(monkeypatch,"knowledge","什么是回归分析？")
-    loop.client=AppClient(loop)
+    class ControlledResponseClient(AppClient):
+        def chat_once(self, messages, system='', response_format=None, **kwargs):
+            if response_format == {'type': 'json_object'} and 'needs_analysis' in system:
+                from data_agent.llm.client import Response
+                return Response(text='{"answer":"","needs_analysis":true}', finish_reason='stop')
+            return super().chat_once(messages, system=system, response_format=response_format, **kwargs)
+    loop.client=ControlledResponseClient(loop)
     return loop
 
 
@@ -41,7 +50,7 @@ def test_streaming_context_is_bound_only_while_generator_runs(stream_loop,monkey
         assert get_current_context() is outer
         try:
             event=next(events)
-            assert event["type"]=="llm_call_start"
+            assert event["type"]=="llm_call_start", event
             assert get_current_context() is loop.context
             if termination=="close": events.close()
             elif termination=="exception":
@@ -61,20 +70,35 @@ def test_streaming_context_is_bound_only_while_generator_runs(stream_loop,monkey
 def configure_resume(monkeypatch,loop):
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.confirmation.runtime import build_direct_question_candidate
-    with use_agent_context(loop.context): request(loop,"什么是回归分析？",kind="knowledge")
+    from data_agent.agent.loop import SuspendedForConfirmation
+    from data_agent.agent.publication.turns import current_request_root
     from tests.support.publication_runtime import kernel_request_frame
-    kernel_request_frame(loop,["ask_user_question"])
     # Kernel lifecycle fixture, separate from the ordinary knowledge-turn
-    # question policy: persist a real record and resolve through the service.
-    candidate=build_direct_question_candidate(session_id=loop.session_id,
-        turn_id="lifecycle",message_version=len(loop.messages),request={
-            "question":"本次交付需要解释哪个分析主题？", "options":[],
-            "confirmation_type":"scope_confirmation",
-            "blocking_reason":"交付主题由用户提供。"})
-    service=loop._confirmation_runtime()
-    created=service.request(candidate)
-    assert created.record is not None
-    return service.checkpoint(loop.session_id)
+    # question policy. The existing loop owner binds and suspends the one card.
+    with use_agent_context(loop.context):
+        request(loop,"什么是回归分析？",kind="knowledge")
+        frame=kernel_request_frame(loop,["ask_user_question"])
+        root=current_request_root(loop.context.analysis_state,loop.messages)
+        assert root is not None and root["source_message_ref"]==frame.request_id=="msg_runtime_0"
+        assert root["original_text"]=="什么是回归分析？" and not root.get("uses_data")
+        candidate=build_direct_question_candidate(session_id=loop.session_id,
+            turn_id="lifecycle",message_version=len(loop.messages),request={
+                "question":"本次交付需要解释哪个分析主题？", "options":[],
+                "confirmation_type":"scope_confirmation",
+                "blocking_reason":"交付主题由用户提供。"})
+        suspension=loop._request_confirmation_candidate(candidate)
+        assert isinstance(suspension,SuspendedForConfirmation)
+        records=loop._confirmation_runtime()._store(loop.session_id).read_only().records
+        assert len(records)==1
+        record=records[suspension.confirmation_id]
+        assert record.status.value=="suspended" and record.version==suspension.version==2
+        assert record.response is None
+        binding=record.resolution_params["host_binding"]
+        continuation=record.continuation_context
+        assert binding["status"]=="request_only" and binding["session_id"]==loop.session_id
+        assert binding["request_id"]==continuation["turn_id"]==loop._publication_turn_id
+        assert root["id"] in continuation["requirement_ids"]
+        return suspension
 
 
 @pytest.mark.parametrize("method",["stream_turn","resume_turn_streaming"])
@@ -85,13 +109,22 @@ def test_final_stream_delta_is_persisted_before_it_is_yielded(stream_loop,monkey
     if method=="resume_turn_streaming": suspension=configure_resume(monkeypatch,loop)
     events=loop.stream_turn("什么是回归分析？") if method=="stream_turn" else loop.resume_turn_streaming(suspension.confirmation_id,"什么是回归分析？",expected_version=suspension.version,idempotency_key="lifecycle_answer_once")
     observed=[]
+    seen=[]
     try:
         for event in events:
+            seen.append(event)
             if event["type"]!="text_delta": continue
             observed.append(event["text"])
             stored=load_session(loop.session_id)["messages"][-1]
             assert stored["content"]==event["text"]
             assert read_answer(loop.session_id,stored["answer_ref"])["body"]==event["text"]
-        assert len(observed)==1 and "回归" in observed[0]
+        assert len(observed)==1 and "回归" in observed[0], seen
+        if method=="stream_turn":
+            saved=load_session(loop.session_id)["messages"]
+            original,=[m for m in saved if m.get("role")=="user" and m.get("request_id")]
+            root,=[r for r in loop.context.analysis_state.answer_requirements if r.get("request_root")]
+            assert root["source_message_ref"]==original["request_id"]
+            assert root["original_text"]==original["content"]=="什么是回归分析？"
+            assert not root.get("consultation_only")
     finally: events.close()
     assert get_current_context() is None

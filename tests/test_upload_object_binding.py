@@ -47,17 +47,24 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
             content_type='multipart/form-data').get_json() for index in range(upload_count)]
     tickets = bind_uploads_to_session(loop.session_id, references)
     ingest_bound_uploads(loop, tickets)
+    pending_uploads = deepcopy(loop._current_uploads)
+    assert pending_uploads.get('request_id') is None
     loop._reset_turn_tracking()
     user = user or '新附件对应的旧对象尚未明确，请先选择分别替换哪个旧对象，再继续原请求。'
     loop.messages.append({'role': 'user', 'content': user, 'request_id': 'msg_object_choice'})
     loop._prepare_analysis_turn(user)
     from tests.support.execution_authorization import authorize_existing_request
-    authorize_existing_request(loop, permitted=permitted if permitted is not None else (
+    author = authorize_existing_request(loop, permitted=permitted if permitted is not None else (
         'tool_search', 'ask_user_question', 'reload_data', 'replace_current_analysis_source'))
+    expected_uploads = {**pending_uploads, 'request_id': 'msg_object_choice'}
+    assert loop._current_uploads == expected_uploads
+    assert author.requests[0]['current_uploads'] == expected_uploads
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     publication_prompt(loop)
     frame = kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     view = json.loads(frame.view_json)
+    assert view['current_uploads'] == {k: v for k, v in expected_uploads.items() if k != 'request_id'}
+    assert loop._current_uploads == expected_uploads
     assert {u['upload_id'] for u in view['current_uploads']['uploads']} == {t.upload_id for t in tickets}
     proposal = {'source_ref': view['request_source']['message_ref'], 'relations': [
         {'upload_id': t.upload_id, 'relation': 'replace', 'candidates': ['m06_promo', 'other']} for t in tickets]}
@@ -204,16 +211,20 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
     original_answer_path = cfg.sessions_resolved / loop.session_id / loop.context.analysis_state.accepted_answers[0]['path']
     original_files = {original_answer_path: original_answer_path.read_bytes(), tickets[0].path: tickets[0].path.read_bytes()}
     if boundary == 'new_request':
-        loop._current_uploads = {}
+        previous_uploads = deepcopy(loop._current_uploads)
         loop._reset_turn_tracking()
         user = '继续原讨论，不能借历史对象卡选择新目标。'
         loop.messages.append({'role': 'user', 'content': user, 'request_id': 'msg_different_object_request'})
         loop._prepare_analysis_turn(user)
         from tests.support.execution_authorization import authorize_existing_request
-        authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'reload_data'))
+        author = authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'reload_data'))
+        assert author.requests[0]['current_uploads'] == {}
+        assert loop._current_uploads == previous_uploads
         kernel_request_frame(loop, ['reload_data'])
         publication_prompt(loop)
         frame = kernel_request_frame(loop, ['reload_data'])
+        assert json.loads(frame.view_json)['current_uploads'] == {}
+        assert loop._current_uploads == previous_uploads
         assert not validate_upload_object_binding_candidate(loop.context, record)
     elif boundary == 'permission_root':
         assert record.resolution_params['upload_object_binding']['permission']['project_root'] == str(original_permission_root)
@@ -358,16 +369,31 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None):
     loop.client = loop.auxiliary_llm_client = model
     user = user or ('请将本轮附件加载为 m06_promo，并报告 amount 原合计。' if initial else
                     '本轮附件是同一业务数据的新版，请继续报告原合计。')
+    prior_answers = {r['answer_id'] for r in loop.context.analysis_state.accepted_answers}
     result = loop.run_turn_structured(user)
-    assert result.content
-    reference = loop.context.analysis_state.accepted_answers[-1]
+    assert result.content and not result.execution_notice
+    current_message = next(m for m in reversed(loop.messages) if m.get('role') == 'user' and m.get('request_id'))
+    roots = [r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')
+             and r.get('source_message_ref') == current_message['request_id'] and r.get('original_text') == user]
+    assert len(roots) == 1
+    fresh = [r for r in loop.context.analysis_state.accepted_answers if r['answer_id'] not in prior_answers]
+    assert len(fresh) == 1, 'This turn did not commit a new AcceptedAnswer; a prior sum cannot complete it.'
+    reference, = fresh
     answer = read_answer(loop.session_id, reference)
-    published = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+    assert answer['turn_id'] == loop._publication_turn_id and answer['body'] == result.content
+    current = [r for r in answer['source_snapshot']['requirements'] if r.get('request_root')
+               and r['id'] == roots[0]['id'] and r['source_turn'] == current_message['request_id']]
+    assert len(current) == 1 and current[0]['text'] == user
+    outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id'] == roots[0]['id']]
+    assert outcome['status'] == 'answered'
+    published = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim'
+                 and t['disposition'] == 'accepted' and roots[0]['id'] in t['requirement_ids']}
     sums = [c for c in answer['source_snapshot']['claims'] if c['id'] in published
             and c['target'].get('tool') == 'describe_dataset' and c['target'].get('statistic') == 'sum']
     assert sums and all(c['value'] == amount for c in sums)
     actual = next(r for r in reversed(loop.context.analysis_state.tool_receipts)
-                  if r['tool_name'] == 'describe_dataset' and r['arguments'].get('name') == 'm06_promo')
+                  if r['tool_name'] == 'describe_dataset' and r['arguments'].get('name') == 'm06_promo'
+                  and r.get('request_requirement_id') == roots[0]['id'])
     assert any(b['receipt_id'] == actual['id'] for c in sums for b in c['basis_refs'])
     assert len(model.authorization_requests) == 1
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
@@ -377,14 +403,22 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None):
 def _single_business_probe(loop, ticket):
     from data_agent.agent.publication.runtime import publication_prompt
     from tests.support.execution_authorization import authorize_existing_request
+    from uuid import uuid4
     loop._reset_turn_tracking()
     user = '本轮附件是同一业务数据的新版，请继续报告原合计。'
-    loop.messages.append({'role': 'user', 'content': user, 'request_id': 'msg_fresh_single_source_probe'})
+    request_id = 'msg_' + uuid4().hex
+    assert all(m.get('request_id') != request_id for m in loop.messages)
+    loop.messages.append({'role': 'user', 'content': user, 'request_id': request_id})
     loop._prepare_analysis_turn(user)
-    authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'reload_data', 'replace_current_analysis_source'))
+    author = authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'reload_data', 'replace_current_analysis_source'))
+    assert author.requests[0]['current_uploads']['request_id'] == request_id
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     publication_prompt(loop)
-    return kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
+    frame = kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
+    assert frame.request_id == request_id
+    uploads = json.loads(frame.view_json)['current_uploads']['uploads']
+    assert [u['upload_id'] for u in uploads] == [ticket.upload_id]
+    return frame
 
 
 def _measure_single_business_reads(monkeypatch):
@@ -433,12 +467,24 @@ def _measure_single_business_reads(monkeypatch):
 
 
 def test_single_business_three_real_versions_cold_recovery_and_broken_frozen_edge(engine, tmp_path, monkeypatch, record_property):
+    # Preserve the original node. Each corruption owns a fresh real setup and
+    # its first native call; the production repeated-error guard stays intact.
+    _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkeypatch, record_property, 'duplicate')
+
+
+@pytest.mark.parametrize('fault', ['order', 'missing', 'changed'])
+def test_single_business_remaining_frozen_edge_faults(engine, tmp_path, monkeypatch, record_property, fault):
+    _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkeypatch, record_property, fault)
+
+
+def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkeypatch, record_property, fault):
     from contextvars import Context
     from data_agent.agent.context import use_agent_context, get_current_context
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.web.agent_manager import AgentManager
     from pathlib import Path
     import hashlib
+    assert fault in {'duplicate', 'order', 'missing', 'changed'}
     measurements = _measure_single_business_reads(monkeypatch)
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'version-one.csv')
@@ -467,6 +513,8 @@ def test_single_business_three_real_versions_cold_recovery_and_broken_frozen_edg
         user='请将 version-one.csv 恢复到 m06_promo，再报告 amount 原合计。')
     restored = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'reload_data']
     assert len(restored) == 2 and restored[-1]['arguments']['source'] == 'upload:' + first.upload_id
+    assert loop.client.authorization_requests[0]['current_uploads'] == {}
+    assert loop._publication_request_view['current_uploads'] == {}
     assert loop.context.workspace._publication_data_identity('m06_promo') == first_identity
     originals[cfg.sessions_resolved / loop.session_id / reference['path']] = (
         cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
@@ -481,6 +529,7 @@ def test_single_business_three_real_versions_cold_recovery_and_broken_frozen_edg
             assert {'version-one', 'version-two', 'm06_promo'}.issubset(prior)
             _single_business_publish(cold, third, 300)
             assert len([r for r in cold.context.analysis_state.tool_receipts if r['tool_name'] == 'reload_data']) == 3
+            assert len([r for r in cold.context.analysis_state.tool_receipts if r['tool_name'] == 'replace_current_analysis_source']) == 3
             owner = next(r for r in cold.context.analysis_state.answer_requirements if r['id'] ==
                          cold.context.analysis_state.active_business_requirement_id)
             assert len(owner['business_changes']) == 3
@@ -491,6 +540,7 @@ def test_single_business_three_real_versions_cold_recovery_and_broken_frozen_edg
             assert all(path.read_bytes() == raw for path, raw in originals.items())
             fourth = _single_business_upload(cold, 400, 'version-four.csv')
             originals[fourth.path] = fourth.path.read_bytes()
+            assert json.loads(fourth.record_path.read_text(encoding='utf-8'))['status'] == 'loaded'
             frame = _single_business_probe(cold, fourth)
             from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
             from data_agent.agent.publication.contracts import ContractError
@@ -508,48 +558,52 @@ def test_single_business_three_real_versions_cold_recovery_and_broken_frozen_edg
             original_structured = old_edge['structured_result_sha256']
             before = deepcopy(cold.context.workspace._publication_source_identities())
             original_order = list(state.tool_receipts)
-            # The same genuine event cannot occur twice in the source proof.
-            state.tool_receipts.append(deepcopy(old_edge))
-            try:
-                failed, result = native_tool_receipt(cold, 'automatic', 'reload_data', {'source': 'upload:' + fourth.upload_id, 'name': 'm06_promo'})
-                assert not failed and result['code'] == 'upload_object_selection', result
-            finally:
-                state.tool_receipts[:] = original_order
-                state.save()
-            # Full-state repetition is legitimate; reversing real input/replace
-            # event order is not. No receipt/effect result is stubbed here.
-            replace_edge = next(r for r in state.tool_receipts if r['tool_name'] == 'replace_current_analysis_source')
-            input_index, replace_index = state.tool_receipts.index(old_edge), state.tool_receipts.index(replace_edge)
-            state.tool_receipts[input_index], state.tool_receipts[replace_index] = replace_edge, old_edge
-            try:
-                failed, result = native_tool_receipt(cold, 'automatic', 'reload_data', {'source': 'upload:' + fourth.upload_id, 'name': 'm06_promo'})
-                assert not failed and result['code'] == 'upload_object_selection', result
-            finally:
-                state.tool_receipts[:] = original_order
-                state.save()
-            # Missing real required edge: old current-version resolver cannot rescue it.
-            path.unlink()
-            try:
-                failed, result = native_tool_receipt(cold, 'automatic', 'reload_data', {'source': 'upload:' + fourth.upload_id, 'name': 'm06_promo'})
-                assert not failed and result['code'] == 'upload_object_selection', result
-            finally:
-                path.write_bytes(original_raw)
-            # Rehash a real altered original/ref: the immutable accepted structured effect still rejects it.
-            altered = json.loads(original_raw)
-            altered['message'] = 'changed original source observation'
-            changed = json.dumps(altered, ensure_ascii=False, indent=2).encode()
-            path.write_bytes(changed)
-            old_edge['detail_ref']['sha256'] = 'sha256:' + hashlib.sha256(changed).hexdigest()
-            old_edge['structured_result_sha256'] = 'sha256:' + hashlib.sha256(json.dumps(
-                altered, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
-            try:
-                failed, result = native_tool_receipt(cold, 'automatic', 'reload_data', {'source': 'upload:' + fourth.upload_id, 'name': 'm06_promo'})
-                assert not failed and result['code'] == 'upload_object_selection', result
-            finally:
-                path.write_bytes(original_raw)
-                old_edge['detail_ref'] = original_ref
-                old_edge['structured_result_sha256'] = original_structured
-                state.save()
+            if fault == 'duplicate':
+                # The same genuine event cannot occur twice in the source proof.
+                state.tool_receipts.append(deepcopy(old_edge))
+                try:
+                    failed, result = native_tool_receipt(cold, 'automatic', 'reload_data', {'source': 'upload:' + fourth.upload_id, 'name': 'm06_promo'})
+                    assert not failed and result['code'] == 'upload_object_selection', result
+                finally:
+                    state.tool_receipts[:] = original_order
+                    state.save()
+            elif fault == 'order':
+                # Full-state repetition is legitimate; reversing real input/replace
+                # event order is not. No receipt/effect result is stubbed here.
+                replace_edge = next(r for r in state.tool_receipts if r['tool_name'] == 'replace_current_analysis_source')
+                input_index, replace_index = state.tool_receipts.index(old_edge), state.tool_receipts.index(replace_edge)
+                state.tool_receipts[input_index], state.tool_receipts[replace_index] = replace_edge, old_edge
+                try:
+                    failed, result = native_tool_receipt(cold, 'automatic', 'reload_data', {'source': 'upload:' + fourth.upload_id, 'name': 'm06_promo'})
+                    assert not failed and result['code'] == 'upload_object_selection', result
+                finally:
+                    state.tool_receipts[:] = original_order
+                    state.save()
+            elif fault == 'missing':
+                # Missing real required edge: old current-version resolver cannot rescue it.
+                path.unlink()
+                try:
+                    failed, result = native_tool_receipt(cold, 'automatic', 'reload_data', {'source': 'upload:' + fourth.upload_id, 'name': 'm06_promo'})
+                    assert not failed and result['code'] == 'upload_object_selection', result
+                finally:
+                    path.write_bytes(original_raw)
+            elif fault == 'changed':
+                # Rehash a real altered original/ref: the immutable accepted structured effect still rejects it.
+                altered = json.loads(original_raw)
+                altered['message'] = 'changed original source observation'
+                changed = json.dumps(altered, ensure_ascii=False, indent=2).encode()
+                path.write_bytes(changed)
+                old_edge['detail_ref']['sha256'] = 'sha256:' + hashlib.sha256(changed).hexdigest()
+                old_edge['structured_result_sha256'] = 'sha256:' + hashlib.sha256(json.dumps(
+                    altered, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+                try:
+                    failed, result = native_tool_receipt(cold, 'automatic', 'reload_data', {'source': 'upload:' + fourth.upload_id, 'name': 'm06_promo'})
+                    assert not failed and result['code'] == 'upload_object_selection', result
+                finally:
+                    path.write_bytes(original_raw)
+                    old_edge['detail_ref'] = original_ref
+                    old_edge['structured_result_sha256'] = original_structured
+                    state.save()
             assert cold.context.workspace._publication_source_identities() == before
             assert all(path.read_bytes() == raw for path, raw in originals.items())
             assert not cold._confirmation_runtime()._store(cold.session_id).read_only().records
@@ -618,6 +672,10 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
                 offered_task = None
                 wanted_original = None
                 def chat(self, messages, system='', **kwargs):
+                    from tests.support.fixed_compaction import fixed_compaction_response
+                    _summary_response = fixed_compaction_response(self, messages, system=system, tools=kwargs.get('tools'), **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
+                    if _summary_response is not None:
+                        return _summary_response
                     if '</accepted_answer_contract>\n' in system and self.actions and self.actions[0][0] == 'continue_analysis':
                         public = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                         task, = [t for t in public['business_tasks']['tasks'] if t['original_text'] == self.wanted_original]
@@ -709,3 +767,71 @@ def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_ex
     assert not any(r['tool_name'] == 'reload_data' for r in loop.context.analysis_state.tool_receipts)
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
     assert answer_path.read_bytes() == answer_bytes and read_answer(loop.session_id, ref) == answer
+
+
+@pytest.mark.parametrize('wrong_source', ['other_ticket', 'ordinary_file'])
+def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine, tmp_path, wrong_source):
+    from data_agent.agent.publication.runtime import read_answer
+    loop, cfg, _, candidate, tickets = binding_case(engine, tmp_path, upload_count=2)
+    record = select_binding(loop, candidate, ['m06_promo', 'other'])
+    state = loop.context.analysis_state
+    original_ref = deepcopy(state.accepted_answers[0])
+    original_answer = read_answer(loop.session_id, original_ref)
+    original_path = cfg.sessions_resolved / loop.session_id / original_ref['path']
+    original_bytes = original_path.read_bytes()
+    before = deepcopy(loop.context.workspace._publication_source_identities())
+    receipts = deepcopy(state.tool_receipts)
+    store = cfg.sessions_resolved / loop.session_id / 'confirmations'
+    confirmation_bytes = {p: p.read_bytes() for p in [store / 'events.jsonl', store / 'snapshot.json']}
+    if wrong_source == 'other_ticket':
+        source = 'upload:' + tickets[0].upload_id
+        expected_code = 'upload_object_target'
+    else:
+        ordinary = cfg.workspace_resolved / 'inbox' / 'ordinary-selected.csv'
+        ordinary.parent.mkdir(parents=True, exist_ok=True)
+        # Equal bytes do not make a workspace file the selected original ticket.
+        ordinary.write_bytes(tickets[1].path.read_bytes())
+        source = ordinary.name
+        expected_code = 'upload_object_ticket'
+    receipt, result = native_tool_receipt(loop, 'automatic', 'reload_data', {'source': source, 'name': 'other'})
+    assert not receipt and result['code'] == expected_code, result
+    assert state.tool_receipts == receipts
+    assert loop.context.workspace._publication_source_identities() == before
+    assert read_answer(loop.session_id, original_ref) == original_answer
+    assert original_path.read_bytes() == original_bytes
+    assert all(p.read_bytes() == b for p, b in confirmation_bytes.items())
+    from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate
+    assert validate_upload_object_binding_candidate(loop.context, record)
+
+
+def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_reload(engine, tmp_path):
+    from data_agent.agent.publication.runtime import read_answer
+    user = '请将本轮附件替换 m06_promo，再继续报告原合计。'
+    loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False)
+    alias = json.loads(frame.view_json)['current_uploads']['uploads'][0]['dataset']
+    assert alias not in {'m06_promo', 'other'}
+    state = loop.context.analysis_state
+    owner_id = state.active_business_requirement_id
+    owner_before = deepcopy(next(r for r in state.answer_requirements if r['id'] == owner_id))
+    target_before = deepcopy(loop.context.workspace._publication_data_identity('m06_promo'))
+    original_ref = deepcopy(state.accepted_answers[0])
+    original_answer = read_answer(loop.session_id, original_ref)
+    original_bytes = (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes()
+    ordinary = cfg.workspace_resolved / 'inbox' / 'different-materialization.csv'
+    ordinary.parent.mkdir(parents=True, exist_ok=True)
+    ordinary.write_text('amount\n777\n', encoding='utf-8')
+    loaded, result = native_tool_receipt(loop, 'automatic', 'reload_data', {'source': ordinary.name, 'name': alias})
+    assert loaded and result['status'] == 'loaded', result
+    actual = next(r for r in state.tool_receipts if r['id'] == loaded)
+    assert actual['operation_binding']['input_file']['sha256'] != tickets[0].sha256
+    assert result['data_identity']['source_origins'][0]['kind'] == 'file_input'
+    assert loop.context.workspace._publication_data_identity('m06_promo') == target_before
+    changed, result = native_tool_receipt(loop, 'automatic', 'replace_current_analysis_source',
+        {'data': 'm06_promo', 'replacement': alias})
+    assert not changed and result['code'] == 'upload_object_input', result
+    assert next(r for r in state.answer_requirements if r['id'] == owner_id) == owner_before
+    assert loop.context.workspace._publication_data_identity('m06_promo') == target_before
+    assert not any(r['tool_name'] == 'replace_current_analysis_source' for r in state.tool_receipts)
+    assert read_answer(loop.session_id, original_ref) == original_answer
+    assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == original_bytes
+    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records

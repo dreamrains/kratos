@@ -152,6 +152,16 @@ def test_discovery_offers_new_contract_only_in_next_request_and_keeps_schema_gua
     monkeypatch.setattr(registry, '_before_hooks', [lambda *args: seen.append(args)])
     old = loop._invoke_tool(ToolCall(id='too_soon', name='top_n', arguments={'name': 'M01-sales', 'sort_by': 'amount'}), 1, frame)
     assert any(e.get('code') == 'tool_not_offered' for e in old) and not seen
+    # In M03, twelve later tool results pushed the search result out of the
+    # uncompressed tail before the model could call the discovered tool.
+    from data_agent.agent.compact import micro_compact
+    from data_agent.agent.execution_control import TurnExecutionState
+    search_message = next(m for m in loop.messages if m.get('tool_call_id') == 'search')
+    loop.messages.extend({'role': 'tool', 'tool_call_id': f'prior-{i}', 'content': 'result'}
+                         for i in range(12))
+    micro_compact(loop.session_id, loop.messages)
+    assert search_message['content'].startswith('[Compacted:')
+    loop.context.turn_state = TurnExecutionState.from_checkpoint(loop.context.turn_state.checkpoint())
     next_frame = next(e['response'].request_frame for e in loop._model_round(2, streaming=False) if e['type'] == '_response')
     assert any(t['name'] == 'top_n' for t in json.loads(next_frame.tools_json))
     invalid = loop._invoke_tool(ToolCall(id='invalid_args', name='top_n', arguments={'name': 'M01-sales', 'sort_by': 'amount', 'n': '12'}), 2, next_frame)

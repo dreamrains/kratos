@@ -79,7 +79,7 @@ def test_fresh_products_and_independent_valid_parts_survive_local_errors(engine,
     assert all('不得发表' not in p['text'] for p in calls[0]['parts'])
 
 
-def test_sdk_and_search_share_tool_explanations_and_exact_contracts(engine):
+def test_sdk_owns_exact_contract_while_search_returns_summary(engine):
     from data_agent.tools.registry import registry, tool_search
     from data_agent.agent.context import use_agent_context
     loop,_=engine
@@ -87,9 +87,10 @@ def test_sdk_and_search_share_tool_explanations_and_exact_contracts(engine):
         results=json.loads(tool_search('describe dataset 数据集描述统计'))
     selected=next(t for t in results['tools'] if t['name']=='describe_dataset')
     tool=registry.get('describe_dataset')
-    assert selected['description']==tool.to_llm_schema()['description']
-    assert selected['tool_parameters']==tool.argument_schema()
-    assert all(n in selected['description'] for n in ('rows','sum','count') if n!='count')
+    assert selected['description']==tool.description[:200]
+    assert selected['description_truncated']==(len(tool.description)>200)
+    assert 'tool_parameters' not in selected
+    assert tool.to_llm_schema()['parameters']==tool.argument_schema()
     from data_agent.agent.publication.products import public_product_contracts
     contracts={c['method_ref']:c for c in public_product_contracts()}
     assert contracts['describe_dataset']['early_sealable'] is True

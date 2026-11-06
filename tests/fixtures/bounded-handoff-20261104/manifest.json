@@ -1,0 +1,10 @@
+{
+  "scope": "Original R5 current/business request identity fields copied verbatim; no result/oracle mutation. Raw SDK original remains retained.",
+  "source_request_path": "tmp\\s5rf05\\provider-requests\\0035-request.json",
+  "source_request_sha256": "sha256:a28bee308388d22d2a6e7acbc5f953a3d846dbfeba1f485b369fc11bce8b936e",
+  "data_source_path": "tmp\\s5rf05\\fixtures\\M01-sales.csv",
+  "data_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+  "fixture_sha256": "sha256:9878c227849852310eb8a823e1d7d9aaa625bd250b2c0b8af569c8bc7bc37874",
+  "task_projection_before_source_sha256": "sha256:95080801697244494c4fd7248b1b93b04e4604e3c8815aa1cdaebe5a1f102d01",
+  "task_projection_before_fixture_sha256": "sha256:e7534fb2cd7c3a6f4b722f68f785f425210bd7bebf28c860fe9d0d9bbb9be518"
+}

@@ -163,25 +163,46 @@ class TestContextBloating:
         assert "省钱卡订单" in result or "已加载" in result
         assert "行" in result or "rows" in result.lower()
 
-    def test_load_data_detail_file_persisted(self, tmp_path, clean_ctx):
-        """详情应持久化到磁盘文件。"""
+    def test_load_data_detail_file_persisted(self, tmp_path, clean_ctx, monkeypatch):
+        """真实返回的详情引用必须对应本次真实写入的完整原件。"""
         if not HAS_TEST_DATA:
             pytest.skip("测试数据文件不存在")
 
+        import hashlib
+        import re
+        from data_agent.tools import _utils as tool_utils
         from data_agent.tools.data_io import load_data
-
-        load_data(str(ECARD_FLOW), name="persist_test")
-
-        # 检查详情文件是否存在
         from data_agent.config import get_config
-        cfg = get_config()
-        detail_path = cfg.sessions_resolved / "opt_test" / "tool_outputs" / "load_persist_test_detail.json"
 
-        if detail_path.exists():
-            detail = json.loads(detail_path.read_text(encoding="utf-8"))
-            assert isinstance(detail, dict), "详情文件应为 JSON dict"
-            # 应包含至少一个分析段落
-            assert len(detail) > 0, "详情文件不应为空"
+        original_persist_detail = tool_utils.persist_detail
+        writes = []
+
+        def observe_persist_detail(session_id, tool_call_id, data):
+            if session_id != "opt_test" or tool_call_id != "load_persist_test":
+                return original_persist_detail(session_id, tool_call_id, data)
+            expected = json.loads(json.dumps(data, ensure_ascii=False, default=str))
+            path = original_persist_detail(session_id, tool_call_id, data)
+            raw = path.read_bytes()
+            writes.append({"path": path.resolve(), "data": expected,
+                           "sha256": hashlib.sha256(raw).hexdigest()})
+            return path
+
+        monkeypatch.setattr(tool_utils, "persist_detail", observe_persist_detail)
+        result = load_data(str(ECARD_FLOW), name="persist_test")
+        assert "Error" not in result, result
+        refs = re.findall(r"\[detail_file\]\s*(.*?)\s*\[/detail_file\]", result)
+        assert refs == ["tool_outputs/load_persist_test_detail.json"], result
+        assert len(writes) == 1, "必须观察到本次具名load的唯一真实详情写入"
+        cfg = get_config()
+        detail_path = cfg.sessions_resolved / "opt_test" / refs[0]
+        assert detail_path.is_file(), "真实返回引用的详情文件必须存在"
+        assert detail_path.resolve() == writes[0]["path"]
+        raw = detail_path.read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == writes[0]["sha256"]
+        detail = json.loads(raw)
+        assert detail == writes[0]["data"], "原件必须保留真实生产者交付的完整内容"
+        assert isinstance(detail, dict), "详情文件应为 JSON dict"
+        assert len(detail) > 0, "详情文件不应为空"
 
     def test_load_4_datasets_context_growth(self, clean_ctx, tmp_path):
         """Keep four real loads and complete proofs; observe cost without a hard SLO."""
@@ -308,8 +329,12 @@ class TestToolOutputCompaction:
         output = loop._compact_tool_output(tool_result, tc)
         assert "简单结果" in output
 
-    def test_long_output_truncated_with_reference(self, loop_with_ctx):
-        """长工具输出被截断并包含详情文件引用。"""
+    def test_long_output_truncated_with_reference(self, loop_with_ctx, monkeypatch):
+        """长输出必须截断并精确引用完整原文的真实持久化文件。"""
+        import hashlib
+        import re
+        from data_agent.agent import compact
+        from data_agent.config import get_config
         from data_agent.tools.registry import ToolResult
         from data_agent.llm.client import ToolCall
 
@@ -317,7 +342,19 @@ class TestToolOutputCompaction:
         long_text = "详细分析结果\n" + "\n".join(f"行{i}: 数值={i*100}" for i in range(500))
         tool_result = ToolResult(summary=long_text)
         tc = ToolCall(id="tc_long", name="test", arguments={})
+        original_persist_output = compact._persist_tool_output
+        writes = []
 
+        def observe_persist_output(session_id, tool_call_id, content):
+            path = original_persist_output(session_id, tool_call_id, content)
+            if path is not None:
+                raw = path.read_bytes()
+                writes.append({"session_id": session_id, "tool_call_id": tool_call_id,
+                               "content": content, "path": path.resolve(),
+                               "sha256": hashlib.sha256(raw).hexdigest()})
+            return path
+
+        monkeypatch.setattr(compact, "_persist_tool_output", observe_persist_output)
         output = loop._compact_tool_output(tool_result, tc)
 
         # 应被截断
@@ -326,27 +363,57 @@ class TestToolOutputCompaction:
         assert "detail" in output.lower() or "truncated" in output.lower(), (
             "长输出截断后应包含详情引用"
         )
+        refs = re.findall(r"Full summary: ([^\]\r\n]+)\]", output)
+        assert len(writes) == 1, "必须观察到本次长摘要唯一真实写入"
+        assert writes[0]["session_id"] == loop.session_id == "compact_test"
+        assert writes[0]["tool_call_id"] == tc.id == "tc_long"
+        assert writes[0]["content"] == long_text
+        assert refs == ["tool_outputs/" + writes[0]["path"].name], "完整摘要返回引用必须绑定本次真实原件"
+        summary_path = get_config().sessions_resolved / loop.session_id / refs[0]
+        assert summary_path.is_file(), "返回引用的完整摘要原件必须存在"
+        assert summary_path.resolve() == writes[0]["path"]
+        raw = summary_path.read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == writes[0]["sha256"]
+        assert summary_path.read_text(encoding="utf-8") == long_text, "必须完整保存全部500行原始摘要"
 
-    def test_tool_result_with_data_persisted(self, loop_with_ctx):
-        """带结构化数据的 ToolResult 应持久化 data。"""
+    def test_tool_result_with_data_persisted(self, loop_with_ctx, monkeypatch):
+        """真实结构详情必须存在，返回引用、完整内容和写入原字节一致。"""
+        import hashlib
+        import re
+        from data_agent.agent import loop as loop_module
+        from data_agent.config import get_config
         from data_agent.tools.registry import ToolResult
         from data_agent.llm.client import ToolCall
 
         loop, ctx = loop_with_ctx
-        tool_result = ToolResult(
-            summary="分析完成",
-            data={"metrics": {"arpu": 56.3, "retention": 0.72}},
-        )
+        expected_data = {"metrics": {"arpu": 56.3, "retention": 0.72}}
+        tool_result = ToolResult(summary="分析完成", data=expected_data)
         tc = ToolCall(id="tc_data", name="test", arguments={})
+        original_persist_detail = loop_module.persist_detail
+        writes = []
 
+        def observe_persist_detail(session_id, detail_key, data):
+            expected = json.loads(json.dumps(data, ensure_ascii=False))
+            path = original_persist_detail(session_id, detail_key, data)
+            raw = path.read_bytes()
+            writes.append({"session_id": session_id, "detail_key": detail_key,
+                           "path": path.resolve(), "data": expected,
+                           "sha256": hashlib.sha256(raw).hexdigest()})
+            return path
+
+        monkeypatch.setattr(loop_module, "persist_detail", observe_persist_detail)
         output = loop._compact_tool_output(tool_result, tc)
-
-        # data 应被持久化
-        from data_agent.config import get_config
-        detail_path = get_config().sessions_resolved / "compact_test" / "tool_outputs" / "tc_data_detail.json"
-        if detail_path.exists():
-            detail = json.loads(detail_path.read_text(encoding="utf-8"))
-            assert "metrics" in detail
+        refs = re.findall(r"\[detail: ([^\]\r\n]+)\]", output)
+        assert len(writes) == 1, "必须观察到本次结构详情唯一真实写入"
+        assert writes[0]["session_id"] == loop.session_id == "compact_test"
+        assert writes[0]["data"] == expected_data
+        assert refs == ["tool_outputs/" + writes[0]["path"].name], "返回引用必须绑定本次真实详情原件"
+        detail_path = get_config().sessions_resolved / loop.session_id / refs[0]
+        assert detail_path.is_file(), "返回引用的真实结构详情文件必须存在"
+        assert detail_path.resolve() == writes[0]["path"]
+        raw = detail_path.read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == writes[0]["sha256"]
+        assert json.loads(raw) == expected_data, "结构详情必须保留完整原始metrics和值"
 
     def test_compaction_threshold_boundary(self, loop_with_ctx):
         """测试截断阈值的边界情况。"""
@@ -940,31 +1007,54 @@ class TestFullPipelineComparison:
         for name, metrics in results.items():
             assert metrics["has_profile_tag"], f"{name} 应有 [profile] 标签"
 
-    def test_detail_files_created(self, pipeline_env):
-        """加载后应创建持久化详情文件。"""
+    def test_detail_files_created(self, pipeline_env, monkeypatch):
+        """真实加载须创建详情原件，返回引用、内容与写入SHA保持一致。"""
         if not HAS_REAL_DATA:
             pytest.skip("真实数据文件不存在")
 
+        import hashlib
+        import re
         ctx, tmp_path = pipeline_env
+        from data_agent.tools import _utils as tool_utils
         from data_agent.tools.data_io import load_data
         from data_agent.config import get_config
 
-        load_data(str(CARD_PAYMENT), name="detail_test")
+        original_persist_detail = tool_utils.persist_detail
+        writes = []
 
+        def observe_persist_detail(session_id, tool_call_id, data):
+            if session_id != "pipeline_test" or tool_call_id != "load_detail_test":
+                return original_persist_detail(session_id, tool_call_id, data)
+            expected = json.loads(json.dumps(data, ensure_ascii=False, default=str))
+            path = original_persist_detail(session_id, tool_call_id, data)
+            raw = path.read_bytes()
+            writes.append({"path": path.resolve(), "data": expected,
+                           "sha256": hashlib.sha256(raw).hexdigest()})
+            return path
+
+        monkeypatch.setattr(tool_utils, "persist_detail", observe_persist_detail)
+        result = load_data(str(CARD_PAYMENT), name="detail_test")
+        assert "Error" not in result, result
+        refs = re.findall(r"\[detail_file\]\s*(.*?)\s*\[/detail_file\]", result)
+        assert refs == ["tool_outputs/load_detail_test_detail.json"], result
+        assert len(writes) == 1, "必须观察到本次具名load的唯一真实详情写入"
         cfg = get_config()
+        detail_path = cfg.sessions_resolved / "pipeline_test" / refs[0]
+        assert detail_path.is_file(), "真实返回引用的详情文件必须存在"
+        assert detail_path.resolve() == writes[0]["path"]
+        raw = detail_path.read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == writes[0]["sha256"]
+        assert json.loads(raw) == writes[0]["data"], "原件必须保留真实生产者交付的完整内容"
         detail_dir = cfg.sessions_resolved / "pipeline_test" / "tool_outputs"
-
-        if detail_dir.exists():
-            detail_files = list(detail_dir.glob("*.json"))
-            # 应至少有一个详情文件
-            assert len(detail_files) > 0, "应创建详情持久化文件"
-
-            # 详情文件应包含实质性内容
-            for f in detail_files:
-                content = json.loads(f.read_text(encoding="utf-8"))
-                assert isinstance(content, dict)
-                total_json_len = len(json.dumps(content, ensure_ascii=False))
-                assert total_json_len > 100, f"详情文件 {f.name} 内容过短"
+        assert detail_dir.is_dir(), "详情目录必须存在"
+        detail_files = list(detail_dir.glob("*.json"))
+        assert len(detail_files) > 0, "应创建详情持久化文件"
+        assert detail_path in detail_files
+        for f in detail_files:
+            content = json.loads(f.read_text(encoding="utf-8"))
+            assert isinstance(content, dict)
+            total_json_len = len(json.dumps(content, ensure_ascii=False))
+            assert total_json_len > 100, f"详情文件 {f.name} 内容过短"
 
 
 # ============================================================

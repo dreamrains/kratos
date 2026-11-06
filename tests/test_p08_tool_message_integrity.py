@@ -5,6 +5,7 @@ next request must not produce an orphan tool message for the Provider. Unit
 coverage: validation catches orphans, provider copy drops them without
 touching history, and the suspension serializer preserves pairing fields.
 """
+from tests.support.publication_runtime import is_publication_review
 
 from data_agent.agent.compact import (
     drop_orphan_tool_messages,
@@ -114,7 +115,7 @@ def test_m04_version_reload_turn_recovers_instead_of_provider_400():
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
                 return super().chat(messages,tools=tools,system=system,**kwargs)
-            if '审核数据相关开放片段' not in str(system):delivered.append(deepcopy(messages))
+            if not is_publication_review(str(system)):delivered.append(deepcopy(messages))
             return super().chat(messages,tools=tools,system=system,**kwargs)
 
     client=RecordingClient()

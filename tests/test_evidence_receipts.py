@@ -402,6 +402,62 @@ def test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tas
                 delivery['requirement_id']=root['id']
         bound_plan['method_plan']=upstream_steps+bound_plan['method_plan']
         bound_plan['requirement_revision']=state.requirement_revision
+        if _upstream:
+            import hashlib
+            from pathlib import Path
+            from data_agent.agent.publication.contracts import ContractError
+            from data_agent.session.history import list_artifacts
+            original_receipt_sha=prior_receipt['plan_sha256']
+            session_dir=get_config().sessions_resolved/loop.session_id
+            manifest_file=session_dir/'artifacts.json'
+            manifest_original=manifest_file.read_bytes()
+            registered=next(a for a in list_artifacts(loop.session_id) if a['type']=='analysis_plan')
+            plan_file=session_dir.joinpath(*Path(registered['path']).parts[2:])
+            plan_original=plan_file.read_bytes()
+            assert registered['sha256']=='sha256:'+hashlib.sha256(plan_original).hexdigest()
+            assert json.loads(plan_original)['plan_sha256']==original_receipt_sha
+            task_originals={p.name:p.read_bytes() for p in manager.dir.glob('*.json')}
+            before_projection=deepcopy((state.analysis_plan,state.answer_requirements,state.requirement_revision))
+            upstream_rejections=[]
+            # All failures challenge the real original owner/file and current
+            # step. No old-plan loader, projection or completion is fabricated.
+            for fault in ('unregistered_original_plan','tampered_original_plan','changed_upstream_step'):
+                candidate=deepcopy(bound_plan)
+                if fault=='unregistered_original_plan':
+                    manifest_file.write_text(json.dumps([a for a in list_artifacts(loop.session_id)
+                        if a['id']!=registered['id']]),encoding='utf-8')
+                elif fault=='tampered_original_plan':
+                    plan_file.write_bytes(b'{}')
+                else:
+                    candidate['method_plan'][0]['expected_output']+=' changed execution step'
+                try:
+                    with pytest.raises(ContractError) as rejected:
+                        commit_analysis_plan(candidate)
+                    assert rejected.value.code=='workflow_completion_binding'
+                    upstream_rejections.append({'fault':fault,'code':rejected.value.code})
+                finally:
+                    plan_file.write_bytes(plan_original)
+                    manifest_file.write_bytes(manifest_original)
+                assert (state.analysis_plan,state.answer_requirements,state.requirement_revision)==before_projection
+                assert {p.name:p.read_bytes() for p in manager.dir.glob('*.json')}==task_originals
+                assert prior_receipt['plan_sha256']==original_receipt_sha
+            matching_guard_rejections=_qualify_original_task_method_matching_guards(
+                loop,manager,prior_task,prior_receipt,bound_plan,monkeypatch)
+            upstream_projections=[]
+            actual_projection=manager._task_delivery_projection
+            def observe_upstream_projection(task):
+                projection=actual_projection(task)
+                if (task.get('id')==prior_task['id'] and task.get('status')=='completed'
+                        and task.get('plan_sha256')!=original_receipt_sha):
+                    assert projection and all(p['gap'] is None for p in projection.values())
+                    pending=deepcopy(task);pending['status']='pending'
+                    assert actual_projection(pending)=={}
+                    assert prior_receipt['plan_sha256']==original_receipt_sha
+                    upstream_projections.append({'current_task_plan_sha256':task['plan_sha256'],
+                        'original_receipt_plan_sha256':original_receipt_sha,
+                        'projection':deepcopy(projection),'pending_projection':{}})
+                return projection
+            monkeypatch.setattr(manager,'_task_delivery_projection',observe_upstream_projection)
         plan_result = commit_analysis_plan(bound_plan)['plan']
     assert "error" not in plan_result, plan_result
     observed=[]
@@ -475,8 +531,102 @@ def test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tas
             assert receipt["data_identities"]["sales"]["version_id"]
             products=resolve_native_products(session_id=loop.session_id, receipt_id=receipt["id"])[0]
             assert any(product['value']==2 and product['target']['statistic']=='rows' for product in products)
+    if _upstream:
+        assert upstream_projections and len(upstream_rejections)==3
+        assert prior_receipt['plan_sha256']==original_receipt_sha
+        assert plan_file.read_bytes()==plan_original and manifest_file.read_bytes().startswith(b'[')
+        current_registered=next(a for a in list_artifacts(loop.session_id) if a['id']==registered['id'])
+        assert current_registered==registered
+        assert manager.get(prior_task['id'])['status']=='completed'
+        (tmp_path/'upstream-proof-regressions.json').write_text(json.dumps({
+            'actual_other_rows':2,'original_receipt':prior_receipt,'original_plan_raw_sha256':hashlib.sha256(plan_original).hexdigest(),
+            'rejections':upstream_rejections,'matching_guard_rejections':matching_guard_rejections,
+            'current_completed_projections':upstream_projections},ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def test_native_producer_transfer_keeps_a_real_completed_upstream_requirement(tmp_path,monkeypatch):
     test_normal_dispatch_receipt_keeps_the_producing_step_when_tool_advances_tasks(
         tmp_path,monkeypatch,route='invoke',next_dataset='other',change_source=False,_upstream=True)
+
+
+def _qualify_original_task_method_matching_guards(loop, manager, prior_task, prior_receipt, bound_plan, monkeypatch):
+    """Actual matching-filter witness; no source/receipt/task success fabrication."""
+    from copy import deepcopy
+    from data_agent.tools.analysis_flow import commit_analysis_plan
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.requirements import business_receipt_current,receipt_input_identities
+    from data_agent.agent.publication import runtime as publication_runtime
+    from data_agent.tools.registry import registry
+    import json
+    state=loop.context.analysis_state
+    original_receipt=json.dumps(prior_receipt,sort_keys=True)
+    original_state=deepcopy((state.analysis_plan,state.answer_requirements,state.requirement_revision))
+    original_tasks={p.name:p.read_bytes() for p in manager.dir.glob('*.json')}
+    witnessed=[]
+    for fault in ('explicit_method_mismatch','explicit_parameter_mismatch'):
+        candidate=deepcopy(bound_plan)
+        original_step=candidate['method_plan'][0]
+        assert original_step['step_id']==prior_receipt['step_id']
+        if fault=='explicit_method_mismatch':
+            original_step['method']='detect_data_quality'
+            original_step['method_parameters']={'name':'other'}
+        else:
+            original_step['method']='describe_dataset'
+            original_step['method_parameters']={'name':'other','record_count':True,'sum_columns':['amount']}
+        definition=registry.get(original_step['method'])
+        assert definition is not None and not definition.argument_errors(original_step['method_parameters'])
+        actual_projection=manager._task_delivery_projection
+        actual_collect=publication_runtime.collect_products
+        offered_products=[];target_calls=[]
+        def observe_products(*args,**kwargs):
+            result=actual_collect(*args,**kwargs)
+            offered_products.append(deepcopy(result[0]))
+            return result
+        def observe_projector(task):
+            if task.get('id')!=prior_task['id']:
+                return actual_projection(task)
+            current=state.analysis_plan
+            step=next(s for s in current['method_plan'] if s['step_id']==task['step_id'])
+            assert task['session_id']==loop.session_id
+            assert task['analysis_plan_id']==current['id']==prior_receipt['plan_id']
+            assert task['plan_sha256']==current['plan_sha256']
+            assert task['step_id']==prior_receipt['step_id'] and task['id']==prior_receipt['task_id']
+            assert sorted(task['required_delivery_ids'])==sorted(d['id'] for d in step['required_deliveries'])
+            assert sorted(task['requirement_ids'])==step['requirement_ids']
+            assert set(task['requirement_ids'])<=set(prior_receipt['requirement_ids'])
+            assert not prior_receipt.get('exploration_only') and task['status']=='completed'
+            assert business_receipt_current(state,prior_receipt)
+            for name,identity in receipt_input_identities(prior_receipt).items():
+                assert loop.context.workspace._receipt_identity_matches(name,identity)
+                assert loop.context.workspace._publication_persisted_identity_matches(name,identity)
+            parameters=step['method_parameters']
+            params_match=all(prior_receipt['arguments'].get(k)==v for k,v in parameters.items())
+            if fault=='explicit_method_mismatch':
+                assert step['method']=='detect_data_quality' and prior_receipt['tool_name']=='describe_dataset'
+                assert params_match
+            else:
+                assert step['method']==prior_receipt['tool_name']=='describe_dataset'
+                assert not params_match and prior_receipt['arguments']['sum_columns']==[]
+                assert parameters['sum_columns']==['amount']
+            before_collect=len(offered_products)
+            result=actual_projection(task)
+            offered=[c for group in offered_products[before_collect:] for c in group]
+            assert any(c['value']==2 and c['target'].get('statistic')=='rows'
+                and any(b['receipt_id']==prior_receipt['id'] for b in c['basis_refs']) for c in offered)
+            assert result=={}
+            target_calls.append(dict(fault=fault,current_plan_sha256=current['plan_sha256'],
+                step=deepcopy(step),actual_receipt_id=prior_receipt['id'],projection=result))
+            return result
+        with monkeypatch.context() as observers:
+            observers.setattr(publication_runtime,'collect_products',observe_products)
+            observers.setattr(manager,'_task_delivery_projection',observe_projector)
+            with pytest.raises(ContractError) as caught:
+                commit_analysis_plan(candidate)
+        assert caught.value.code=='workflow_completion_binding'
+        assert target_calls,'Earlier refusal is not a matching producer/parameter guard witness'
+        assert (state.analysis_plan,state.answer_requirements,state.requirement_revision)==original_state
+        assert {p.name:p.read_bytes() for p in manager.dir.glob('*.json')}==original_tasks
+        assert json.dumps(prior_receipt,sort_keys=True)==original_receipt
+        witnessed.extend(target_calls)
+    assert {row['fault'] for row in witnessed}=={'explicit_method_mismatch','explicit_parameter_mismatch'}
+    return witnessed

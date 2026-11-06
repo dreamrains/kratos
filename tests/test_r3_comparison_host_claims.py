@@ -148,16 +148,27 @@ def test_result_links_require_current_requirement_receipt_fields_and_version(eng
     _v2_execute(loop,"describe_dataset",{"name":"F-SALES","sum_columns":["amount"]})
     first=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(first));assert error is None
     assert all(o["status"]=="answered" for o in loop._accepted_answer["requirement_outcomes"])
+    accepted_first = loop._accepted_answer; first_before = deepcopy(accepted_first)
+    assert accepted_first["audit_status"] == "reviewed" and len(loop.client.audit_requests) == 1
+    assert has_number(body, 'amount：sum', 120)
+    retained = [c for c in first.as_dict()["claims"] if c["scope"]["dataset"] in {"src_1", "src_2"}]
     loop.context.workspace.add("F-SALES",pd.DataFrame({"amount":[999]}))
     current=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(current));assert error is None
     assert not has_number(body, 'amount：sum', 120) and has_number(body, 'amount：后期', 11)
     reqs={r["text"]:r["id"] for r in current.as_dict()["requirements"]}
     outcomes={o["requirement_id"]:o["status"] for o in loop._accepted_answer["requirement_outcomes"]}
     assert outcomes[reqs["F-SALES 原值合计"]]=="evidence_insufficient"
-    assert outcomes[reqs["比较 src_1"]]=="answered"
+    # The same request already used its one audit. Its source facts survive;
+    # the changed draft cannot borrow a second semantic-coverage decision.
+    assert outcomes[reqs["比较 src_1"]] == "partial"
+    assert loop._accepted_answer["audit_status"] == "unavailable" and len(loop.client.audit_requests) == 1
+    assert [c for c in current.as_dict()["claims"] if c["scope"]["dataset"] in {"src_1", "src_2"}] == retained
+    assert accepted_first == first_before
     malformed=json.loads(_v2_draft(current));malformed["sections"].append({"requirement_ids":["rq_foreign"],"parts":[{"kind":"claim","ref":"claim_foreign"}]})
     safe,error=publish(loop,json.dumps(malformed));assert error is None and has_number(safe, 'amount：后期', 11)
     assert any(i["code"]=="unknown_requirement_ref" for i in loop._accepted_answer["issues"])
+
+    assert len(loop.client.audit_requests) == 1
 
 
 def test_missing_intent_outputs_do_not_publish_unsafe_comparison_prose(engine):
@@ -206,12 +217,27 @@ def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine)
         loop.context.workspace.add(name,pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),"amount":[2*i,3*i,5*i,2*i,3*i,5*i,i]}))
         _v2_request(loop,"比较 "+name,comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
         _v2_execute(loop,"compare_periods",{"name":name,"date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
-    _v2_request(loop,"保留独立Python结果",{'kind': 'table', 'scope': {'datasets': ['src_1']}})
-    python,_=_v2_execute(loop,"run_python",{"code":"df=get_dataset('src_1'); result={'rows':len(df)}","purpose":"original rows",'inputs':['src_1'],'outputs':[{'key':'rows','kind':'measurement'}]})
+    from tests.test_trusted_publication_native_families import _operation_spec
+    arguments = {"code": "df=get_dataset('src_1'); result={'rows':len(df)}", "purpose": "original rows",
+        "inputs": ["src_1"], "outputs": [{"key": "rows", "kind": "measurement"}]}
+    # This original goal retains an executed program result, not a professional row-count proof.
+    _v2_request(loop,"保留独立Python结果",_operation_spec("run_python", arguments, ["src_1"]))
+    python,result=_v2_execute(loop,"run_python",arguments)
+    assert result["result_data"] == {"rows": 7} and result["inputs"] == result["dataset_reads"] == ["src_1"]
+    assert result["outputs"] == arguments["outputs"] and result["replay"]["code"] == arguments["code"]
     host=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(host));assert error is None
     for i in range(1,7):assert _values(host,"src_"+str(i))["amount：后期"]==11*i
     assert len([c for c in host.as_dict()["claims"] if c["target"]["tool"]=="compare_periods" and c["target"]["business_product"]["kind"]=="measurement"])==60
-    assert has_number(body, 'rows', 7) and any(c["basis_refs"][0]["receipt_id"]==python for c in host.as_dict()["claims"])
+    programs = [c for c in host.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"] == python]
+    assert len(programs) == 1 and programs[0]["value"] == 7
+    assert programs[0]["target"]["completion_gap"]["status"] == "evidence_insufficient"
+    effect = next(e for e in host.as_dict()["effects"] if e["receipt_id"] == python)
+    assert effect["action"] == "run_python" and effect["details"]["outputs"] == {"rows": 7}
+    assert "不证明数据统计或任意专业方法" in effect["details"]["boundary"]
+    assert 'Python程序输出：{"rows":7}' in visible_text(body) and "不证明数据统计或任意专业方法" in visible_text(body)
+    requirement = next(r for r in host.as_dict()["requirements"] if r["text"] == "保留独立Python结果")
+    assert requirement["effect_ids"] == [effect["id"]] and not requirement["claim_ids"]
+    assert any(t["kind"] == "effect" and t["ref"] == effect["id"] and t["disposition"] == "accepted" for t in loop._accepted_answer["render_trace"])
     assert all(o["status"]=="answered" for o in loop._accepted_answer["requirement_outcomes"])
 
 

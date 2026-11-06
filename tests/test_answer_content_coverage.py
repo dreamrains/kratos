@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.test_trusted_publication_pipeline import accept_all
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
@@ -65,7 +66,7 @@ def test_ac19_host_rejects_model_binding_to_unknown_fact(engine,route):
         return [{'part_id':p['part_id'],'disposition':'reject' if p.get('kind')=='request' and not p.get('support_refs') else 'accept',
             'reason':'The original income exists; the requested repurchase rate has no measured result.',
             'evidence_refs':p.get('support_refs') or p['requirement_ids']+p.get('claim_refs',[])} for p in q['parts']]
-    raw=encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[rid],'parts':[{'kind':'claim','ref':'fact_from_old_version'}]}]})
+    raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[rid],'parts':[{'kind':'claim','ref':'fact_from_old_version'}]}]})
     if route=='service':
         answer=PublicationService(snapshot,auditor=lambda q:bind(q,document(q,expected_rows(q)))).publish(raw).as_dict()
     else:

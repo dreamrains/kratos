@@ -210,6 +210,58 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
                and c['value'][0]['amount_sum']==180 for c in answer['source_snapshot']['claims'])
     assert ids <= {c['id'] for c in build_workbench_view(state)['verified_conclusions']}
 
+    # Additional kernel reader qualification reuses this real original child;
+    # no new upload, numerical execution, user prompt or semantic audit.
+    import json,hashlib
+    from pathlib import Path
+    from data_agent.agent.publication.native import _hypothesis_execution_context,resolve_native_products
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.artifact_refs import verified_child_contract_producer
+    from tests.support.publication_runtime import native_tool_receipt
+    from data_agent.config import get_config
+    state=loop.context.analysis_state;cfg=get_config()
+    old_answer_ref=deepcopy(state.accepted_answers[-1]);answer_path=cfg.sessions_resolved/loop.session_id/old_answer_ref['path'];old_answer_raw=answer_path.read_bytes()
+    old_answers=deepcopy(state.accepted_answers);original_source=deepcopy(next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id))
+    child=next(name for name in receipt['data_identities'] if name not in original_source['source_data_identities'])
+    assert verified_child_contract_producer(loop.context,child,receipt['id'])
+    counted_state=loop.context.turn_state;budget=counted_state.budget;cap=budget.max_tool_calls
+    main=loop.client;audits=len(main.audit_requests);calls=list(main.calls)
+    hid,registered=native_tool_receipt(loop,'automatic','propose_hypotheses',{'data':'orders','candidates':[
+        {'statement':'orders原分组amount合计为180。','claim_type':'descriptive','target_metrics':['amount']}]})
+    assert hid and registered['status']=='registered'
+    reference=registered['reference'];candidate_path=Path(reference['artifact_path']);candidate_raw=candidate_path.read_bytes()
+    assert 'sha256:'+hashlib.sha256(candidate_raw).hexdigest()==reference['sha256']
+    candidate=json.loads(candidate_raw)
+    assert candidate['business_requirement_id']==original_source['id'] and candidate['dataset']=='orders'
+    table,=[c for c in resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])[0]
+        if any(b['result_path']==['measurement_records'] for b in c['basis_refs'])]
+    assert table['value'][0]['amount_sum']==180
+    assert child in table['basis_refs'][0]['data_identities']
+    assert loop.context.workspace_scope.phase=='synthesis'
+    scope=deepcopy(vars(loop.context.workspace_scope))
+    assert loop.context.workspace.list_datasets()=={} and loop.context.workspace.get('orders') is None and loop.context.workspace.get(child) is None
+    projected=_hypothesis_execution_context(loop.context,candidate,[table])
+    assert any(e['receipt_id']==receipt['id'] and child in e['data_identities'] for e in projected['executions'])
+    assert vars(loop.context.workspace_scope)==scope
+    snapshots=[p for p in (cfg.sessions_resolved/loop.session_id/'data').glob(child+'.*') if p.suffix in {'.pkl','.parquet'}]
+    assert len(snapshots)==1
+    original=snapshots[0];original_raw=original.read_bytes();preserved=original.with_suffix(original.suffix+'.preserved-h03');assert not preserved.exists()
+    original.rename(preserved)
+    try:
+        with pytest.raises(ContractError) as caught:
+            _hypothesis_execution_context(loop.context,candidate,[table])
+        assert caught.value.code=='hypothesis_execution_context'
+        assert '测量原回执的业务、来源或结果身份不符' in str(caught.value)
+        assert not original.exists() and preserved.read_bytes()==original_raw
+        assert vars(loop.context.workspace_scope)==scope and loop.context.workspace.get(child) is None
+    finally:
+        preserved.rename(original)
+    assert original.read_bytes()==original_raw
+    assert _hypothesis_execution_context(loop.context,candidate,[table])==projected
+    assert counted_state is loop.context.turn_state and budget is counted_state.budget and budget.max_tool_calls==cap
+    assert main.calls==calls and len(main.audit_requests)==audits==1
+    assert state.accepted_answers==old_answers and answer_path.read_bytes()==old_answer_raw
+
 
 @pytest.mark.parametrize('streaming', [False, True])
 def test_same_alias_verified_reload_rebinds_the_original_business(engine, streaming):
@@ -260,3 +312,51 @@ def test_same_alias_without_this_requests_verified_new_load_cannot_change_the_bu
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert not any(e['action']=='replace_current_analysis_source' for e in answer['source_snapshot']['effects'])
     assert original==read_answer(loop.session_id,state.accepted_answers[0])
+
+
+def test_exact_execution_step_input_identity_preserves_business_scope_and_partial_gap(engine, monkeypatch, tmp_path):
+    """Actual child step closure and actual incomplete method use distinct owners."""
+    from tests.test_filter_scope_proof import _native_describe, _ProductViewEvidence
+    from data_agent.session.task_manager import task_manager
+    observations = _ProductViewEvidence(tmp_path, engine[0].session_id)
+    observations.delegate(monkeypatch)
+    loop, cfg, _, mean = _native_describe(engine)
+    state = loop.context.analysis_state
+    original = next(r for r in state.answer_requirements if r['id'] == state.active_business_requirement_id)
+    business_sources = deepcopy(original['source_data_identities'])
+    assert set(business_sources) == {'original'}, 'A step subject must not rewrite original business identity.'
+    tasks = task_manager.list_active_for_scope(session_id=loop.session_id, project_name=loop.context.project_name or '')
+    child, = [t for t in tasks if t.get('dataset_inputs') == ['native_child']]
+    assert child['status'] == 'completed' and child['completed_by'] == 'verified_deliveries'
+    projection = task_manager._task_delivery_projection(child)
+    assert child['required_delivery_ids'] and all(projection[d]['gap'] is None for d in child['required_delivery_ids'])
+    assert original['source_data_identities'] == business_sources
+    observations.save('step-local-positive', task=child, projection=projection, original_business_sources=business_sources,
+                      actual_child_identity=loop.context.workspace._publication_data_identity('native_child'))
+    # Challenge actual task input contracts, never replace matcher/guard output.
+    for key, value in [('analysis_plan_id', 'foreign-plan'), ('plan_sha256', 'sha256:' + '0' * 64), ('step_id', 'foreign-step')]:
+        altered = deepcopy(child); altered[key] = value
+        assert not task_manager._task_delivery_projection(altered)
+    receipt = next(r for r in state.tool_receipts if r['id'] == mean['basis_refs'][0]['receipt_id'])
+    original_identity = deepcopy(receipt['data_identities']['native_child'])
+    try:
+        receipt['data_identities']['native_child']['fingerprint'] = 'sha256:' + '0' * 64
+        wrong = task_manager._task_delivery_projection(child)
+        assert not wrong or not all(d in wrong and wrong[d]['gap'] is None for d in child['required_delivery_ids'])
+        observations.save('step-local-wrong-receipt-identity', task=child, projection=wrong)
+    finally:
+        receipt['data_identities']['native_child'] = original_identity
+    path = (cfg.sessions_resolved / loop.session_id / receipt['detail_ref']['path']).resolve()
+    assert path.is_relative_to((cfg.sessions_resolved / loop.session_id).resolve())
+    before = path.read_bytes()
+    try:
+        path.write_bytes(before + b'\n')
+        missing = task_manager._task_delivery_projection(child)
+        assert not missing or not all(d in missing and missing[d]['gap'] is None for d in child['required_delivery_ids'])
+        observations.save('step-local-original-digest-refusal', task=child, projection=missing)
+    finally:
+        path.write_bytes(before)
+    assert original['source_data_identities'] == business_sources
+    observations.save('step-local-original-business-preserved', original_business_sources=business_sources)
+    # The selected real-resample witness asserts the actual TaskManager partial gap
+    # in its original legacy-input setup; no duplicate synthesis-time metadata seed.

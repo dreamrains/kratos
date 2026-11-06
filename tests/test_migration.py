@@ -95,7 +95,8 @@ def test_route_a_migration_writes_identity_only_when_original_is_available(tmp_p
     (sdir / "workspace_meta.json").write_text(json.dumps({"orders": {"source_path": str(source)}}), encoding="utf-8")
 
     result = apply_route_a_migration()
-    migrated = json.loads((sdir / "workspace_meta.json").read_text(encoding="utf-8"))
+    from data_agent.session.workspace_metadata import workspace_metadata_datasets
+    migrated = workspace_metadata_datasets(json.loads((sdir / "workspace_meta.json").read_text(encoding="utf-8")))
 
     assert result["applied"]["identity_records"] == 1
     assert migrated["orders"]["data_identity"]["role"] == "raw"

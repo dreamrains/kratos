@@ -3,6 +3,7 @@
 Legacy shadow/trial/view/revision APIs are replaced, not kept as compatibility.
 Fixed decisions test orchestration and local retention, not natural quality.
 """
+from tests.support.publication_runtime import is_publication_review, decode_review_request
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
 from copy import deepcopy
 import json
@@ -20,10 +21,13 @@ from tests.test_trusted_publication_semantics import engine,execute
 class AuditClient:
     def __init__(self, dispositions=(), mutate=None):
         self.dispositions=dispositions;self.mutate=mutate;self.calls=[]
+    def chat_once(self, messages, system='', response_format=None, **kwargs):
+        assert response_format == {'type': 'json_object'}
+        return self.chat(messages, system=system, **kwargs)
     def chat(self,messages,**kwargs):
         from data_agent.llm.client import Response
-        data=json.loads(messages[0]["content"]);self.calls.append(deepcopy(data))
-        assert [t['name'] for t in kwargs['tools']]==['submit_review']
+        data=decode_review_request(messages);self.calls.append(deepcopy(data))
+        assert is_publication_review(kwargs.get('system', '')), "Auxiliary author received an unexpected purpose."
         from tests.support.audit_return import document
         content=[p for p in data['parts'] if p['kind']=='text']
         chosen={p['part_id']:self.dispositions[i] if i<len(self.dispositions) else 'reject' for i,p in enumerate(content)}
@@ -180,6 +184,9 @@ def test_trial_review_locates_plain_open_answer_without_typed_blocks(engine):
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
     class NoAudit:
+        def chat_once(self, messages, system='', response_format=None, **kwargs):
+            assert response_format == {'type': 'json_object'}
+            return self.chat(messages, system=system, **kwargs)
         def chat(self,*a,**k): raise AssertionError("Invalid prose must not become a second semantic path")
     loop.client=NoAudit()
     raw="无绑定的原因解释：促销造成全部增长。"
@@ -231,9 +238,9 @@ def test_one_shot_shadow_dispatch_is_bounded_and_keeps_publication_unchanged(eng
         if fault=="invalid_json":return replace(submission,arguments="not json")
         if fault=="oversize":return replace(submission,arguments=encode(value)+" "*64000)
         if fault=="wrong_digest":return replace(submission,request_digest=digest("different"))
-        if fault=="foreign_part":value["decisions"]["part_0"]["part_id"]="other"
-        if fault=="foreign_evidence":value["decisions"]["part_0"]["evidence_refs"]=["old-version"]
-        if fault=="unknown_fields":value["decisions"]["part_0"]["value"]=999
+        if fault=="foreign_part":value["decisions"]["part_0"]["units"][0]["part_id"]="other"
+        if fault=="foreign_evidence":value["decisions"]["part_0"]["units"][0]["semantic_sources"]=["old-version"]
+        if fault=="unknown_fields":value["decisions"]["part_0"]["units"][0]["value"]=999
         return bind(payload,value)
     service=PublicationService(host,auditor=audit);answer=service.publish(raw).as_dict()
     assert len(calls)==1 and host.as_dict()==original and not loop.context.analysis_state.accepted_answers

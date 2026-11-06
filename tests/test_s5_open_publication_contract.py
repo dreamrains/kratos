@@ -1,4 +1,5 @@
 """diag10 immutable counterexamples; SDK admission and original scope owners."""
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import hashlib
 import json
@@ -21,36 +22,43 @@ def original(number):
 
 @pytest.mark.parametrize('number,lengths,status', [(5,[732,626],'unavailable'),(7,[541,463],'incomplete')])
 def test_diag10_exact_decisions_keep_length_rejection_and_part_location(number,lengths,status):
-    from data_agent.agent.publication.audit import _audit_document, review_parts, admit_review
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, _audit_document, review_parts, admit_review
+    from data_agent.agent.publication.contracts import ContractError
     from data_agent.llm.client import Response, ToolCall
-    request, raw = original(number)
+    from tests.support.audit_return import document, bind
+    frozen, raw = original(number)
     old = _audit_document(raw)  # Read-only historical envelope; never executable.
     assert [len(d['reason']) for d in old['decisions']] == lengths
-    from tests.support.audit_return import document
-    args = json.dumps(document(request,old['decisions']),ensure_ascii=False)
-    submission = admit_review(request,Response(tool_calls=[ToolCall('replay','submit_review',json.loads(args),raw_arguments=args)]))
-    decisions, actual = review_parts(request,lambda _:submission)
+    with pytest.raises(ContractError) as historical:
+        admit_review(frozen,Response(tool_calls=[ToolCall('replay','submit_review',old)]))
+    assert historical.value.code=='audit_request_version'
+    request=deepcopy(frozen);request['schema']=AUDIT_REQUEST_SCHEMA
+    wire=document(request,old['decisions'])
+    decisions, actual = review_parts(request,lambda q:bind(q,wire))
     assert actual == status
     for index,row in enumerate(old['decisions']):
         result = decisions[row['part_id']]
         if lengths[index] > 500:
             assert result['disposition']=='unassessed'
-            assert result['issue']['code']=='invalid_text'
-            assert result['issue']['path']==['decisions',index,'reason']
+            assert result['issue']['code']=='audit_return_schema'
+            assert result['issue']['path'][-1]=='reason'
+            assert result['issue']['submitted_decision']['reason']==row['reason']
+            assert result['units'][0]['text']==request['parts'][index]['text']
         else:
             assert result['disposition']=='accept' and result['reason']==row['reason']
     # A former raw response cannot silently use the retired executable path.
     rejected, _ = review_parts(request,lambda _:raw)
     assert all(d['disposition']=='unassessed' for d in rejected.values())
     assert all(d['issue']['code']=='typed_audit_required' for d in rejected.values())
+    assert original(number)[0]==frozen and request['parts']==frozen['parts']
 
 
 def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
-    from data_agent.agent.publication.audit import audit_tool_definition, admit_review, review_parts
-    from data_agent.llm.client import LLMClient
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, admit_review, review_frame, review_view, review_parts
+    from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
     from jsonschema import Draft7Validator
-    request,_=original(7)
+    request,_=original(7);request['schema']=AUDIT_REQUEST_SCHEMA
     from tests.support.audit_return import document
     rows=[{'part_id':part['part_id'],'disposition':'accept','reason':'已定位当前证据。',
            'evidence_refs':part['requirement_ids']} for part in request['parts']]
@@ -59,16 +67,20 @@ def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
     captured=[]
     def transport(**kwargs):
         captured.append(kwargs)
-        schema=kwargs['tools'][0]['function']['parameters']
+        assert kwargs['response_format']=={'type':'json_object'} and 'tools' not in kwargs
+        schema=json.loads(kwargs['messages'][-1]['content'])['response_contract']
         Draft7Validator.check_schema(schema)
         Draft7Validator(schema).validate(payload)
         for bad in [dict(row,reason='x'*501),dict(row,evidence_refs=['foreign']),dict(row,disposition='accepted')]:
             assert list(Draft7Validator(schema).iter_errors(document(request,[bad]+rows[1:])))
         assert 'snapshot_digest' not in schema['properties'] and 'draft_digest' not in schema['properties']
-        return NS(choices=[NS(message=NS(content='',tool_calls=[NS(id='review',function=NS(name='submit_review',arguments=json.dumps(payload)))]),finish_reason='tool_calls')])
+        assert 'request_digest' not in schema['properties'] and 'schema' not in schema['properties']
+        return NS(choices=[NS(message=NS(content=json.dumps(payload),tool_calls=[]),finish_reason='stop')])
     client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
-    response=client.chat([{'role':'user','content':json.dumps(request)}],system='审核数据相关开放片段',tools=[audit_tool_definition(request)])
-    submission=admit_review(request,response)
+    frame=review_frame(request)
+    with bind_request_purpose('publication_review'),bind_request_frame(frame):
+        response=client.chat_once([{'role':'user','content':json.dumps(review_view(request))}],system='审核数据相关开放片段',response_format={'type':'json_object'})
+    submission=admit_review(request,response,expected_frame=frame)
     decisions,_=review_parts(request,lambda _:submission)
     assert decisions[row['part_id']]['disposition']=='accept' and len(captured)==1
     changed=deepcopy(request);changed['draft_digest']='sha256:changed'
@@ -78,14 +90,19 @@ def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
 
 @pytest.mark.parametrize('fault',['text','mixed','duplicate_json','wrong_tool'])
 def test_audit_channel_never_repairs_or_falls_back(fault):
-    from data_agent.agent.publication.audit import admit_review,review_parts
-    from data_agent.llm.client import Response,ToolCall
-    request,_=original(7)
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, admit_review,review_frame,review_parts
+    from data_agent.llm.client import Response,ToolCall,bind_request_frame,bind_request_purpose
+    request,_=original(7);request['schema']=AUDIT_REQUEST_SCHEMA
     args='{"decisions":[],"decisions":[]}' if fault=='duplicate_json' else '{"decisions":[]}'
     call=ToolCall('a','other' if fault=='wrong_tool' else 'submit_review',{'decisions':[]},raw_arguments=args)
-    response=Response(text='{"decisions":[]}' if fault=='text' else '',tool_calls=[] if fault=='text' else [call]* (2 if fault=='mixed' else 1))
-    result,status=review_parts(request,lambda _:admit_review(request,response))
-    assert status=='unavailable' and all(d['issue']['code'] in {'typed_audit_required','duplicate_json_key'} for d in result.values())
+    frame=review_frame(request)
+    with bind_request_purpose('publication_review'),bind_request_frame(frame):
+        response=(Response(text=args) if fault in {'text','duplicate_json'} else
+                  Response(text='',tool_calls=[call]*(2 if fault=='mixed' else 1)))
+    result,status=review_parts(request,lambda _:admit_review(request,response,expected_frame=frame))
+    expected={'text':'invalid_fields','duplicate_json':'duplicate_json_key',
+              'mixed':'typed_audit_required','wrong_tool':'typed_audit_required'}[fault]
+    assert status=='unavailable' and all(d['issue']['code']==expected for d in result.values())
 
 
 def test_diag10_purpose_and_scope_rejection_are_still_explicit():
@@ -97,7 +114,7 @@ def test_diag10_purpose_and_scope_rejection_are_still_explicit():
     source=next(r for r in active if not r['open_purposes'])
     style=next(r for r in active if 'conditional_action' in r['open_purposes'])
     date='c_defec8d30e73244014bb24d2'
-    raw=encode({'schema':'answer_bindings.v3','sections':[
+    raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[
         {'requirement_ids':[source['id']],'parts':[{'kind':'text','purpose':'knowledge','text':'旧错误目的仍拒绝。','claim_refs':[]}]},
         {'requirement_ids':[source['id'],style['id']],'parts':[{'kind':'text','purpose':'conditional_action','text':'旧未绑定日期引用仍拒绝。','claim_refs':[date]}]}]})
     result=PublicationService(host).publish(raw).as_dict()

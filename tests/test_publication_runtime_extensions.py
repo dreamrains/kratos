@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.publication_runtime import audit_execution_errors
 from tests.support.publication_runtime import audit_reasons
 from tests.test_trusted_publication_semantics import engine
@@ -387,7 +388,7 @@ def test_mcp_config_commit_rechecks_actual_file_after_render(engine,tmp_path,mon
  from data_agent.agent.publication.contracts import encode
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];args={'name':'old'}
  request(loop,'仅禁用指定MCP配置',_operation_spec('disable_mcp_server',args));execute(loop,'disable_mcp_server',args);snapshot=snapshot_for_turn(loop)
- data=snapshot.as_dict();body,error=publish(loop,encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[r['id'] for r in data['requirements']],'parts':[{'kind':'effect','ref':e['id']} for e in data['effects']]}]}));assert error is None and '操作完成' in body
+ data=snapshot.as_dict();body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id'] for r in data['requirements']],'parts':[{'kind':'effect','ref':e['id']} for e in data['effects']]}]}));assert error is None and '操作完成' in body
  if change=='file':path.write_bytes(path.read_bytes()+b'\n# actual edit\n')
  else:
   other=tmp_path/'other_home';other.mkdir();monkeypatch.setattr(Path,'home',lambda:other)
@@ -828,7 +829,7 @@ def _conv_unit_effect(engine,monkeypatch,include_charts=False):
  loop,cfg=engine
  request(loop,'说明会话导出用途',kind='knowledge')
  snap=snapshot_for_turn(loop);r=snap.as_dict()['requirements'][0]
- body,error=publish(loop,encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'text','purpose':'knowledge','text':'公开会话用于保存已经交流的消息，不验证数据结论。','claim_refs':[]}]}]}));assert error is None and commit(loop,{'role':'assistant'},body) is None
+ body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id']],'parts':[{'kind':'text','purpose':'knowledge','text':'公开会话用于保存已经交流的消息，不验证数据结论。','claim_refs':[]}]}]}));assert error is None and commit(loop,{'role':'assistant'},body) is None
  source_answer=cfg.sessions_resolved/loop.session_id/load_session(loop.session_id)['messages'][-1]['answer_ref']['path']
  if include_charts:
   from data_agent.session.history import session_charts_dir
@@ -855,7 +856,7 @@ def test_conv_export_original_scope_and_source_tamper_rejected(engine,monkeypatc
  elif change=='answer_source':source_answer.write_bytes(source_answer.read_bytes()+b' ')
  elif change=='chart_source':(sdir/'charts/example.html').write_text('changed chart source',encoding='utf-8')
  elif change=='history':
-  messages=list(load_canonical_history(loop.session_id).messages);messages[0]['content']='changed original';save_session(messages,loop.session_id,extra_meta={'publication_schema':'answer_bindings.v3'},merge_protect=False)
+  messages=list(load_canonical_history(loop.session_id).messages);messages[0]['content']='changed original';save_session(messages,loop.session_id,extra_meta={'publication_schema':CURRENT_ANSWER_SCHEMA},merge_protect=False)
  else:
   if change=='result_source':result['source_binding']['session_id']='OTHER'
   elif change=='result_parameters':result['parameters']['title']='OTHER'
@@ -870,7 +871,7 @@ def test_conv_export_original_scope_and_source_tamper_rejected(engine,monkeypatc
 def test_conv_export_final_commit_rechecks_original_source_and_output(engine,monkeypatch,change):
  from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
  loop,cfg,rid,result,effect,source_answer=_conv_unit_effect(engine,monkeypatch);snap=snapshot_for_turn(loop);host=snap.as_dict();row=next(r for r in host['requirements'] if r['effect_ids'])
- body,error=publish(loop,encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[row['id']],'parts':[{'kind':'effect','ref':row['effect_ids'][0]}]}]}));assert error is None
+ body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[row['id']],'parts':[{'kind':'effect','ref':row['effect_ids'][0]}]}]}));assert error is None
  if change=='output':(cfg.sessions_resolved.parent/result['artifact_path']).write_text('changed after render',encoding='utf-8')
  elif change=='answer_source':source_answer.write_bytes(source_answer.read_bytes()+b' ')
  else:loop.context.analysis_state.tool_receipts[-1]['operation_binding']['source_snapshot']['history_revision']+=1
@@ -888,7 +889,7 @@ def test_conv_export_persisted_prefix_identity_allows_only_appends(engine,monkey
  messages=list(load_canonical_history(loop.session_id).messages)
  if change=='rewrite':messages[0]['content']='changed prefix'
  else:messages=messages[1:]
- save_session(messages,loop.session_id,extra_meta={'publication_schema':'answer_bindings.v3'},merge_protect=False)
+ save_session(messages,loop.session_id,extra_meta={'publication_schema':CURRENT_ANSWER_SCHEMA},merge_protect=False)
  with pytest.raises(ValueError):_conversation_source(loop.session_id,False,source)
 
 

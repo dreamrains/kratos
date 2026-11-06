@@ -793,34 +793,119 @@ class TaskManager:
         return bool(task.get("analysis_plan_id") or task.get("step_id"))
 
     def _task_delivery_projection(self, task):
-        """Rebuild the same native product projection used by publication."""
-        from data_agent.agent.context import get_current_context
+        """Complete one task projection using a fresh read proof."""
+        from data_agent.agent.publication.contracts import ContractError
         from data_agent.agent.publication.runtime import collect_products
-        from data_agent.agent.publication.deliveries import project_deliveries, OPEN_KINDS
+
+        for read_attempt in (0, 1):
+            inputs = self._task_delivery_inputs(task)
+            if inputs is None:
+                return {}
+            state, session_id, requirements = inputs
+            try:
+                return collect_products(
+                    state, session_id, _read_attempt=read_attempt, _task_requirements=requirements,
+                )
+            except ContractError as error:
+                if error.code != "source_trust_changed" or read_attempt:
+                    raise
+                # Do not retry with the task or receipt binding from the old proof.
+                try:
+                    if self._load(task["id"]) != task:
+                        return {}
+                except ValueError:
+                    return {}
+
+    def _task_delivery_inputs(self, task):
+        from data_agent.agent.context import get_current_context
+        from data_agent.agent.publication.deliveries import OPEN_KINDS
         from data_agent.agent.publication.requirements import _source
         from data_agent.session.history import load_canonical_history
         ctx=get_current_context()
-        if ctx is None or ctx.session_id!=task.get("session_id"): return {}
+        if ctx is None or ctx.session_id!=task.get("session_id"): return None
         state=ctx.analysis_state;plan=state.analysis_plan or {}
-        if task.get("analysis_plan_id")!=plan.get("id") or task.get("plan_sha256")!=plan.get("plan_sha256"): return {}
+        if task.get("analysis_plan_id")!=plan.get("id") or task.get("plan_sha256")!=plan.get("plan_sha256"): return None
         step=next((s for s in plan.get("method_plan",[]) if s["step_id"]==task.get("step_id")),None)
-        if step is None or sorted(task.get("required_delivery_ids",[]))!=sorted(d["id"] for d in step["required_deliveries"] if d["kind"] not in OPEN_KINDS) or sorted(task.get("requirement_ids",[]))!=step["requirement_ids"]: return {}
+        if step is None or sorted(task.get("required_delivery_ids",[]))!=sorted(d["id"] for d in step["required_deliveries"] if d["kind"] not in OPEN_KINDS) or sorted(task.get("requirement_ids",[]))!=step["requirement_ids"]: return None
         history=load_canonical_history(ctx.session_id)
         active=[r for r in state.answer_requirements if r.get("lifecycle_status")=="active"]
         for req in active:
             if req["id"] not in task.get("requirement_ids",[]): continue
             try:
                 original=_source(history,req["source_message_ref"])
-                if original[req["source_start"]:req["source_end"]]!=req["original_text"]: return {}
-                if any(not ctx.workspace._receipt_identity_matches(n,i) for n,i in req.get("source_data_identities",{}).items()): return {}
-            except (ValueError,OSError,KeyError,TypeError): return {}
-        claims,artifacts,gaps,_,effects=collect_products(state,ctx.session_id)
+                if original[req["source_start"]:req["source_end"]]!=req["original_text"]: return None
+                if any(not ctx.workspace._receipt_identity_matches(n,i) for n,i in req.get("source_data_identities",{}).items()): return None
+            except (ValueError,OSError,KeyError,TypeError): return None
         from copy import deepcopy
-        execution = deepcopy(active)
-        for req in execution:
-            if req.get('request_root'):
-                req['necessary_deliveries'] = [deepcopy(d) for d in step['required_deliveries'] if d['requirement_id'] == req['id']]
-        return project_deliveries(execution,claims,artifacts,effects=effects,product_gaps=gaps)[1]
+        # A step reads its admitted inputs, whereas its business owner retains
+        # the original necessary-result sources. Never overwrite the business
+        # root with a produced child's identity or trust a current alias alone.
+        from data_agent.agent.publication.facts import load_receipt_result, load_execution_plan
+        from data_agent.agent.publication.requirements import receipt_input_identities, business_receipt_current
+        from data_agent.agent.publication.native import OPERATION_TOOLS
+        from data_agent.agent.publication.contracts import encode
+        inputs = set(step.get('dataset_inputs', []))
+        step_identities = {}
+        matching = []
+        for receipt in state.tool_receipts:
+            if (receipt.get('plan_id') != task.get('analysis_plan_id')
+                    or receipt.get('step_id') != task.get('step_id')
+                    or receipt.get('task_id') != task.get('id')
+                    or ('method' in step and receipt.get('tool_name') != step['method'])
+                    or receipt.get('exploration_only')
+                    or not set(task.get('requirement_ids', [])).issubset(receipt.get('requirement_ids', []))
+                    or any(encode(receipt.get('arguments', {}).get(k)) != encode(v)
+                           for k, v in step.get('method_parameters', {}).items())
+                    or not business_receipt_current(state, receipt)):
+                continue
+            try:
+                if receipt.get('plan_sha256') != task.get('plan_sha256'):
+                    # Reprojection still binds this task to the exact current
+                    # plan above. An already completed producer can retain its
+                    # original immutable receipt only when the whole execution
+                    # step is identical in that registered original plan.
+                    # Pending/new or changed steps cannot borrow completion.
+                    if task.get('status') != 'completed':
+                        continue
+                    original_plan = load_execution_plan(ctx, receipt)
+                    original_steps = [s for s in original_plan.get('method_plan', [])
+                                      if s.get('step_id') == task.get('step_id')]
+                    if (original_plan.get('id') != plan.get('id') or len(original_steps) != 1
+                            or encode(original_steps[0]) != encode(step)):
+                        continue
+                _, verified, _, binding = load_receipt_result(session_id=ctx.session_id,
+                    receipt_id=receipt['id'], operation=receipt['tool_name'] in OPERATION_TOOLS)
+                original_inputs = receipt_input_identities(verified)
+                if not inputs.issubset(original_inputs):
+                    continue
+                identities = {n: deepcopy(original_inputs[n]) for n in inputs}
+                if any(binding['data_identities'].get(n) != identity
+                       or not ctx.workspace._receipt_identity_matches(n, identity)
+                       or not ctx.workspace._publication_persisted_identity_matches(n, identity)
+                       for n, identity in identities.items()):
+                    continue
+                matching.append(identities)
+            except (ValueError, OSError, KeyError, TypeError, PermissionError):
+                continue
+        if not matching:
+            return None
+        for identities in matching:
+            for name, identity in identities.items():
+                if name in step_identities and step_identities[name] != identity:
+                    return None
+                step_identities[name] = identity
+        # Without an owned, current receipt the task cannot complete. Do not
+        # rebuild the entire product ledger merely to discard it below. A
+        # successful path still performs the original full fresh collection.
+        def requirements():
+            execution = deepcopy(active)
+            for req in execution:
+                if req['id'] in task.get('requirement_ids', []):
+                    req['necessary_deliveries'] = [deepcopy(d) for d in step['required_deliveries'] if d['requirement_id'] == req['id']]
+                    req['source_data_identities'] = deepcopy(step_identities)
+            return execution
+
+        return state, ctx.session_id, requirements
 
     def reconcile_deliveries(self, session_id):
         """Receipt arrival advances factual steps only after every delivery closes."""
@@ -828,11 +913,11 @@ class TaskManager:
             completed=[]
             for task in self.list_active_for_scope(session_id=session_id):
                 if task.get("status") not in {"pending","in_progress"} or not self._is_stage3c0b_scoped_task(task): continue
-                required=task.get("required_delivery_ids",[])
-                projection=self._task_delivery_projection(task)
-                if required and all(d in projection and projection[d]["gap"] is None for d in required):
-                    if self.update(task["id"],status="completed",completed_by="verified_deliveries"):
-                        completed.append(task["id"])
+                # update reloads the task and performs the complete fresh
+                # projection before writing completion. Delegate to that same
+                # owner once; do not precompute or reuse a completion verdict.
+                if self.update(task["id"],status="completed",completed_by="verified_deliveries"):
+                    completed.append(task["id"])
             return completed
 
     def complete_matching_tasks_from_evidence(self, session_id, evidence, analysis_spec_id=""):

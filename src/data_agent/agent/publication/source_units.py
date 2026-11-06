@@ -5,6 +5,19 @@ import numpy as np
 from .contracts import ContractError, digest, encode
 
 
+def comparison_leaf_unit(claim, path):
+    """Unit of the actual comparison producer's relative-change leaves."""
+    target = claim.get('target', {})
+    product = target.get('business_product', {})
+    if (target.get('tool') == 'compare_periods' and product.get('kind') == 'table'
+            and product.get('parameters', {}).get('comparison_output') == 'comparison'
+            and (len(path) == 2 or len(path) == 3 and type(path[0]) is int)
+            and path[-2] in product.get('metrics', [])
+            and path[-1] in {'change_pct', 'daily_avg_change_pct'}):
+        return 'percent'
+    return claim.get('unit')
+
+
 def _unit_declarations(state, receipt, name, versions):
     """Read original user declarations and immutable native output contracts.
 
@@ -147,14 +160,25 @@ def _validate_source_unit_proof(claim,proof):
 def validate_source_unit_target(claim):
     from .contracts import fields,ContractError
     target=claim['target'];proof=target.get('source_unit_proof');multiple=target.get('source_unit_proofs')
-    if proof is not None:_validate_source_unit_proof(claim,proof)
+    unit_claim=claim
+    if target.get('source_scope'):
+        from .native import filter_claim_current_identities
+        selected=filter_claim_current_identities(claim)
+        filtered=target['source_scope']
+        if selected=={filtered['source_dataset']:filtered['source_data_identity'],
+                      filtered['child_dataset']:filtered['child_data_identity']}:
+            # Units were observed on this exact actual child. The verified
+            # parent-window subject is the same rows, never the whole parent.
+            unit_claim=deepcopy(claim)
+            unit_claim['scope']['dataset']=filtered['child_dataset']
+    if proof is not None:_validate_source_unit_proof(unit_claim,proof)
     if multiple is not None:
         product=target.get('business_product',{})
         if (proof is not None or not isinstance(multiple,dict) or not 1<=len(multiple)<=32
                 or product.get('kind')!='table' or not set(multiple).issubset(product.get('metrics',[]))):
             raise ContractError('source_unit_proof','整表源单位证明必须逐指标绑定原生表。')
         for metric,item in multiple.items():
-            _validate_source_unit_proof(claim,item)
+            _validate_source_unit_proof(unit_claim,item)
             if item['metric']!=metric or item['render_as_source_label']:
                 raise ContractError('source_unit_proof','整表源单位证明不允许改绑指标或使用整表单一标签。')
     if 'source_unit_gaps' in target:

@@ -787,7 +787,8 @@ class TestSessionPersistence:
         meta_path = sdir / "workspace_meta.json"
         assert meta_path.exists()
 
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        from data_agent.session.workspace_metadata import workspace_metadata_datasets
+        meta = workspace_metadata_datasets(json.loads(meta_path.read_text(encoding="utf-8")))
         assert "test_ds" in meta
         assert meta["test_ds"]["shape"] == [30, 7]
         assert meta["test_ds"]["source_path"] == "/some/path.csv"
@@ -846,7 +847,9 @@ class TestSessionPersistence:
         # Legacy metadata without an identity may reload the original file.
         # Identity-bearing sessions must restore their exact saved snapshot.
         meta_path = sdir / "workspace_meta.json"
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        from data_agent.session.workspace_metadata import workspace_metadata_datasets
+        # This original case deliberately writes a legacy flat, missing-identity fixture.
+        meta = workspace_metadata_datasets(json.loads(meta_path.read_text(encoding="utf-8")))
         meta["restore_a"].pop("data_identity", None)
         meta_path.write_text(json.dumps(meta), encoding="utf-8")
         loop._restore_workspace()

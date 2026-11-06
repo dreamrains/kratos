@@ -2,6 +2,7 @@
 
 Fixed review decisions test ownership and admission, never natural semantics.
 """
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import hashlib
 import io
@@ -62,7 +63,7 @@ def test_exact_diag20_publisher_original_cannot_sign_missing_business_contract()
         from data_agent.agent.publication.audit import admit_review
         return admit_review(request,response)
     answer=PublicationService(HostSnapshot(encode(old['source_snapshot'])),auditor=original_review).publish(
-        encode({'schema':'answer_bindings.v3','sections':sections})).as_dict()
+        encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':sections})).as_dict()
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
 
 def replacement_review(request):

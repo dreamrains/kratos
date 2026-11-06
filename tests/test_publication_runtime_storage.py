@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.publication_runtime import assert_native_failure
 from tests.support.publication_runtime import audit_execution_codes
 from tests.support.publication_runtime import published_refs
@@ -86,7 +87,7 @@ def test_rule_operation_commit_rechecks_global_file_and_prompt(engine,monkeypatc
     loop,cfg=engine;rules=_rule_operation_fixture(cfg,monkeypatch)
     request(loop,"只更新指定全局规则",_rule_operation_spec());execute(loop,"update_project_rules",{"content":"NEW_GLOBAL_RULE"})
     snap=snapshot_for_turn(loop);host=snap.as_dict();req=host["requirements"][0]
-    raw=encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"effect","ref":req["effect_ids"][0]}]}]})
+    raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"effect","ref":req["effect_ids"][0]}]}]})
     body,error=publish(loop,raw);assert error is None and "操作完成" in body
     if change=="disk":rules.path.write_bytes(b"CHANGED_AFTER_RENDER")
     else:rules._content="CHANGED_AFTER_RENDER"
@@ -300,7 +301,7 @@ def test_knowledge_operation_commit_rechecks_actual_file_and_database(engine,mon
     loop,cfg=engine;library,old=_knowledge_operation_fixture(cfg,monkeypatch);args=_knowledge_operation_args()
     request(loop,"创建指定正式知识",_knowledge_operation_spec(args));rid,result=execute(loop,"create_knowledge_item",args)
     snap=snapshot_for_turn(loop);req=snap.as_dict()["requirements"][0]
-    raw=encode({"schema":"answer_bindings.v3","sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"effect","ref":req["effect_ids"][0]}]}]})
+    raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[req["id"]],"parts":[{"kind":"effect","ref":req["effect_ids"][0]}]}]})
     body,error=publish(loop,raw);assert error is None and "操作完成" in body
     item=library.get(result["id"])
     if change=="disk":(library.root/item.path).write_bytes(b"CHANGED_AFTER_RENDER")
@@ -731,7 +732,7 @@ def test_memory_effect_commit_rechecks_actual_record(engine,monkeypatch,action,c
     loop,cfg=engine;store,old,args=_memory_effect_fixture(cfg,monkeypatch,action)
     request(loop,'执行指定记忆操作',_memory_effect_spec(action,args));rid,result=execute(loop,action,args)
     snap=snapshot_for_turn(loop);req=snap.as_dict()['requirements'][0]
-    raw=encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[req['id']],'parts':[{'kind':'effect','ref':req['effect_ids'][0]}]}]})
+    raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[req['id']],'parts':[{'kind':'effect','ref':req['effect_ids'][0]}]}]})
     body,error=publish(loop,raw);assert error is None and '操作完成' in body
     with store.db.connect() as conn:
         if change=='delete':conn.execute('DELETE FROM memory_items WHERE id=?',(result['id'],))

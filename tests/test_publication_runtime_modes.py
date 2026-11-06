@@ -1,3 +1,5 @@
+from tests.support.publication_runtime import is_publication_review
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.publication_runtime import published_refs
 from tests.support.audit_return import response as _review_response, bind as _bind_review, document as _review_document
 from tests.test_trusted_publication_semantics import engine
@@ -62,7 +64,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
         assert len(encode(decision_document(payload)).encode("utf-8"))<=MAX_AUDIT_BYTES
         return accept_all(payload)
     host=snap.as_dict();req=host["requirements"][0]
-    raw=encode({'schema': 'answer_bindings.v3', 'sections': [{'requirement_ids': [rid], 'parts': [{'kind': 'text', 'purpose': 'interpretation', 'text': '逐来源比较当前两日观测，不作跨源合计或因果外推。', 'claim_refs': req['claim_ids']}]}]})
+    raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [rid], 'parts': [{'kind': 'text', 'purpose': 'interpretation', 'text': '逐来源比较当前两日观测，不作跨源合计或因果外推。', 'claim_refs': req['claim_ids']}]}]})
     answer=PublicationService(snap,auditor=audit).publish(raw).as_dict()
     assert len(calls)==1 and answer["audit_status"]=="reviewed"
     offered={c["id"]:c for c in calls[0]["claims"]}
@@ -109,7 +111,7 @@ def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, s
             'evidence_refs':p.get('support_refs') or p['claim_refs'] or p['requirement_ids']}
             for p in payload['parts']]
         return _bind_review(payload,_review_document(payload,decisions))
-    raw = encode({'schema': 'answer_bindings.v3', 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'text', 'purpose': 'interpretation', 'text': '当前观察只描述样本；预测仍未计算。', 'claim_refs': [row['id']]}]}]})
+    raw = encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'text', 'purpose': 'interpretation', 'text': '当前观察只描述样本；预测仍未计算。', 'claim_refs': [row['id']]}]}]})
     answer = PublicationService(snap, auditor=audit).publish(raw).as_dict()
     assert all(r["status"] != "answered" for r in answer["requirement_outcomes"])
     assert not any(t["kind"] == "claim" and t["disposition"] == "accepted" for t in answer["render_trace"])
@@ -131,7 +133,7 @@ def test_pure_consultation_can_deliver_professional_roles_without_data_execution
     loop, _ = engine
     request(loop, "请说明如何设计促销分析方案及其限制", kind="knowledge")
     snap = snapshot_for_turn(loop); req = snap.as_dict()["requirements"][0]
-    raw = encode({'schema': 'answer_bindings.v3', 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'text', 'purpose': purpose, 'text': '可先明确分析单位与可用数据；观察关联不证明因果。', 'claim_refs': []}]}]})
+    raw = encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'text', 'purpose': purpose, 'text': '可先明确分析单位与可用数据；观察关联不证明因果。', 'claim_refs': []}]}]})
     calls=[]
     def audit(payload):
         calls.append(payload)
@@ -343,7 +345,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     reviewer=RatioReview('',None,None,None,[],expected_root_kind='result',
         expected_result_available=not bool(fault),authorization_permissions='none')
     loop.auxiliary_llm_client=reviewer
-    raw=encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[root_id],
+    raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root_id],
         'parts':[{'kind':'claim','ref':c['id']} for c in facts]}]})
     body,error=publish(loop,raw)
     assert error is None and len(reviewer.audit_requests)==1 and not reviewer.authorization_requests
@@ -452,7 +454,7 @@ def test_original_six_reuse_operations_pass_actual_request_registration(engine):
     parsed=classify_intent_llm(archived["input"],"",client=client)
     loop,_=engine;state=loop.context.analysis_state
     loop.messages=[{"role":"user","content":"abcdef","request_id":"original"}]
-    save_session(loop.messages,loop.session_id,merge_protect=False)
+    loop._auto_save()
     ids=update_requirements(state,load_canonical_history(loop.session_id),"original",[
         {"op":"add","start":i,"end":i+1,"kind":row["kind"]} for i,row in enumerate(parsed["requested_outputs"])],expected_revision=0)
     for req,row in zip(state.answer_requirements,parsed["requested_outputs"]):req["id"]=row["target_id"]
@@ -788,6 +790,10 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
             decision['obligation_checks']=checks
             return decision
         def chat(self,messages,system="",tools=None,**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
                 self.authorization_permissions=(('tool_search','load_data','start_analysis','describe_dataset')
@@ -807,15 +813,19 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
                 self.ticket=ticket
                 self.authorization_requests=authorization_requests
             response=super().chat(messages,system,tools,**kw)
-            if "审核数据相关开放片段" in system:
+            if is_publication_review(system):
                 self.audit_count+=1
                 from data_agent.agent.publication.audit import decision_slots
-                request=json.loads(messages[-1]["content"])
+                from tests.support.publication_runtime import decode_review_request
+                request=decode_review_request(messages)
                 if reject_action:
+                    document=json.loads(response.text)
                     for slot,part in decision_slots(request).items():
                         if part.get("purpose")=="conditional_action":
-                            response.tool_calls[0].arguments["decisions"][slot].update(
-                                disposition="reject",reason="Fixed original conditional action rejection.")
+                            for row in document["decisions"][slot]['units']:
+                                row.update(disposition="reject",reason="Fixed original conditional action rejection.")
+                    from data_agent.llm.client import Response
+                    response=Response(text=json.dumps(document,ensure_ascii=False))
             return response
 
     script=ProposedModel()
@@ -997,7 +1007,7 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
     import pandas as pd
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
     from data_agent.session.history import load_session
-    loop,_=engine
+    loop,cfg=engine
     observed=[.55,.42,.31,.24,.18,.13,.10,0]
     if mode=="wide":
         frame=pd.DataFrame({"D"+str(i):[v,0] for i,v in enumerate(observed,1)})
@@ -1022,9 +1032,40 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
     assert [p["y"] for p in series["value"]]==pytest.approx(expected)
     assert any("零值" in x for x in series["limitations"])
 
+    from tests.support.rendered_text import table_rows
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    raw=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
+    assert receipt['arguments']=={'name':'observations','zero_values':policy,**args}
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==receipt['detail_ref']['sha256'] and json.loads(raw)==result
+    proof,=series['basis_refs']
+    assert proof['session_id']==loop.session_id and proof['receipt_id']==rid
+    assert proof['result_sha256']==receipt['structured_result_sha256'] and proof['result_path']==['points']
+    assert proof['data_identities']==receipt['data_identities']
+    assert series['target']['tool']=='curve_fitting' and series['target']['dataset']=='observations'
+    assert series['target']['parameters']==receipt['arguments'] and series['value']==result['points']
+    assert series['target']['business_product']['parameters']['zero_values']==policy
+    assert not series['target'].get('completion_gap') and series['unit'] is None
+    traces=[t for t in accepted['render_trace'] if t['kind']=='claim' and t['ref']==series['id'] and t['disposition']=='accepted']
+    assert traces
+    for trace in traces:
+        shown=accepted['body'][trace['start']:trace['end']]
+        assert shown==trace['rendered_text'] and shown
+        cells=[cell for table in table_rows(shown) for row in table for cell in row]
+        for point in result['points']:
+            assert all(('未知' if value is None else str(value)) in cells for value in point.values())
+    message=load_session(loop.session_id)['messages'][-1]
+    answer_raw=(cfg.sessions_resolved/loop.session_id/message['answer_ref']['path']).read_bytes()
+    assert 'sha256:'+hashlib.sha256(answer_raw).hexdigest()==message['answer_ref']['sha256'] and json.loads(answer_raw)==accepted
+    assert accepted['content_sha256']==message['answer_sha256']=='sha256:'+hashlib.sha256(body.encode()).hexdigest()
+
+    from pathlib import Path
+    import os
+    evidence=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
+    (evidence/('curve_zero_'+mode+'_'+policy+'_complete.json')).write_text(json.dumps(dict(session_id=loop.session_id,frame=frame.to_dict(orient='list'),args=receipt['arguments'],result=result,receipt=receipt,raw_sha256=hashlib.sha256(raw).hexdigest(),host=snapshot.as_dict(),answer=accepted,message=message,scope='component actual publish/commit/read, not HTTP'),ensure_ascii=False,indent=2),encoding='utf-8')
+
 
 @pytest.mark.parametrize("fault",["wrong_policy","receipt_policy"])
-def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault):
+def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault,monkeypatch):
     import pandas as pd
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
@@ -1035,12 +1076,40 @@ def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault
     request(loop,"按排除零值口径交付留存序列",{"kind":"series","scope":{"datasets":["observations"],"metrics":["retention"],"parameters":{"zero_values":"exclude"}}})
     policy="keep" if fault=="wrong_policy" else "exclude"
     rid,result=execute(loop,"curve_fitting",{"name":"observations","x_col":"day","y_col":"retention","zero_values":policy})
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    original_receipt=deepcopy(receipt)
+    actual_path=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']
+    original_raw=actual_path.read_bytes();original_result=deepcopy(result)
+    assert json.loads(original_raw)==original_result and 'sha256:'+hashlib.sha256(original_raw).hexdigest()==receipt['detail_ref']['sha256']
+    assert original_result['parameters']['zero_values']==policy and receipt['arguments']['zero_values']==policy
     if fault=="receipt_policy":
         result["parameters"]["zero_values"]="keep";_tamper(loop,cfg,rid,result)
+    import data_agent.agent.publication.native as native
+    hits=[];original_reader=native.load_receipt_result
+    def observed_reader(**kwargs):
+        loaded=original_reader(**kwargs)
+        if kwargs.get('receipt_id')==rid:
+            hits.append(dict(receipt=deepcopy(loaded[1]),result=deepcopy(loaded[2]),binding=deepcopy(loaded[3])))
+        return loaded
+    monkeypatch.setattr(native,'load_receipt_result',observed_reader)
     row=snapshot_for_turn(loop).as_dict()["requirements"][0]
     assert row["gap"]["status"]=="failed" and not row["claim_ids"]
     assert ("product_scope_mismatch" if fault=="wrong_policy" else "result_contract_mismatch") in row["gap"]["reason"]
     assert registry.capability_for("curve_fitting")["output_contract"]==MINIMAL_PRODUCT_CONTRACTS["curve_fitting"]
+
+    final_raw=actual_path.read_bytes()
+    assert hits and all(hit['result']==json.loads(final_raw) for hit in hits)
+    assert 'sha256:'+hashlib.sha256(final_raw).hexdigest()==receipt['detail_ref']['sha256']
+    if fault=='receipt_policy':
+        assert final_raw!=original_raw and json.loads(final_raw)['parameters']['zero_values']=='keep'
+        assert receipt['arguments']['zero_values']=='exclude' and original_result['parameters']['zero_values']=='exclude'
+    else:
+        assert final_raw==original_raw and receipt==original_receipt
+
+    from pathlib import Path
+    import os
+    evidence=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
+    (evidence/('curve_zero_fault_'+fault+'_complete.json')).write_text(json.dumps(dict(session_id=loop.session_id,fault=fault,original_receipt=original_receipt,receipt=receipt,original_result=original_result,original_raw_hex=original_raw.hex(),final_raw_hex=final_raw.hex(),requirement=row,actual_load_hits=hits,scope='wrong scope versus real file mutation/re-sign, original precise refusal reason'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize("method",["pearson","spearman"])

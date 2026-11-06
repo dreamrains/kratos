@@ -617,3 +617,38 @@ def test_s1_each_declared_delivery_kind_has_the_same_public_structure_and_host_r
     plan={"contract_version":"stage3c0b.v2","requirement_revision":0,"goal":"Business delivery","method_plan":[{"goal":"Produce declared product","expected_output":"Product","evidence_requirements":["receipt"],"dataset_inputs":["orders"],"required_deliveries":[{"requirement_id":"rq_original","kind":kind,"label":"Original obligation","scope":scope}]}]}
     assert not list(Draft7Validator(analysis_plan_schema()).iter_errors(plan))
     assert validate_analysis_plan_contract(plan).ok
+
+
+def test_later_delivery_is_validated_without_polluting_repaired_plan_identity():
+    from copy import deepcopy
+
+    deliveries = [
+        {"requirement_id": "rq_original", "kind": "measurement", "label": "Rows",
+         "scope": {"datasets": ["orders"], "quantity": "rows"}},
+        {"requirement_id": "rq_original", "kind": "measurement", "label": "Mean amount",
+         "scope": {"datasets": ["orders"], "metrics": ["amount"], "quantity": "median"}},
+    ]
+    plan = {
+        "contract_version": STAGE3C0B_CONTRACT_VERSION, "requirement_revision": 0,
+        "goal": "Rows and mean amount", "method_plan": [{
+            "goal": "Measure original orders", "expected_output": "Rows and mean",
+            "evidence_requirements": ["receipt"], "dataset_inputs": ["orders"],
+            "required_deliveries": deliveries,
+        }],
+    }
+    before = deepcopy(plan)
+    rejected = validate_analysis_plan_contract(plan)
+    assert not rejected.ok and rejected.error_type == "invalid_required_delivery"
+    assert rejected.details["fields"]
+    assert all(field["path"][:4] == ["method_plan", 0, "required_deliveries", 1]
+               for field in rejected.details["fields"])
+    assert plan == before
+
+    deliveries[1]["scope"]["quantity"] = "mean"
+    repaired = validate_analysis_plan_contract(plan)
+    assert repaired.ok
+    actual = repaired.plan["method_plan"][0]["required_deliveries"]
+    assert [{key: value for key, value in delivery.items() if key != "id"}
+            for delivery in actual] == deliveries
+    assert len({delivery["id"] for delivery in actual}) == 2
+    assert validate_analysis_plan_contract(deepcopy(plan)).plan["plan_sha256"] == repaired.plan["plan_sha256"]

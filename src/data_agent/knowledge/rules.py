@@ -59,23 +59,22 @@ class ProjectRules:
         session_id: Optional[str] = None,
     ) -> str:
         """返回注入系统提示词的规则，支持三层合并。"""
-        parts = [self.content]
+        return self.prompt_snapshot(object_name=object_name,session_id=session_id)['prompt']
 
+    def prompt_snapshot(self, object_name=None, session_id=None):
+        """Freeze exactly the layers used for this prompt, not a later reload."""
+        from data_agent.agent.publication.contracts import digest,encode
+        layers=[{'scope':'global','source':str(self.path),'text':self.content}]
         if object_name:
-            obj_content = self._load_object_rules(object_name)
-            if obj_content:
-                parts.append(obj_content)
-
+            value=self._load_object_rules(object_name)
+            if value:layers.append({'scope':'object','source':str(self._object_knowledge_path(object_name)),'text':value})
         if session_id:
-            sess_content = self._load_session_rules(session_id)
-            if sess_content:
-                parts.append(sess_content)
-
-        content = "\n---\n".join(p for p in parts if p.strip())
-
-        if not content.strip():
-            return "(无项目规则)"
-        return f"<project_rules>\n{content}\n</project_rules>"
+            value=self._load_session_rules(session_id)
+            if value:layers.append({'scope':'session','source':str(self._session_knowledge_path(session_id)),'text':value})
+        for layer in layers:layer['sha256']=digest(layer['text'])
+        content='\n---\n'.join(p['text'] for p in layers if p['text'].strip())
+        prompt=f'<project_rules>\n{content}\n</project_rules>' if content.strip() else '(无项目规则)'
+        return {'prompt':prompt,'layers':layers,'sha256':digest(encode(layers))}
 
     # ── 会话层读写 ─────────────────────────────────────────
 

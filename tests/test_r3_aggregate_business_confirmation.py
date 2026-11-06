@@ -45,7 +45,10 @@ def test_current_user_choice_controls_aggregate_business_name(engine,response,co
         assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     else:
         assert native["unit"] is None
-        assert [(c["basis_refs"][0]["result_path"],c["unit"]) for c in facts if c["unit"] is not None] == [(["rows"],"条")]
+        counted = {tuple(c["basis_refs"][0]["result_path"]): (c["value"], c["unit"]) for c in facts if c["unit"] is not None}
+        assert counted == {("rows",): (1, "条"), ("aggregate_measurements", 1, "value"): (2, "条")}
+        summed = next(c for c in facts if c["basis_refs"][0]["result_path"] == ["aggregate_measurements", 0, "value"])
+        assert summed["value"] == 20 and summed["unit"] is None
         assert next(c for c in facts if c["basis_refs"][0]["result_path"]==["rows"])["value"]==1
         snapshot=snapshot_for_turn(loop)
         body,error=publish(loop,draft(snapshot));assert error is None

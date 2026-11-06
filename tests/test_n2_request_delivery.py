@@ -1,0 +1,213 @@
+"""Request display and local settlement through the normal loop and saved AA.
+
+Fixed authors establish host boundaries; natural semantic acceptance is separate.
+"""
+from copy import deepcopy
+import json
+
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+from tests.test_native_business_contracts import seed
+from tests.support.publication_runtime import _NativeProductModel, published_refs
+
+
+class DirectMain(_NativeProductModel):
+    def __init__(self, tool, arguments, *, content=(), dataset='orders'):
+        super().__init__('', dataset, tool, arguments, [], terminal_content=list(content),
+                         product_filters=[], expected_result_available=True)
+        self.live = []
+        self.offered = []
+
+    def chat(self, messages, system='', **kwargs):
+        response = super().chat(messages, system=system, **kwargs)
+        if any(call.name == 'submit_answer' for call in response.tool_calls):
+            from data_agent.agent.context import get_current_context
+            from data_agent.agent.publication.products import current_results
+            state = get_current_context().analysis_state
+            root = next(r for r in reversed(state.answer_requirements) if r.get('request_root'))
+            self.live = current_results(state, current_request=root)
+            self.offered = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])['product_slots']
+            for call in response.tool_calls:
+                call.arguments = {'content': deepcopy(self.terminal_content)}
+        return response
+
+
+class RemainingReview(_NativeProductModel):
+    def __init__(self):
+        super().__init__('', None, None, {}, [])
+        self.wire = []
+
+    def chat(self, messages, system='', **kwargs):
+        from data_agent.agent.publication.live_review import INSTRUCTIONS
+        from data_agent.llm.client import Response
+        if system != INSTRUCTIONS:
+            return super().chat(messages, system=system, **kwargs)
+        q = json.loads(messages[-1]['content'])
+        self.wire.append(q)
+        decisions = {slot: {'disposition': 'accept', 'reason': 'Independent fixed prose witness.'}
+                     for slot in q['parts']}
+        support = {part['support_ref']: True for part in q['parts'].values() if part['kind'] == 'text'}
+        coverage = {}
+        for slot, part in q['coverage'].items():
+            first, *rest = part['origin_ranges']
+            coverage[slot] = {'disposition': 'accept', 'reason': 'Only the remaining explanation.',
+                'obligation_checks': [{'source': {'first': first, 'last': rest[-1] if rest else first},
+                    'kind': 'explanation', 'outcome': 'satisfied', 'support_refs': support,
+                    'reason': 'Actual retained prose.'}]}
+        return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions,
+                                         'coverage': coverage}))
+
+
+@pytest.mark.parametrize('kind', ['rows', 'sum', 'mixed'])
+def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(engine, kind):
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    loop, cfg = engine
+    seed(loop)
+    text = '只报告当前orders记录数。' if kind != 'sum' else '只报告当前orders的amount合计。'
+    content = []
+    if kind == 'mixed':
+        text += '解释比较前应固定什么口径。'
+        content = [{'purpose': 'interpretation', 'text': '比较前应固定来源、字段与统计口径。'}]
+    main = DirectMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':['amount']}, content=content)
+    reviewer = RemainingReview()
+    loop.client, loop.auxiliary_llm_client = main, reviewer
+    result = loop.run_turn_structured(text)
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']), (result, answer['issues'])
+    assert len(reviewer.wire) == (1 if kind == 'mixed' else 0)
+    assert answer['audit_status'] == ('reviewed' if kind == 'mixed' else 'not_applicable')
+    refs = published_refs(answer, 'claim')
+    assert len(refs) == 1
+    claim, = [c for c in answer['source_snapshot']['claims'] if c['id'] in refs]
+    assert claim['value'] == (180 if kind == 'sum' else 12)
+    assert claim['target']['statistic'] == ('sum' if kind == 'sum' else 'rows')
+    trace, = [t for t in answer['render_trace'] if t['kind'] == 'request']
+    assert trace['host_obligation_checks'][0]['support_refs'] == refs
+    assert trace['semantic_reviewed'] is (kind == 'mixed')
+    if kind == 'mixed':
+        q, = reviewer.wire
+        assert q['requests'][0]['text'] == '解释比较前应固定什么口径。'
+        assert all('记录数' not in text for part in q['coverage'].values() for text in part['origin_ranges'].values())
+    from data_agent.agent.publication.renderer import claim_text
+    extra, = [c for c in answer['source_snapshot']['claims']
+              if c['target'].get('statistic') == ('rows' if kind == 'sum' else 'sum')]
+    assert extra['value'] == (12 if kind == 'sum' else 180)
+    extra_text = claim_text(extra, context=answer['source_snapshot']['claims'])
+    assert main.live and all(extra_text not in group.get('reply_content', '') for group in main.live)
+    assert any(extra_text in group['rendered_content'] for group in main.live)
+    assert {r['ref'] for r in main.offered.values() if r['included_by_default']} == set(refs)
+    saved = load_session(loop.session_id)
+    message = next(m for m in saved['messages'] if m.get('answer_id') == answer['answer_id'])
+    assert message['content'] == answer['body']
+    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],
+                                      title='Bounded original delivery', include_charts=False)
+    assert not exported.get('error'), exported
+    assert read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1]) == answer
+
+
+def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_completion(engine):
+    from data_agent.agent.publication.runtime import read_answer
+    loop, _ = engine
+    seed(loop)
+    main = DirectMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]})
+    # Existing independent author reports the missing original result.
+    reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
+                                  expected_root_outcome='missing', expected_result_available=False)
+    loop.client, loop.auxiliary_llm_client = main, reviewer
+    loop.run_turn_structured('报告orders记录数和amount合计。')
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    assert len(reviewer.audit_requests) == 1
+    assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
+    assert any(t['kind'] == 'claim' and t['disposition'] == 'accepted' for t in answer['render_trace'])
+    assert not any(t.get('host_obligation_checks') for t in answer['render_trace'])
+
+
+def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine):
+    from data_agent.agent.publication.runtime import read_answer
+    loop, _ = engine
+    data = loop.context.workspace.get('orders').copy()
+    data['cost'] = range(1, len(data)+1)
+    loop.context.workspace.add('orders', data)
+    seed(loop)
+    main = DirectMain('describe_dataset', {'name':'orders','record_count':True,
+                                          'sum_columns':['amount','cost']})
+    loop.client = loop.auxiliary_llm_client = main
+    loop.run_turn_structured('只报告orders的amount合计和cost均值。')
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
+    assert answer['audit_status']=='not_applicable'
+    refs = set(published_refs(answer, 'claim'))
+    actual = {(c['target'].get('metric'), c['target'].get('statistic'), c['value'])
+              for c in answer['source_snapshot']['claims'] if c['id'] in refs}
+    assert actual == {('amount','sum',180), ('cost','mean',6.5)}
+
+
+@pytest.mark.parametrize('limited', [False, True])
+def test_original_m01_windows_and_difference_only_share_live_and_saved_selection(engine, limited):
+    import pandas as pd
+    from pathlib import Path
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.renderer import claim_text
+    from data_agent.agent.publication.deliveries import catalogue
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    loop, _ = engine
+    data = pd.read_csv('tests/fixtures/s5rf02-m01/M01-action.csv', parse_dates=['date'])
+    loop.context.workspace.add('M01-action', data)
+    from data_agent.tools.data_io import _record_trust_workflow
+    loop.context.workspace.save_meta(loop.session_id)
+    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='M01-action',
+        df=data, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+    prompt = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))[
+        'scenario_inputs']['M01']['prompts'][3]
+    if limited:
+        prompt = '比较M01-action两个原窗口的amount，只报告差值，不展示其他统计。'
+    main = DirectMain('compare_periods', {'name':'M01-action','date_col':'date',
+        'metrics':'amount' if limited else 'amount,campaign_cost,net_contribution,orders',
+        'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'}, dataset='M01-action')
+    main.expected_result_available = False  # Deliberately no authored advice/coverage.
+    loop.client = loop.auxiliary_llm_client = main
+    loop.run_turn_structured(prompt)
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    claims = answer['source_snapshot']['claims']
+    selected = set(published_refs(answer, 'claim'))
+    quantities = {r['id']:r['quantity'] for r in catalogue(claims)}
+    assert selected
+    assert {r['ref'] for r in main.offered.values() if r['included_by_default']} == selected
+    live = '\n'.join(g.get('reply_content', '') for g in main.live)
+    workbench = '\n'.join(g['rendered_content'] for g in main.live)
+    for claim in claims:
+        rendered = claim_text(claim, context=claims).split('\n\n', 1)[0]
+        if claim['id'] in selected:
+            traces = [t for t in answer['render_trace'] if t['kind'] == 'claim' and t['ref'] == claim['id']
+                      and t['disposition'] == 'accepted']
+            assert len(traces) == 1 and traces[0]['rendered_text']
+            assert answer['body'][traces[0]['start']:traces[0]['end']] == traces[0]['rendered_text']
+            if not isinstance(claim['value'], (dict, list)):
+                assert rendered in live
+        if limited and quantities[claim['id']] != 'difference' and not isinstance(claim['value'], (dict, list)):
+            assert rendered not in live and rendered not in answer['body']
+            assert rendered in workbench
+    if limited:
+        assert len(selected) == 1 and {quantities[c] for c in selected} == {'difference'}
+        assert next(c['value'] for c in claims if c['id'] in selected) == 70
+    else:
+        values = [c['value'] for c in claims if c['id'] in selected]
+        assert all(value in values for value in [700,770,140,175,560,595,70,77])
+        assert '2026-09-07' in live and '2026-09-20' in live
+        for metric, a, b in [('amount',700,770),('campaign_cost',140,175),
+                             ('net_contribution',560,595),('orders',70,77)]:
+            escaped = metric.replace('_', '\\_')
+            assert f'| {escaped}：前期 | {a}.0（单位未知） |' in answer['body']
+            assert f'| {escaped}：后期 | {b}.0（单位未知） |' in answer['body']
+        # No authored advice is supplied: products cannot prove the user's AND rule.
+        assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
+    saved = load_session(loop.session_id)
+    message = next(m for m in saved['messages'] if m.get('answer_id') == answer['answer_id'])
+    assert message['content'] == answer['body']
+    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],
+                                      title='Original window products', include_charts=False)
+    assert not exported.get('error'), exported

@@ -64,15 +64,15 @@ def _planning_fault(monkeypatch,action,mode):
   rows=state.data_requirements if action=='record_data_requirement' else [state.analysis_spec or {}]
   if mode=='state_after' and any(r.get('id')=='new_'+action for r in rows) and not fired:fired.append(mode);raise OSError('INJECT_PLANNING_STATE_AFTER')
   return result
- def write(kind,p):
-  result=original_write(kind,p)
+ def write(kind,p,**kwargs):
+  result=original_write(kind,p,**kwargs)
   if p.get('id')=='new_'+action and mode in {'artifact_after','readback'} and not fired:
    fired.append(mode)
    if mode=='artifact_after':raise OSError('INJECT_PLANNING_ARTIFACT_AFTER')
    path=get_config().sessions_resolved.parent/result['saved'];write_text_atomic(path,'{"corrupted":true}')
   return result
- def register(sid,path,kind,description=''):
-  result=original_register(sid,path,kind,description)
+ def register(sid,path,kind,description='',**kwargs):
+  result=original_register(sid,path,kind,description,**kwargs)
   if mode=='manifest_after' and kind==('data_requirement' if action=='record_data_requirement' else 'analysis_spec') and not fired:fired.append(mode);raise OSError('INJECT_PLANNING_MANIFEST_AFTER')
   return result
  monkeypatch.setattr(AnalysisSessionState,'save',save);monkeypatch.setattr(analysis_flow,'_write_analysis_artifact',write);monkeypatch.setattr(history,'register_artifact',register)
@@ -245,15 +245,15 @@ def _evidence_record_fault(monkeypatch,mode):
    if mode=='state_after':raise OSError('INJECT_EVIDENCE_STATE_AFTER')
    write_text_atomic(path,'{"corrupted":true}')
   return path
- def write(kind,p):
-  result=original_write(kind,p)
+ def write(kind,p,**kwargs):
+  result=original_write(kind,p,**kwargs)
   if kind=='evidence_record' and p.get('result_summary')=='updated_annotation' and mode in {'artifact_after','artifact_readback'} and not fired:
    fired.append(mode)
    if mode=='artifact_after':raise OSError('INJECT_EVIDENCE_ARTIFACT_AFTER')
    write_text_atomic(get_config().sessions_resolved.parent/result['saved'],'{"corrupted":true}')
   return result
- def register(sid,path,kind,description=''):
-  result=original_register(sid,path,kind,description)
+ def register(sid,path,kind,description='',**kwargs):
+  result=original_register(sid,path,kind,description,**kwargs)
   if mode=='manifest_after' and kind=='evidence_record' and not fired:
    p=get_config().sessions_resolved.parent/path
    if json.loads(p.read_text(encoding='utf-8')).get('result_summary')=='updated_annotation':fired.append(mode);raise OSError('INJECT_EVIDENCE_MANIFEST_AFTER')
@@ -724,9 +724,12 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,mo
  from data_agent.agent.context import use_agent_context
  from data_agent.tools.report import export_assistant_reply
  from data_agent.llm.client import Response
+ from copy import deepcopy
  cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);left,right=_syn_frames(case);p=_syn_args(case);sources=['experiment','second'];content='加载两份输入，分别将其命名为experiment和将其命名为second；'+('只创建按day日粒度汇总外对齐的新表aligned，保留两父来源，不另做分析。' if case=='save_only' else '按day日粒度求amount合计并外对齐，完整交付两个来源每个日期的真实数值，不能只给对齐行数。')
  specs=[{'kind':'operation','scope':{'datasets':sources,'operation':{'action':'synthesize_time_series','arguments':p}}}] if case=='save_only' else [{'kind':'series','scope':{'datasets':sources}}]
- model=_NativeProductModel(content,'experiment','synthesize_time_series',p,specs,business_datasets=sources,expected_result_available=False if case=='nonfinite' else None);model.tickets={};manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='time_synthesis_'+case;uploads={};events=[]
+ model=_NativeProductModel(content,'experiment','synthesize_time_series',deepcopy(p),deepcopy(specs),business_datasets=deepcopy(sources),expected_result_available=False if case=='nonfinite' else None)
+ auxiliary=_NativeProductModel(content,'experiment','synthesize_time_series',deepcopy(p),deepcopy(specs),business_datasets=deepcopy(sources),expected_result_available=False if case=='nonfinite' else None)
+ model.tickets={};manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:auxiliary);app=create_app();app.config['agent_manager']=manager;sid='time_synthesis_'+case;uploads={};events=[]
  with app.test_client() as http:
   for name,frame in [('experiment',left),('second',right)]:
    raw=frame.to_csv(index=False).encode();ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),name+'.csv')},content_type='multipart/form-data').get_json();model.tickets[name]=ticket;uploads[name]={'raw_hex':raw.hex(),'ticket':ticket}
@@ -734,7 +737,19 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,mo
  saved=load_session(sid);loop=manager.get(sid);message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer(sid,message['answer_ref']);md=None
  with use_agent_context(loop.context):child=loop.context.workspace.get('aligned');child_identity=loop.context.workspace._publication_data_identity('aligned')
  with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
- _syn_capture('normal_'+case,dict(case=case,content=content,input=p,specs=specs,uploads=uploads,events=events,refreshed=refreshed,saved=saved,answer=answer,state=loop.context.analysis_state.to_dict(),model_calls=model.calls,child=child.to_dict('records') if child is not None else None,child_identity=child_identity,md=md,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
+ assert model is not auxiliary and loop.client is model and loop.auxiliary_llm_client is auxiliary
+ ends=[v for k,v in events if k=='turn_end']
+ assert response.status_code==200 and len(ends)==1 and ends[0]['status']=='completed'
+ assert not any(k=='error' for k,v in events)
+ assert answer['body']==message['content']==ends[0]['reply_content'] and answer['audit_status']=='reviewed'
+ assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in refreshed['messages'])
+ assert auxiliary.audit_requests and not model.audit_requests
+ assert md['status']=='exported' and md['format']=='markdown'
+ exported_file=cfg.sessions_resolved/sid/'reports'/md['artifact_path'].split('/')[-1]
+ assert exported_file.is_file()
+ exported_bytes=exported_file.read_bytes();exported_text=exported_bytes.decode('utf-8')
+ assert answer['body'].replace('\r\n','\n') in exported_text.replace('\r\n','\n') and answer['answer_id'] in exported_text
+ _syn_capture('normal_'+case,dict(case=case,content=content,input=p,specs=specs,uploads=uploads,events=events,refreshed=refreshed,saved=saved,answer=answer,state=loop.context.analysis_state.to_dict(),model_calls=model.calls,auxiliary_calls=auxiliary.calls,auxiliary_audit_requests=auxiliary.audit_requests,independent_main_auxiliary=model is not auxiliary,child=child.to_dict('records') if child is not None else None,child_identity=child_identity,md=md,exported_path=str(exported_file),exported_bytes=len(exported_bytes),exported_sha256=hashlib.sha256(exported_bytes).hexdigest(),exported_text=exported_text,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
  assert answer['requirement_outcomes'][0]['status']==('partial' if case=='nonfinite' else 'answered'),answer['requirement_outcomes']
  if case=='save_only':
   effects=[e for e in answer['source_snapshot']['effects'] if e['action']=='synthesize_time_series']
@@ -752,10 +767,13 @@ def test_original_time_synthesis_tamper_needs_closed_source_validation_s3_time_s
  from tests.test_trusted_publication_semantics import execute
  from tests.test_trusted_publication_runtime import request
  from data_agent.agent.publication import native
+ from data_agent.agent.publication.contracts import ContractError
  loop,cfg=engine;left,right=_syn_frames('baseline');loop.context.workspace.add('experiment',left);loop.context.workspace.add('second',right)
- p=_syn_args('no_save');request(loop,'交付两来源按日对齐的全部amount原值',{'kind':'series','scope':{'datasets':['experiment','second']}});rid,result=execute(loop,'synthesize_time_series',p);original=native.load_receipt_result
+ p=_syn_args('no_save');request(loop,'交付两来源按日对齐的全部amount原值',{'kind':'series','scope':{'datasets':['experiment','second']}});rid,result=execute(loop,'synthesize_time_series',p);original=native.load_receipt_result;mutations=[]
  def changed(**kwargs):
-  context,receipt,r,binding=original(**kwargs);r=deepcopy(r)
+  context,receipt,r,binding=original(**kwargs)
+  assert receipt['id']==rid
+  original_result=deepcopy(r);r=deepcopy(r)
   if fault=='aligned_rows':r['aligned_rows']=999
   elif fault=='coverage':r['coverage']['experiment']['effective_rows']=999
   elif fault=='identity':r['source_identities']['experiment']['version_id']='dv_fake'
@@ -764,11 +782,16 @@ def test_original_time_synthesis_tamper_needs_closed_source_validation_s3_time_s
   elif fault=='parameters':r['parameters']={'date_col':'other','metric_map':{'experiment':'other'}}
   elif fault=='missing':r['missing_aligned_dates']['experiment']=999
   else:r['status']='unsupported'
+  assert r!=original_result
+  mutations.append({'receipt_id':receipt['id'],'detail_ref':dict(receipt['detail_ref']),
+   'result_sha256':binding['result_sha256'],'original_result':original_result,'mutated_result':r})
   return context,receipt,r,binding
- monkeypatch.setattr(native,'load_receipt_result',changed);rejected=False
+ monkeypatch.setattr(native,'load_receipt_result',changed);rejected=False;error=None
  try:native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
- except ValueError:rejected=True
- _syn_capture('tamper_'+fault,{'fault':fault,'rejected':rejected,'provider_calls':0});assert rejected
+ except ValueError as exc:rejected=True;error=exc
+ _syn_capture('tamper_'+fault,{'fault':fault,'rejected':rejected,'mutations':mutations,'rejected_type':type(error).__name__,'rejected_code':getattr(error,'code',None),'provider_calls':0});assert rejected
+ assert mutations, 'The real original receipt must be loaded and changed before rejection.'
+ assert isinstance(error,ContractError) and error.code=='result_contract_mismatch'
 
 
 _synpersist_out=Path(os.environ.get('DATA_AGENT_S3_SYNTHESIS_PERSISTENCE_EVIDENCE','tmp/s3-time-synthesis-20261013-r2/evidence-persistence'))
@@ -782,18 +805,26 @@ def _synpersist_capture(name,p):
 def test_normal_synthesis_real_snapshot_and_restart_s3_time_synthesis(engine,tmp_path,monkeypatch,case):
  folder=_synpersist_out;monkeypatch.setitem(globals(),'_syn_out',folder)
  test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,monkeypatch,case)
- e=json.loads((folder/('normal_'+case+'.json')).read_text(encoding='utf-8'));root=Path(e['session_dir']);meta=json.loads((root/'workspace_meta.json').read_text(encoding='utf-8'))
+ e=json.loads((folder/('normal_'+case+'.json')).read_text(encoding='utf-8'));root=Path(e['session_dir'])
+ from contextvars import Context
  from data_agent.agent.loop import AgentLoop
  from data_agent.agent.context import use_agent_context
- restored=AgentLoop(client=object(),session_id=e['answer']['session_id'],auxiliary_llm_client=object());restored._restore_workspace()
- with use_agent_context(restored.context):
-  identity=restored.context.workspace._publication_data_identity('aligned')
-  scoped_frame=restored.context.workspace.get('aligned')
-  restored_result=restored.context.workspace._publication_time_synthesis_result(e['input'])
  from data_agent.session.workspace import _read_persisted_snapshot
- actual_snapshot=_read_persisted_snapshot(e['answer']['session_id'],'aligned')
- frame=actual_snapshot[1] if actual_snapshot is not None else None
- _synpersist_capture('restart_'+case,dict(case=case,meta=meta,expected_identity=e['child_identity'],restored_identity=identity,restored_records=frame.to_dict('records') if frame is not None else None,scoped_raw_read_blocked=scoped_frame is None,restored_result=restored_result,provider_calls=0))
+ def cold_read():
+  restored=AgentLoop(client=object(),session_id=e['answer']['session_id'],auxiliary_llm_client=object())
+  with use_agent_context(restored.context):
+   restored._restore_workspace()
+   from data_agent.session.workspace_metadata import workspace_metadata_datasets
+   metadata_bytes=(root/'workspace_meta.json').read_bytes();meta=workspace_metadata_datasets(json.loads(metadata_bytes))
+   identity=restored.context.workspace._publication_data_identity('aligned')
+   scoped_frame=restored.context.workspace.get('aligned')
+   restored_result=restored.context.workspace._publication_time_synthesis_result(e['input'])
+   actual_snapshot=_read_persisted_snapshot(e['answer']['session_id'],'aligned')
+   frame=actual_snapshot[1] if actual_snapshot is not None else None
+   return meta,identity,scoped_frame,restored_result,frame,hashlib.sha256(metadata_bytes).hexdigest(),restored.context.session_id
+ meta,identity,scoped_frame,restored_result,frame,metadata_sha256,cold_session_id=Context().run(cold_read)
+ assert cold_session_id==e['answer']['session_id']
+ _synpersist_capture('restart_'+case,dict(case=case,meta=meta,metadata_sha256=metadata_sha256,independent_cold_context=True,cold_session_id=cold_session_id,expected_identity=e['child_identity'],restored_identity=identity,restored_records=frame.to_dict('records') if frame is not None else None,scoped_raw_read_blocked=scoped_frame is None,restored_result=restored_result,provider_calls=0))
  if case=='no_save':assert 'aligned' not in meta and not identity
  else:assert 'aligned' in meta and identity==e['child_identity'] and frame is not None and restored_result is not None
 
@@ -812,8 +843,8 @@ def test_synthesis_derived_write_failure_keeps_namespace_and_files_s3_time_synth
    if fault=='after_backup':backup(self,session,name)
    raise OSError('synthesis backup failure '+fault)
   return backup(self,session,name)
- def metadata(self,session,dataset_names=None):
-  result=meta(self,session,dataset_names)
+ def metadata(self,session,dataset_names=None,*,namespace_authorized=False,permitted_names=None):
+  result=meta(self,session,dataset_names,namespace_authorized=namespace_authorized,permitted_names=permitted_names)
   if dataset_names and 'aligned' in dataset_names and fault in {'after_meta','readback'} and not fired:
    fired.append(fault)
    if fault=='after_meta':raise OSError('synthesis metadata failure')

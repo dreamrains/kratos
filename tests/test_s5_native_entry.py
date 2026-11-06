@@ -199,12 +199,17 @@ def test_native_domain_transaction_rolls_back_after_artifact_failure(engine, mon
     from data_agent.session.task_manager import task_manager
     artifacts_before=deepcopy(list_artifacts(loop.session_id))
     tasks_before={p.name:p.read_bytes() for p in task_manager.dir.glob('*.json')}
-    def fail(*args): raise OSError('intentional original artifact failure')
+    fired = []
+    def fail(*args, **kwargs):
+        fired.append(fault)
+        raise OSError('intentional original artifact failure')
     if fault=='artifact':monkeypatch.setattr(plans,'_write_analysis_artifact',fail)
     else:monkeypatch.setattr(task_manager,'activate_registered_step',fail)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError) as raised:
         admit_native_call(loop,frame,SimpleNamespace(id='one',name='describe_dataset'),registry.get('describe_dataset'),
                           {'name':'orders','record_count':True,'sum_columns':['amount']})
+    assert str(raised.value) == 'intentional original artifact failure'
+    assert fired == [fault]
     state = loop.context.analysis_state
     assert state.answer_requirements == before['answer_requirements']
     assert state.requirement_revision == before['requirement_revision']

@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import is_publication_review
 from tests.support.publication_runtime import published_refs
 from tests.support.publication_runtime import audit_reasons
 from tests.test_trusted_publication_semantics import engine
@@ -12,7 +13,7 @@ from tests.support.publication_runtime import _NativeProductModel, draft, reques
 
 @pytest.mark.parametrize("case",["mean_regular","mean_new","mean_gone","mean_missing","sum_zero","sum_many","sum_daily"])
 def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save_refresh_export(engine,case):
-    import io,hashlib
+    import io,hashlib,math
     import pandas as pd
     from tests.test_trusted_publication_native_families import _contribution_frame,_contribution_args
     from data_agent.web.app import create_app
@@ -20,6 +21,10 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.tools.report import export_assistant_reply
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.facts import load_execution_plan
+    from tests.support.rendered_text import table_rows,has_record,has_pair,has_number,visible_text
+    from tests.test_trusted_publication_runtime import _s3_distribution_id_save
     _,cfg=engine;variant=case.split("_",1)[1];frame=_contribution_frame(variant)
     if variant=="zero":frame["amount"]=[-10.,10.,-20.,20.]
     elif variant=="many":frame=pd.DataFrame({"day":["2026-09-01"]*11+["2026-10-01"]*11,"group":["G"+str(i) for i in range(11)]*2,"amount":[float(i+1) for i in range(11)]+[float(2*(i+1)) for i in range(11)]})
@@ -32,7 +37,8 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     if variant=="zero":specs.append({"kind":"measurement","scope":{"datasets":["experiment"],"metrics":["amount"],"quantity":"relative_change","parameters":dict(params,decomposition_output="total_change_pct")}})
     content="分析上传数据，将其命名为experiment；按group分解amount的两期变化，保留完整分组、实际条数、未知均值与排除范围，不作因果归因。"
     model=_NativeProductModel(content,"experiment","contribute_decomposition",args,specs,expected_result_available=variant not in {'missing','zero'})
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    auxiliary=_NativeProductModel(content,"experiment","contribute_decomposition",deepcopy(args),deepcopy(specs),expected_result_available=variant not in {'missing','zero'})
+    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:auxiliary)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_cb_"+case;data=frame.to_csv(index=False).encode("utf-8")
     with app.test_client() as http:
         ticket=http.post("/api/upload",data={"file":(io.BytesIO(data),"experiment.csv")},content_type="multipart/form-data").get_json()
@@ -42,6 +48,11 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
         ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
         refreshed=http.get("/api/sessions/"+sid).get_json()
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
+    loop=manager.get(sid)
+    assert model is not auxiliary and loop.client is model and loop.auxiliary_llm_client is auxiliary
+    assert response.status_code==200 and not any(kind=="error" for kind,value in events)
+    assert answer["audit_status"]=="reviewed" and saved["answer_ref"]["answer_id"]==answer["answer_id"]
+    assert auxiliary.audit_requests and not model.audit_requests
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]==("partial" if variant in {"missing","zero"} else "answered"),answer
     req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
@@ -57,10 +68,95 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     assert values["period_a"]["rows"]==sum(r["count_a"] for r in rows.values()) and values["period_b"]["rows"]==sum(r["count_b"] for r in rows.values())
     assert "不识别因果" in answer["body"] and "abs(总变化)" in answer["body"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md")
+    assert any(m.get("answer_ref")==saved["answer_ref"] and m["content"]==answer["body"] for m in refreshed["messages"])
+    with use_agent_context(loop.context):exported=export_assistant_reply(sid,answer["body"],"md")
+    assert exported["status"]=="exported" and exported["format"]=="markdown"
+    markdown_file=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]
+    assert markdown_file.is_file()
+    markdown_bytes=markdown_file.read_bytes();markdown_text=markdown_bytes.decode("utf-8")
+    assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="contribute_decomposition")
     assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+
+    # Independent observation arithmetic from the original fixture, not the producer/revalidator.
+    from datetime import date
+    valid=[]
+    for record in frame.to_dict("records"):
+        try:day=date.fromisoformat(str(record["day"]))
+        except (ValueError,TypeError):continue
+        if pd.isna(record["group"]) or pd.isna(record["amount"]):continue
+        valid.append(dict(day=day,group=str(record["group"]),amount=float(record["amount"])))
+    a0,a1=[date.fromisoformat(x) for x in args["period_a"].split("~")]
+    b0,b1=[date.fromisoformat(x) for x in args["period_b"].split("~")]
+    a=[r for r in valid if a0<=r["day"]<=a1];b=[r for r in valid if b0<=r["day"]<=b1]
+    a_value=sum(r["amount"] for r in a)/(len(a) if aggregation=="mean" else 1)
+    b_value=sum(r["amount"] for r in b)/(len(b) if aggregation=="mean" else 1)
+    change=b_value-a_value;expected_rows={}
+    for group in sorted({r["group"] for r in a+b}):
+        ga=[r["amount"] for r in a if r["group"]==group];gb=[r["amount"] for r in b if r["group"]==group]
+        if aggregation=="mean":
+            ma=sum(ga)/len(ga) if ga else None;mb=sum(gb)/len(gb) if gb else None
+            wa=len(ga)/len(a);wb=len(gb)/len(b)
+            term_a=wa*(ma-a_value) if ga else 0.;term_b=wb*(mb-a_value) if gb else 0.;part=term_b-term_a
+            row=dict(value=group,count_a=len(ga),count_b=len(gb),period_a_mean=round(ma,4) if ma is not None else None,period_b_mean=round(mb,4) if mb is not None else None,weight_a=round(wa,4),weight_b=round(wb,4))
+        else:
+            part=sum(gb)-sum(ga);row=dict(value=group,count_a=len(ga),count_b=len(gb),period_a=round(sum(ga),4),period_b=round(sum(gb),4))
+        row.update(contribution=round(part,4),contribution_pct=round(part/abs(change)*100,2) if change else None,direction="positive" if part>0 else "negative" if part<0 else "neutral")
+        expected_rows[group]=row
+    assert rows==expected_rows
+    expected_audit=dict(source_rows=len(frame),effective_rows=len(valid),excluded_rows=len(frame)-len(valid),missing_time=1 if variant=="missing" else 0,invalid_time=1 if variant=="missing" else 0,missing_metric=1 if variant=="missing" else 0,missing_dimension=1 if variant=="missing" else 0,outside_period_rows=sum(not(a0<=r["day"]<=a1 or b0<=r["day"]<=b1) for r in valid),overlap_rows=sum(a0<=r["day"]<=a1 and b0<=r["day"]<=b1 for r in valid))
+    assert audit==expected_audit
+    expected_periods={}
+    for key,items,lo,hi,value in [("period_a",a,a0,a1,a_value),("period_b",b,b0,b1,b_value)]:
+        from datetime import timedelta
+        dates=[lo+timedelta(days=i) for i in range((hi-lo).days+1)]
+        expected_periods[key]=dict(rows=len(items),label=args[key],range=[str(lo),str(hi)],value=round(value,4),day_count=len(dates),weekday_count=sum(d.weekday()<5 for d in dates),weekend_count=sum(d.weekday()>=5 for d in dates))
+        assert values[key]==expected_periods[key]
+    if variant=="daily":assert values["daily_normalized"]==dict(daily_avg_a=20.,daily_avg_b=17.5,daily_change=-2.5,daily_change_pct=-12.5,note="Daily averages account for different period lengths")
+    assert receipt["arguments"]==args and receipt["plan_sha256"]
+    with use_agent_context(loop.context):original_plan=load_execution_plan(loop.context,receipt)
+    assert original_plan["id"]==receipt["plan_id"] and original_plan["plan_sha256"]==receipt["plan_sha256"]
+    original_step=next(step for step in original_plan["method_plan"] if step["step_id"]==receipt["step_id"])
+    assert original_step["method"]=="contribute_decomposition" and original_step["method_parameters"]==args
+    assert sum(r["tool_name"]=="contribute_decomposition" for r in loop.context.analysis_state.tool_receipts)==1 and model.calls.count("contribute_decomposition")==1
+    assert any(o.get("file_sha256")==ticket["sha256"] for o in receipt["data_identities"]["experiment"].get("source_origins",[]))
+    required_outputs={spec["scope"]["parameters"]["decomposition_output"] for spec in specs}
+    observed_outputs=set();visible_products=[]
+    for claim in claims:
+        basis=claim["basis_refs"][0]
+        if basis["tool_name"]!="contribute_decomposition":continue
+        key=basis["result_path"][0]
+        if key not in required_outputs:continue
+        assert claim["value"]==values[key]
+        assert basis["receipt_id"]==receipt["id"] and basis["data_identities"]==receipt["data_identities"]
+        assert claim["target"]["business_product"]["parameters"]==dict(params,decomposition_output=key)
+        assert claim["id"] in set(req.get("claim_ids",[]))|set(req.get("product_claim_ids",[]))
+        traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
+        assert traces
+        for trace in traces:
+            text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+            if key=="decomposition":
+                shown=table_rows(text)[0]
+                assert len(shown)==len(expected_rows)+1 and set(shown[0])==set(next(iter(expected_rows.values())))
+                for row in expected_rows.values():assert has_record(text,row)
+            elif key in expected_periods:
+                period=expected_periods[key]
+                for field,value in period.items():
+                    if field=="range":
+                        assert has_record(text,{"序号":1,"原值":value[0]}) and has_record(text,{"序号":2,"原值":value[1]})
+                    elif isinstance(value,(int,float)):assert has_number(text,field,value)
+                    else:assert has_pair(text,field,value)
+            elif key=="observation":
+                for field,value in expected_audit.items():assert has_number(text,field,value)
+            elif key=="daily_normalized":
+                for field,value in values[key].items():assert has_pair(text,field,value) if isinstance(value,str) else has_number(text,field,value)
+            elif key=="total_change":assert claim["value"]==round(change,4) and has_number(text.split("\n\n",1)[0],key,round(change,4))
+            else:assert claim["value"] is None and "未知" in visible_text(text.split("\n\n",1)[0])
+            visible_products.append(dict(id=claim["id"],path=key,trace=trace))
+        observed_outputs.add(key)
+    assert observed_outputs==required_outputs
+    _s3_distribution_id_save("normal_contribution_"+case,dict(case=case,raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,events=events,answer=answer,saved=saved,refreshed=refreshed,values=values,expected_rows=expected_rows,expected_periods=expected_periods,expected_audit=expected_audit,receipt=receipt,original_plan=original_plan,visible_products=visible_products,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_calls=auxiliary.calls,auxiliary_audit_requests=auxiliary.audit_requests,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
 
 
 @pytest.mark.parametrize("case",["regular","constant","collinear","short","missing","excluded","scope"])
@@ -72,6 +168,10 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.tools.report import export_assistant_reply
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.facts import load_execution_plan
+    from tests.support.rendered_text import table_rows,has_record,has_pair,has_number,visible_text
+    from tests.test_trusted_publication_runtime import _s3_distribution_id_save
     _,cfg=engine;frame=_factor_frame(case);args=_factor_args("experiment",unit_col="unit",time_col="time")
     features=["x","z","constant","text"] if case=="excluded" else ["x","z"];args["features"]=",".join(features)
     params={"factor_features":features,"factor_unit_col":"unit","factor_time_col":"time"}
@@ -81,7 +181,8 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"metrics":["amount"],"parameters":dict(params,factor_output=output)}} for output in outputs]
     content="分析上传数据，将其命名为experiment；用原按行OLS和HC3交付amount与x、z的调整关联、真实筛样及单位时间范围，未知推断保留，不作因果归因。"
     model=_NativeProductModel(content,"experiment","attribution_analysis",args,specs,expected_result_available=case not in {'constant','collinear','short','missing','excluded'})
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    auxiliary=_NativeProductModel(content,"experiment","attribution_analysis",deepcopy(args),deepcopy(specs),expected_result_available=case not in {'constant','collinear','short','missing','excluded'})
+    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:auxiliary)
     app=create_app();app.config["agent_manager"]=manager;sid="s3_factor_"+case;data=frame.to_csv(index=False).encode("utf-8")
     with app.test_client() as http:
         ticket=http.post("/api/upload",data={"file":(io.BytesIO(data),"experiment.csv")},content_type="multipart/form-data").get_json()
@@ -91,6 +192,11 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
         ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
         refreshed=http.get("/api/sessions/"+sid).get_json()
     saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
+    loop=manager.get(sid)
+    assert model is not auxiliary and loop.client is model and loop.auxiliary_llm_client is auxiliary
+    assert response.status_code==200 and not any(kind=="error" for kind,value in events)
+    assert answer["audit_status"]=="reviewed" and saved["answer_ref"]["answer_id"]==answer["answer_id"]
+    assert auxiliary.audit_requests and not model.audit_requests
     assert answer["body"]==saved["content"]==ends[0]["reply_content"]
     assert answer["requirement_outcomes"][0]["status"]==("partial" if case in {"constant","collinear","short","missing","excluded"} else "answered"),answer
     req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
@@ -105,10 +211,131 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     assert "不识别因果" in answer["body"] and "未按单位聚类" in answer["body"] and "独立性仍未验证" in answer["body"]
     assert "NaN" not in answer["body"] and "Infinity" not in answer["body"]
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md")
+    assert any(m.get("answer_ref")==saved["answer_ref"] and m["content"]==answer["body"] for m in refreshed["messages"])
+    with use_agent_context(loop.context):exported=export_assistant_reply(sid,answer["body"],"md")
+    assert exported["status"]=="exported" and exported["format"]=="markdown"
+    markdown_file=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]
+    assert markdown_file.is_file()
+    markdown_bytes=markdown_file.read_bytes();markdown_text=markdown_bytes.decode("utf-8")
+    assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="attribution_analysis")
     assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+
+    # Matrix/normal-form oracle independent of the production OLS/HC3 owner.
+    import numpy as np
+    import pandas as pd
+    from scipy.stats import norm,t as student_t
+    numeric={}
+    for field in ["amount",*features]:
+        vals=[]
+        for value in frame[field]:
+            try:vals.append(float(value))
+            except (ValueError,TypeError):vals.append(float("nan"))
+        numeric[field]=np.asarray(vals)
+    mask=np.isfinite(np.column_stack([numeric[f] for f in ["amount","x","z"]])).all(axis=1)
+    n=int(mask.sum());expected_estimates=[]
+    if case=="short":
+        assert numeric["x"].tolist()==[-1.,-1.,-1.] and numeric["z"].tolist()==[-1.,-1.,1.] and numeric["amount"].tolist()==[-6.,-4.,0.]
+        assert mask.tolist()==[True,True,True] and n==3
+    if case in {"constant","short"}:
+        expected_estimates=[dict(feature=f,coefficient=None,confidence_interval_95=[None,None],p_value=None,p_value_holm=None,vif=None,reliable=None) for f in (["z"] if case=="short" else ["x","z"])]
+    elif case!="collinear":
+        x=np.column_stack([numeric[f][mask] for f in ["x","z"]]);y=numeric["amount"][mask]
+        x=(x-x.mean(axis=0))/x.std(axis=0,ddof=0);y=(y-y.mean())/y.std(ddof=0)
+        design=np.column_stack([np.ones(n),x]);inverse=np.linalg.inv(design.T@design);beta=inverse@design.T@y
+        leverage=np.einsum("ij,jk,ik->i",design,inverse,design);residual=y-design@beta
+        adjusted=residual/(1-leverage);covariance=inverse@(design.T@(design*adjusted[:,None]**2))@inverse
+        se=np.sqrt(np.diag(covariance))[1:];raw=2*norm.sf(np.abs(beta[1:]/se));order=np.argsort(raw)
+        corrected=np.empty(2);running=0.
+        for rank,index in enumerate(order):running=max(running,min(1.,(2-rank)*raw[index]));corrected[index]=running
+        vif=1/(1-float(np.corrcoef(x.T)[0,1])**2);critical=norm.ppf(.975)
+        for i,field in enumerate(["x","z"]):
+            lo,hi=beta[i+1]-critical*se[i],beta[i+1]+critical*se[i]
+            expected_estimates.append(dict(feature=field,coefficient=round(float(beta[i+1]),8),confidence_interval_95=[round(float(lo),8),round(float(hi),8)],p_value=round(float(raw[i]),8),p_value_holm=round(float(corrected[i]),8),vif=round(vif,8),reliable=bool(corrected[i]<.05 and (lo>0 or hi<0))))
+    assert values["estimates"]==expected_estimates
+    expected_columns={}
+    for field in ["amount",*features]:
+        raw=frame[field];numbers=numeric[field];missing=raw.isna().to_numpy()
+        expected_columns[field]=dict(missing_rows=int(missing.sum()),non_numeric_rows=int((~missing & np.isnan(numbers)).sum()),nonfinite_rows=int((~np.isnan(numbers) & ~np.isfinite(numbers)).sum()),used_for_filter=(field in {"amount","z"} if case=="short" else field in {"amount","x","z"}))
+    expected_audit=dict(source_rows=len(frame),effective_rows=n,excluded_rows=len(frame)-n,columns=expected_columns)
+    assert audit==expected_audit
+    selected=frame.loc[mask];units=[None if pd.isna(v) else str(v) for v in selected["unit"]]
+    from collections import Counter
+    counts=Counter(v for v in units if v is not None)
+    expected_unit=dict(column="unit",supplied=True,effective_rows=n,missing_rows=units.count(None),distinct_units=len(counts),repeated_units=sum(v>1 for v in counts.values()),rows_in_repeated_units=sum(v for v in counts.values() if v>1),used_for_grouping=False,used_as_feature=False)
+    from datetime import datetime
+    times=[];missing_time=invalid_time=0
+    for value in selected["time"]:
+        if pd.isna(value):missing_time+=1;continue
+        try:times.append(datetime.fromisoformat(str(value)).isoformat())
+        except ValueError:invalid_time+=1
+    expected_time=dict(column="time",supplied=True,effective_rows=n,missing_rows=missing_time,invalid_rows=invalid_time,valid_rows=len(times),distinct_times=len(set(times)),duplicate_rows=len(times)-len(set(times)),range=[min(times),max(times)] if times else [None,None],used_for_correlation_correction=False,used_as_feature=False)
+    assert values["unit_observation"]==expected_unit and values["time_observation"]==expected_time
+    if case=="collinear":
+        expected_associations=[]
+        for field in ["x","z"]:
+            x=numeric[field][mask];y=numeric["amount"][mask];r=float(np.dot(x-x.mean(),y-y.mean())/math.sqrt(np.dot(x-x.mean(),x-x.mean())*np.dot(y-y.mean(),y-y.mean())))
+            pvalue=float(2*student_t.sf(abs(r)*math.sqrt((n-2)/(1-r*r)),n-2))
+            expected_associations.append(dict(feature=field,pearson_r=round(r,8),p_value=round(pvalue,8),n_pairs=n))
+        assert values["bivariate_associations"]==expected_associations
+    assert receipt["arguments"]==args and receipt["plan_sha256"]
+    with use_agent_context(loop.context):original_plan=load_execution_plan(loop.context,receipt)
+    assert original_plan["id"]==receipt["plan_id"] and original_plan["plan_sha256"]==receipt["plan_sha256"]
+    original_step=next(step for step in original_plan["method_plan"] if step["step_id"]==receipt["step_id"])
+    assert original_step["method"]=="attribution_analysis" and original_step["method_parameters"]==args
+    assert sum(r["tool_name"]=="attribution_analysis" for r in loop.context.analysis_state.tool_receipts)==1 and model.calls.count("attribution_analysis")==1
+    assert any(o.get("file_sha256")==ticket["sha256"] for o in receipt["data_identities"]["experiment"].get("source_origins",[]))
+    visible_products=[];observed_outputs=set()
+    for claim in claims:
+        basis=claim["basis_refs"][0]
+        if basis["tool_name"]!="attribution_analysis":continue
+        key=basis["result_path"][0]
+        if key not in outputs:continue
+        assert claim["value"]==values[key]
+        assert basis["receipt_id"]==receipt["id"] and basis["data_identities"]==receipt["data_identities"]
+        assert claim["target"]["business_product"]["parameters"]==dict(params,factor_output=key)
+        assert claim["id"] in set(req.get("claim_ids",[]))|set(req.get("product_claim_ids",[]))
+        traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
+        assert traces
+        for trace in traces:
+            text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+            if key=="estimates":
+                if case=="short":
+                    assert claim["target"].get("completion_gap",{}).get("status")=="evidence_insufficient"
+                    assert "x（constant_or_non_numeric）" in visible_text(text)
+                if not expected_estimates:assert "该结果为空（0项）。" in text
+                else:
+                    shown=table_rows(text)[0]
+                    assert len(shown)==len(expected_estimates)+1 and [r[shown[0].index("feature")] for r in shown[1:]]==[r["feature"] for r in claim["value"]]
+                    for i,row in enumerate(expected_estimates,1):
+                        assert has_record(text,{k:v for k,v in row.items() if k!="confidence_interval_95"})
+                        marker="\n\n第 "+str(i)+" 项\n\n";assert text.count(marker)==1
+                        section=text.split(marker,1)[1]
+                        if i<len(expected_estimates):section=section.split("\n\n第 "+str(i+1)+" 项\n\n",1)[0]
+                        interval=section.split("confidence\\_interval\\_95\n\n",1)[1]
+                        for ordinal,value in enumerate(row["confidence_interval_95"],1):assert has_record(interval,{"序号":ordinal,"原值":value})
+            elif key=="observation":
+                for field in ["source_rows","effective_rows","excluded_rows"]:assert has_number(text,field,expected_audit[field])
+                for field,counts in expected_columns.items():assert has_record(text,dict({"条目":field},**counts))
+            elif key in {"unit_observation","time_observation"}:
+                oracle=expected_unit if key=="unit_observation" else expected_time
+                for field,value in oracle.items():
+                    if field=="range":
+                        for ordinal,item in enumerate(value,1):assert has_record(text,{"序号":ordinal,"原值":item})
+                    elif isinstance(value,bool):assert has_pair(text,field,"true" if value else "false")
+                    elif isinstance(value,(int,float)):assert has_number(text,field,value)
+                    else:assert has_pair(text,field,value)
+            elif key=="excluded_features":
+                assert values[key]=={"constant":"constant_or_non_numeric","text":"constant_or_non_numeric"}
+                for field,value in values[key].items():assert has_pair(text,field,value)
+            else:
+                shown=table_rows(text)[0];assert len(shown)==3
+                for row in expected_associations:assert has_record(text,row)
+            visible_products.append(dict(id=claim["id"],path=key,trace=trace))
+        observed_outputs.add(key)
+    assert observed_outputs==set(outputs)
+    _s3_distribution_id_save("normal_factor_"+case,dict(case=case,raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,events=events,answer=answer,saved=saved,refreshed=refreshed,values=values,expected_estimates=expected_estimates,expected_audit=expected_audit,expected_unit=expected_unit,expected_time=expected_time,receipt=receipt,original_plan=original_plan,visible_products=visible_products,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_calls=auxiliary.calls,auxiliary_audit_requests=auxiliary.audit_requests,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
 
 
 @pytest.mark.parametrize("case",["linear","zero","constant","missing","irregular","many","short"])
@@ -344,15 +571,19 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
     class FileModel(_NativeProductModel):
         phase=0;reconfigured=False
         def chat(self,messages,system='',**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
-            if '审核数据相关开放片段' not in system and self.phase==1 and not self.reconfigured:
+            if not is_publication_review(system) and self.phase==1 and not self.reconfigured:
                 self.reconfigured=True;self.bind_new_business=False
                 self.actions=[('reload_data',{'name':'experiment','source':'replacement.'+suffix})]
                 if not fault:self.actions += [('replace_current_analysis_source',{'data':'experiment','replacement':'experiment'}),('quick_profile',{'name':'experiment'}),('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})]
             response=super().chat(messages,system=system,**kw)
-            if '审核数据相关开放片段' not in system and response.tool_calls and response.tool_calls[0].name=='submit_answer':
+            if not is_publication_review(system) and response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 response.tool_calls[0].arguments['products']=[slot for slot,p in view['product_slots'].items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('statistic')=='rows']
             return response
@@ -426,7 +657,8 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
         ws = manager.get(sid).context.workspace
         identity = ws._publication_data_identity("experiment")
         assert identity["source_origins"][0]["file_sha256"] == "sha256:" + hashlib.sha256(second_bytes if replace and not fault else data).hexdigest()
-        meta = json.loads((cfg.sessions_resolved / sid / "workspace_meta.json").read_text(encoding="utf-8"))
+        from data_agent.session.workspace_metadata import workspace_metadata_datasets
+        meta = workspace_metadata_datasets(json.loads((cfg.sessions_resolved / sid / "workspace_meta.json").read_text(encoding="utf-8")))
         parents = [item["data_identity"] for item in meta.values() if item["data_identity"]["version_id"] in identity["parent_version_ids"]]
         assert len(parents) == 1 and parents[0]["role"] == "raw"
         assert parents[0]["source_origins"] == identity["source_origins"]
@@ -447,37 +679,97 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
 
 def test_pending_multisource_replacement_only_requires_load_for_attempted_source(engine):
     import pandas as pd
-    from data_agent.agent.intent import TurnIntent
-    from tests.support.plan_inputs import declare_original_requirements
-    from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.facts import load_execution_plan
     loop, cfg = engine; ws = loop.context.workspace; state = loop.context.analysis_state
-    ws.add("stable", pd.DataFrame({"amount": [5, 6]})); stable = ws.get_data_identity("stable")
+    from data_agent.tools.data_io import load_data, reload_data
+    # Materialize only the original fixture inputs through the existing loader.
+    # This setup is separate from the two finite-authorized canonical turns below.
+    initial_frames = {"orders": ws.get("orders").copy(deep=True), "stable": pd.DataFrame({"amount": [5, 6]})}
+    for name, frame in initial_frames.items():
+        initial_source = cfg.workspace_resolved / "inbox" / ("original_" + name + ".csv")
+        initial_source.parent.mkdir(parents=True, exist_ok=True)
+        initial_source.write_bytes(frame.to_csv(index=False).encode("utf-8"))
+        loaded = json.loads((reload_data if name == "orders" else load_data)(str(initial_source), name))
+        assert loaded["status"] == "loaded" and loaded["dataset"] == name
+        assert ws.get(name).shape == frame.shape and ws.get(name)["amount"].tolist() == frame["amount"].tolist()
+    stable = deepcopy(ws._publication_data_identity("stable"))
+    original_orders = deepcopy(ws._publication_data_identity("orders"))
     specs = [{"kind": "measurement", "scope": {"datasets": [n], "quantity": "rows"}} for n in ["orders", "stable"]]
-    request(loop, "统计两表记录数", specs); old = state.answer_requirements[-1]["id"]
+    actions = [("start_analysis", {"datasets": ["orders", "stable"]})]
+    actions += [("describe_dataset", {"name": name, "record_count": True, "sum_columns": []}) for name in ["orders", "stable"]]
+    initial = _NativeProductModel("", None, None, None, specs, actions, expected_root_kind="result", terminal_content=[],
+        product_filters=[{"kind": "claim", "tool": "describe_dataset", "quantity": "rows"}],
+        authorization_permissions=("tool_search", "start_analysis", "describe_dataset"))
+    loop.client = loop.auxiliary_llm_client = initial
+    first = loop.run_turn_structured("统计两表记录数")
+    assert first.content and len(state.accepted_answers) == 1
+    prior_ref = deepcopy(state.accepted_answers[0]); prior_answer = read_answer(loop.session_id, prior_ref)
+    prior_path = cfg.sessions_resolved / loop.session_id / prior_ref["path"]; prior_bytes = prior_path.read_bytes()
+    prior_claims = [c for c in prior_answer["source_snapshot"]["claims"] if c["id"] in published_refs(prior_answer, "claim")]
+    assert {(c["target"]["dataset"], c["value"]) for c in prior_claims} == {("orders", 12), ("stable", 2)}
+    assert prior_answer["audit_status"] == "reviewed" and len(initial.audit_requests) == len(initial.authorization_requests) == 1
+    assert all(o["status"] == "answered" for o in prior_answer["requirement_outcomes"])
+    owner_id = state.active_business_requirement_id
+    owner = next(r for r in state.answer_requirements if r["id"] == owner_id)
+    assert owner["business_requirement_id"] == owner_id and owner["original_text"] == "统计两表记录数"
+    assert owner["source_data_identities"] == {"orders": original_orders, "stable": stable}
     content = "加载orders新版替换原目标，保留stable同版并统计两表记录数。"
-    loop.messages.append({"role": "user", "content": content, "request_id": "multisource_replace"})
-    intent = TurnIntent("directed_analysis", "clear", "data_loaded", "execute", "load_then_analyze", execution_readiness="pending_load", requested_outputs=[{"exact_span": content, "kind": "result", "op": "replace", "target_id": old, "business_scope": {"datasets": ["orders", "stable"], "quantity": "rows"}}])
-    declare_original_requirements(loop,'multisource_replace',[dict(op=item.get('op','add'),start=content.index(item['exact_span']),end=content.index(item['exact_span'])+len(item['exact_span']),kind=item['kind'],**{k:v for k,v in item.items() if k not in {'op','kind','exact_span'}}) for item in intent.requested_outputs])
     source = cfg.workspace_resolved / "inbox" / "orders_new.csv"; source.parent.mkdir(parents=True, exist_ok=True); source.write_text("amount\n99\n", encoding="utf-8")
     args = {"source": str(source), "name": "orders"}
-    binding = loop._capture_tool_execution_binding("reload_data", args)
-    loaded = registry.execute("reload_data", args)
-    assert "error" not in loaded.summary.lower(), loaded.summary
-    assert loop._record_turn_tool_result("reload_data", loaded.summary, args, "multi_load", execution_binding=binding)
-    current = state.answer_requirements[-1]
-    assert current["source_binding"]["required_load_datasets"] == ["orders"]
-    for name in ["orders", "stable"]:
-        _record_trust_workflow(session_id=loop.session_id, state=state, dataset=name, df=ws.get(name), applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path="")
-    declarations = [dict(d, requirement_id=current["id"], label=n) for d, n in zip(specs, ["orders", "stable"])]
-    plan = {"contract_version": "stage3c0b.v2", "requirement_revision": state.requirement_revision, "goal": content, "method_plan": [{"goal": "Count independently", "expected_output": "Two row counts", "evidence_requirements": ["receipt"], "dataset_inputs": ["orders", "stable"], "combination_mode": "independent", "required_deliveries": declarations}]}
-    from data_agent.tools.analysis_flow import commit_analysis_plan
-    payload = commit_analysis_plan(plan)
-    assert "error" not in payload, payload
-    current = state.answer_requirements[-1]
-    assert current["source_binding"]["status"] == "frozen"
-    assert current["source_data_identities"]["stable"] == stable == ws.get_data_identity("stable")
-    assert current["source_data_identities"]["orders"]["fingerprint"] != state.answer_requirements[-2]["source_data_identities"]["orders"]["fingerprint"]
+    before_receipts = {r["id"] for r in state.tool_receipts}
+    actions = [("reload_data", args), ("replace_current_analysis_source", {"data": "orders", "replacement": "orders"})]
+    actions += [("describe_dataset", {"name": name, "record_count": True, "sum_columns": []}) for name in ["orders", "stable"]]
+    replacement = _NativeProductModel("", None, None, None, specs, actions, expected_root_kind="result", terminal_content=[],
+        product_filters=[{"kind": "claim", "tool": "describe_dataset", "quantity": "rows"},
+            {"kind": "effect", "action": "reload_data"}, {"kind": "effect", "action": "replace_current_analysis_source"}],
+        authorization_permissions=("tool_search", "reload_data", "replace_current_analysis_source", "describe_dataset"))
+    assert replacement.bind_new_business is False
+    loop.client = loop.auxiliary_llm_client = replacement
+    final = loop.run_turn_structured(content)
+    assert final.content and len(state.accepted_answers) == 2
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    selected = [c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer, "claim")]
+    assert {(c["target"]["dataset"], c["value"]) for c in selected} == {("orders", 1), ("stable", 2)}
+    assert answer["audit_status"] == "reviewed" and len(replacement.audit_requests) == len(replacement.authorization_requests) == 1
+    assert all(o["status"] == "answered" for o in answer["requirement_outcomes"])
+    assert prior_path.read_bytes() == prior_bytes and read_answer(loop.session_id, prior_ref) == prior_answer
+    assert state.active_business_requirement_id == owner_id
+    owner = next(r for r in state.answer_requirements if r["id"] == owner_id)
+    assert owner["source_data_identities"]["stable"] == stable == ws._publication_data_identity("stable")
+    assert owner["source_data_identities"]["orders"] == ws._publication_data_identity("orders")
+    assert owner["source_data_identities"]["orders"]["fingerprint"] != original_orders["fingerprint"]
+    # The completed plan denies model-facing raw reads. Inspect the durable
+    # original through its existing read-only owner without granting a scope.
+    assert loop.context.workspace_scope.phase == "synthesis"
+    assert ws.get("orders") is None and ws.get("stable") is None
+    from data_agent.session.workspace import _read_persisted_snapshot
+    for name, expected_values in (("orders", [99]), ("stable", [5, 6])):
+        persisted = _read_persisted_snapshot(loop.session_id, name, sessions_root=cfg.sessions_resolved)
+        assert persisted is not None
+        saved_meta, saved_frame = persisted
+        current_receipts = [r for r in state.tool_receipts if r["id"] not in before_receipts
+                            and r["tool_name"] == "describe_dataset" and r["arguments"]["name"] == name]
+        assert len(current_receipts) == 1
+        assert (saved_meta["data_identity"] == current_receipts[0]["data_identities"][name]
+                == owner["source_data_identities"][name] == ws._publication_data_identity(name))
+        assert saved_frame["amount"].tolist() == expected_values
+    new_receipts = [r for r in state.tool_receipts if r["id"] not in before_receipts]
+    loaded = [r for r in new_receipts if r["tool_name"] in {"load_data", "reload_data"}]
+    assert len(loaded) == 1 and loaded[0]["tool_name"] == "reload_data" and loaded[0]["arguments"] == args
+    assert [name for name in replacement.calls if name != "tool_search"] == ["reload_data", "replace_current_analysis_source", "describe_dataset", "describe_dataset"]
+    change = owner["business_changes"][-1]
+    assert change["operation"] == "replace_source" and change["data"] == change["replacement"] == "orders"
+    assert change["reload_receipt_id"] == loaded[0]["id"] and change["old_identity"] == original_orders
+    assert change["new_identity"] == ws._publication_data_identity("orders")
+    measurements = [r for r in new_receipts if r["tool_name"] == "describe_dataset"]
+    assert {r["arguments"]["name"] for r in measurements} == {"orders", "stable"} and len(measurements) == 2
+    for receipt in measurements:
+        plan = load_execution_plan(loop.context, receipt)
+        step = next(s for s in plan["method_plan"] if s["step_id"] == receipt["step_id"])
+        assert step["combination_mode"] == "independent" and step["dataset_inputs"] == [receipt["arguments"]["name"]]
+        assert receipt["required_delivery_ids"] == [d["id"] for d in receipt["execution_deliveries"]]
+        assert receipt["required_delivery_ids"] and receipt["request_requirement_id"] in receipt["requirement_ids"]
 
 
 @pytest.mark.parametrize("case", ["select", "with", "empty", "collision"])
@@ -531,7 +823,8 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(engine, tm
             backup = cfg.sessions_resolved / sid / "data" / "experiment.parquet"
             frame = pd.read_parquet(backup) if backup.exists() else pd.read_pickle(backup.with_suffix(".pkl"))
             assert frame["code"].tolist() == ([] if case == "empty" else ["12%", "2026-10-11", "raw"])
-            meta = json.loads((cfg.sessions_resolved / sid / "workspace_meta.json").read_text(encoding="utf-8"))
+            from data_agent.session.workspace_metadata import workspace_metadata_datasets
+            meta = workspace_metadata_datasets(json.loads((cfg.sessions_resolved / sid / "workspace_meta.json").read_text(encoding="utf-8")))
             assert meta["experiment"]["data_identity"] == original_identity
             parents = [d["data_identity"] for d in meta.values() if d["data_identity"]["version_id"] in original_identity["parent_version_ids"]]
             assert len(parents) == 1 and parents[0]["role"] == "raw" and parents[0]["source_origins"] == original_identity["source_origins"]
@@ -917,7 +1210,11 @@ def test_list_data_existing_table_delivery_is_complete_and_explicit(engine):
     execute(loop, "list_data", {})
     snapshot = snapshot_for_turn(loop)
     body, error = publish(loop, draft(snapshot))
-    assert error is None and "c_11" in body and "derived_00" in body
+    from tests.support.rendered_text import visible_text
+    visible = visible_text(body)
+    assert error is None
+    assert all("c_" + str(i).zfill(2) in visible for i in range(12))
+    assert all("derived_" + str(i).zfill(2) in visible for i in range(12))
     assert loop._accepted_answer["requirement_outcomes"][0]["status"] == "answered"
     assert len(snapshot.as_dict()["requirements"][0]["claim_ids"]) == 2
 
@@ -1128,6 +1425,32 @@ def test_normal_app_catalog_metadata_empty_plan_sse_refresh_export(engine):
     assert receipt["data_identities"]=={} and receipt["catalog_binding"]["session_id"]==sid
     exported=export_assistant_reply(sid,answer["body"],"md")
     assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+    # Qualification of the new known-empty persistence/cold branch, using the
+    # same original HTTP/SSE/MD chain above rather than another user task.
+    from unittest.mock import patch
+    from data_agent.session.workspace import Workspace, workspace
+    from data_agent.session.workspace_metadata import decode_workspace_metadata
+    from data_agent.agent.context import use_agent_context
+    path=cfg.sessions_resolved/sid/'workspace_meta.json';original_meta=path.read_bytes()
+    objects,namespace=decode_workspace_metadata(json.loads(original_meta))
+    assert objects=={} and namespace['lineage_known'] is True
+    assert namespace['lineage']=={} and namespace['transform_log']==[]
+    cold=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    app.config['agent_manager']=cold;calls=list(model.calls)
+    with app.test_client() as http:current=http.get('/api/sessions/'+sid+'/trust').get_json()
+    assert cold.get(sid) is None and model.calls==calls
+    expected={c['id'] for c in answer['source_snapshot']['claims']}
+    assert expected and expected<={c['id'] for c in current['workbench']['verified_conclusions']}
+    restores=[];actual_restore=Workspace.restore_persisted_namespace_metadata
+    def observe_empty_restore(owner,actual_sid):
+        result=actual_restore(owner,actual_sid)
+        if actual_sid==sid:restores.append((result,owner._lineage_known,owner.get_transform_log() if result else None))
+        return result
+    with patch.object(Workspace,'restore_persisted_namespace_metadata',observe_empty_restore):
+        restored=cold.get_or_create(sid)
+    assert restores==[(True,True,[])] and restored is not loop and model.calls==calls
+    with use_agent_context(restored.context):assert workspace.get_transform_log()==[]
+    assert path.read_bytes()==original_meta and read_answer(sid,saved['answer_ref'])['body']==answer['body']
 
 
 @pytest.mark.parametrize("phase",["synthesis","error","planning"])
@@ -1324,7 +1647,7 @@ def _export_failure(monkeypatch, destination, output, fmt, phase):
     return fired
 
 
-@pytest.mark.parametrize("tool", ["export_data", "export_output"])
+@pytest.mark.parametrize("tool", ["export_data"])
 @pytest.mark.parametrize("fmt", ["csv", "json", "excel"])
 @pytest.mark.parametrize("existing", [False, True])
 @pytest.mark.parametrize("phase", ["serialize", "temporary", "replace", "after_replace", "snapshot", "manifest"])
@@ -1535,7 +1858,25 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
     specs = [{"kind": "table", "scope": {"datasets": ["experiment"], "parameters": dict(params, preview_output=output)}} for output in ["data", "observation"]]
     args = {"name": "experiment"}
     if case != "default": args["n"] = n
-    model = _NativeProductModel(content, "experiment", "preview_data", args, specs)
+    class PreviewReviewModel(_NativeProductModel):
+        def review_request_obligations(self, review, part, decision):
+            assert part["text"] == content
+            previews = [c for c in review["claims"] if c.get("target", {}).get("tool") == "preview_data"]
+            if case == "rejected":
+                assert n == 100 and not previews
+                assert decision["disposition"] == "reject" and decision["obligation_checks"][0]["outcome"] == "missing"
+                decision["reason"] = decision["obligation_checks"][0]["reason"] = "本次前100行预览未计算；数据载入不代替所请求的预览结果。"
+            else:
+                products = [c for c in previews if c["target"].get("business_product", {}).get("kind") == "table"]
+                assert len(products) == 2
+                values = {c["target"]["business_product"]["parameters"]["preview_output"]: c["value"] for c in products}
+                assert all(c["target"]["dataset"] == "experiment" and c["target"]["parameters"] == args
+                    and c["target"]["business_product"]["parameters"]["preview_n"] == n for c in products)
+                assert values["data"] == [{"row_id": i, "amount": i} for i in range(expected)]
+                assert values["observation"] == {"preview_limit": 50, "requested_rows": n, "returned_rows": expected,
+                    "row_order": "current_dataset_order", "scope": "first_rows", "source_rows": total}
+            return decision
+    model = PreviewReviewModel(content, "experiment", "preview_data", args, specs, expected_result_available=case != "rejected")
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app(); app.config["agent_manager"] = manager
     sid = "s3_preview_" + case; raw = frame.to_csv(index=False).encode("utf-8")
@@ -1549,8 +1890,17 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
         refreshed = http.get("/api/sessions/" + sid).get_json()
     saved = load_session(sid)["messages"][-1]; answer = read_answer(sid, saved["answer_ref"])
     assert answer["body"] == saved["content"] == ends[0]["reply_content"]
-    assert answer["requirement_outcomes"][0]["status"] == ("not_computed" if case == "rejected" else "answered"), answer
+    assert answer["requirement_outcomes"][0]["status"] == ("partial" if case == "rejected" else "answered"), answer
+    assert answer["audit_status"] == "reviewed" and len(model.audit_requests) == 1
     if case == "rejected":
+        coverage = [t for t in answer["render_trace"] if t["kind"] == "request"]
+        assert len(coverage) == 1 and coverage[0]["disposition"] == "reject"
+        assert [(c["kind"], c["outcome"], c["support_refs"]) for c in coverage[0]["obligation_checks"]] == [("result", "missing", [])]
+        rejected = [m for m in load_session(sid)["messages"] if m.get("role") == "tool" and m.get("name") == "preview_data"]
+        assert len(rejected) == 1
+        issue, _ = json.JSONDecoder().raw_decode(rejected[0]["content"])
+        assert issue["code"] == "invalid_tool_arguments" and issue["phase"] == "admission" and issue["path"] == ["n"]
+        assert any(error["path"] == ["n"] and "100" in error["message"] and "50" in error["message"] for error in json.loads(issue["error"]))
         assert not any(c["target"]["tool"] == "preview_data" for c in answer["source_snapshot"]["claims"])
         assert not any(r["tool_name"] == "preview_data" for r in manager.get(sid).context.analysis_state.tool_receipts)
     else:
@@ -1560,8 +1910,188 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
         assert "预览" in answer["body"] and "全表" in answer["body"]
         receipt = next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"] == "preview_data")
         assert receipt["plan_id"] and receipt["step_id"].startswith("step_") and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
-    assert [name for name in model.calls if name!="tool_search"]==["start_analysis", "preview_data"]
+    assert [name for name in model.calls if name!="tool_search"]==["load_data", "start_analysis", "preview_data"]
+    loaded = [r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"] == "load_data"]
+    assert len(loaded) == 1 and loaded[0]["arguments"] == {"source": "upload:" + ticket["upload_id"], "name": "experiment"}
+    assert ticket["filename"] == "preview.csv"
+    upload_directory = cfg.sessions_resolved / sid / "uploads" / ticket["upload_id"]
+    upload_path = upload_directory / ticket["filename"]
+    record_path = upload_directory / "upload.json"
+    assert upload_directory.resolve().is_relative_to((cfg.sessions_resolved / sid).resolve())
+    assert not upload_directory.is_symlink() and not upload_path.is_symlink() and not record_path.is_symlink()
+    original_record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert original_record["status"] == "loaded" and original_record["session_id"] == sid
+    assert original_record["upload_id"] == ticket["upload_id"] and original_record["filename"] == ticket["filename"]
+    assert upload_path.read_bytes() == raw
+    assert original_record["size"] == ticket["size"] == len(raw)
+    assert original_record["sha256"] == ticket["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+    source_id = "sha256:" + hashlib.sha256(str(upload_path.resolve()).encode("utf-8")).hexdigest()
+    assert loaded[0]["operation_binding"]["input_file"]["source_id"] == source_id
+    assert loaded[0]["data_identities"]["experiment"]["source_origins"] == [{"kind": "uploaded_file",
+        "file_sha256": ticket["sha256"], "source_id": source_id, "session_id": sid}]
+    assert loaded[0]["operation_binding"]["input_file"]["sha256"] == ticket["sha256"]
+    assert loaded[0]["data_identities"]["experiment"]["source_origins"][0]["file_sha256"] == ticket["sha256"]
     assert any(m.get("answer_ref") == saved["answer_ref"] for m in refreshed["messages"])
     exported = export_assistant_reply(sid, answer["body"], "md")
     assert answer["body"] in (cfg.sessions_resolved / sid / "reports" / exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
 
+
+
+
+def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_columns(engine,monkeypatch):
+    import io,math
+    import numpy as np
+    from pathlib import Path
+    from scipy.stats import norm,t as student_t
+    from tests.test_trusted_publication_native_families import _factor_frame
+    from tests.test_trusted_publication_runtime import _s3_distribution_id_save
+    from tests.support.rendered_text import table_rows,has_record,visible_text
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session,list_artifacts
+    from data_agent.agent.context import get_current_context,use_agent_context
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.facts import load_execution_plan,load_receipt_result
+    from data_agent.tools.registry import registry
+    from data_agent.tools.report import export_assistant_reply
+    _,cfg=engine;frame=_factor_frame()
+    args={"name":"experiment","target_col":"amount","features":""}
+    specs=[{"kind":"table","scope":{"datasets":["experiment"],"metrics":["amount"],"parameters":{"factor_output":"estimates"}}}]
+    content="Use the uploaded data as experiment; keep automatic numeric feature selection for amount and report all adjusted-association estimates with original method limitations. Do not specify unit or time roles and do not claim causality."
+    proposals=[];dispatches=[]
+    class ObservedAutoPrimary(_NativeProductModel):
+        def chat(self,*positional,**keywords):
+            response=super().chat(*positional,**keywords)
+            for call in response.tool_calls:
+                if call.name=="attribution_analysis":
+                    proposals.append({"id":call.id,"name":call.name,"arguments":deepcopy(call.arguments),"raw_arguments":call.raw_arguments})
+                    _s3_distribution_id_save("factor_auto_proposal_"+str(len(proposals)),dict(proposal=proposals[-1],args=args,specs=specs))
+                    assert {k:v for k,v in call.arguments.items() if k!="necessary_scope"}==args
+            return response
+    model=ObservedAutoPrimary(content,"experiment","attribution_analysis",deepcopy(args),deepcopy(specs),expected_result_available=True)
+    auxiliary=_NativeProductModel(content,"experiment","attribution_analysis",deepcopy(args),deepcopy(specs),expected_result_available=True)
+    assert model.actions[-1]==("attribution_analysis",args) and model.args==args
+    producer=registry.get("attribution_analysis").func;original_execute=registry.execute
+    def observe_execute(name,params):
+        tool,parameters=name,params
+        if tool!="attribution_analysis":return original_execute(tool,parameters)
+        assert parameters==args and registry.get(tool).func is producer
+        context=get_current_context();assert context is not None
+        state=context.analysis_state;plan=deepcopy(state.analysis_plan)
+        steps=[s for s in plan["method_plan"] if s.get("method")==tool and s.get("method_parameters")==args]
+        assert len(steps)==1 and not any(v["tool_name"]==tool for v in state.tool_receipts)
+        step=steps[0]
+        assert all("factor_features" not in d["scope"].get("parameters",{}) and "factor_unit_col" not in d["scope"].get("parameters",{}) and "factor_time_col" not in d["scope"].get("parameters",{}) for d in step["required_deliveries"])
+        prefix="sessions/"+context.session_id+"/";originals=[]
+        for artifact in list_artifacts(context.session_id):
+            reference=str(artifact.get("path","")).replace("\\","/")
+            if artifact.get("type")!="analysis_plan" or not reference.startswith(prefix+"analysis_flow/"):continue
+            location=cfg.sessions_resolved/context.session_id/reference[len(prefix):]
+            raw=location.read_bytes();document=json.loads(raw)
+            if document.get("id")!=plan["id"] or document.get("plan_sha256")!=plan["plan_sha256"]:continue
+            assert "sha256:"+hashlib.sha256(raw).hexdigest()==artifact["sha256"]
+            assert document["method_plan"]==plan["method_plan"]
+            originals.append({"artifact":deepcopy(artifact),"path":str(location),"raw_sha256":hashlib.sha256(raw).hexdigest(),"raw_hex":raw.hex(),"plan":document})
+        assert originals, "An immutable registered plan must exist before the real automatic producer executes."
+        observation={"session_id":context.session_id,"arguments":deepcopy(parameters),"plan":plan,"step":deepcopy(step),"originals":originals,"producer_identity_preserved":True,"delegate_returned":False}
+        dispatches.append(observation)
+        _s3_distribution_id_save("factor_auto_predispatch_"+str(len(dispatches)),dict(proposals=proposals,dispatch=observation))
+        result=original_execute(tool,parameters)
+        observation["delegate_returned"]=True
+        observation["returned_result"]=deepcopy(result.data) if result.data is not None else json.loads(result.summary)
+        assert registry.get(tool).func is producer
+        return result
+    monkeypatch.setattr(registry,"execute",observe_execute)
+    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:auxiliary)
+    app=create_app();app.config["agent_manager"]=manager;sid="s3_factor_auto_features"
+    data=frame.to_csv(index=False).encode("utf-8")
+    with app.test_client() as http:
+        ticket=http.post("/api/upload",data={"file":(io.BytesIO(data),"experiment.csv")},content_type="multipart/form-data").get_json()
+        assert ticket["sha256"]=="sha256:"+hashlib.sha256(data).hexdigest();model.ticket=ticket
+        response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]})
+        events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
+        _s3_distribution_id_save("factor_auto_http_returned",dict(raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,proposals=proposals,dispatches=dispatches,response_status=response.status_code,events=events,session_dir=str(cfg.sessions_resolved/sid)))
+        ends=[d for e,d in events if e=="turn_end"]
+        assert response.status_code==200 and not any(e=="error" for e,d in events)
+        assert len(ends)==1 and ends[0]["status"]=="completed",events
+        refreshed=http.get("/api/sessions/"+sid).get_json()
+    loop=manager.get(sid);saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
+    assert model is not auxiliary and loop.client is model and loop.auxiliary_llm_client is auxiliary
+    assert not model.audit_requests and len(auxiliary.audit_requests)==1
+    assert answer["audit_status"]=="reviewed" and answer["body"]==saved["content"]==ends[0]["reply_content"]
+    assert answer["answer_id"]==saved["answer_ref"]["answer_id"] and answer["requirement_outcomes"][0]["status"]=="answered"
+    assert any(m.get("answer_ref")==saved["answer_ref"] and m["content"]==answer["body"] for m in refreshed["messages"])
+    assert len(proposals)==len(dispatches)==1 and model.calls.count("attribution_analysis")==1
+    receipts=[v for v in loop.context.analysis_state.tool_receipts if v["tool_name"]=="attribution_analysis"];assert len(receipts)==1
+    receipt=receipts[0];before_call=dispatches[0]
+    assert before_call["delegate_returned"] and receipt["arguments"]==args==before_call["arguments"]
+    assert receipt["plan_id"]==before_call["plan"]["id"] and receipt["plan_sha256"]==before_call["plan"]["plan_sha256"] and receipt["step_id"]==before_call["step"]["step_id"]
+    assert receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]==[d["id"] for d in before_call["step"]["required_deliveries"]]
+    assert any(origin.get("file_sha256")==ticket["sha256"] for origin in receipt["data_identities"]["experiment"].get("source_origins",[]))
+    for original in before_call["originals"]:assert Path(original["path"]).read_bytes()==bytes.fromhex(original["raw_hex"])
+    with use_agent_context(loop.context):
+        original_plan=load_execution_plan(loop.context,receipt)
+        _,loaded_receipt,result,binding=load_receipt_result(session_id=sid,receipt_id=receipt["id"])
+    assert original_plan["id"]==before_call["plan"]["id"] and original_plan["plan_sha256"]==before_call["plan"]["plan_sha256"]
+    assert original_plan["method_plan"]==before_call["plan"]["method_plan"] and loaded_receipt==receipt
+    assert result==before_call["returned_result"] and binding["data_identities"]==receipt["data_identities"]
+    detail_file=cfg.sessions_resolved/sid/receipt["detail_ref"]["path"];detail_bytes=detail_file.read_bytes()
+    assert "sha256:"+hashlib.sha256(detail_bytes).hexdigest()==receipt["detail_ref"]["sha256"] and json.loads(detail_bytes)==result
+    features=["x","z","noise"]
+    assert result["parameters"]=={"target":"amount","features":features,"analysis_unit":"","time_col":""}
+    assert result["method_contract"]=="analysis_method_result.v1" and result["method"]=="adjusted_factor_relationships" and result["claim_ceiling"]=="associational"
+    assert result["data_identity"]==receipt["data_identities"]["experiment"] and result["effective_n"]==16
+    assert result["status"]=="supported" and not result["completion_gaps"] and result["excluded_features"]=={} and result["unstable_features"]==[]
+    expected_columns={f:dict(missing_rows=0,non_numeric_rows=0,nonfinite_rows=0,used_for_filter=True) for f in ["amount",*features]}
+    assert result["observation"]==dict(source_rows=16,effective_rows=16,excluded_rows=0,columns=expected_columns)
+    assert result["unit_observation"]=={"column":"","supplied":False} and result["time_observation"]=={"column":"","supplied":False}
+    # Independent balanced-design geometry and HC3 sandwich, not a production-owner oracle.
+    design_values=frame[features].to_numpy(dtype=float);target=frame["amount"].to_numpy(dtype=float)
+    assert np.all(design_values.mean(axis=0)==0) and np.all(design_values.std(axis=0,ddof=0)==1)
+    assert float(target.mean())==0. and float(target.var(ddof=0))==14.
+    design=np.column_stack([np.ones(16),design_values]);normalized_target=target/math.sqrt(14)
+    inverse=np.linalg.pinv(design);coefficients=inverse@normalized_target
+    residual=normalized_target-design@coefficients;leverage=np.diag(design@inverse)
+    assert leverage.tolist()==pytest.approx([.25]*16)
+    covariance=inverse@np.diag((residual/(1-leverage))**2)@inverse.T
+    errors=np.sqrt(np.maximum(np.diag(covariance),0));critical=norm.ppf(.975)
+    betas={"x":2/math.sqrt(14),"z":3/math.sqrt(14),"noise":1/math.sqrt(14)}
+    raw_p=[float(2*norm.sf(abs(coefficients[i]/errors[i]))) if errors[i]>0 else 0. for i in range(1,4)]
+    order=sorted(range(3),key=lambda i:raw_p[i]);corrected=[0.]*3;floor=0.
+    for rank,i in enumerate(order):floor=max(floor,min(1.,(3-rank)*raw_p[i]));corrected[i]=floor
+    expected_estimates=[];expected_associations=[]
+    for i,feature in enumerate(features,1):
+        beta=betas[feature];assert coefficients[i]==pytest.approx(beta,abs=1e-14)
+        interval=[round(float(coefficients[i]-critical*errors[i]),8),round(float(coefficients[i]+critical*errors[i]),8)]
+        assert interval==[round(beta,8),round(beta,8)]
+        expected_estimates.append(dict(feature=feature,coefficient=round(beta,8),confidence_interval_95=interval,p_value=round(raw_p[i-1],8),p_value_holm=round(corrected[i-1],8),vif=1.,reliable=True))
+        statistic=beta*math.sqrt(14/(1-beta*beta))
+        expected_associations.append(dict(feature=feature,pearson_r=round(beta,8),p_value=round(float(2*student_t.sf(abs(statistic),14)),8),n_pairs=16))
+    assert result["estimates"]==expected_estimates and result["bivariate_associations"]==expected_associations and result["vif"]=={f:1. for f in features}
+    req=answer["source_snapshot"]["requirements"][0]
+    assert req["gap"] is None and req["source_request"]==content
+    assert req["id"] in {d["requirement_id"] for d in receipt["execution_deliveries"]}
+    published=published_refs(answer,"claim")
+    products=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published and c["basis_refs"][0]["receipt_id"]==receipt["id"] and c["basis_refs"][0]["result_path"]==["estimates"]]
+    assert len(products)==1
+    claim=products[0];assert claim["value"]==expected_estimates and claim["basis_refs"][0]["data_identities"]==receipt["data_identities"]
+    assert claim["target"]["business_product"]["parameters"]=={"factor_features":features,"factor_unit_col":"","factor_time_col":"","factor_output":"estimates"}
+    traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"];assert traces
+    for trace in traces:
+        text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+        shown=table_rows(text)[0]
+        assert len(shown)==4 and [r[shown[0].index("feature")] for r in shown[1:]]==features
+        for i,row in enumerate(expected_estimates,1):
+            assert has_record(text,{k:v for k,v in row.items() if k!="confidence_interval_95"})
+            marker="\n\n\u7b2c "+str(i)+" \u9879\n\n";assert text.count(marker)==1
+            section=text.split(marker,1)[1]
+            if i<3:section=section.split("\n\n\u7b2c "+str(i+1)+" \u9879\n\n",1)[0]
+            interval=section.split("confidence\\_interval\\_95\n\n",1)[1]
+            for ordinal,value in enumerate(row["confidence_interval_95"],1):assert has_record(interval,{"\u5e8f\u53f7":ordinal,"\u539f\u503c":value})
+        assert all(limit in visible_text(text) for limit in result["limitations"])
+    with use_agent_context(loop.context):exported=export_assistant_reply(sid,answer["body"],"md")
+    assert exported["status"]=="exported" and exported["format"]=="markdown"
+    markdown_file=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1];assert markdown_file.is_file()
+    markdown_bytes=markdown_file.read_bytes();markdown_text=markdown_bytes.decode("utf-8")
+    assert answer["body"].replace("\r\n","\n") in markdown_text.replace("\r\n","\n") and answer["answer_id"] in markdown_text
+    _s3_distribution_id_save("normal_factor_auto_features",dict(raw_hex=data.hex(),ticket=ticket,args=args,specs=specs,proposals=proposals,dispatches=dispatches,events=events,answer=answer,saved=saved,refreshed=refreshed,receipt=receipt,original_plan=original_plan,result=result,binding=binding,detail_path=str(detail_file),detail_sha256=hashlib.sha256(detail_bytes).hexdigest(),expected_estimates=expected_estimates,expected_associations=expected_associations,visible_product=claim,accepted_traces=traces,md=exported,markdown_path=str(markdown_file),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),independent_main_auxiliary=model is not auxiliary,auxiliary_audit_requests=auxiliary.audit_requests,registered_producer_identity_preserved=registry.get("attribution_analysis").func is producer,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))

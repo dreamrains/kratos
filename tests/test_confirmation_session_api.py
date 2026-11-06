@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
 import pytest
 from dataclasses import replace
@@ -26,7 +27,7 @@ def _write_session(cfg, session_id):
             {"role": "assistant", "content": "I need one answer first."},
         ],
         session_id,
-        extra_meta={"publication_schema": "answer_bindings.v3"},
+        extra_meta={"publication_schema": CURRENT_ANSWER_SCHEMA},
     )
 
 
@@ -321,7 +322,7 @@ def test_s3_p7_new_empty_and_current_protocol_remain_writable(tmp_path, monkeypa
     from data_agent.session.history import save_session
     cfg = _use_tmp_config(monkeypatch, tmp_path)
     require_writable("new_empty")
-    save_session([], "current_empty", extra_meta={"publication_schema": "answer_bindings.v3"})
+    save_session([], "current_empty", extra_meta={"publication_schema": CURRENT_ANSWER_SCHEMA})
     require_writable("current_empty")
 
 

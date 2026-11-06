@@ -66,7 +66,7 @@ class ToolCall:
 
 
 class Response:
-    __slots__ = ("text", "tool_calls", "finish_reason", "reasoning_content", "completion_tokens", "prompt_tokens", "cached_tokens", "estimated_cost", "request_frame")
+    __slots__ = ("text", "tool_calls", "finish_reason", "reasoning_content", "completion_tokens", "prompt_tokens", "cached_tokens", "estimated_cost", "request_frame", "request_purpose")
 
     def __init__(
         self,
@@ -87,6 +87,7 @@ class Response:
         self.cached_tokens = cached_tokens
         self.estimated_cost = None
         self.request_frame = _request_frame.get()
+        self.request_purpose = _request_purpose.get()
 
     @property
     def has_tool_calls(self) -> bool:

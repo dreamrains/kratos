@@ -455,3 +455,274 @@ def test_withdrawing_other_existing_scope_keeps_exact_selected_source_choice(eng
     assert not old['necessary_deliveries']
     assert json.dumps(loop._confirmation_runtime().get(loop.session_id,selected.confirmation_id).to_dict(),
         ensure_ascii=False,sort_keys=True)==original
+
+
+def test_business_metadata_card_authority_is_record_only_and_revocable(engine, monkeypatch, tmp_path):
+    """True terminal plan metadata choice never becomes a raw-frame capability."""
+    from dataclasses import replace
+    from tests.test_filter_scope_proof import _native_describe, _ProductViewEvidence, WINDOW, _scope
+    from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
+    from data_agent.agent.confirmation.models import ConfirmationRecord
+    from data_agent.agent.execution_scope import ensure_dataset_allowed_for_current_task
+    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.session.task_manager import task_manager
+    from data_agent.tools.registry import registry
+    loop, cfg = engine
+    observations = _ProductViewEvidence(tmp_path, loop.session_id)
+    observations.delegate(monkeypatch)
+    _native_describe(engine)
+    root = native_operation_request(loop, '继续原original业务；确认末6天amount均值的必要范围。', ['continue_analysis', 'ask_user_question'])
+    rid, continued = native_tool_receipt(loop, 'automatic', 'continue_analysis', {})
+    assert rid and continued['status'] == 'continued'
+    frame = kernel_request_frame(loop, ['ask_user_question'])
+    actual_scope = loop.context.workspace_scope
+    assert actual_scope.phase == 'synthesis' and actual_scope.allowed_datasets == frozenset()
+    denied = ensure_dataset_allowed_for_current_task(task_manager, loop.session_id, dataset='original', project_name=loop.context.project_name or '')
+    assert not denied.allowed and denied.error_type == 'dataset_outside_current_task_scope'
+    source = json.loads(frame.request_source_json)['message_ref']
+    proposal = {'results': [{'source_ref': source, 'meaning': '原original业务最后6天amount均值',
+                            'scope': _scope('original', WINDOW)}], 'explicit_limit_refs': [source]}
+    with pytest.raises(UserConfirmationRequired) as raised:
+        registry.get('ask_user_question').func(necessary_scope=json.dumps(proposal, ensure_ascii=False))
+    before = deepcopy(loop.context.analysis_state.answer_requirements)
+    active = loop._suspend_for_confirmation_request(raised.value, turn_id=frame.turn_id, frame=frame)
+    service = loop._confirmation_runtime()
+    record = service.get(loop.session_id, active.confirmation_id)
+    payload = record.resolution_params['necessary_scope']
+    binding = record.resolution_params['necessary_scope_binding']
+    authority = binding['metadata_authority']
+    assert authority['schema'] == 'necessary_scope_metadata_authority.v1'
+    assert authority['request_id'] == root['source_message_ref']
+    assert authority['business_requirement_id'] == root['business_requirement_id']
+    assert set(authority['source_receipts']) == {'original'}
+    assert loop.context.workspace_scope == actual_scope
+    assert loop.context.analysis_state.answer_requirements == before
+    assert confirmation_binding_is_current(record, context=loop.context, scope=actual_scope)
+    observations.save('metadata-authority-created-current', record=record.to_dict(), workspace_scope=vars(actual_scope),
+                      raw_refusal=vars(denied))
+    original_record = deepcopy(record.to_dict())
+    original_stored_record = deepcopy(service.get(loop.session_id, active.confirmation_id).to_dict())
+    wrong_owner_payload = deepcopy(original_record)
+    wrong_owner_payload['resolution_params']['necessary_scope_binding']['metadata_authority']['business_requirement_id'] = 'foreign-business'
+    wrong_owner = ConfirmationRecord.from_dict(wrong_owner_payload)
+    assert not confirmation_binding_is_current(wrong_owner, context=loop.context, scope=actual_scope)
+    assert record.to_dict() == original_record
+    assert service.get(loop.session_id, active.confirmation_id).to_dict() == original_stored_record
+    assert not confirmation_binding_is_current(record, context=loop.context,
+        scope=replace(actual_scope, phase='execution', allowed_datasets=frozenset()))
+    state = loop.context.analysis_state
+    current = current_request_root(state, load_canonical_history(loop.session_id).messages)
+    authorization = deepcopy(current['execution_authorization'])
+    try:
+        current['execution_authorization']['allowed_contracts'].pop('ask_user_question')
+        assert not confirmation_binding_is_current(record, context=loop.context, scope=actual_scope)
+        observations.save('metadata-authority-authorization-refusal', authority=authority)
+    finally:
+        current['execution_authorization'] = authorization
+    owner = next(r for r in state.answer_requirements if r['id'] == root['business_requirement_id'])
+    owner_source = deepcopy(owner['source_data_identities']['original'])
+    try:
+        owner['source_data_identities']['original']['fingerprint'] = 'sha256:' + '0' * 64
+        assert not confirmation_binding_is_current(record, context=loop.context, scope=actual_scope)
+        observations.save('metadata-authority-source-refusal', authority=authority)
+    finally:
+        owner['source_data_identities']['original'] = owner_source
+    assert confirmation_binding_is_current(record, context=loop.context, scope=actual_scope)
+    chosen = answer(loop, active, 'confirm_scope')
+    projected = next(r for r in effective(loop) if r['id'] == payload['requirement_id'])
+    assert chosen.response == 'confirm_scope'
+    assert [d['scope'] for d in projected['necessary_deliveries']] == [_scope('original', WINDOW)]
+    assert loop.context.workspace_scope == actual_scope
+    still_denied = ensure_dataset_allowed_for_current_task(task_manager, loop.session_id, dataset='original', project_name=loop.context.project_name or '')
+    assert not still_denied.allowed and still_denied.error_type == 'dataset_outside_current_task_scope'
+    observations.save('metadata-card-choice-without-raw-grant', record=chosen.to_dict(), projected=projected,
+                      workspace_scope=vars(actual_scope), raw_refusal=vars(still_denied))
+    native_operation_request(loop, '新的原问尚未选择业务，不得借用旧卡当前授权。', ['ask_user_question'])
+    assert not confirmation_binding_is_current(chosen, context=loop.context, scope=loop.context.workspace_scope)
+    # Actual user choice is historical evidence, not erased by later planning.
+    replay = next(r for r in effective(loop) if r['id'] == payload['requirement_id'])
+    assert replay['confirmed_necessary_scope']['confirmation_id'] == chosen.confirmation_id
+    observations.save('metadata-card-history-preserved-after-new-request', record=chosen.to_dict(), projected=replay,
+                      workspace_scope=vars(loop.context.workspace_scope))
+
+
+
+def test_omitted_dataset_consultation_choice_is_durable_without_data_execution_grant(engine):
+    """One real store choice: pending deps remain, selected consult grants no data."""
+    from dataclasses import replace
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
+    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.agent.publication.requirements import necessary_scope_binding
+    from data_agent.web.agent_manager import AgentManager
+    loop, cfg, frame, proposal, signal = scope_request(
+        engine, bind_business=False,
+        content='先确认主任务：计算orders的amount合计，或者只讨论方法且不执行数据计算。')
+    source = proposal['results'][0]['source_ref']
+    signal.necessary_scope = json.dumps({'choices': [
+        {'value': 'sum', 'label': '计算amount合计',
+         'results': [{'source_ref': source, 'meaning': '计算orders的amount合计',
+                      'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}],
+         'explicit_limit_refs': [source]},
+        {'value': 'consult', 'label': '只讨论方法',
+         'results': [{'source_ref': source, 'meaning': '只讨论方法，不执行数据计算', 'scope': {}}],
+         'explicit_limit_refs': [source]},
+    ]}, ensure_ascii=False)
+    state = loop.context.analysis_state
+    root = current_request_root(state, loop.messages)
+    assert root and not root.get('business_requirement_id')
+    original_requirements = deepcopy(state.answer_requirements)
+    original_plan = deepcopy(state.analysis_plan)
+    original_receipts = deepcopy(state.tool_receipts)
+    active = loop._suspend_for_confirmation_request(signal, turn_id='consult_scope', frame=frame)
+    service = loop._confirmation_runtime()
+    pending = service.get(loop.session_id, active.confirmation_id)
+    frozen = deepcopy(pending.to_dict())
+    assert pending.resolution_params['necessary_scope']['choices'][1]['results'][0]['scope'] == {}
+    assert set(pending.resolution_params['necessary_scope_binding']['objects']) == {'orders'}
+    assert {o['value'] for o in active.options} == {'sum', 'consult', 'revise_scope'}
+    assert confirmation_binding_is_current(pending, context=loop.context, scope=loop.context.workspace_scope)
+    assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
+    # Pending means all offered source dependencies still matter: the empty
+    # alternative cannot bypass the original sum alternative's permission.
+    denied = replace(loop.context.workspace_scope, phase='execution', allowed_datasets=frozenset())
+    assert necessary_scope_binding(loop.context, denied, pending.resolution_params['necessary_scope']) is None
+    assert not confirmation_binding_is_current(pending, context=loop.context, scope=denied)
+    record = answer(loop, active, 'consult')
+    assert record.response == 'consult' and record.response_id
+    assert record.resolution_params['necessary_scope_binding'] == pending.resolution_params['necessary_scope_binding']
+    assert confirmation_binding_is_current(record, context=loop.context, scope=loop.context.workspace_scope)
+    # An empty selected dependency set cannot bypass durable source/payload
+    # identity. These are local record copies, never rewrites of the store.
+    frozen_resolved = deepcopy(record.to_dict())
+    for fault in ('foreign_owner', 'proposal_digest'):
+        forged_params = deepcopy(record.to_dict()['resolution_params'])
+        if fault == 'foreign_owner':
+            forged_params['necessary_scope']['business_requirement_id'] = 'foreign-business'
+        else:
+            forged_params['necessary_scope_binding']['proposal_sha256'] = 'sha256:' + '0' * 64
+        forged = replace(record, resolution_params=forged_params)
+        assert not confirmation_binding_is_current(forged, context=loop.context, scope=loop.context.workspace_scope)
+        assert record.to_dict() == frozen_resolved
+        assert service.get(loop.session_id, record.confirmation_id).to_dict() == frozen_resolved
+    approved = next(r for r in effective(loop) if r['id'] == root['id'])
+    assert [r['scope'] for r in approved['confirmed_necessary_scope']['results']] == [{}]
+    assert approved['necessary_deliveries'] == [] and approved['source_data_identities'] == {}
+    assert not approved.get('business_requirement_id')
+    assert state.answer_requirements == original_requirements and state.analysis_plan == original_plan
+    assert state.tool_receipts == original_receipts
+    # A selected explanation scope never becomes a selected business or grants
+    # permission for an original real numerical producer.
+    numeric = {'name': 'orders', 'date_col': 'day', 'metrics': 'amount',
+               'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'}
+    receipt, rejected = native_tool_receipt(loop, 'registry', 'compare_periods', numeric)
+    assert not receipt and rejected['error_type'] == 'business_binding_required'
+    assert state.tool_receipts == original_receipts
+    loop._auto_save()
+    manager = AgentManager(client_factory=lambda **kw: object(), auxiliary_client_factory=lambda: object())
+    cold = manager.get_or_create(loop.session_id)
+    assert cold is not loop and cold.context.analysis_state is not state
+    with use_agent_context(cold.context):
+        restored = cold._confirmation_runtime().get(cold.session_id, record.confirmation_id)
+        assert restored.to_dict() == frozen_resolved and record.to_dict() == frozen_resolved
+        assert confirmation_binding_is_current(restored, context=cold.context, scope=cold.context.workspace_scope)
+        projected = next(r for r in effective(cold) if r['id'] == root['id'])
+        assert [r['scope'] for r in projected['confirmed_necessary_scope']['results']] == [{}]
+        assert projected['necessary_deliveries'] == [] and projected['source_data_identities'] == {}
+        assert not projected.get('business_requirement_id')
+        # Cold restoration above is read-only; a numerical attempt below owns
+        # a real new canonical occurrence of the selected consultation meaning.
+        # It must reach the actual business-binding guard, not borrow an old turn.
+        native_operation_request(cold,
+            projected['confirmed_necessary_scope']['results'][0]['meaning'],
+            ['compare_periods'])
+        new_root = current_request_root(cold.context.analysis_state, cold.messages)
+        assert new_root['id'] != root['id'] and not new_root.get('business_requirement_id')
+        receipt, rejected = native_tool_receipt(cold, 'registry', 'compare_periods', numeric)
+        assert not receipt and rejected['error_type'] == 'business_binding_required'
+        assert cold.context.analysis_state.tool_receipts == original_receipts
+        assert cold.context.analysis_state.analysis_plan == original_plan
+    assert pending.to_dict() == frozen
+    assert not any(r.get('confirmed_necessary_scope') for r in state.answer_requirements)
+
+def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguity(engine,monkeypatch):
+    """Seven malformed shapes through the real adapter; no fabricated ValidationError."""
+    from jsonschema import Draft202012Validator
+    from data_agent.agent.analysis_state import _state_path
+    from data_agent.agent.confirmation.runtime import build_necessary_scope_candidate
+    from data_agent.agent.publication.deliveries import validate_business_scope
+    from data_agent.agent.publication.requirements import necessary_scope_schema
+    from tests.test_necessary_scope_amendment import _setup
+
+    marker='private_scope_value_not_for_error_body'
+    loop,_,frame,proposal,_=scope_request(engine)
+    # This is the documented minimal object with an actual current dataset.
+    # It proves the existing grammar, not completion, authorization or a new card.
+    minimal=deepcopy(proposal)
+    minimal['results'][0]['scope']={'datasets':['orders']}
+    assert not list(Draft202012Validator(necessary_scope_schema()).iter_errors(minimal))
+    assert validate_business_scope(minimal['results'][0]['scope'])=={'datasets':['orders']}
+
+    fixed=deepcopy(proposal);fixed['results'][0]['scope']=marker
+    choice={'choices':[dict(deepcopy(proposal),value='whole_rows',label='全表记录数')]}
+    choice['choices'][0]['results'][0]['scope']=marker
+    replacement=deepcopy(proposal)
+    # Deliberately only a structural reference: schema must reject the scope
+    # before replacement identity resolution. The existing replacement cases
+    # own the real prior-confirmation positive and identity guards.
+    replacement['results'][0]['replaces']={'confirmation_id':'schema_only_not_an_authorization','scope':marker}
+    ambiguous=deepcopy(proposal)
+    ambiguous['choices']=[dict(deepcopy(proposal),value='whole_rows',label='全表记录数')]
+    cases=[
+        ('fixed',fixed,['results',0,'scope'],'necessary_scope_proposal',True),
+        ('choices',choice,['choices',0,'results',0,'scope'],'necessary_scope_proposal',True),
+        ('replaces',replacement,['results',0,'replaces','scope'],'necessary_scope_proposal',True),
+        ('ambiguous',ambiguous,[],'necessary_scope_proposal',False),
+        ('missing',{},[],'necessary_scope_proposal',False),
+    ]
+
+    def reject_group(frame,cases):
+        state=loop.context.analysis_state
+        store=loop._confirmation_runtime()._store(loop.session_id)
+        original_records=deepcopy(store.read_only().records)
+        original_state=deepcopy(state.to_dict())
+        paths=[_state_path(loop.session_id),store.events_path,store.snapshot_path]
+        def owned_bytes():
+            return {str(path):path.read_bytes() if path.exists() else None for path in paths}
+        original_bytes=owned_bytes()
+        save_calls=[]
+        real_save=state.save
+        def observed_save(*args,**kwargs):
+            save_calls.append((args,kwargs))
+            return real_save(*args,**kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(state,'save',observed_save)
+            for name,payload,path,code,is_type in cases:
+                with pytest.raises(ContractError) as rejected:
+                    build_necessary_scope_candidate(loop,frame,json.dumps(payload,ensure_ascii=False),
+                        turn_id=frame.request_id)
+                error=rejected.value
+                assert error.code==code,(name,error.code,str(error))
+                assert error.path==['necessary_scope',*path],(name,error.path)
+                assert error.fault_scope=='call' and error.recoverability=='correct_proposal'
+                if is_type:
+                    assert '字段约束=type' in str(error) and '需要类型=object' in str(error)
+                    assert '实际类型=str' in str(error)
+                else:
+                    assert '字段约束=oneOf' in str(error) and '需要类型=' not in str(error)
+                assert marker not in str(error)
+                assert state.to_dict()==original_state
+                assert store.read_only().records==original_records
+                assert owned_bytes()==original_bytes
+        assert save_calls==[]
+
+    reject_group(frame,cases)
+    # Reuse the original real named-delta offer, with its actual offered refs
+    # and withdrawal. Two type negatives share that one preparation.
+    loop,_,frame,amendment,_=_setup(engine)
+    before=deepcopy(amendment);before['amendments'][0]['before']=marker
+    after=deepcopy(amendment);after['amendments'][0]['after'][0]['scope']=marker
+    reject_group(frame,[
+        ('before',before,['amendments',0,'before'],'scope_amendment_proposal',True),
+        ('after',after,['amendments',0,'after',0,'scope'],'scope_amendment_proposal',True),
+    ])

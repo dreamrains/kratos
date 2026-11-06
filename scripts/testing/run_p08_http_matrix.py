@@ -36,13 +36,20 @@ def _sha(path: Path) -> str:
 
 
 def _json(method: str, url: str, **kwargs: Any) -> dict[str, Any]:
-    response = requests.request(method, url, timeout=30, **kwargs)
-    _http_original(response, method, url)
+    started = time.monotonic()
+    response = requests.request(method, url, timeout=kwargs.pop('timeout', 30), **kwargs)
+    _http_original(response, method, url, elapsed_ms=(time.monotonic() - started) * 1000)
     response.raise_for_status()
     return response.json()
 
 
-def _http_original(response, method, url):
+def _compact_context(base: str, session_id: str) -> dict[str, Any]:
+    # The synchronous request waits for the same frozen model-operation window.
+    return _json('POST', base + '/api/compact', json={'session_id': session_id},
+                 timeout=(30, _STREAM_READ_TIMEOUT_SECONDS))
+
+
+def _http_original(response, method, url, *, elapsed_ms=None):
     """Preserve observed entity bytes before status/JSON errors discard them."""
     if _HTTP_ORIGINALS_ROOT is None:return
     directory = _HTTP_ORIGINALS_ROOT / 'http-originals'
@@ -53,6 +60,7 @@ def _http_original(response, method, url):
     _record(_HTTP_ORIGINALS_ROOT / 'http-matrix.jsonl', {
         'action':'raw_http_response','method':method,'path':urlsplit(url).path,
         'status_code':response.status_code,'bytes':len(raw),
+        'elapsed_ms': round(elapsed_ms, 3) if elapsed_ms is not None else None,
         'original':path.relative_to(_HTTP_ORIGINALS_ROOT).as_posix(),
         'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()})
 
@@ -77,6 +85,8 @@ def _upload(base: str, path: Path, digest: str) -> dict[str, Any]:
 def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
     started = time.monotonic()
     observations = []
+    last_projection_sha = None
+    active_turn = None
     with requests.post(base + route, json=body, stream=True,
                        timeout=(15, _STREAM_READ_TIMEOUT_SECONDS)) as response:
         try:response.raise_for_status()
@@ -105,9 +115,31 @@ def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
                 if event in {"turn_start", "tool_call", "tool_result", "products_changed", "text_delta", "turn_end"}:
                     observations.append({"event": event, "observed_ms": round((time.monotonic() - started) * 1000, 3),
                         **({"tool_call_id": value.get("tool_call_id"), "tool": value.get("name"), "duration_ms": value.get("duration_ms")} if event in {"tool_call", "tool_result"} else {})})
+                if event == "turn_start":
+                    active_turn = value.get("turn_id")
                 if event == "products_changed":
                     print(json.dumps({"observation": event, "session_id": session_id,
                                       "observed_ms": observations[-1]["observed_ms"]}), flush=True)
+                    # Keep each distinct current projection. Its usefulness to
+                    # the original question is assessed from the saved body;
+                    # the first nonempty product may be an incidental statistic.
+                    projected = _json("GET", base + f"/api/sessions/{session_id}/trust")
+                    reply = projected.get("inflight_reply", {})
+                    if reply.get("turn_id") == active_turn and reply.get("content"):
+                        content_sha = "sha256:"+hashlib.sha256(reply["content"].encode("utf-8")).hexdigest()
+                        if content_sha != last_projection_sha:
+                            observation = {"event":"verified_result_visible", "kind":"verified_inflight",
+                                "observed_ms":round((time.monotonic()-started)*1000,3),
+                                "content_sha256":content_sha}
+                            observations.append(observation)
+                            last_projection_sha = content_sha
+                            print(json.dumps({"session_id":session_id, **observation}), flush=True)
+                if (event == "turn_end" and value.get("status") == "completed"
+                        and value.get("turn_id") == active_turn and value.get("reply_content")):
+                    observation = {"event":"verified_result_visible", "kind":"formal_reply",
+                        "observed_ms":round((time.monotonic()-started)*1000,3),
+                        "content_sha256":"sha256:"+hashlib.sha256(value["reply_content"].encode("utf-8")).hexdigest()}
+                    observations.append(observation)
     terminals = [value for name, value in payloads if name == "turn_end"]
     if names.count("turn_start") != 1 or names.count("turn_end") != 1 or len(terminals) != 1:
         raise RuntimeError(f"SSE terminal integrity failure: {session_id}")
@@ -153,7 +185,8 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
             raise RuntimeError("accepted answer file identity mismatch")
         answer = json.loads(path.read_text(encoding="utf-8"))
         body_sha = "sha256:" + hashlib.sha256(answer["body"].encode("utf-8")).hexdigest()
-        if (answer.get("schema") not in {"answer_bindings.v2", "answer_bindings.v3"} or answer.get("session_id") != session_id
+        from data_agent.agent.publication.contracts import READABLE_SCHEMAS
+        if (answer.get("schema") not in READABLE_SCHEMAS or answer.get("session_id") != session_id
                 or answer["answer_id"] != ref["answer_id"] or body_sha != ref["content_sha256"]
                 or answer["content_sha256"] != body_sha or answer["snapshot_digest"] != ref["snapshot_digest"]):
             raise RuntimeError("accepted answer binding mismatch")
@@ -291,6 +324,7 @@ def _dependency_problem(dependencies, snapshot, observed):
 
 
 def _export_evidence(base: str, run_dir: Path, session_id: str, snapshot: dict, *, reply_id=None) -> dict:
+    started = time.monotonic()
     if reply_id:
         owners = [m for m in snapshot['session']['messages'] if m.get('reply_id') == reply_id and m.get('answer_id')]
         if len(owners) != 1:
@@ -311,7 +345,10 @@ def _export_evidence(base: str, run_dir: Path, session_id: str, snapshot: dict, 
         raise RuntimeError("export path escaped isolation")
     if not own.is_file():
         raise ScenarioFailure("scenario_integrity_failure","owned export is missing")
-    response = requests.get(base + "/api/files/" + relative.as_posix(), timeout=30)
+    download_url = base + "/api/files/" + relative.as_posix()
+    download_started = time.monotonic()
+    response = requests.get(download_url, timeout=30)
+    _http_original(response, 'GET', download_url, elapsed_ms=(time.monotonic() - download_started) * 1000)
     response.raise_for_status()
     if response.content != own.read_bytes():
         _record(run_dir / "http-matrix.jsonl", {"action":"export_content_failure","session_id":session_id,
@@ -322,6 +359,7 @@ def _export_evidence(base: str, run_dir: Path, session_id: str, snapshot: dict, 
     text=text.replace("\r\n","\n")
     preserved=bool(ids) and all(snapshot['accepted_answers'][aid]['body'].replace("\r\n","\n") in text for aid in ids)
     return {"response":exported,"download_sha256":_sha(own),"download_bytes":len(response.content),
+            "elapsed_ms": round((time.monotonic() - started) * 1000, 3),
             "content_verified":preserved,"accepted_answer_ids":ids, **({'reply_id':reply_id} if reply_id else {})}
 
 
@@ -673,7 +711,7 @@ def main() -> None:
             if session_id:
                 if "compact_context" in spec["actions"] and action_allowed("compact_context"):
                     before = _snapshot(base, run_dir, session_id)
-                    compacted = _json("POST", base + "/api/compact", json={"session_id": session_id})
+                    compacted = _compact_context(base, session_id)
                     after = _snapshot(base, run_dir, session_id)
                     shortened = after["canonical_message_count"] < before["canonical_message_count"]
                     preserved = before["accepted_answers"] == after["accepted_answers"]

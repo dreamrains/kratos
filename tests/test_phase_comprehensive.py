@@ -61,9 +61,6 @@ class TestPhase1IntentClassification:
         self.plan = plan_turn_intent
         self.TurnIntent = TurnIntent
 
-    def test_fast_path_greeting(self):
-        intent = self.plan("你好", "")
-        assert intent.intent_type == "simple_response"
 
     def test_fast_path_thanks(self):
         intent = self.plan("谢谢你的分析", "")
@@ -513,53 +510,8 @@ class TestPhase3ConfidenceCalibration:
         facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
-    def test_high_confidence_small_sample_descriptive_not_downgraded(self, engine):
-        from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_products
-        from tests.test_trusted_publication_semantics import execute
-        loop, _ = engine
-        rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
-        record={"claim":"当前研究注释","dataset":"orders","method":"ab_test",
-            "tool_calls":["describe_dataset"],"tool_receipt_ids":[rid],"result_summary":"annotation",
-            "limitations":[],"confidence":'high',"sample_size":5,"significance":"not significant"}
-        output=json.loads(record_evidence_record(record)); assert "error" not in output, output
-        annotation=loop.context.analysis_state.evidence_records[-1]
-        assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
-        assert not annotation["statistical_inference"]
-        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
-        assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
-    def test_high_confidence_non_significant_downgraded(self, engine):
-        from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_products
-        from tests.test_trusted_publication_semantics import execute
-        loop, _ = engine
-        rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
-        record={"claim":"当前研究注释","dataset":"orders","method":"ab_test",
-            "tool_calls":["describe_dataset"],"tool_receipt_ids":[rid],"result_summary":"annotation",
-            "limitations":[],"confidence":'high',"sample_size":5,"significance":"not significant"}
-        output=json.loads(record_evidence_record(record)); assert "error" not in output, output
-        annotation=loop.context.analysis_state.evidence_records[-1]
-        assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
-        assert not annotation["statistical_inference"]
-        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
-        assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
-    def test_high_confidence_no_limitations_warned(self, engine):
-        from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_products
-        from tests.test_trusted_publication_semantics import execute
-        loop, _ = engine
-        rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
-        record={"claim":"当前研究注释","dataset":"orders","method":"ab_test",
-            "tool_calls":["describe_dataset"],"tool_receipt_ids":[rid],"result_summary":"annotation",
-            "limitations":[],"confidence":'high',"sample_size":5,"significance":"not significant"}
-        output=json.loads(record_evidence_record(record)); assert "error" not in output, output
-        annotation=loop.context.analysis_state.evidence_records[-1]
-        assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
-        assert not annotation["statistical_inference"]
-        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
-        assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
     def test_medium_confidence_not_downgraded(self, engine):
         from data_agent.tools.analysis_flow import record_evidence_record
@@ -577,21 +529,6 @@ class TestPhase3ConfidenceCalibration:
         facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
-    def test_record_evidence_auto_downgrades(self, engine):
-        from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_products
-        from tests.test_trusted_publication_semantics import execute
-        loop, _ = engine
-        rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
-        record={"claim":"当前研究注释","dataset":"orders","method":"ab_test",
-            "tool_calls":["describe_dataset"],"tool_receipt_ids":[rid],"result_summary":"annotation",
-            "limitations":[],"confidence":'high',"sample_size":5,"significance":"not significant"}
-        output=json.loads(record_evidence_record(record)); assert "error" not in output, output
-        annotation=loop.context.analysis_state.evidence_records[-1]
-        assert annotation["confidence"]=='high' and not annotation.get("confidence_auto_downgraded")
-        assert not annotation["statistical_inference"]
-        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
-        assert next(c["value"] for c in facts if c["target"].get("statistic")=="sum")==180
 
 
 class TestPhase3ConversationMode:

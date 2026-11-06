@@ -1,4 +1,5 @@
 """Original diag16 content through the single publisher and renderer boundaries."""
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import hashlib
 import json
@@ -54,7 +55,7 @@ def test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_
     seen = []
     host = HostSnapshot(encode(old['source_snapshot']))
     result = PublicationService(host, auditor=fixed_review(seen)).publish(encode({
-        'schema': 'answer_bindings.v3', 'sections': parts})).as_dict()
+        'schema': CURRENT_ANSWER_SCHEMA, 'sections': parts})).as_dict()
     assert len(seen) == 1 and all(o['status'] == 'answered' for o in result['requirement_outcomes'])
     claims = [t for t in result['render_trace'] if t['kind'] == 'claim']
     assert len(claims) == 2 and claims[0]['start'] == claims[1]['start']

@@ -675,22 +675,29 @@ class TestRealDataPipeline:
         assert "Error" not in r2
 
     def test_large_dataset_performance(self, env):
-        """大数据集(13K+ rows)加载性能。"""
+        """保留大数据集真实加载保障；耗时只观察，不设置性能硬门。"""
         if not reference_data_path("savings_card_user_payments").exists():
             pytest.skip()
         import time
         from data_agent.tools.data_io import load_data
         from data_agent.session.workspace import workspace
 
-        t0 = time.time()
-        load_data(str(reference_data_path("savings_card_user_payments")), name="big")
-        elapsed = time.time() - t0
+        _, _, tmp_path = env
+        source = reference_data_path("savings_card_user_payments")
+        t0 = time.perf_counter()
+        load_data(str(source), name="big")
+        elapsed = time.perf_counter() - t0
 
         df = workspace.get("big")
         assert df is not None
         assert df.shape[0] > 1000
-        # 加载时间应在合理范围（<30秒）
-        assert elapsed < 30, f"加载耗时 {elapsed:.1f}s，超出预期"
+        (tmp_path / "large-dataset-load-cost.json").write_text(json.dumps({
+            "source": str(source), "dataset": "big",
+            "rows": df.shape[0], "columns": df.shape[1],
+            "elapsed_seconds": elapsed, "legacy_reference_seconds": 30,
+            "observed_below_legacy_reference": elapsed < 30,
+            "policy": "C24: performance is observed and does not block acceptance or any phase; original call/time budgets remain",
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 # ================================================================

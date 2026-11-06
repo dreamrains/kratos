@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from data_agent.tools.analysis_flow import commit_analysis_plan
 import json
 from copy import deepcopy
@@ -262,7 +263,7 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
     reviewer=CompleteWorkflowReview('',None,None,{},[],expected_root_kind='result',
         expected_result_available=True,authorization_permissions='none')
     loop.auxiliary_llm_client=reviewer
-    raw=encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[original_requirement_id],
+    raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[original_requirement_id],
         'parts':[{'kind':'claim','ref':selected[statistic]['id']} for statistic in ('rows','mean')]}]})
     body,error=publish(loop,raw)
     assert error is None and len(reviewer.audit_requests)==1

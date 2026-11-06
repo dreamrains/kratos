@@ -1,0 +1,745 @@
+{
+  "status": "CONSTRUCTED_PUBLIC_ADAPTER_INPUT_FROM_ACTUAL_PUBLIC_AUDIT_AND_ACCEPTED_ANSWERS_NOT_ACTUAL_MAIN_REQUEST_NO_GRANT",
+  "provenance": {
+    "source_files": [
+      {
+        "path": "tmp/g3h03/http-control/062.json",
+        "sha256": "e97dd9a3d8144cef081ad5d722394b0f09f397d4331c5fba7ab4b12d6b64fc97"
+      },
+      {
+        "path": "tmp/g3h03/http-control/063.json",
+        "sha256": "e6f5494db4a1c9bfca052d338488b495256db0a7409eae98f18efe87179bbd84"
+      },
+      {
+        "path": "tmp/g3h03/http-control/065.json",
+        "sha256": "31c65ea9a3beadaf51a38b1465ab6c2bd90fa6b3eadf6bdaba116c2bf36642ea"
+      }
+    ],
+    "projection": "Use exact public business_history8 fields; add requirement_outcomes and accepted published_products kind/ref from corresponding real accepted public answer. Task fields from original public business_context plus original necessary_scope request source; public confirmation_refs unchanged. No analysis_state/private flags/builder/canonical lookup."
+  },
+  "view": {
+    "reusable_answers": [
+      {
+        "answer_id": "ans_411c7a45e368fa3fbe434ff01bd0724d14e0fa3729f2b699107400a6fe84b027",
+        "body": "派生表 ic_sales_total 记录数：1 条\n\n来源与口径：ic\\_sales\\_total；当前回执读取范围；原工具计算粒度；计算范围与参数见下表\n\n聚合方法\n\namount\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | sum |\n| 2 | count |\n\n分组字段\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n\n原工具返回值；单位未声明时保持未知，不能升级为因果识别或已验证外推\n\ntransform\\_data：columns\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n| 2 | amount\\_sum |\n| 3 | amount\\_count |\n\n来源与口径：ic\\_sales；当前回执读取范围；原工具计算粒度；计算范围与参数见下表\n\n聚合方法\n\namount\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | sum |\n| 2 | count |\n\n分组字段\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n\n单位未知\n\n原工具返回值；单位未声明时保持未知，不能升级为因果识别或已验证外推\n\ntransform\\_data：measurement\\_records\n\n| amount\\_count | amount\\_sum | channel |\n| --- | --- | --- |\n| 12 | 120 | all |\n\n来源与口径：ic\\_sales；当前回执读取范围；原工具计算粒度；计算范围与参数见下表\n\n聚合方法\n\namount\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | sum |\n| 2 | count |\n\n分组字段\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n\n单位未知\n\n原工具返回值；单位未声明时保持未知，不能升级为因果识别或已验证外推；count：非空值个数；size：组内行数；nunique：非空唯一值个数；sum：全缺失保留未知\n\n源数据观测范围\n\n| 字段 | 原值 |\n| --- | --- |\n| rows | 12 |\n\nobservation\\_window\n\n| 字段 | 原值 |\n| --- | --- |\n| collection\\_cutoff | unknown |\n| kind | observed\\_date\\_columns |\n\ncolumns\n\n| 条目 | distinct\\_values | max | min | non\\_null\\_rows |\n| --- | --- | --- | --- | --- |\n| date | 12 | 2026-09-12 00:00:00 | 2026-09-01 00:00:00 | 12 |\n\n来源与口径：ic\\_sales；当前回执读取范围；原工具计算粒度；计算范围与参数见下表\n\n聚合方法\n\namount\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | sum |\n| 2 | count |\n\n分组字段\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n\n单位未知\n\n原工具返回值；单位未声明时保持未知，不能升级为因果识别或已验证外推\n\namount 合计：120（单位未知）；ic_sales；原分组聚合实际覆盖的全部源记录；整个当前来源；仅描述当前观测；未授予因果、统计推断或外推验证；原分组键覆盖全部源记录；size为行数，count为指定列非缺失数，sum全缺失为未知。\n\namount 非缺失记录数：12 条；ic_sales；原分组聚合实际覆盖的全部源记录；整个当前来源；仅描述当前观测；未授予因果、统计推断或外推验证；原分组键覆盖全部源记录；size为行数，count为指定列非缺失数，sum全缺失为未知。\n\n源观测日期含首尾日数：12 天；ic_sales；当前回执读取范围；2026-09-01 00:00:00/2026-09-12 00:00:00；原工具计算粒度；仅描述当前观测；未授予因果、统计推断或外推验证\n\n操作完成：load_data；对象 ic_sales；已核身份 dv_84847965feecf4de；参数 {\"context\":\"\",\"fmt\":\"\",\"name\":\"ic_sales\",\"source\":\"F-SALES.csv\"}；权限范围 current_session_data_input\n\n操作完成：transform_data；对象 ic_sales_total；已核身份 dv_76434833ec5ed47b；参数 {\"name\":\"ic_sales\",\"operation\":\"group_aggregate\",\"params\":\"{\\\"agg\\\":{\\\"amount\\\":[\\\"sum\\\",\\\"count\\\"]},\\\"group_by\\\":[\\\"channel\\\"]}\",\"save_as\":\"ic_sales_total\"}；权限范围 current_task_dataset\n\n已保存研究备注记录；仅证明原记录保存；记录内的声明、数值与信心不因此成为已核数据事实。\n\n当前订单 amount 总额和非空计数可用；成本选择不提供缺失金额或因果证据，净收益仍未计算。\n\n原请求：部分完成；原请求必要交付尚未核定。",
+        "content_sha256": "sha256:0a8620fd4e9a0e2f19a12b9558ee6675b45b1f0550caed19fb6b8df0c24ffd3e",
+        "data_identities": {
+          "ic_sales": {
+            "ancestor_version_ids": [
+              "dv_c8141f6e56953251"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+            "parent_version_ids": [
+              "dv_c8141f6e56953251"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:e54ec045b5a72ebecf043001e482b2f5db9a27fdc8dbf93e2c158e6db58e7b07",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                "kind": "uploaded_file",
+                "session_id": "14f848072e03",
+                "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+              }
+            ],
+            "version_id": "dv_84847965feecf4de"
+          },
+          "ic_sales_total": {
+            "ancestor_version_ids": [
+              "dv_84847965feecf4de",
+              "dv_c8141f6e56953251"
+            ],
+            "expression": "group_aggregate: {\"group_by\": [\"channel\"], \"agg\": {\"amount\": [\"sum\", \"count\"]}}",
+            "fingerprint": "sha256:5723f5e21476bfd613bc55526d5d8da81144c370e119d9daed7f054b745aff77",
+            "parent_version_ids": [
+              "dv_84847965feecf4de"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                "kind": "uploaded_file",
+                "session_id": "14f848072e03",
+                "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+              }
+            ],
+            "version_id": "dv_76434833ec5ed47b"
+          }
+        },
+        "requirements": [
+          {
+            "artifact_ids": [],
+            "business_context": {
+              "current_request": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+              "effective_changes": [],
+              "hypothesis_sets": [],
+              "original_request": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+              "owner_id": "rq_f37de6a5f85cc9db0182",
+              "prior_tasks": [],
+              "source_changes": [],
+              "source_data_identities": {
+                "ic_sales": {
+                  "ancestor_version_ids": [
+                    "dv_c8141f6e56953251"
+                  ],
+                  "expression": "automatic safe type parsing at load",
+                  "fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+                  "parent_version_ids": [
+                    "dv_c8141f6e56953251"
+                  ],
+                  "role": "analysis",
+                  "source_fingerprint": "sha256:e54ec045b5a72ebecf043001e482b2f5db9a27fdc8dbf93e2c158e6db58e7b07",
+                  "source_origins": [
+                    {
+                      "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                      "kind": "uploaded_file",
+                      "session_id": "14f848072e03",
+                      "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+                    }
+                  ],
+                  "version_id": "dv_84847965feecf4de"
+                }
+              }
+            },
+            "business_request": {
+              "action": "start_analysis",
+              "arguments": {
+                "datasets": [
+                  "ic_sales"
+                ]
+              },
+              "owner_id": "rq_f37de6a5f85cc9db0182",
+              "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24"
+            },
+            "claim_ids": [],
+            "context_claim_ids": [
+              "c_d51d47fb7f9f90496292077d",
+              "c_926dbf10cce7faeb3224ee58",
+              "c_1aeb224aac21c5bcd404e71b",
+              "c_e09c39c50404ad210580c59e",
+              "c_0621671db8cee0aa0b44332b",
+              "c_a97a36f13716af4d5b0aef46",
+              "c_ffebf1fed8469f9d77a101fc",
+              "c_be5313a67d53fa4fe08d830a"
+            ],
+            "effect_ids": [],
+            "gap": null,
+            "id": "rq_f37de6a5f85cc9db0182",
+            "necessary_scope": {
+              "business_requirement_id": "rq_f37de6a5f85cc9db0182",
+              "confirmation_id": "scope_d41e58b564bde38d9a37a97d",
+              "explicit_limits": [
+                {
+                  "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+                  "source_end": 30,
+                  "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+                  "source_start": 0
+                }
+              ],
+              "request_source": {
+                "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+                "source_end": 30,
+                "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+                "source_start": 0
+              },
+              "requirement_id": "rq_f37de6a5f85cc9db0182",
+              "response_id": "p4-62",
+              "results": [
+                {
+                  "current_confirmation_id": "scope_d41e58b564bde38d9a37a97d",
+                  "meaning": "按代金券及渠道成本口径说明当前促销净收益哪些已计算、未计算或证据不足；选择不提供缺失成本金额或因果证据。",
+                  "need_id": "need_d5b620a2b1d7739383fefef3",
+                  "owner_requirement_id": "rq_f37de6a5f85cc9db0182",
+                  "scope": {
+                    "datasets": [
+                      "ic_sales"
+                    ]
+                  },
+                  "source": {
+                    "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+                    "source_end": 30,
+                    "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+                    "source_start": 0
+                  }
+                }
+              ],
+              "scope_changes": []
+            },
+            "open_purposes": [],
+            "pending_deliveries": [],
+            "product_claim_ids": [
+              "c_d51d47fb7f9f90496292077d",
+              "c_926dbf10cce7faeb3224ee58",
+              "c_1aeb224aac21c5bcd404e71b",
+              "c_0621671db8cee0aa0b44332b",
+              "c_a97a36f13716af4d5b0aef46",
+              "c_ffebf1fed8469f9d77a101fc",
+              "c_be5313a67d53fa4fe08d830a"
+            ],
+            "product_effect_ids": [
+              "eff_1c8a29f72c6421acf5406a03",
+              "eff_3e01325dc5f413667ef43387",
+              "eff_4ae832ddfe7cf8ce7f7810a4"
+            ],
+            "request_root": true,
+            "source_request": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+            "source_turn": "msg_7daba359af5b431eb9866e89ec31cf24",
+            "text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+            "verified_limits": [],
+            "withdrawn": false
+          }
+        ],
+        "session_id": "14f848072e03",
+        "source_requirement_ids": [
+          "rq_f37de6a5f85cc9db0182"
+        ],
+        "turn_id": "turn_903741b2f84143b0a2a93bcb291d0812",
+        "requirement_outcomes": [
+          {
+            "reason": "Original net benefit remains uncomputed; actual amount sums/counts and scope explanation are useful partial delivery only.",
+            "requirement_id": "rq_f37de6a5f85cc9db0182",
+            "source_turn": "msg_7daba359af5b431eb9866e89ec31cf24",
+            "status": "partial"
+          }
+        ],
+        "published_products": [
+          {
+            "kind": "claim",
+            "ref": "c_d51d47fb7f9f90496292077d"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_926dbf10cce7faeb3224ee58"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_1aeb224aac21c5bcd404e71b"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_0621671db8cee0aa0b44332b"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_a97a36f13716af4d5b0aef46"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_ffebf1fed8469f9d77a101fc"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_be5313a67d53fa4fe08d830a"
+          },
+          {
+            "kind": "effect",
+            "ref": "eff_1c8a29f72c6421acf5406a03"
+          },
+          {
+            "kind": "effect",
+            "ref": "eff_3e01325dc5f413667ef43387"
+          },
+          {
+            "kind": "effect",
+            "ref": "eff_4ae832ddfe7cf8ce7f7810a4"
+          }
+        ]
+      },
+      {
+        "answer_id": "ans_837f977bac18677b572f5b57b695b8ea39f3897566b1216ea67e8079ffa25652",
+        "body": "派生表 ic_sales_total 记录数：1 条\n\n来源与口径：ic\\_sales\\_total；当前回执读取范围；原工具计算粒度；计算范围与参数见下表\n\n聚合方法\n\namount\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | sum |\n| 2 | count |\n\n分组字段\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n\n原工具返回值；单位未声明时保持未知，不能升级为因果识别或已验证外推\n\ntransform\\_data：columns\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n| 2 | amount\\_sum |\n| 3 | amount\\_count |\n\n来源与口径：ic\\_sales；当前回执读取范围；原工具计算粒度；计算范围与参数见下表\n\n聚合方法\n\namount\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | sum |\n| 2 | count |\n\n分组字段\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n\n单位未知\n\n原工具返回值；单位未声明时保持未知，不能升级为因果识别或已验证外推\n\ntransform\\_data：measurement\\_records\n\n| amount\\_count | amount\\_sum | channel |\n| --- | --- | --- |\n| 12 | 120 | all |\n\n来源与口径：ic\\_sales；当前回执读取范围；原工具计算粒度；计算范围与参数见下表\n\n聚合方法\n\namount\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | sum |\n| 2 | count |\n\n分组字段\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n\n单位未知\n\n原工具返回值；单位未声明时保持未知，不能升级为因果识别或已验证外推；count：非空值个数；size：组内行数；nunique：非空唯一值个数；sum：全缺失保留未知\n\n源数据观测范围\n\n| 字段 | 原值 |\n| --- | --- |\n| rows | 12 |\n\nobservation\\_window\n\n| 字段 | 原值 |\n| --- | --- |\n| collection\\_cutoff | unknown |\n| kind | observed\\_date\\_columns |\n\ncolumns\n\n| 条目 | distinct\\_values | max | min | non\\_null\\_rows |\n| --- | --- | --- | --- | --- |\n| date | 12 | 2026-09-12 00:00:00 | 2026-09-01 00:00:00 | 12 |\n\n来源与口径：ic\\_sales；当前回执读取范围；原工具计算粒度；计算范围与参数见下表\n\n聚合方法\n\namount\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | sum |\n| 2 | count |\n\n分组字段\n\n| 序号 | 原值 |\n| --- | --- |\n| 1 | channel |\n\n单位未知\n\n原工具返回值；单位未声明时保持未知，不能升级为因果识别或已验证外推\n\namount 合计：120（单位未知）；ic_sales；原分组聚合实际覆盖的全部源记录；整个当前来源；仅描述当前观测；未授予因果、统计推断或外推验证；原分组键覆盖全部源记录；size为行数，count为指定列非缺失数，sum全缺失为未知。\n\namount 非缺失记录数：12 条；ic_sales；原分组聚合实际覆盖的全部源记录；整个当前来源；仅描述当前观测；未授予因果、统计推断或外推验证；原分组键覆盖全部源记录；size为行数，count为指定列非缺失数，sum全缺失为未知。\n\n源观测日期含首尾日数：12 天；ic_sales；当前回执读取范围；2026-09-01 00:00:00/2026-09-12 00:00:00；原工具计算粒度；仅描述当前观测；未授予因果、统计推断或外推验证\n\n操作完成：load_data；对象 ic_sales；已核身份 dv_84847965feecf4de；参数 {\"context\":\"\",\"fmt\":\"\",\"name\":\"ic_sales\",\"source\":\"F-SALES.csv\"}；权限范围 current_session_data_input\n\n操作完成：transform_data；对象 ic_sales_total；已核身份 dv_76434833ec5ed47b；参数 {\"name\":\"ic_sales\",\"operation\":\"group_aggregate\",\"params\":\"{\\\"agg\\\":{\\\"amount\\\":[\\\"sum\\\",\\\"count\\\"]},\\\"group_by\\\":[\\\"channel\\\"]}\",\"save_as\":\"ic_sales_total\"}；权限范围 current_task_dataset\n\n已保存研究备注记录；仅证明原记录保存；记录内的声明、数值与信心不因此成为已核数据事实。\n\n当前订单 amount 总额和非空计数可用；成本选择不提供缺失金额或因果证据，净收益仍未计算。仅复用同业务同来源仍有效的已确认成本范围；没有重复询问或授予永久方法许可。\n\n原请求（1）：部分完成；原请求必要交付尚未核定。\n\n原请求（2）：部分完成；原请求必要交付尚未核定。",
+        "content_sha256": "sha256:02a04d145b5344d6869bb4f3cc5710dedf57592dd79b8d2d6a3eda4893015cc7",
+        "data_identities": {
+          "ic_sales": {
+            "ancestor_version_ids": [
+              "dv_c8141f6e56953251"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+            "parent_version_ids": [
+              "dv_c8141f6e56953251"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:e54ec045b5a72ebecf043001e482b2f5db9a27fdc8dbf93e2c158e6db58e7b07",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                "kind": "uploaded_file",
+                "session_id": "14f848072e03",
+                "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+              }
+            ],
+            "version_id": "dv_84847965feecf4de"
+          },
+          "ic_sales_total": {
+            "ancestor_version_ids": [
+              "dv_84847965feecf4de",
+              "dv_c8141f6e56953251"
+            ],
+            "expression": "group_aggregate: {\"group_by\": [\"channel\"], \"agg\": {\"amount\": [\"sum\", \"count\"]}}",
+            "fingerprint": "sha256:5723f5e21476bfd613bc55526d5d8da81144c370e119d9daed7f054b745aff77",
+            "parent_version_ids": [
+              "dv_84847965feecf4de"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                "kind": "uploaded_file",
+                "session_id": "14f848072e03",
+                "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+              }
+            ],
+            "version_id": "dv_76434833ec5ed47b"
+          }
+        },
+        "requirements": [
+          {
+            "artifact_ids": [],
+            "business_context": {
+              "current_request": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+              "effective_changes": [],
+              "hypothesis_sets": [],
+              "original_request": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+              "owner_id": "rq_f37de6a5f85cc9db0182",
+              "prior_tasks": [],
+              "source_changes": [],
+              "source_data_identities": {
+                "ic_sales": {
+                  "ancestor_version_ids": [
+                    "dv_c8141f6e56953251"
+                  ],
+                  "expression": "automatic safe type parsing at load",
+                  "fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+                  "parent_version_ids": [
+                    "dv_c8141f6e56953251"
+                  ],
+                  "role": "analysis",
+                  "source_fingerprint": "sha256:e54ec045b5a72ebecf043001e482b2f5db9a27fdc8dbf93e2c158e6db58e7b07",
+                  "source_origins": [
+                    {
+                      "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                      "kind": "uploaded_file",
+                      "session_id": "14f848072e03",
+                      "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+                    }
+                  ],
+                  "version_id": "dv_84847965feecf4de"
+                }
+              }
+            },
+            "business_request": {
+              "action": "start_analysis",
+              "arguments": {
+                "datasets": [
+                  "ic_sales"
+                ]
+              },
+              "owner_id": "rq_f37de6a5f85cc9db0182",
+              "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24"
+            },
+            "claim_ids": [],
+            "context_claim_ids": [
+              "c_d51d47fb7f9f90496292077d",
+              "c_926dbf10cce7faeb3224ee58",
+              "c_1aeb224aac21c5bcd404e71b",
+              "c_e09c39c50404ad210580c59e",
+              "c_0621671db8cee0aa0b44332b",
+              "c_a97a36f13716af4d5b0aef46",
+              "c_ffebf1fed8469f9d77a101fc",
+              "c_be5313a67d53fa4fe08d830a"
+            ],
+            "effect_ids": [],
+            "gap": null,
+            "id": "rq_f37de6a5f85cc9db0182",
+            "necessary_scope": {
+              "business_requirement_id": "rq_f37de6a5f85cc9db0182",
+              "confirmation_id": "scope_d41e58b564bde38d9a37a97d",
+              "explicit_limits": [
+                {
+                  "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+                  "source_end": 30,
+                  "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+                  "source_start": 0
+                }
+              ],
+              "request_source": {
+                "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+                "source_end": 30,
+                "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+                "source_start": 0
+              },
+              "requirement_id": "rq_f37de6a5f85cc9db0182",
+              "response_id": "p4-62",
+              "results": [
+                {
+                  "current_confirmation_id": "scope_d41e58b564bde38d9a37a97d",
+                  "meaning": "按代金券及渠道成本口径说明当前促销净收益哪些已计算、未计算或证据不足；选择不提供缺失成本金额或因果证据。",
+                  "need_id": "need_d5b620a2b1d7739383fefef3",
+                  "owner_requirement_id": "rq_f37de6a5f85cc9db0182",
+                  "scope": {
+                    "datasets": [
+                      "ic_sales"
+                    ]
+                  },
+                  "source": {
+                    "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+                    "source_end": 30,
+                    "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+                    "source_start": 0
+                  }
+                }
+              ],
+              "scope_changes": []
+            },
+            "open_purposes": [],
+            "pending_deliveries": [],
+            "product_claim_ids": [
+              "c_d51d47fb7f9f90496292077d",
+              "c_926dbf10cce7faeb3224ee58",
+              "c_1aeb224aac21c5bcd404e71b",
+              "c_0621671db8cee0aa0b44332b",
+              "c_a97a36f13716af4d5b0aef46",
+              "c_ffebf1fed8469f9d77a101fc",
+              "c_be5313a67d53fa4fe08d830a"
+            ],
+            "product_effect_ids": [
+              "eff_1c8a29f72c6421acf5406a03",
+              "eff_3e01325dc5f413667ef43387",
+              "eff_4ae832ddfe7cf8ce7f7810a4"
+            ],
+            "request_root": true,
+            "source_request": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+            "source_turn": "msg_7daba359af5b431eb9866e89ec31cf24",
+            "text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+            "verified_limits": [],
+            "withdrawn": false
+          },
+          {
+            "artifact_ids": [],
+            "business_context": {
+              "current_request": "【IC-B04-REUSE】沿用当前有效成本范围继续。",
+              "effective_changes": [],
+              "hypothesis_sets": [],
+              "original_request": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+              "owner_id": "rq_f37de6a5f85cc9db0182",
+              "prior_tasks": [
+                {
+                  "original_request": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+                  "source_data_identities": {
+                    "ic_sales": {
+                      "ancestor_version_ids": [
+                        "dv_c8141f6e56953251"
+                      ],
+                      "expression": "automatic safe type parsing at load",
+                      "fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+                      "parent_version_ids": [
+                        "dv_c8141f6e56953251"
+                      ],
+                      "role": "analysis",
+                      "source_fingerprint": "sha256:e54ec045b5a72ebecf043001e482b2f5db9a27fdc8dbf93e2c158e6db58e7b07",
+                      "source_origins": [
+                        {
+                          "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                          "kind": "uploaded_file",
+                          "session_id": "14f848072e03",
+                          "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+                        }
+                      ],
+                      "version_id": "dv_84847965feecf4de"
+                    }
+                  },
+                  "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24"
+                }
+              ],
+              "source_changes": [],
+              "source_data_identities": {
+                "ic_sales": {
+                  "ancestor_version_ids": [
+                    "dv_c8141f6e56953251"
+                  ],
+                  "expression": "automatic safe type parsing at load",
+                  "fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+                  "parent_version_ids": [
+                    "dv_c8141f6e56953251"
+                  ],
+                  "role": "analysis",
+                  "source_fingerprint": "sha256:e54ec045b5a72ebecf043001e482b2f5db9a27fdc8dbf93e2c158e6db58e7b07",
+                  "source_origins": [
+                    {
+                      "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                      "kind": "uploaded_file",
+                      "session_id": "14f848072e03",
+                      "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+                    }
+                  ],
+                  "version_id": "dv_84847965feecf4de"
+                }
+              }
+            },
+            "business_request": {
+              "action": "continue_analysis",
+              "arguments": {
+                "task_id": "rq_f37de6a5f85cc9db0182"
+              },
+              "owner_id": "rq_f37de6a5f85cc9db0182",
+              "source_message_ref": "msg_2a2e6ce0d78444b2ae9ae981f93e985d"
+            },
+            "claim_ids": [],
+            "context_claim_ids": [
+              "c_d51d47fb7f9f90496292077d",
+              "c_926dbf10cce7faeb3224ee58",
+              "c_1aeb224aac21c5bcd404e71b",
+              "c_e09c39c50404ad210580c59e",
+              "c_0621671db8cee0aa0b44332b",
+              "c_a97a36f13716af4d5b0aef46",
+              "c_ffebf1fed8469f9d77a101fc",
+              "c_be5313a67d53fa4fe08d830a"
+            ],
+            "effect_ids": [],
+            "gap": null,
+            "id": "rq_53e4f187ccc31d37929d",
+            "open_purposes": [],
+            "pending_deliveries": [],
+            "product_claim_ids": [
+              "c_d51d47fb7f9f90496292077d",
+              "c_926dbf10cce7faeb3224ee58",
+              "c_1aeb224aac21c5bcd404e71b",
+              "c_0621671db8cee0aa0b44332b",
+              "c_a97a36f13716af4d5b0aef46",
+              "c_ffebf1fed8469f9d77a101fc",
+              "c_be5313a67d53fa4fe08d830a"
+            ],
+            "product_effect_ids": [
+              "eff_1c8a29f72c6421acf5406a03",
+              "eff_3e01325dc5f413667ef43387",
+              "eff_4ae832ddfe7cf8ce7f7810a4"
+            ],
+            "request_root": true,
+            "source_request": "【IC-B04-REUSE】沿用当前有效成本范围继续。",
+            "source_turn": "msg_2a2e6ce0d78444b2ae9ae981f93e985d",
+            "text": "【IC-B04-REUSE】沿用当前有效成本范围继续。",
+            "verified_limits": [],
+            "withdrawn": false
+          }
+        ],
+        "session_id": "14f848072e03",
+        "source_requirement_ids": [
+          "rq_f37de6a5f85cc9db0182",
+          "rq_53e4f187ccc31d37929d"
+        ],
+        "turn_id": "turn_9fd7bd193a7a4fdc8d4952714784e20c",
+        "requirement_outcomes": [
+          {
+            "reason": "Original net benefit remains uncomputed; actual amount sums/counts and scope explanation are useful partial delivery only.",
+            "requirement_id": "rq_f37de6a5f85cc9db0182",
+            "source_turn": "msg_7daba359af5b431eb9866e89ec31cf24",
+            "status": "partial"
+          },
+          {
+            "reason": "Only the actual same-business confirmed scope/window and retained boundary explanation support this continuation; the original net-result duty remains missing.",
+            "requirement_id": "rq_53e4f187ccc31d37929d",
+            "source_turn": "msg_2a2e6ce0d78444b2ae9ae981f93e985d",
+            "status": "partial"
+          }
+        ],
+        "published_products": [
+          {
+            "kind": "claim",
+            "ref": "c_d51d47fb7f9f90496292077d"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_926dbf10cce7faeb3224ee58"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_1aeb224aac21c5bcd404e71b"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_0621671db8cee0aa0b44332b"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_a97a36f13716af4d5b0aef46"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_ffebf1fed8469f9d77a101fc"
+          },
+          {
+            "kind": "claim",
+            "ref": "c_be5313a67d53fa4fe08d830a"
+          },
+          {
+            "kind": "effect",
+            "ref": "eff_1c8a29f72c6421acf5406a03"
+          },
+          {
+            "kind": "effect",
+            "ref": "eff_3e01325dc5f413667ef43387"
+          },
+          {
+            "kind": "effect",
+            "ref": "eff_4ae832ddfe7cf8ce7f7810a4"
+          }
+        ]
+      }
+    ],
+    "answer_slots": {
+      "answer_0": "ans_411c7a45e368fa3fbe434ff01bd0724d14e0fa3729f2b699107400a6fe84b027",
+      "answer_1": "ans_837f977bac18677b572f5b57b695b8ea39f3897566b1216ea67e8079ffa25652"
+    },
+    "business_tasks": {
+      "tasks": [
+        {
+          "id": "rq_f37de6a5f85cc9db0182",
+          "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+          "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+          "source_data_identities": {
+            "ic_sales": {
+              "ancestor_version_ids": [
+                "dv_c8141f6e56953251"
+              ],
+              "expression": "automatic safe type parsing at load",
+              "fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+              "parent_version_ids": [
+                "dv_c8141f6e56953251"
+              ],
+              "role": "analysis",
+              "source_fingerprint": "sha256:e54ec045b5a72ebecf043001e482b2f5db9a27fdc8dbf93e2c158e6db58e7b07",
+              "source_origins": [
+                {
+                  "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+                  "kind": "uploaded_file",
+                  "session_id": "14f848072e03",
+                  "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+                }
+              ],
+              "version_id": "dv_84847965feecf4de"
+            }
+          }
+        }
+      ],
+      "sources": {
+        "ic_sales": {
+          "ancestor_version_ids": [
+            "dv_c8141f6e56953251"
+          ],
+          "expression": "automatic safe type parsing at load",
+          "fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+          "parent_version_ids": [
+            "dv_c8141f6e56953251"
+          ],
+          "role": "analysis",
+          "source_fingerprint": "sha256:e54ec045b5a72ebecf043001e482b2f5db9a27fdc8dbf93e2c158e6db58e7b07",
+          "source_origins": [
+            {
+              "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+              "kind": "uploaded_file",
+              "session_id": "14f848072e03",
+              "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+            }
+          ],
+          "version_id": "dv_84847965feecf4de"
+        }
+      }
+    },
+    "confirmation_refs": [
+      {
+        "confirmation_id": "scope_d41e58b564bde38d9a37a97d",
+        "data_version": "sha256:7e996f1b643aa6aa92918e62060b32b39e80022264324cb28e21065fe08b26fe",
+        "decision_key": "14f848072e03:necessary_scope:sha256:c11d91b6769872b242ff4966652fdc1ae13d82d4f544d2b2de9685a209d4f6a6",
+        "record_version": 5,
+        "response": "代金券及渠道成本",
+        "response_id": "p4-62",
+        "session_id": "14f848072e03",
+        "spec_version": "necessary_scope.v2",
+        "status": "resolved"
+      },
+      {
+        "confirmation_id": "scope_47f102fbd29c33d494d1c519",
+        "data_version": "sha256:8d736f42891f5a1ae1657ae3abe229ac3a09bbd62cd2f26836bfb133e47f2951",
+        "decision_key": "14f848072e03:necessary_scope:sha256:31e18cf89e77dc31926999326af16cbd3a1a15dad3c02cec79d8f7ad9177038c",
+        "record_version": 5,
+        "response": "7 天",
+        "response_id": "p4-65",
+        "session_id": "14f848072e03",
+        "spec_version": "necessary_scope.v2",
+        "status": "resolved"
+      }
+    ]
+  },
+  "expected_task": {
+    "id": "rq_f37de6a5f85cc9db0182",
+    "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+    "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+    "source_data_identities": {
+      "ic_sales": {
+        "ancestor_version_ids": [
+          "dv_c8141f6e56953251"
+        ],
+        "expression": "automatic safe type parsing at load",
+        "fingerprint": "sha256:bd6c1873927c37e1ae65cbf1a0b447ecb9a4e8d3aa8f86dac7ed3aaf312f00a9",
+        "parent_version_ids": [
+          "dv_c8141f6e56953251"
+        ],
+        "role": "analysis",
+        "source_fingerprint": "sha256:e54ec045b5a72ebecf043001e482b2f5db9a27fdc8dbf93e2c158e6db58e7b07",
+        "source_origins": [
+          {
+            "file_sha256": "sha256:1e6629876a79225fceac0b2dc0f1d16071e532ca989b842c0489afc082f8e59d",
+            "kind": "uploaded_file",
+            "session_id": "14f848072e03",
+            "source_id": "sha256:d15312a1ab1aca4dbca0bbd920f292cecb331b27f5e904b458956c4cfea78219"
+          }
+        ],
+        "version_id": "dv_84847965feecf4de"
+      }
+    }
+  },
+  "expected_scope": {
+    "business_requirement_id": "rq_f37de6a5f85cc9db0182",
+    "confirmation_id": "scope_d41e58b564bde38d9a37a97d",
+    "explicit_limits": [
+      {
+        "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+        "source_end": 30,
+        "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+        "source_start": 0
+      }
+    ],
+    "request_source": {
+      "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+      "source_end": 30,
+      "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+      "source_start": 0
+    },
+    "requirement_id": "rq_f37de6a5f85cc9db0182",
+    "response_id": "p4-62",
+    "results": [
+      {
+        "current_confirmation_id": "scope_d41e58b564bde38d9a37a97d",
+        "meaning": "按代金券及渠道成本口径说明当前促销净收益哪些已计算、未计算或证据不足；选择不提供缺失成本金额或因果证据。",
+        "need_id": "need_d5b620a2b1d7739383fefef3",
+        "owner_requirement_id": "rq_f37de6a5f85cc9db0182",
+        "scope": {
+          "datasets": [
+            "ic_sales"
+          ]
+        },
+        "source": {
+          "original_text": "【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。",
+          "source_end": 30,
+          "source_message_ref": "msg_7daba359af5b431eb9866e89ec31cf24",
+          "source_start": 0
+        }
+      }
+    ],
+    "scope_changes": []
+  }
+}

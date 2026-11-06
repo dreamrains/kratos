@@ -1,4 +1,5 @@
 """diag05 originals and the main SDK's typed terminal/host product boundary."""
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -69,7 +70,7 @@ def test_actual_sdk_offers_typed_terminal_and_host_binds_required_products(engin
     chosen=[slot for slot,product in slots.items() if product['kind']=='claim'
             and product['target'].get('statistic') in {'rows','sum'}]
     draft=prepare_terminal_draft(loop,_submission(frame,{'content':[],'products':chosen})).as_dict()
-    assert draft['schema']=='answer_bindings.v3'
+    assert draft['schema']==CURRENT_ANSWER_SCHEMA
     # Independent original oracle; no model repeats any claim or requirement ID.
     from data_agent.agent.publication.runtime import snapshot_for_turn
     claims={c['id']:c for c in snapshot_for_turn(loop).as_dict()['claims']}
@@ -79,6 +80,33 @@ def test_actual_sdk_offers_typed_terminal_and_host_binds_required_products(engin
     assert any(c['value']==120 and c['target']['statistic']=='sum' for c in selected)
     assert all(s['requirement_ids']==loop.context.turn_requirement_ids for s in draft['sections'])
     assert loop.context.analysis_state.tool_receipts==receipt_before
+
+
+def test_terminal_ref_must_be_in_actual_offer_even_when_claim_is_visible(engine, monkeypatch):
+    from dataclasses import replace
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.turns import prepare_terminal_draft
+    loop, _ = engine
+    frame = _computed(loop)
+    view = json.loads(frame.view_json)
+    count_slot, = [row for row in view['product_slots'].values()
+                   if row.get('target', {}).get('statistic') == 'rows']
+    ref, = [key for key, item in view['answer_references'].items()
+            if item.get('claim_id') == count_slot['ref'] and item.get('path') == []]
+    payload = {'content': [{'purpose': 'interpretation',
+        'runs': [{'text': '共计'}, {'ref': ref}, {'text': '条。'}]}]}
+    accepted = prepare_terminal_draft(loop, _submission(frame, payload)).as_dict()
+    assert any(p.get('text') == '共计12条。' for s in accepted['sections'] for p in s['parts'])
+
+    # Remove only the offer. The same immutable claim remains visible and its
+    # reference is still reproducible by the host.
+    del view['answer_references'][ref]
+    narrowed = replace(frame, view_json=encode(view))
+    monkeypatch.setattr(loop, '_active_request_frame', narrowed)
+    rejected = prepare_terminal_draft(loop, _submission(narrowed, payload)).as_dict()
+    issue, = rejected['issues']
+    assert issue['code'] == 'answer_reference_foreign' and issue['submitted_part'] == payload['content'][0]
+    assert all(p.get('text') != '共计12条。' for s in rejected['sections'] for p in s['parts'])
 
 
 @pytest.mark.parametrize('products',[['product_99999'],['product_0','product_0'],['foreign_claim'],[True]])

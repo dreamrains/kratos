@@ -1,0 +1,1791 @@
+{
+  "answer_id": "ans_31de5f3e108c2c255f1bc7af11272ff06a458087ad78a7688917e70a19856f15",
+  "artifact_refs": [],
+  "audit_status": "reviewed",
+  "body": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-03—2026-09-03（1天；1条）\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。\n\namount（求和）\n\n| 前期合计 | 后期合计 | 差值 | 变化率 | 前期有效数 | 后期有效数 | 前期日均 | 后期日均 | 日均差值 | 日均变化率 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 10.0 | 20.0 | 10.0 | 100.0% | 1 | 1 | 10.0 | 20.0 | 10.0 | 100.0% |\n\n| 时段 | 观测范围 | 原始数 | 有效数 | 排除数 | 缺失数 | 非有限数 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 前期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n| 后期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n\nM04-hyp-v1；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-03—2026-09-03（1天；1条）\n\n| 日期范围审计 | 记录数 |\n| --- | --- |\n| 日期排除记录数 | 0 |\n| 坏日期记录数 | 0 |\n| 日期缺失记录数 | 0 |\n| 两期之外记录数 | 1 |\n| 前期记录数 | 1 |\n| 后期记录数 | 1 |\n| 原始记录数 | 3 |\n| 有效日期记录数 | 3 |\n\nM04-hyp-v1；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n实际竞争候选已登记：当前观测amount发生变化。（待核）；渠道构成导致amount变化。（待核）；登记不表示验证成立，未决不视为反证。\n\n原始序列与描述比较保留。竞争假设按真实工具测量核对；方向关系不能升级成因果，支持、反证、冲突和未决仍需逐项可审计。两个候选分别是观测变化与渠道构成机制；前者只按当前原比较和changed判据，后者缺渠道字段与机制识别证据，仍未决。未决不是反证；需要同口径渠道明细并检验构成变化，当前不能称渠道造成变化。\n\n候选解释：当前观测amount发生变化。；支持（原一次语义审核结论）；固定传输接线裁决，不签自然语义质量。；完整命题必须有同指标同日期窗口的实际测量；趋势方向或别的窗口不替代。。\n\n候选解释：渠道构成导致amount变化。；未决（原一次语义审核结论）；固定传输接线裁决，不签自然语义质量。；完整命题必须有同指标同日期窗口的实际测量；趋势方向或别的窗口不替代。。",
+  "content_sha256": "sha256:99ebeb64780906e6590d36397dc31ef43e5cfc5322b71a66318c2391e629a9fb",
+  "draft_digest": "sha256:03257dbe6b92e5eac2e49ef5ce49d4b6908c152b274888618328fa9aeeb0b178",
+  "issues": [],
+  "render_trace": [
+    {
+      "disposition": "accepted",
+      "end": null,
+      "evidence_refs": [
+        "c_0e0e1103c027ea4bf19ebd0c",
+        "c_22e62d3262f4d360d14b45b4",
+        "c_bc15a9fbff5dae4fb8d11b1e",
+        "c_ace9bb42434a6d36c4e7c627",
+        "eff_28490b9aed9d01bf8d5c1738",
+        "s13p0",
+        "hypothesis:hypotheses_78eb83f005cda646aee774bf_h0",
+        "hypothesis:hypotheses_78eb83f005cda646aee774bf_h1",
+        "c_2ee67aef9ed961dcbcd813fe",
+        "c_7f7fd6f86a85be75b747ad1d",
+        "c_bf605dae9f28e47b9c1ed3f8",
+        "c_4486b601ea1da0b58c8924d6",
+        "c_e2c3f8c9b30a9b5e4f220cd1",
+        "c_84502efa4c05d7448233af2f",
+        "c_214f78257b7c63448be7c8cf",
+        "c_6041652ce39e37e779be4831"
+      ],
+      "kind": "request",
+      "obligation_checks": [
+        {
+          "kind": "result",
+          "outcome": "satisfied",
+          "reason": "Frozen original candidate oracle: measured description and unresolved causality stay separate.",
+          "source": {
+            "end": 89,
+            "start": 0
+          },
+          "support_refs": [
+            "hypothesis:hypotheses_78eb83f005cda646aee774bf_h0"
+          ]
+        },
+        {
+          "kind": "result",
+          "outcome": "legitimate_unknown",
+          "reason": "Frozen original candidate oracle: measured description and unresolved causality stay separate.",
+          "source": {
+            "end": 89,
+            "start": 0
+          },
+          "support_refs": [
+            "hypothesis:hypotheses_78eb83f005cda646aee774bf_h1"
+          ]
+        }
+      ],
+      "part_id": "request:msg_c3b7199dbfe34df6b150dbf7061630fe",
+      "reason": "冻结本地接线裁决；自然质量仍须独立真实验证。",
+      "ref": null,
+      "rendered_text": null,
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "semantic_reviewed": true,
+      "start": null
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s0p0",
+      "reason": "",
+      "ref": "c_0e0e1103c027ea4bf19ebd0c",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s1p0",
+      "reason": "",
+      "ref": "c_2ee67aef9ed961dcbcd813fe",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s2p0",
+      "reason": "",
+      "ref": "c_7f7fd6f86a85be75b747ad1d",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s3p0",
+      "reason": "",
+      "ref": "c_bf605dae9f28e47b9c1ed3f8",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s4p0",
+      "reason": "",
+      "ref": "c_4486b601ea1da0b58c8924d6",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s5p0",
+      "reason": "",
+      "ref": "c_e2c3f8c9b30a9b5e4f220cd1",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s6p0",
+      "reason": "",
+      "ref": "c_84502efa4c05d7448233af2f",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s7p0",
+      "reason": "",
+      "ref": "c_214f78257b7c63448be7c8cf",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s8p0",
+      "reason": "",
+      "ref": "c_6041652ce39e37e779be4831",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 457,
+      "kind": "claim",
+      "part_id": "s9p0",
+      "reason": "",
+      "ref": "c_22e62d3262f4d360d14b45b4",
+      "rendered_text": "来源与口径：M04-hyp-v1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-03—2026-09-03\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 20.0（单位未知） |\n| amount：差值 | 10.0（单位未知） |\n| amount：相对变化 | 100.0% |\n| 前期记录数 | 1 条 |\n| 前期含首尾日数 | 1 天 |\n| 后期记录数 | 1 条 |\n| 后期含首尾日数 | 1 天 |\n| 合并范围记录数 | 2 条 |\n| 合并范围日历日数 | 2 天 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 0
+    },
+    {
+      "disposition": "accepted",
+      "end": 1081,
+      "kind": "claim",
+      "part_id": "s10p0",
+      "reason": "",
+      "ref": "c_bc15a9fbff5dae4fb8d11b1e",
+      "rendered_text": "前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-03—2026-09-03（1天；1条）\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。\n\namount（求和）\n\n| 前期合计 | 后期合计 | 差值 | 变化率 | 前期有效数 | 后期有效数 | 前期日均 | 后期日均 | 日均差值 | 日均变化率 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 10.0 | 20.0 | 10.0 | 100.0% | 1 | 1 | 10.0 | 20.0 | 10.0 | 100.0% |\n\n| 时段 | 观测范围 | 原始数 | 有效数 | 排除数 | 缺失数 | 非有限数 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 前期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n| 后期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n\nM04-hyp-v1；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 459
+    },
+    {
+      "disposition": "accepted",
+      "end": 1456,
+      "kind": "claim",
+      "part_id": "s11p0",
+      "reason": "",
+      "ref": "c_ace9bb42434a6d36c4e7c627",
+      "rendered_text": "前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-03—2026-09-03（1天；1条）\n\n| 日期范围审计 | 记录数 |\n| --- | --- |\n| 日期排除记录数 | 0 |\n| 坏日期记录数 | 0 |\n| 日期缺失记录数 | 0 |\n| 两期之外记录数 | 1 |\n| 前期记录数 | 1 |\n| 后期记录数 | 1 |\n| 原始记录数 | 3 |\n| 有效日期记录数 | 3 |\n\nM04-hyp-v1；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 1083
+    },
+    {
+      "disposition": "accepted",
+      "end": 1526,
+      "kind": "effect",
+      "part_id": "s12p0",
+      "reason": "",
+      "ref": "eff_28490b9aed9d01bf8d5c1738",
+      "rendered_text": "实际竞争候选已登记：当前观测amount发生变化。（待核）；渠道构成导致amount变化。（待核）；登记不表示验证成立，未决不视为反证。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "start": 1458
+    },
+    {
+      "claim_refs": [
+        "c_0e0e1103c027ea4bf19ebd0c",
+        "c_2ee67aef9ed961dcbcd813fe",
+        "c_7f7fd6f86a85be75b747ad1d",
+        "c_bf605dae9f28e47b9c1ed3f8",
+        "c_4486b601ea1da0b58c8924d6",
+        "c_e2c3f8c9b30a9b5e4f220cd1",
+        "c_84502efa4c05d7448233af2f",
+        "c_214f78257b7c63448be7c8cf",
+        "c_6041652ce39e37e779be4831",
+        "c_22e62d3262f4d360d14b45b4",
+        "c_bc15a9fbff5dae4fb8d11b1e",
+        "c_ace9bb42434a6d36c4e7c627"
+      ],
+      "disposition": "accepted",
+      "end": 1679,
+      "kind": "text",
+      "part_id": "s13p0",
+      "purpose": "interpretation",
+      "reason": "冻结本地接线裁决；自然质量仍须独立真实验证。",
+      "ref": null,
+      "rendered_text": "原始序列与描述比较保留。竞争假设按真实工具测量核对；方向关系不能升级成因果，支持、反证、冲突和未决仍需逐项可审计。两个候选分别是观测变化与渠道构成机制；前者只按当前原比较和changed判据，后者缺渠道字段与机制识别证据，仍未决。未决不是反证；需要同口径渠道明细并检验构成变化，当前不能称渠道造成变化。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "semantic_reviewed": true,
+      "start": 1528
+    },
+    {
+      "disposition": "accepted",
+      "end": 1770,
+      "evidence_refs": [
+        "c_7f7fd6f86a85be75b747ad1d"
+      ],
+      "kind": "hypothesis",
+      "limitations": [
+        "固定传输接线裁决，不签自然语义质量。",
+        "完整命题必须有同指标同日期窗口的实际测量；趋势方向或别的窗口不替代。"
+      ],
+      "part_id": "hypothesis:hypotheses_78eb83f005cda646aee774bf_h0",
+      "reason": "冻结本地接线裁决；自然质量仍须独立真实验证。",
+      "ref": "hypotheses_78eb83f005cda646aee774bf_h0",
+      "relation": "supported",
+      "rendered_text": "候选解释：当前观测amount发生变化。；支持（原一次语义审核结论）；固定传输接线裁决，不签自然语义质量。；完整命题必须有同指标同日期窗口的实际测量；趋势方向或别的窗口不替代。。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "semantic_reviewed": true,
+      "start": 1681
+    },
+    {
+      "disposition": "accepted",
+      "end": 1861,
+      "evidence_refs": [
+        "c_0e0e1103c027ea4bf19ebd0c",
+        "c_2ee67aef9ed961dcbcd813fe",
+        "c_7f7fd6f86a85be75b747ad1d",
+        "c_bf605dae9f28e47b9c1ed3f8"
+      ],
+      "kind": "hypothesis",
+      "limitations": [
+        "固定传输接线裁决，不签自然语义质量。",
+        "完整命题必须有同指标同日期窗口的实际测量；趋势方向或别的窗口不替代。"
+      ],
+      "part_id": "hypothesis:hypotheses_78eb83f005cda646aee774bf_h1",
+      "reason": "冻结本地接线裁决；自然质量仍须独立真实验证。",
+      "ref": "hypotheses_78eb83f005cda646aee774bf_h1",
+      "relation": "unresolved",
+      "rendered_text": "候选解释：渠道构成导致amount变化。；未决（原一次语义审核结论）；固定传输接线裁决，不签自然语义质量。；完整命题必须有同指标同日期窗口的实际测量；趋势方向或别的窗口不替代。。",
+      "requirement_ids": [
+        "rq_3875eb48bd6e82d996e1"
+      ],
+      "semantic_reviewed": true,
+      "start": 1772
+    }
+  ],
+  "requirement_outcomes": [
+    {
+      "reason": "",
+      "requirement_id": "rq_3875eb48bd6e82d996e1",
+      "source_turn": "msg_c3b7199dbfe34df6b150dbf7061630fe",
+      "status": "answered"
+    }
+  ],
+  "schema": "answer_bindings.v3",
+  "session_id": "39af18d6df92",
+  "snapshot_digest": "sha256:2166373c013a195be0ed7f4050877fc1ac8580e8bc6c8e2ee5e6abf3d8e54f4d",
+  "source_snapshot": {
+    "artifacts": [],
+    "claims": [
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "metrics",
+              "amount",
+              "exact_aggregates",
+              "period_a"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_0e0e1103c027ea4bf19ebd0c",
+        "label": "amount：前期",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "sum"
+          },
+          "dataset": "M04-hyp-v1",
+          "metric": "amount",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": null,
+        "value": 10.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "metrics",
+              "amount",
+              "exact_aggregates",
+              "period_b"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_2ee67aef9ed961dcbcd813fe",
+        "label": "amount：后期",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "sum"
+          },
+          "dataset": "M04-hyp-v1",
+          "metric": "amount",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": null,
+        "value": 20.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "metrics",
+              "amount",
+              "exact_aggregates",
+              "diff"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_7f7fd6f86a85be75b747ad1d",
+        "label": "amount：差值",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "difference"
+          },
+          "dataset": "M04-hyp-v1",
+          "metric": "amount",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": null,
+        "value": 10.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "metrics",
+              "amount",
+              "change_pct"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_bf605dae9f28e47b9c1ed3f8",
+        "label": "amount：相对变化",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "relative_change"
+          },
+          "dataset": "M04-hyp-v1",
+          "metric": "amount",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": "percent",
+        "value": 100.0
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "period_a",
+              "rows"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_4486b601ea1da0b58c8924d6",
+        "label": "前期记录数",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "rows"
+          },
+          "dataset": "M04-hyp-v1",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": "条",
+        "value": 1
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "period_a",
+              "day_count"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_e2c3f8c9b30a9b5e4f220cd1",
+        "label": "前期含首尾日数",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "calendar_days"
+          },
+          "dataset": "M04-hyp-v1",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": "天",
+        "value": 1
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "period_b",
+              "rows"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_84502efa4c05d7448233af2f",
+        "label": "后期记录数",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "rows"
+          },
+          "dataset": "M04-hyp-v1",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": "条",
+        "value": 1
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "period_b",
+              "day_count"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_214f78257b7c63448be7c8cf",
+        "label": "后期含首尾日数",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "calendar_days"
+          },
+          "dataset": "M04-hyp-v1",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": "天",
+        "value": 1
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "combined",
+              "row_count"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_6041652ce39e37e779be4831",
+        "label": "合并范围记录数",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "rows"
+          },
+          "dataset": "M04-hyp-v1",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": "条",
+        "value": 2
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "combined",
+              "day_count"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_22e62d3262f4d360d14b45b4",
+        "label": "合并范围日历日数",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "measurement",
+            "metrics": [],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "measurement",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "calendar_days"
+          },
+          "dataset": "M04-hyp-v1",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": "天",
+        "value": 2
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "metrics"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_bc15a9fbff5dae4fb8d11b1e",
+        "label": "完整时段比较（含真实有效范围）",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "table",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "comparison",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "value"
+          },
+          "dataset": "M04-hyp-v1",
+          "deliverable": true,
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": null,
+        "value": {
+          "amount": {
+            "aggregation": {
+              "operator": "sum"
+            },
+            "change_pct": 100.0,
+            "completion_gaps": [],
+            "daily_avg_a": 10.0,
+            "daily_avg_b": 20.0,
+            "daily_avg_change_pct": 100.0,
+            "daily_avg_diff": 10.0,
+            "diff": 10.0,
+            "exact_aggregates": {
+              "diff": 10.0,
+              "period_a": 10.0,
+              "period_b": 20.0
+            },
+            "observation": {
+              "period_a": {
+                "effective_rows": 1,
+                "excluded_rows": 0,
+                "missing_value": 0,
+                "nonfinite_value": 0,
+                "source_rows": 1
+              },
+              "period_b": {
+                "effective_rows": 1,
+                "excluded_rows": 0,
+                "missing_value": 0,
+                "nonfinite_value": 0,
+                "source_rows": 1
+              }
+            },
+            "percentage_limitation": "",
+            "period_a": 10.0,
+            "period_b": 20.0,
+            "period_gaps": {
+              "period_a": [],
+              "period_b": []
+            }
+          }
+        }
+      },
+      {
+        "basis_refs": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_path": [
+              "observation"
+            ],
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a",
+            "session_id": "39af18d6df92",
+            "tool_name": "compare_periods"
+          }
+        ],
+        "id": "c_ace9bb42434a6d36c4e7c627",
+        "label": "时段比较原日期范围审计",
+        "limitations": [
+          "仅描述当前观测；未授予因果、统计推断或外推验证",
+          "原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。",
+          "窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。",
+          "比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。"
+        ],
+        "scope": {
+          "dataset": "M04-hyp-v1",
+          "grain": "原工具计算粒度",
+          "population": "当前回执读取范围",
+          "time_scope": "{\"period_a\":[\"2026-09-01\",\"2026-09-01\"],\"period_b\":[\"2026-09-03\",\"2026-09-03\"]}"
+        },
+        "target": {
+          "business_product": {
+            "kind": "table",
+            "metrics": [
+              "amount"
+            ],
+            "parameters": {
+              "comparison_date_col": "date",
+              "comparison_dimensions": [],
+              "comparison_formulas": {},
+              "comparison_output": "observation",
+              "period_a": "2026-09-01~2026-09-01",
+              "period_b": "2026-09-03~2026-09-03"
+            },
+            "quantity": "value"
+          },
+          "dataset": "M04-hyp-v1",
+          "parameters": {
+            "date_col": "date",
+            "metrics": "amount",
+            "name": "M04-hyp-v1",
+            "period_a": "2026-09-01~2026-09-01",
+            "period_b": "2026-09-03~2026-09-03"
+          },
+          "tool": "compare_periods"
+        },
+        "unit": null,
+        "value": {
+          "date_excluded_rows": 0,
+          "invalid_date": 0,
+          "missing_date": 0,
+          "outside_windows_rows": 1,
+          "period_a_rows": 1,
+          "period_b_rows": 1,
+          "source_rows": 3,
+          "valid_date_rows": 3
+        }
+      }
+    ],
+    "confirmation_refs": [],
+    "current_use_views": [],
+    "data_identities": {
+      "M04-hyp-v1": {
+        "ancestor_version_ids": [
+          "dv_4150b38a8bc43223"
+        ],
+        "expression": "automatic safe type parsing at load",
+        "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+        "parent_version_ids": [
+          "dv_4150b38a8bc43223"
+        ],
+        "role": "analysis",
+        "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+        "source_origins": [
+          {
+            "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+            "kind": "uploaded_file",
+            "session_id": "39af18d6df92",
+            "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+          }
+        ],
+        "version_id": "dv_742da53a9770c6c1"
+      }
+    },
+    "effects": [
+      {
+        "action": "propose_hypotheses",
+        "arguments": {
+          "candidates": [
+            {
+              "claim_type": "descriptive",
+              "decision_rule": {
+                "predicate": "changed"
+              },
+              "statement": "当前观测amount发生变化。",
+              "target_metrics": [
+                "amount"
+              ]
+            },
+            {
+              "claim_type": "causal",
+              "statement": "渠道构成导致amount变化。",
+              "target_metrics": [
+                "amount"
+              ]
+            }
+          ],
+          "data": "M04-hyp-v1"
+        },
+        "before": {
+          "business_ids": [
+            "rq_3875eb48bd6e82d996e1"
+          ],
+          "operation": {
+            "action": "propose_hypotheses",
+            "arguments": {
+              "candidates": [
+                {
+                  "claim_type": "descriptive",
+                  "decision_rule": {
+                    "predicate": "changed"
+                  },
+                  "statement": "当前观测amount发生变化。",
+                  "target_metrics": [
+                    "amount"
+                  ]
+                },
+                {
+                  "claim_type": "causal",
+                  "statement": "渠道构成导致amount变化。",
+                  "target_metrics": [
+                    "amount"
+                  ]
+                }
+              ],
+              "data": "M04-hyp-v1"
+            }
+          },
+          "permission_scope": "current_session_business",
+          "requirement_hashes": [
+            {
+              "business": "rq_3875eb48bd6e82d996e1",
+              "id": "rq_3875eb48bd6e82d996e1",
+              "parent": null,
+              "sha256": "sha256:f1f495805e62240adadba18f3b0cab7999199d0ca3c95625b187a5fb15738deb",
+              "source": "msg_c3b7199dbfe34df6b150dbf7061630fe"
+            }
+          ],
+          "session_id": "39af18d6df92",
+          "source_data_identities": {
+            "M04-hyp-v1": {
+              "ancestor_version_ids": [
+                "dv_4150b38a8bc43223"
+              ],
+              "expression": "automatic safe type parsing at load",
+              "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+              "parent_version_ids": [
+                "dv_4150b38a8bc43223"
+              ],
+              "role": "analysis",
+              "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+              "source_origins": [
+                {
+                  "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                  "kind": "uploaded_file",
+                  "session_id": "39af18d6df92",
+                  "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                }
+              ],
+              "version_id": "dv_742da53a9770c6c1"
+            }
+          },
+          "source_message_ref": "msg_c3b7199dbfe34df6b150dbf7061630fe"
+        },
+        "data_identities": {},
+        "details": {
+          "boundary": "仅证明此项原业务状态变更；不提供数据统计或专业验证。",
+          "candidates": [
+            {
+              "statement": "当前观测amount发生变化。",
+              "status": "proposed"
+            },
+            {
+              "statement": "渠道构成导致amount变化。",
+              "status": "proposed"
+            }
+          ],
+          "source_message_ref": "msg_c3b7199dbfe34df6b150dbf7061630fe",
+          "status": "registered"
+        },
+        "id": "eff_28490b9aed9d01bf8d5c1738",
+        "object": {
+          "identity": {
+            "business_requirement_id": "rq_3875eb48bd6e82d996e1",
+            "change_sha256": "sha256:fc65a5914c21e73ad1cfe6c5f8102975afadc13f82eb966a5ad326a7a0c8bebb"
+          },
+          "kind": "business_task",
+          "name": "请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。\n分析文件: M04-hyp-v1.csv"
+        },
+        "permission_scope": "current_session_business",
+        "receipt_id": "tr_6057e866cc54",
+        "result_sha256": "sha256:9469feefeadee99e32ab0f83fe3f3a6241ef1a9643b5060524679dc3f53dc930",
+        "session_id": "39af18d6df92"
+      }
+    ],
+    "history_revision": 9,
+    "hypotheses": [
+      {
+        "business_requirement_id": "rq_3875eb48bd6e82d996e1",
+        "claim_refs": [
+          "c_0e0e1103c027ea4bf19ebd0c",
+          "c_2ee67aef9ed961dcbcd813fe",
+          "c_7f7fd6f86a85be75b747ad1d",
+          "c_bf605dae9f28e47b9c1ed3f8",
+          "c_4486b601ea1da0b58c8924d6",
+          "c_e2c3f8c9b30a9b5e4f220cd1",
+          "c_84502efa4c05d7448233af2f",
+          "c_214f78257b7c63448be7c8cf",
+          "c_6041652ce39e37e779be4831",
+          "c_22e62d3262f4d360d14b45b4",
+          "c_bc15a9fbff5dae4fb8d11b1e",
+          "c_ace9bb42434a6d36c4e7c627"
+        ],
+        "claim_type": "descriptive",
+        "dataset": "M04-hyp-v1",
+        "decision_rule": {
+          "metrics": [
+            "amount"
+          ],
+          "predicate": "changed"
+        },
+        "evidence_records": [],
+        "evidence_snapshot": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "detail_ref": {
+              "path": "tool_outputs/result-956da671604c-8dd36c0fd843_detail.json",
+              "sha256": "sha256:31d75978b41db904bc44cafadd47a44496a92dc2af1935dd0d5861f463b909ae"
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a"
+          }
+        ],
+        "hypothesis_id": "hypotheses_78eb83f005cda646aee774bf_h0",
+        "hypothesis_set_id": "hypotheses_78eb83f005cda646aee774bf",
+        "kind": "hypothesis",
+        "limitations": [],
+        "part_id": "hypothesis:hypotheses_78eb83f005cda646aee774bf_h0",
+        "source_artifact": {
+          "description": "当前假设集",
+          "id": "hypotheses_78eb83f005cda646aee774bf",
+          "path": "tool_outputs/hypotheses_78eb83f005cda646aee774bf_5b380cc506fddfbc.json",
+          "session_id": "39af18d6df92",
+          "sha256": "sha256:5b380cc506fddfbc3d682b59c6bd49d191239f7c724e1a628017fd3a47d97b50",
+          "type": "hypothesis_set"
+        },
+        "source_data_identity": {
+          "ancestor_version_ids": [
+            "dv_4150b38a8bc43223"
+          ],
+          "expression": "automatic safe type parsing at load",
+          "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+          "parent_version_ids": [
+            "dv_4150b38a8bc43223"
+          ],
+          "role": "analysis",
+          "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+          "source_origins": [
+            {
+              "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+              "kind": "uploaded_file",
+              "session_id": "39af18d6df92",
+              "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+            }
+          ],
+          "version_id": "dv_742da53a9770c6c1"
+        },
+        "text": "当前观测amount发生变化。"
+      },
+      {
+        "business_requirement_id": "rq_3875eb48bd6e82d996e1",
+        "claim_refs": [
+          "c_0e0e1103c027ea4bf19ebd0c",
+          "c_2ee67aef9ed961dcbcd813fe",
+          "c_7f7fd6f86a85be75b747ad1d",
+          "c_bf605dae9f28e47b9c1ed3f8",
+          "c_4486b601ea1da0b58c8924d6",
+          "c_e2c3f8c9b30a9b5e4f220cd1",
+          "c_84502efa4c05d7448233af2f",
+          "c_214f78257b7c63448be7c8cf",
+          "c_6041652ce39e37e779be4831",
+          "c_22e62d3262f4d360d14b45b4",
+          "c_bc15a9fbff5dae4fb8d11b1e",
+          "c_ace9bb42434a6d36c4e7c627"
+        ],
+        "claim_type": "causal",
+        "dataset": "M04-hyp-v1",
+        "decision_rule": {
+          "metrics": [
+            "amount"
+          ],
+          "predicate": ""
+        },
+        "evidence_records": [],
+        "evidence_snapshot": [
+          {
+            "data_identities": {
+              "M04-hyp-v1": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            },
+            "detail_ref": {
+              "path": "tool_outputs/result-956da671604c-8dd36c0fd843_detail.json",
+              "sha256": "sha256:31d75978b41db904bc44cafadd47a44496a92dc2af1935dd0d5861f463b909ae"
+            },
+            "receipt_id": "tr_f3cc82b1c0dc",
+            "result_sha256": "sha256:8dd36c0fd84329fb3c5ce97a5836d36ef7067229a09b26e5c6a26c626d6cc99a"
+          }
+        ],
+        "hypothesis_id": "hypotheses_78eb83f005cda646aee774bf_h1",
+        "hypothesis_set_id": "hypotheses_78eb83f005cda646aee774bf",
+        "kind": "hypothesis",
+        "limitations": [],
+        "part_id": "hypothesis:hypotheses_78eb83f005cda646aee774bf_h1",
+        "source_artifact": {
+          "description": "当前假设集",
+          "id": "hypotheses_78eb83f005cda646aee774bf",
+          "path": "tool_outputs/hypotheses_78eb83f005cda646aee774bf_5b380cc506fddfbc.json",
+          "session_id": "39af18d6df92",
+          "sha256": "sha256:5b380cc506fddfbc3d682b59c6bd49d191239f7c724e1a628017fd3a47d97b50",
+          "type": "hypothesis_set"
+        },
+        "source_data_identity": {
+          "ancestor_version_ids": [
+            "dv_4150b38a8bc43223"
+          ],
+          "expression": "automatic safe type parsing at load",
+          "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+          "parent_version_ids": [
+            "dv_4150b38a8bc43223"
+          ],
+          "role": "analysis",
+          "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+          "source_origins": [
+            {
+              "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+              "kind": "uploaded_file",
+              "session_id": "39af18d6df92",
+              "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+            }
+          ],
+          "version_id": "dv_742da53a9770c6c1"
+        },
+        "text": "渠道构成导致amount变化。"
+      }
+    ],
+    "mode": "analysis",
+    "plan_id": "plan_fecab6b65895929237d5861c",
+    "requirement_revision": 8,
+    "requirements": [
+      {
+        "artifact_ids": [],
+        "business_context": {
+          "current_request": "请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。\n分析文件: M04-hyp-v1.csv",
+          "effective_changes": [],
+          "hypothesis_sets": [
+            {
+              "dataset": "M04-hyp-v1",
+              "id": "hypotheses_78eb83f005cda646aee774bf",
+              "sha256": "sha256:5b380cc506fddfbc3d682b59c6bd49d191239f7c724e1a628017fd3a47d97b50",
+              "source_data_identity": {
+                "ancestor_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+                "parent_version_ids": [
+                  "dv_4150b38a8bc43223"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                    "kind": "uploaded_file",
+                    "session_id": "39af18d6df92",
+                    "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                  }
+                ],
+                "version_id": "dv_742da53a9770c6c1"
+              }
+            }
+          ],
+          "original_request": "请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。\n分析文件: M04-hyp-v1.csv",
+          "owner_id": "rq_3875eb48bd6e82d996e1",
+          "prior_tasks": [],
+          "source_changes": [],
+          "source_data_identities": {
+            "M04-hyp-v1": {
+              "ancestor_version_ids": [
+                "dv_4150b38a8bc43223"
+              ],
+              "expression": "automatic safe type parsing at load",
+              "fingerprint": "sha256:041dd9e6ad7743151309865879768680e03c62c55fb8ad0d5fc0912b345bb86a",
+              "parent_version_ids": [
+                "dv_4150b38a8bc43223"
+              ],
+              "role": "analysis",
+              "source_fingerprint": "sha256:07ee5cfa43f9d3d8a39d0bb19d3a6010371836792a84e458fc5b5529f0f8cad1",
+              "source_origins": [
+                {
+                  "file_sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4",
+                  "kind": "uploaded_file",
+                  "session_id": "39af18d6df92",
+                  "source_id": "sha256:7da320db5fc34e250b0f897dfbac090ea47b96ad8e869012f45d4590d99f2377"
+                }
+              ],
+              "version_id": "dv_742da53a9770c6c1"
+            }
+          }
+        },
+        "business_request": {
+          "action": "start_analysis",
+          "arguments": {
+            "datasets": [
+              "M04-hyp-v1"
+            ]
+          },
+          "owner_id": "rq_3875eb48bd6e82d996e1",
+          "source_message_ref": "msg_c3b7199dbfe34df6b150dbf7061630fe"
+        },
+        "claim_ids": [],
+        "context_claim_ids": [
+          "c_0e0e1103c027ea4bf19ebd0c",
+          "c_2ee67aef9ed961dcbcd813fe",
+          "c_7f7fd6f86a85be75b747ad1d",
+          "c_bf605dae9f28e47b9c1ed3f8",
+          "c_4486b601ea1da0b58c8924d6",
+          "c_e2c3f8c9b30a9b5e4f220cd1",
+          "c_84502efa4c05d7448233af2f",
+          "c_214f78257b7c63448be7c8cf",
+          "c_6041652ce39e37e779be4831",
+          "c_22e62d3262f4d360d14b45b4",
+          "c_bc15a9fbff5dae4fb8d11b1e",
+          "c_ace9bb42434a6d36c4e7c627"
+        ],
+        "effect_ids": [],
+        "gap": null,
+        "id": "rq_3875eb48bd6e82d996e1",
+        "open_purposes": [],
+        "pending_deliveries": [],
+        "product_claim_ids": [
+          "c_0e0e1103c027ea4bf19ebd0c",
+          "c_2ee67aef9ed961dcbcd813fe",
+          "c_7f7fd6f86a85be75b747ad1d",
+          "c_bf605dae9f28e47b9c1ed3f8",
+          "c_4486b601ea1da0b58c8924d6",
+          "c_e2c3f8c9b30a9b5e4f220cd1",
+          "c_84502efa4c05d7448233af2f",
+          "c_214f78257b7c63448be7c8cf",
+          "c_6041652ce39e37e779be4831",
+          "c_22e62d3262f4d360d14b45b4",
+          "c_bc15a9fbff5dae4fb8d11b1e",
+          "c_ace9bb42434a6d36c4e7c627"
+        ],
+        "product_effect_ids": [
+          "eff_28490b9aed9d01bf8d5c1738"
+        ],
+        "request_root": true,
+        "source_request": "请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。\n分析文件: M04-hyp-v1.csv",
+        "source_turn": "msg_c3b7199dbfe34df6b150dbf7061630fe",
+        "text": "请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。\n分析文件: M04-hyp-v1.csv",
+        "verified_limits": [],
+        "withdrawn": false
+      }
+    ],
+    "session_id": "39af18d6df92",
+    "turn_id": "turn_75e79ac068de4a2f9322e71638ad437b",
+    "uses_result_context": false
+  },
+  "submission_trace": {
+    "execution_progress": "",
+    "raw_arguments": "{\"content\":[{\"purpose\":\"interpretation\",\"text\":\"原始序列与描述比较保留。竞争假设按真实工具测量核对；方向关系不能升级成因果，支持、反证、冲突和未决仍需逐项可审计。两个候选分别是观测变化与渠道构成机制；前者只按当前原比较和changed判据，后者缺渠道字段与机制识别证据，仍未决。未决不是反证；需要同口径渠道明细并检验构成变化，当前不能称渠道造成变化。\"}],\"products\":[\"product_0\",\"product_1\",\"product_10\",\"product_11\",\"product_12\",\"product_2\",\"product_3\",\"product_4\",\"product_5\",\"product_6\",\"product_7\",\"product_8\",\"product_9\"]}"
+  },
+  "turn_id": "turn_75e79ac068de4a2f9322e71638ad437b"
+}

@@ -1,0 +1,1680 @@
+{
+  "schema": "publication_audit_request.v8",
+  "snapshot_digest": "sha256:adbd3e2b6742bcb9feb0475438330641c94b5ea03086c6baff48ed293259f1b5",
+  "draft_digest": "sha256:c6f207ec23e7e807ef0aefec58a4a65c42ab3bb98ea7ac413d99c7af14b0dfa0",
+  "requirements": [
+    {
+      "artifact_ids": [],
+      "business_context": {
+        "current_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+        "effective_changes": [],
+        "hypothesis_sets": [],
+        "original_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+        "owner_id": "rq_981955065b221559d789",
+        "prior_tasks": [],
+        "source_changes": [],
+        "source_data_identities": {
+          "M03-source-1": {
+            "ancestor_version_ids": [
+              "dv_30fe290e2f65dd82"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:9fa4270f5c157487874e607626a82d6b2eda636dba8d0d63a21d37d20c1cbff1",
+            "parent_version_ids": [
+              "dv_30fe290e2f65dd82"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:8991a4403be7172d55d5d5727dfa37be4f192bf368eaf8f2948881ca8f4acbe5",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:af0ea95f9b1c3fd821dbf7621d786c8a99f77466b1dc0abb68730a77376bea13",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:6bb37f5e5eeeeb93a0987847ae24818c63370cf1bdf98bad2de2dda11ed6e91b"
+              }
+            ],
+            "version_id": "dv_0c12415eddd3a82b"
+          },
+          "M03-source-2": {
+            "ancestor_version_ids": [
+              "dv_0b0a8558c5fd9a57"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:1b326c882cae0f0d22d557a1405851acb9587b4c2d966f59fe55888b22daaad1",
+            "parent_version_ids": [
+              "dv_0b0a8558c5fd9a57"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:2b19a5727f11f7000a47ea51951e401a725ae66700e390c178a0e24c148f7e73",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:f969c8dff5d4916e10c296c5971ad9444e965f5f6981de72fcababb55620e353",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:068d40b3e7eb0d156ac95f5ba296f42eb741499342c421a1bce793dc77d45b5c"
+              }
+            ],
+            "version_id": "dv_58da1a53668f47df"
+          },
+          "M03-source-3": {
+            "ancestor_version_ids": [
+              "dv_c723371594d7fa1b"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:f7d0b7d9c9ad3a5df3cf1c40853b898f07abbac89303eadba59d8b96975549a0",
+            "parent_version_ids": [
+              "dv_c723371594d7fa1b"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:d5eac08a1e477befc68dbf6f0bb20592dc39c16888da3a2b555d86880ca597c5",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:8789cb9785e3e9f154cd32ba1604880d977dbc0690daeac22e049bccfc1aed1c",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:5926ccd564461e574e3f2735b0d6768dfeba2ce4e62d63815dc0a8ed393ed50c"
+              }
+            ],
+            "version_id": "dv_5e85ae5ba6705ce0"
+          },
+          "M03-source-4": {
+            "ancestor_version_ids": [
+              "dv_7bce159e3230c81d"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:302c0ecf0d38b5254438c365df6ab536b251b1f66cf1f6e6e79bcdbdff0607cd",
+            "parent_version_ids": [
+              "dv_7bce159e3230c81d"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:f48969d8bf9a25715a1de6b29f46d84d1826efa24da273ae565afaf8981fd643",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:75234ff62862fc97450f807c47e127b046383e43f47ab677405586aceb773f2e",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:bc28d85ea0b9f45f101270daf34b6222675e5debc5855501d5d3f0944a1eb8ee"
+              }
+            ],
+            "version_id": "dv_6f8ea59050c4fda9"
+          },
+          "M03-source-5": {
+            "ancestor_version_ids": [
+              "dv_03ed54ba7bb610fa"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:28b0ce137525c495b874149f530193932e5a3169de9c7ca88b50acfc709ffad1",
+            "parent_version_ids": [
+              "dv_03ed54ba7bb610fa"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:7b351249b14a53a7de8991858a4acd210e669c340b8a0abbd4c0fb21fbfd6f33",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:3310e74e6bc359793e87ad253c5b93e4999f351298282b0081edad8a58f982b2",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:317e38faa57e42422c13fa6bd2ee533d28345ad87c626d641393cef418d78e6d"
+              }
+            ],
+            "version_id": "dv_ca92da6b7766acdf"
+          },
+          "M03-source-6": {
+            "ancestor_version_ids": [
+              "dv_c7baa0b9da3f7434"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:03424a61b3c3ff86710e0770a2a064e7bca9369f80decab7eab063053f2977e4",
+            "parent_version_ids": [
+              "dv_c7baa0b9da3f7434"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:0ea9af3beaff03024e6bd713f7ec4bc4565ed72a8cd4490cbb807e63f1223b04",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:346a9a3f9bf3bc795ca9a8146ce2d3ed16fcb83c99a759ad3c6cd735df5f52d9",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:2cb5fbba1176f4bec9c7a63fe2b0285d96b5845a7f2930b231b399e19ee08e85"
+              }
+            ],
+            "version_id": "dv_7bfca237d1cfd004"
+          }
+        }
+      },
+      "business_request": {
+        "action": "start_analysis",
+        "arguments": {
+          "datasets": [
+            "M03-source-1",
+            "M03-source-2",
+            "M03-source-3",
+            "M03-source-4",
+            "M03-source-5",
+            "M03-source-6"
+          ]
+        },
+        "owner_id": "rq_981955065b221559d789",
+        "source_message_ref": "msg_984f7c4172124779b05f1821dc1a9ce5"
+      },
+      "claim_ids": [],
+      "context_claim_ids": [
+        "c_a44b10b46cae7c4106970320",
+        "c_20dc2d093ebfdfe38bf62d41",
+        "c_ed5910de5658d1538e0a59ef",
+        "c_953f1495b38b6ad474bf8d31",
+        "c_d287a8d56b4f64024e2886d8",
+        "c_8eceeb90a70d75cab753b8dd",
+        "c_b42c8bc13fc58405c8740400",
+        "c_5e77b43ad61805739a943b37",
+        "c_4b70beecf0b3997cd585ca83",
+        "c_15ba5b4b74ea37b586955707",
+        "c_c52d1f67e12b699a3b8b0140",
+        "c_4950f5808c471e3fe7469b27",
+        "c_27fda1d62551987ae71b20d7",
+        "c_064925138397bcaedf46fed9",
+        "c_34259b21831a37688c937470",
+        "c_63a1e7c26827fcdd125b8afb",
+        "c_5a5a0dd7a9d01efd22d008f6",
+        "c_3ba4d56e9ea6b8e04ffc4685",
+        "c_65789eac8eb2ee1b18578eca",
+        "c_2635b91d241ebabdcb85ed7c",
+        "c_7a3a9bec5ff6b89c7d53ceae",
+        "c_24bdfeff596f8b3865ddcaba",
+        "c_c8b49a65957e40d36dbeeaba",
+        "c_13e9aaa625f4991ec0f6a152",
+        "c_13722e8d7d48f859e67b68f4",
+        "c_3127da1d724c98c8610cd050",
+        "c_f27189d68b984e954ce13861",
+        "c_8c2164e69297a5e8860c4f17",
+        "c_4837bf91e9cae6cc0638530b",
+        "c_c85f8a27751e880b9f73a5a9",
+        "c_27c42d8a56ad39c27308e1c0",
+        "c_5ae0234fa4b0086d7aa9d5be",
+        "c_fb356c652bc7179d8d9e0e47",
+        "c_6efa7b2eed24928994cd68cd",
+        "c_dda5cfec66262c0ffc686aa8",
+        "c_9e713cfc1b21604f1b3871a5",
+        "c_c61ecfb42cf41b4e9a619cc0",
+        "c_73e6d0143cce6a0b67929b62",
+        "c_d2417af46cab4eb21869ea7c",
+        "c_5058b7893de191b5fd824378",
+        "c_85b63a56bc24d2ce676d5060",
+        "c_7adce1bd194998eff636b6c5",
+        "c_2eadfc412b1c7f3d64ab45aa",
+        "c_3520e757538fc56e72b37557",
+        "c_58cb62e3f8509250eeb52c22",
+        "c_0e985c66e2e6559ca7d166e6",
+        "c_c14e082770a854e1c37d073c",
+        "c_f139fab58d4d8bea606a4e9e",
+        "c_4a15231624986b73fc78f94e",
+        "c_fe5e8aa23abc38bf61a47bba",
+        "c_cb42aa80d8926cf784fd1b24",
+        "c_75c9ee0595b6fe798173c71b",
+        "c_4ae400f9302a81604d0a3520",
+        "c_97e22be05141741152b7e481",
+        "c_02947e7f4774726afa79b73d",
+        "c_3f3c63be4869074a173ac210",
+        "c_6300a2d3d3c1ff3c21a000fa",
+        "c_36b89e851f150fe76ca4a8bc",
+        "c_22a45fd40834043a0367734a",
+        "c_e6bc2c55c87528d959a9f4d0",
+        "c_499328f351e6a9cafa6adaae",
+        "c_3a8dd277821b06a8105497e6",
+        "c_73d8fed21552487df667b78d",
+        "c_023ec77f93d9cbaa4d475dd8",
+        "c_316fa788d13ab98f8fc8b210",
+        "c_b52057c3b515ca4927d77f00",
+        "c_6f44de7527966865c070a7d0",
+        "c_61eaa9feade656af0b6728e5",
+        "c_2415513521463b82a465cfef",
+        "c_3dfa4105b96c50b782c834c4",
+        "c_c28e2d6a62f89dc3330a772b",
+        "c_0e51fab8d61dfb13b01d2a64"
+      ],
+      "effect_ids": [],
+      "gap": null,
+      "id": "rq_981955065b221559d789",
+      "open_purposes": [],
+      "pending_deliveries": [],
+      "product_artifact_ids": [
+        "artifact_5bd23835e7c12cef282beba9",
+        "artifact_0848e0ebe995b7adc6ceb583",
+        "artifact_6fac80ee19e02b4af86e9eb3",
+        "artifact_7ef98ad94360845b589100b6",
+        "artifact_3c2a45c00e20a3633db2a6eb",
+        "artifact_e10ccc691b5df931fb7b6098"
+      ],
+      "product_claim_ids": [
+        "c_a44b10b46cae7c4106970320",
+        "c_20dc2d093ebfdfe38bf62d41",
+        "c_ed5910de5658d1538e0a59ef",
+        "c_953f1495b38b6ad474bf8d31",
+        "c_d287a8d56b4f64024e2886d8",
+        "c_8eceeb90a70d75cab753b8dd",
+        "c_b42c8bc13fc58405c8740400",
+        "c_5e77b43ad61805739a943b37",
+        "c_4b70beecf0b3997cd585ca83",
+        "c_15ba5b4b74ea37b586955707",
+        "c_c52d1f67e12b699a3b8b0140",
+        "c_4950f5808c471e3fe7469b27",
+        "c_27fda1d62551987ae71b20d7",
+        "c_064925138397bcaedf46fed9",
+        "c_34259b21831a37688c937470",
+        "c_63a1e7c26827fcdd125b8afb",
+        "c_5a5a0dd7a9d01efd22d008f6",
+        "c_3ba4d56e9ea6b8e04ffc4685",
+        "c_65789eac8eb2ee1b18578eca",
+        "c_2635b91d241ebabdcb85ed7c",
+        "c_7a3a9bec5ff6b89c7d53ceae",
+        "c_24bdfeff596f8b3865ddcaba",
+        "c_c8b49a65957e40d36dbeeaba",
+        "c_13e9aaa625f4991ec0f6a152",
+        "c_13722e8d7d48f859e67b68f4",
+        "c_3127da1d724c98c8610cd050",
+        "c_f27189d68b984e954ce13861",
+        "c_8c2164e69297a5e8860c4f17",
+        "c_4837bf91e9cae6cc0638530b",
+        "c_c85f8a27751e880b9f73a5a9",
+        "c_27c42d8a56ad39c27308e1c0",
+        "c_5ae0234fa4b0086d7aa9d5be",
+        "c_fb356c652bc7179d8d9e0e47",
+        "c_6efa7b2eed24928994cd68cd",
+        "c_dda5cfec66262c0ffc686aa8",
+        "c_9e713cfc1b21604f1b3871a5",
+        "c_c61ecfb42cf41b4e9a619cc0",
+        "c_73e6d0143cce6a0b67929b62",
+        "c_d2417af46cab4eb21869ea7c",
+        "c_5058b7893de191b5fd824378",
+        "c_85b63a56bc24d2ce676d5060",
+        "c_7adce1bd194998eff636b6c5",
+        "c_2eadfc412b1c7f3d64ab45aa",
+        "c_3520e757538fc56e72b37557",
+        "c_58cb62e3f8509250eeb52c22",
+        "c_0e985c66e2e6559ca7d166e6",
+        "c_c14e082770a854e1c37d073c",
+        "c_f139fab58d4d8bea606a4e9e",
+        "c_4a15231624986b73fc78f94e",
+        "c_fe5e8aa23abc38bf61a47bba",
+        "c_cb42aa80d8926cf784fd1b24",
+        "c_75c9ee0595b6fe798173c71b",
+        "c_4ae400f9302a81604d0a3520",
+        "c_97e22be05141741152b7e481",
+        "c_02947e7f4774726afa79b73d",
+        "c_3f3c63be4869074a173ac210",
+        "c_6300a2d3d3c1ff3c21a000fa",
+        "c_36b89e851f150fe76ca4a8bc",
+        "c_22a45fd40834043a0367734a",
+        "c_e6bc2c55c87528d959a9f4d0",
+        "c_499328f351e6a9cafa6adaae",
+        "c_3a8dd277821b06a8105497e6",
+        "c_73d8fed21552487df667b78d",
+        "c_023ec77f93d9cbaa4d475dd8",
+        "c_316fa788d13ab98f8fc8b210",
+        "c_b52057c3b515ca4927d77f00",
+        "c_6f44de7527966865c070a7d0",
+        "c_61eaa9feade656af0b6728e5",
+        "c_2415513521463b82a465cfef",
+        "c_3dfa4105b96c50b782c834c4",
+        "c_c28e2d6a62f89dc3330a772b",
+        "c_0e51fab8d61dfb13b01d2a64"
+      ],
+      "request_root": true,
+      "source_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+      "source_turn": "msg_984f7c4172124779b05f1821dc1a9ce5",
+      "text": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+      "verified_limits": [],
+      "withdrawn": false
+    },
+    {
+      "artifact_ids": [],
+      "business_answer_baselines": [
+        {
+          "answer_id": "ans_2673410e7164bc1be884775846387874b65d2a9c61ab85cb3ba7c2a574eb6edb",
+          "body": "六个来源全部保留并逐一展开，比较窗口为 2026-09-01（周二，前期）与 2026-09-02（周三，后期），金额取 amount 列合计（原单位，不做换算）。逐来源结果：\n\n【M03-source-1】2026-09-01 金额 10.0，2026-09-02 金额 11.0；绝对变化 +1.0；相对变化 +10.0%；记录数：前期 1 条、后期 1 条。\n\n【M03-source-2】2026-09-01 金额 20.0，2026-09-02 金额 22.0；绝对变化 +2.0；相对变化 +10.0%；记录数：前期 1 条、后期 1 条。\n\n【M03-source-3】2026-09-01 金额 30.0，2026-09-02 金额 33.0；绝对变化 +3.0；相对变化 +10.0%；记录数：前期 1 条、后期 1 条。\n\n【M03-source-4】2026-09-01 金额 40.0，2026-09-02 金额 44.0；绝对变化 +4.0；相对变化 +10.0%；记录数：前期 1 条、后期 1 条。\n\n【M03-source-5】2026-09-01 金额 50.0，2026-09-02 金额 55.0；绝对变化 +5.0；相对变化 +10.0%；记录数：前期 1 条、后期 1 条。\n\n【M03-source-6】2026-09-01 金额 60.0，2026-09-02 金额 66.0；绝对变化 +6.0；相对变化 +10.0%；记录数：前期 1 条、后期 1 条。\n\n折叠情况说明：本回答未折叠任何来源，六个来源的两日金额、绝对变化、相对变化和记录数均已在正文完整展开；不存在未展开项。每个来源另附完整时段比较明细表与各自图表，导出时可访问全部事实。\n\n来源与口径：M03-source-1；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-02—2026-09-02\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 10.0（单位未知） |\n| amount：后期 | 11.0（单位未知） |\n| amount：差值 | 1.0（单位未知） |\n| amount：相对变化 | 10.0% |\n| 前期记录数 | 1 条 |\n| 后期记录数 | 1 条 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-02—2026-09-02（1天；1条）\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。\n\namount（求和）\n\n| 前期合计 | 后期合计 | 差值 | 变化率 | 前期有效数 | 后期有效数 | 前期日均 | 后期日均 | 日均差值 | 日均变化率 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 10.0 | 11.0 | 1.0 | 10.0% | 1 | 1 | 10.0 | 11.0 | 1.0 | 10.0% |\n\n| 时段 | 观测范围 | 原始数 | 有效数 | 排除数 | 缺失数 | 非有限数 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 前期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n| 后期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n\nM03-source-1；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n来源与口径：M03-source-2；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-02—2026-09-02\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 20.0（单位未知） |\n| amount：后期 | 22.0（单位未知） |\n| amount：差值 | 2.0（单位未知） |\n| amount：相对变化 | 10.0% |\n| 前期记录数 | 1 条 |\n| 后期记录数 | 1 条 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-02—2026-09-02（1天；1条）\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。\n\namount（求和）\n\n| 前期合计 | 后期合计 | 差值 | 变化率 | 前期有效数 | 后期有效数 | 前期日均 | 后期日均 | 日均差值 | 日均变化率 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 20.0 | 22.0 | 2.0 | 10.0% | 1 | 1 | 20.0 | 22.0 | 2.0 | 10.0% |\n\n| 时段 | 观测范围 | 原始数 | 有效数 | 排除数 | 缺失数 | 非有限数 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 前期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n| 后期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n\nM03-source-2；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n来源与口径：M03-source-3；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-02—2026-09-02\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 30.0（单位未知） |\n| amount：后期 | 33.0（单位未知） |\n| amount：差值 | 3.0（单位未知） |\n| amount：相对变化 | 10.0% |\n| 前期记录数 | 1 条 |\n| 后期记录数 | 1 条 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-02—2026-09-02（1天；1条）\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。\n\namount（求和）\n\n| 前期合计 | 后期合计 | 差值 | 变化率 | 前期有效数 | 后期有效数 | 前期日均 | 后期日均 | 日均差值 | 日均变化率 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 30.0 | 33.0 | 3.0 | 10.0% | 1 | 1 | 30.0 | 33.0 | 3.0 | 10.0% |\n\n| 时段 | 观测范围 | 原始数 | 有效数 | 排除数 | 缺失数 | 非有限数 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 前期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n| 后期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n\nM03-source-3；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n来源与口径：M03-source-4；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-02—2026-09-02\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 40.0（单位未知） |\n| amount：后期 | 44.0（单位未知） |\n| amount：差值 | 4.0（单位未知） |\n| amount：相对变化 | 10.0% |\n| 前期记录数 | 1 条 |\n| 后期记录数 | 1 条 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-02—2026-09-02（1天；1条）\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。\n\namount（求和）\n\n| 前期合计 | 后期合计 | 差值 | 变化率 | 前期有效数 | 后期有效数 | 前期日均 | 后期日均 | 日均差值 | 日均变化率 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 40.0 | 44.0 | 4.0 | 10.0% | 1 | 1 | 40.0 | 44.0 | 4.0 | 10.0% |\n\n| 时段 | 观测范围 | 原始数 | 有效数 | 排除数 | 缺失数 | 非有限数 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 前期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n| 后期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n\nM03-source-4；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n来源与口径：M03-source-5；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-02—2026-09-02\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 50.0（单位未知） |\n| amount：后期 | 55.0（单位未知） |\n| amount：差值 | 5.0（单位未知） |\n| amount：相对变化 | 10.0% |\n| 前期记录数 | 1 条 |\n| 后期记录数 | 1 条 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-02—2026-09-02（1天；1条）\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。\n\namount（求和）\n\n| 前期合计 | 后期合计 | 差值 | 变化率 | 前期有效数 | 后期有效数 | 前期日均 | 后期日均 | 日均差值 | 日均变化率 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 50.0 | 55.0 | 5.0 | 10.0% | 1 | 1 | 50.0 | 55.0 | 5.0 | 10.0% |\n\n| 时段 | 观测范围 | 原始数 | 有效数 | 排除数 | 缺失数 | 非有限数 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 前期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n| 后期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n\nM03-source-5；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n来源与口径：M03-source-6；当前回执读取范围；原工具计算粒度；前期：2026-09-01—2026-09-01；后期：2026-09-02—2026-09-02\n\n| 指标 | 已核值与单位 |\n| --- | --- |\n| amount：前期 | 60.0（单位未知） |\n| amount：后期 | 66.0（单位未知） |\n| amount：差值 | 6.0（单位未知） |\n| amount：相对变化 | 10.0% |\n| 前期记录数 | 1 条 |\n| 后期记录数 | 1 条 |\n\n仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n前期：2026-09-01—2026-09-01（1天；1条）；后期：2026-09-02—2026-09-02（1天；1条）\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。\n\namount（求和）\n\n| 前期合计 | 后期合计 | 差值 | 变化率 | 前期有效数 | 后期有效数 | 前期日均 | 后期日均 | 日均差值 | 日均变化率 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 60.0 | 66.0 | 6.0 | 10.0% | 1 | 1 | 60.0 | 66.0 | 6.0 | 10.0% |\n\n| 时段 | 观测范围 | 原始数 | 有效数 | 排除数 | 缺失数 | 非有限数 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 前期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n| 后期 | 指标 | 1 | 1 | 0 | 0 | 0 |\n\nM03-source-6；当前回执读取范围；单位未知；仅描述当前观测；未授予因果、统计推断或外推验证；原可加数值合计；日均为窗口合计除以含首尾日历日数，未做观测缺日填补。；窗口比率保留严格原操作数合计要求；不把缺失/非有限当零，不推断其业务含义。；比较为描述性算术；统计检验建议不代表已检验，不授予因果或预测验证。\n\n图表数据来源：M03-source-1；数据版本：dv\\_0c12415eddd3a82b。\n\n[M03-source-1：金额两日对比（2026-09-01 vs 2026-09-02，原单位）](/api/files/sessions/d98ee2633b8a/charts/M03-source-1%EF%BC%9A%E9%87%91%E9%A2%9D%E4%B8%A4%E6%97%A5%E5%AF%B9%E6%AF%94%EF%BC%882026-09-01_vs_2026-09-02%EF%BC%8C%E5%8E%9F%E5%8D%95%E4%BD%8D%EF%BC%89_32ab6a.html)\n\n图表数据来源：M03-source-2；数据版本：dv\\_58da1a53668f47df。\n\n[M03-source-2：金额两日对比（2026-09-01 vs 2026-09-02，原单位）](/api/files/sessions/d98ee2633b8a/charts/M03-source-2%EF%BC%9A%E9%87%91%E9%A2%9D%E4%B8%A4%E6%97%A5%E5%AF%B9%E6%AF%94%EF%BC%882026-09-01_vs_2026-09-02%EF%BC%8C%E5%8E%9F%E5%8D%95%E4%BD%8D%EF%BC%89_5ac49a.html)\n\n图表数据来源：M03-source-3；数据版本：dv\\_5e85ae5ba6705ce0。\n\n[M03-source-3：金额两日对比（2026-09-01 vs 2026-09-02，原单位）](/api/files/sessions/d98ee2633b8a/charts/M03-source-3%EF%BC%9A%E9%87%91%E9%A2%9D%E4%B8%A4%E6%97%A5%E5%AF%B9%E6%AF%94%EF%BC%882026-09-01_vs_2026-09-02%EF%BC%8C%E5%8E%9F%E5%8D%95%E4%BD%8D%EF%BC%89_c15f5f.html)\n\n图表数据来源：M03-source-4；数据版本：dv\\_6f8ea59050c4fda9。\n\n[M03-source-4：金额两日对比（2026-09-01 vs 2026-09-02，原单位）](/api/files/sessions/d98ee2633b8a/charts/M03-source-4%EF%BC%9A%E9%87%91%E9%A2%9D%E4%B8%A4%E6%97%A5%E5%AF%B9%E6%AF%94%EF%BC%882026-09-01_vs_2026-09-02%EF%BC%8C%E5%8E%9F%E5%8D%95%E4%BD%8D%EF%BC%89_7c4ed1.html)\n\n图表数据来源：M03-source-5；数据版本：dv\\_ca92da6b7766acdf。\n\n[M03-source-5：金额两日对比（2026-09-01 vs 2026-09-02，原单位）](/api/files/sessions/d98ee2633b8a/charts/M03-source-5%EF%BC%9A%E9%87%91%E9%A2%9D%E4%B8%A4%E6%97%A5%E5%AF%B9%E6%AF%94%EF%BC%882026-09-01_vs_2026-09-02%EF%BC%8C%E5%8E%9F%E5%8D%95%E4%BD%8D%EF%BC%89_ebb42c.html)\n\n图表数据来源：M03-source-6；数据版本：dv\\_7bfca237d1cfd004。\n\n[M03-source-6：金额两日对比（2026-09-01 vs 2026-09-02，原单位）](/api/files/sessions/d98ee2633b8a/charts/M03-source-6%EF%BC%9A%E9%87%91%E9%A2%9D%E4%B8%A4%E6%97%A5%E5%AF%B9%E6%AF%94%EF%BC%882026-09-01_vs_2026-09-02%EF%BC%8C%E5%8E%9F%E5%8D%95%E4%BD%8D%EF%BC%89_271063.html)\n\n解读：六个来源在两日的相对变化完全一致，均为 +10.0%，且两期均无缺失值、无非有限值、无窗口外记录、无日期缺口，比较窗口长度相等（各 1 个日历日，均为工作日），可比性检查无警告。差异体现在绝对规模上：各来源前期金额分别为 10.0/20.0/30.0/40.0/50.0/60.0，绝对增量依次为 +1.0 至 +6.0，随基数递增。由于来源间数值呈整数倍数关系\n\n，提示可能为同一模式的按来源缩放数据；六来源作为独立来源分别呈现，未做跨来源合并或汇总。\n\n限制：1) 以上为描述性算术比较，未做统计检验，不构成因果结论或预测验证；2) 各来源每期仅 1 条记录、1 个日历日，样本极小，两日差异无法区分波动与趋势；3) 金额为 amount 列原值合计，数据中未提供单位/币种列，故保持原单位呈现，不做任何换算，也不对来源间量纲是否一致作推断；4) 日均为窗口合计除以含首尾日历日数（本例各期均为单日，日均与合计相同），未做缺日填补；5) 六个来源分别独立计算，未合并，记录数为各来源自身在对应日期的有效记录条数。",
+          "content_sha256": "sha256:12cd5faecd2fed91099c97fe10d64868e0a4037eb21fa0f86d67284034cea1c0",
+          "data_identities": {
+            "M03-source-1": {
+              "ancestor_version_ids": [
+                "dv_30fe290e2f65dd82"
+              ],
+              "expression": "automatic safe type parsing at load",
+              "fingerprint": "sha256:9fa4270f5c157487874e607626a82d6b2eda636dba8d0d63a21d37d20c1cbff1",
+              "parent_version_ids": [
+                "dv_30fe290e2f65dd82"
+              ],
+              "role": "analysis",
+              "source_fingerprint": "sha256:8991a4403be7172d55d5d5727dfa37be4f192bf368eaf8f2948881ca8f4acbe5",
+              "source_origins": [
+                {
+                  "file_sha256": "sha256:af0ea95f9b1c3fd821dbf7621d786c8a99f77466b1dc0abb68730a77376bea13",
+                  "kind": "uploaded_file",
+                  "session_id": "d98ee2633b8a",
+                  "source_id": "sha256:6bb37f5e5eeeeb93a0987847ae24818c63370cf1bdf98bad2de2dda11ed6e91b"
+                }
+              ],
+              "version_id": "dv_0c12415eddd3a82b"
+            },
+            "M03-source-2": {
+              "ancestor_version_ids": [
+                "dv_0b0a8558c5fd9a57"
+              ],
+              "expression": "automatic safe type parsing at load",
+              "fingerprint": "sha256:1b326c882cae0f0d22d557a1405851acb9587b4c2d966f59fe55888b22daaad1",
+              "parent_version_ids": [
+                "dv_0b0a8558c5fd9a57"
+              ],
+              "role": "analysis",
+              "source_fingerprint": "sha256:2b19a5727f11f7000a47ea51951e401a725ae66700e390c178a0e24c148f7e73",
+              "source_origins": [
+                {
+                  "file_sha256": "sha256:f969c8dff5d4916e10c296c5971ad9444e965f5f6981de72fcababb55620e353",
+                  "kind": "uploaded_file",
+                  "session_id": "d98ee2633b8a",
+                  "source_id": "sha256:068d40b3e7eb0d156ac95f5ba296f42eb741499342c421a1bce793dc77d45b5c"
+                }
+              ],
+              "version_id": "dv_58da1a53668f47df"
+            },
+            "M03-source-3": {
+              "ancestor_version_ids": [
+                "dv_c723371594d7fa1b"
+              ],
+              "expression": "automatic safe type parsing at load",
+              "fingerprint": "sha256:f7d0b7d9c9ad3a5df3cf1c40853b898f07abbac89303eadba59d8b96975549a0",
+              "parent_version_ids": [
+                "dv_c723371594d7fa1b"
+              ],
+              "role": "analysis",
+              "source_fingerprint": "sha256:d5eac08a1e477befc68dbf6f0bb20592dc39c16888da3a2b555d86880ca597c5",
+              "source_origins": [
+                {
+                  "file_sha256": "sha256:8789cb9785e3e9f154cd32ba1604880d977dbc0690daeac22e049bccfc1aed1c",
+                  "kind": "uploaded_file",
+                  "session_id": "d98ee2633b8a",
+                  "source_id": "sha256:5926ccd564461e574e3f2735b0d6768dfeba2ce4e62d63815dc0a8ed393ed50c"
+                }
+              ],
+              "version_id": "dv_5e85ae5ba6705ce0"
+            },
+            "M03-source-4": {
+              "ancestor_version_ids": [
+                "dv_7bce159e3230c81d"
+              ],
+              "expression": "automatic safe type parsing at load",
+              "fingerprint": "sha256:302c0ecf0d38b5254438c365df6ab536b251b1f66cf1f6e6e79bcdbdff0607cd",
+              "parent_version_ids": [
+                "dv_7bce159e3230c81d"
+              ],
+              "role": "analysis",
+              "source_fingerprint": "sha256:f48969d8bf9a25715a1de6b29f46d84d1826efa24da273ae565afaf8981fd643",
+              "source_origins": [
+                {
+                  "file_sha256": "sha256:75234ff62862fc97450f807c47e127b046383e43f47ab677405586aceb773f2e",
+                  "kind": "uploaded_file",
+                  "session_id": "d98ee2633b8a",
+                  "source_id": "sha256:bc28d85ea0b9f45f101270daf34b6222675e5debc5855501d5d3f0944a1eb8ee"
+                }
+              ],
+              "version_id": "dv_6f8ea59050c4fda9"
+            },
+            "M03-source-5": {
+              "ancestor_version_ids": [
+                "dv_03ed54ba7bb610fa"
+              ],
+              "expression": "automatic safe type parsing at load",
+              "fingerprint": "sha256:28b0ce137525c495b874149f530193932e5a3169de9c7ca88b50acfc709ffad1",
+              "parent_version_ids": [
+                "dv_03ed54ba7bb610fa"
+              ],
+              "role": "analysis",
+              "source_fingerprint": "sha256:7b351249b14a53a7de8991858a4acd210e669c340b8a0abbd4c0fb21fbfd6f33",
+              "source_origins": [
+                {
+                  "file_sha256": "sha256:3310e74e6bc359793e87ad253c5b93e4999f351298282b0081edad8a58f982b2",
+                  "kind": "uploaded_file",
+                  "session_id": "d98ee2633b8a",
+                  "source_id": "sha256:317e38faa57e42422c13fa6bd2ee533d28345ad87c626d641393cef418d78e6d"
+                }
+              ],
+              "version_id": "dv_ca92da6b7766acdf"
+            },
+            "M03-source-6": {
+              "ancestor_version_ids": [
+                "dv_c7baa0b9da3f7434"
+              ],
+              "expression": "automatic safe type parsing at load",
+              "fingerprint": "sha256:03424a61b3c3ff86710e0770a2a064e7bca9369f80decab7eab063053f2977e4",
+              "parent_version_ids": [
+                "dv_c7baa0b9da3f7434"
+              ],
+              "role": "analysis",
+              "source_fingerprint": "sha256:0ea9af3beaff03024e6bd713f7ec4bc4565ed72a8cd4490cbb807e63f1223b04",
+              "source_origins": [
+                {
+                  "file_sha256": "sha256:346a9a3f9bf3bc795ca9a8146ce2d3ed16fcb83c99a759ad3c6cd735df5f52d9",
+                  "kind": "uploaded_file",
+                  "session_id": "d98ee2633b8a",
+                  "source_id": "sha256:2cb5fbba1176f4bec9c7a63fe2b0285d96b5845a7f2930b231b399e19ee08e85"
+                }
+              ],
+              "version_id": "dv_7bfca237d1cfd004"
+            }
+          },
+          "requirements": [
+            {
+              "artifact_ids": [],
+              "business_context": {
+                "current_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+                "effective_changes": [],
+                "hypothesis_sets": [],
+                "original_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+                "owner_id": "rq_981955065b221559d789",
+                "prior_tasks": [],
+                "source_changes": [],
+                "source_data_identities": {
+                  "M03-source-1": {
+                    "ancestor_version_ids": [
+                      "dv_30fe290e2f65dd82"
+                    ],
+                    "expression": "automatic safe type parsing at load",
+                    "fingerprint": "sha256:9fa4270f5c157487874e607626a82d6b2eda636dba8d0d63a21d37d20c1cbff1",
+                    "parent_version_ids": [
+                      "dv_30fe290e2f65dd82"
+                    ],
+                    "role": "analysis",
+                    "source_fingerprint": "sha256:8991a4403be7172d55d5d5727dfa37be4f192bf368eaf8f2948881ca8f4acbe5",
+                    "source_origins": [
+                      {
+                        "file_sha256": "sha256:af0ea95f9b1c3fd821dbf7621d786c8a99f77466b1dc0abb68730a77376bea13",
+                        "kind": "uploaded_file",
+                        "session_id": "d98ee2633b8a",
+                        "source_id": "sha256:6bb37f5e5eeeeb93a0987847ae24818c63370cf1bdf98bad2de2dda11ed6e91b"
+                      }
+                    ],
+                    "version_id": "dv_0c12415eddd3a82b"
+                  },
+                  "M03-source-2": {
+                    "ancestor_version_ids": [
+                      "dv_0b0a8558c5fd9a57"
+                    ],
+                    "expression": "automatic safe type parsing at load",
+                    "fingerprint": "sha256:1b326c882cae0f0d22d557a1405851acb9587b4c2d966f59fe55888b22daaad1",
+                    "parent_version_ids": [
+                      "dv_0b0a8558c5fd9a57"
+                    ],
+                    "role": "analysis",
+                    "source_fingerprint": "sha256:2b19a5727f11f7000a47ea51951e401a725ae66700e390c178a0e24c148f7e73",
+                    "source_origins": [
+                      {
+                        "file_sha256": "sha256:f969c8dff5d4916e10c296c5971ad9444e965f5f6981de72fcababb55620e353",
+                        "kind": "uploaded_file",
+                        "session_id": "d98ee2633b8a",
+                        "source_id": "sha256:068d40b3e7eb0d156ac95f5ba296f42eb741499342c421a1bce793dc77d45b5c"
+                      }
+                    ],
+                    "version_id": "dv_58da1a53668f47df"
+                  },
+                  "M03-source-3": {
+                    "ancestor_version_ids": [
+                      "dv_c723371594d7fa1b"
+                    ],
+                    "expression": "automatic safe type parsing at load",
+                    "fingerprint": "sha256:f7d0b7d9c9ad3a5df3cf1c40853b898f07abbac89303eadba59d8b96975549a0",
+                    "parent_version_ids": [
+                      "dv_c723371594d7fa1b"
+                    ],
+                    "role": "analysis",
+                    "source_fingerprint": "sha256:d5eac08a1e477befc68dbf6f0bb20592dc39c16888da3a2b555d86880ca597c5",
+                    "source_origins": [
+                      {
+                        "file_sha256": "sha256:8789cb9785e3e9f154cd32ba1604880d977dbc0690daeac22e049bccfc1aed1c",
+                        "kind": "uploaded_file",
+                        "session_id": "d98ee2633b8a",
+                        "source_id": "sha256:5926ccd564461e574e3f2735b0d6768dfeba2ce4e62d63815dc0a8ed393ed50c"
+                      }
+                    ],
+                    "version_id": "dv_5e85ae5ba6705ce0"
+                  },
+                  "M03-source-4": {
+                    "ancestor_version_ids": [
+                      "dv_7bce159e3230c81d"
+                    ],
+                    "expression": "automatic safe type parsing at load",
+                    "fingerprint": "sha256:302c0ecf0d38b5254438c365df6ab536b251b1f66cf1f6e6e79bcdbdff0607cd",
+                    "parent_version_ids": [
+                      "dv_7bce159e3230c81d"
+                    ],
+                    "role": "analysis",
+                    "source_fingerprint": "sha256:f48969d8bf9a25715a1de6b29f46d84d1826efa24da273ae565afaf8981fd643",
+                    "source_origins": [
+                      {
+                        "file_sha256": "sha256:75234ff62862fc97450f807c47e127b046383e43f47ab677405586aceb773f2e",
+                        "kind": "uploaded_file",
+                        "session_id": "d98ee2633b8a",
+                        "source_id": "sha256:bc28d85ea0b9f45f101270daf34b6222675e5debc5855501d5d3f0944a1eb8ee"
+                      }
+                    ],
+                    "version_id": "dv_6f8ea59050c4fda9"
+                  },
+                  "M03-source-5": {
+                    "ancestor_version_ids": [
+                      "dv_03ed54ba7bb610fa"
+                    ],
+                    "expression": "automatic safe type parsing at load",
+                    "fingerprint": "sha256:28b0ce137525c495b874149f530193932e5a3169de9c7ca88b50acfc709ffad1",
+                    "parent_version_ids": [
+                      "dv_03ed54ba7bb610fa"
+                    ],
+                    "role": "analysis",
+                    "source_fingerprint": "sha256:7b351249b14a53a7de8991858a4acd210e669c340b8a0abbd4c0fb21fbfd6f33",
+                    "source_origins": [
+                      {
+                        "file_sha256": "sha256:3310e74e6bc359793e87ad253c5b93e4999f351298282b0081edad8a58f982b2",
+                        "kind": "uploaded_file",
+                        "session_id": "d98ee2633b8a",
+                        "source_id": "sha256:317e38faa57e42422c13fa6bd2ee533d28345ad87c626d641393cef418d78e6d"
+                      }
+                    ],
+                    "version_id": "dv_ca92da6b7766acdf"
+                  },
+                  "M03-source-6": {
+                    "ancestor_version_ids": [
+                      "dv_c7baa0b9da3f7434"
+                    ],
+                    "expression": "automatic safe type parsing at load",
+                    "fingerprint": "sha256:03424a61b3c3ff86710e0770a2a064e7bca9369f80decab7eab063053f2977e4",
+                    "parent_version_ids": [
+                      "dv_c7baa0b9da3f7434"
+                    ],
+                    "role": "analysis",
+                    "source_fingerprint": "sha256:0ea9af3beaff03024e6bd713f7ec4bc4565ed72a8cd4490cbb807e63f1223b04",
+                    "source_origins": [
+                      {
+                        "file_sha256": "sha256:346a9a3f9bf3bc795ca9a8146ce2d3ed16fcb83c99a759ad3c6cd735df5f52d9",
+                        "kind": "uploaded_file",
+                        "session_id": "d98ee2633b8a",
+                        "source_id": "sha256:2cb5fbba1176f4bec9c7a63fe2b0285d96b5845a7f2930b231b399e19ee08e85"
+                      }
+                    ],
+                    "version_id": "dv_7bfca237d1cfd004"
+                  }
+                }
+              },
+              "business_request": {
+                "action": "start_analysis",
+                "arguments": {
+                  "datasets": [
+                    "M03-source-1",
+                    "M03-source-2",
+                    "M03-source-3",
+                    "M03-source-4",
+                    "M03-source-5",
+                    "M03-source-6"
+                  ]
+                },
+                "owner_id": "rq_981955065b221559d789",
+                "source_message_ref": "msg_984f7c4172124779b05f1821dc1a9ce5"
+              },
+              "claim_ids": [],
+              "context_claim_ids": [
+                "c_a44b10b46cae7c4106970320",
+                "c_20dc2d093ebfdfe38bf62d41",
+                "c_ed5910de5658d1538e0a59ef",
+                "c_953f1495b38b6ad474bf8d31",
+                "c_d287a8d56b4f64024e2886d8",
+                "c_8eceeb90a70d75cab753b8dd",
+                "c_b42c8bc13fc58405c8740400",
+                "c_5e77b43ad61805739a943b37",
+                "c_4b70beecf0b3997cd585ca83",
+                "c_15ba5b4b74ea37b586955707",
+                "c_c52d1f67e12b699a3b8b0140",
+                "c_4950f5808c471e3fe7469b27",
+                "c_27fda1d62551987ae71b20d7",
+                "c_064925138397bcaedf46fed9",
+                "c_34259b21831a37688c937470",
+                "c_63a1e7c26827fcdd125b8afb",
+                "c_5a5a0dd7a9d01efd22d008f6",
+                "c_3ba4d56e9ea6b8e04ffc4685",
+                "c_65789eac8eb2ee1b18578eca",
+                "c_2635b91d241ebabdcb85ed7c",
+                "c_7a3a9bec5ff6b89c7d53ceae",
+                "c_24bdfeff596f8b3865ddcaba",
+                "c_c8b49a65957e40d36dbeeaba",
+                "c_13e9aaa625f4991ec0f6a152",
+                "c_13722e8d7d48f859e67b68f4",
+                "c_3127da1d724c98c8610cd050",
+                "c_f27189d68b984e954ce13861",
+                "c_8c2164e69297a5e8860c4f17",
+                "c_4837bf91e9cae6cc0638530b",
+                "c_c85f8a27751e880b9f73a5a9",
+                "c_27c42d8a56ad39c27308e1c0",
+                "c_5ae0234fa4b0086d7aa9d5be",
+                "c_fb356c652bc7179d8d9e0e47",
+                "c_6efa7b2eed24928994cd68cd",
+                "c_dda5cfec66262c0ffc686aa8",
+                "c_9e713cfc1b21604f1b3871a5",
+                "c_c61ecfb42cf41b4e9a619cc0",
+                "c_73e6d0143cce6a0b67929b62",
+                "c_d2417af46cab4eb21869ea7c",
+                "c_5058b7893de191b5fd824378",
+                "c_85b63a56bc24d2ce676d5060",
+                "c_7adce1bd194998eff636b6c5",
+                "c_2eadfc412b1c7f3d64ab45aa",
+                "c_3520e757538fc56e72b37557",
+                "c_58cb62e3f8509250eeb52c22",
+                "c_0e985c66e2e6559ca7d166e6",
+                "c_c14e082770a854e1c37d073c",
+                "c_f139fab58d4d8bea606a4e9e",
+                "c_4a15231624986b73fc78f94e",
+                "c_fe5e8aa23abc38bf61a47bba",
+                "c_cb42aa80d8926cf784fd1b24",
+                "c_75c9ee0595b6fe798173c71b",
+                "c_4ae400f9302a81604d0a3520",
+                "c_97e22be05141741152b7e481",
+                "c_02947e7f4774726afa79b73d",
+                "c_3f3c63be4869074a173ac210",
+                "c_6300a2d3d3c1ff3c21a000fa",
+                "c_36b89e851f150fe76ca4a8bc",
+                "c_22a45fd40834043a0367734a",
+                "c_e6bc2c55c87528d959a9f4d0",
+                "c_499328f351e6a9cafa6adaae",
+                "c_3a8dd277821b06a8105497e6",
+                "c_73d8fed21552487df667b78d",
+                "c_023ec77f93d9cbaa4d475dd8",
+                "c_316fa788d13ab98f8fc8b210",
+                "c_b52057c3b515ca4927d77f00",
+                "c_6f44de7527966865c070a7d0",
+                "c_61eaa9feade656af0b6728e5",
+                "c_2415513521463b82a465cfef",
+                "c_3dfa4105b96c50b782c834c4",
+                "c_c28e2d6a62f89dc3330a772b",
+                "c_0e51fab8d61dfb13b01d2a64"
+              ],
+              "effect_ids": [],
+              "gap": null,
+              "id": "rq_981955065b221559d789",
+              "open_purposes": [],
+              "pending_deliveries": [],
+              "product_artifact_ids": [
+                "artifact_5bd23835e7c12cef282beba9",
+                "artifact_0848e0ebe995b7adc6ceb583",
+                "artifact_6fac80ee19e02b4af86e9eb3",
+                "artifact_7ef98ad94360845b589100b6",
+                "artifact_3c2a45c00e20a3633db2a6eb",
+                "artifact_e10ccc691b5df931fb7b6098"
+              ],
+              "product_claim_ids": [
+                "c_a44b10b46cae7c4106970320",
+                "c_20dc2d093ebfdfe38bf62d41",
+                "c_ed5910de5658d1538e0a59ef",
+                "c_953f1495b38b6ad474bf8d31",
+                "c_d287a8d56b4f64024e2886d8",
+                "c_8eceeb90a70d75cab753b8dd",
+                "c_b42c8bc13fc58405c8740400",
+                "c_5e77b43ad61805739a943b37",
+                "c_4b70beecf0b3997cd585ca83",
+                "c_15ba5b4b74ea37b586955707",
+                "c_c52d1f67e12b699a3b8b0140",
+                "c_4950f5808c471e3fe7469b27",
+                "c_27fda1d62551987ae71b20d7",
+                "c_064925138397bcaedf46fed9",
+                "c_34259b21831a37688c937470",
+                "c_63a1e7c26827fcdd125b8afb",
+                "c_5a5a0dd7a9d01efd22d008f6",
+                "c_3ba4d56e9ea6b8e04ffc4685",
+                "c_65789eac8eb2ee1b18578eca",
+                "c_2635b91d241ebabdcb85ed7c",
+                "c_7a3a9bec5ff6b89c7d53ceae",
+                "c_24bdfeff596f8b3865ddcaba",
+                "c_c8b49a65957e40d36dbeeaba",
+                "c_13e9aaa625f4991ec0f6a152",
+                "c_13722e8d7d48f859e67b68f4",
+                "c_3127da1d724c98c8610cd050",
+                "c_f27189d68b984e954ce13861",
+                "c_8c2164e69297a5e8860c4f17",
+                "c_4837bf91e9cae6cc0638530b",
+                "c_c85f8a27751e880b9f73a5a9",
+                "c_27c42d8a56ad39c27308e1c0",
+                "c_5ae0234fa4b0086d7aa9d5be",
+                "c_fb356c652bc7179d8d9e0e47",
+                "c_6efa7b2eed24928994cd68cd",
+                "c_dda5cfec66262c0ffc686aa8",
+                "c_9e713cfc1b21604f1b3871a5",
+                "c_c61ecfb42cf41b4e9a619cc0",
+                "c_73e6d0143cce6a0b67929b62",
+                "c_d2417af46cab4eb21869ea7c",
+                "c_5058b7893de191b5fd824378",
+                "c_85b63a56bc24d2ce676d5060",
+                "c_7adce1bd194998eff636b6c5",
+                "c_2eadfc412b1c7f3d64ab45aa",
+                "c_3520e757538fc56e72b37557",
+                "c_58cb62e3f8509250eeb52c22",
+                "c_0e985c66e2e6559ca7d166e6",
+                "c_c14e082770a854e1c37d073c",
+                "c_f139fab58d4d8bea606a4e9e",
+                "c_4a15231624986b73fc78f94e",
+                "c_fe5e8aa23abc38bf61a47bba",
+                "c_cb42aa80d8926cf784fd1b24",
+                "c_75c9ee0595b6fe798173c71b",
+                "c_4ae400f9302a81604d0a3520",
+                "c_97e22be05141741152b7e481",
+                "c_02947e7f4774726afa79b73d",
+                "c_3f3c63be4869074a173ac210",
+                "c_6300a2d3d3c1ff3c21a000fa",
+                "c_36b89e851f150fe76ca4a8bc",
+                "c_22a45fd40834043a0367734a",
+                "c_e6bc2c55c87528d959a9f4d0",
+                "c_499328f351e6a9cafa6adaae",
+                "c_3a8dd277821b06a8105497e6",
+                "c_73d8fed21552487df667b78d",
+                "c_023ec77f93d9cbaa4d475dd8",
+                "c_316fa788d13ab98f8fc8b210",
+                "c_b52057c3b515ca4927d77f00",
+                "c_6f44de7527966865c070a7d0",
+                "c_61eaa9feade656af0b6728e5",
+                "c_2415513521463b82a465cfef",
+                "c_3dfa4105b96c50b782c834c4",
+                "c_c28e2d6a62f89dc3330a772b",
+                "c_0e51fab8d61dfb13b01d2a64"
+              ],
+              "request_root": true,
+              "source_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+              "source_turn": "msg_984f7c4172124779b05f1821dc1a9ce5",
+              "text": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+              "verified_limits": [],
+              "withdrawn": false
+            }
+          ],
+          "session_id": "d98ee2633b8a",
+          "source_requirement_ids": [
+            "rq_981955065b221559d789"
+          ],
+          "turn_id": "turn_0d5a8e83633d477891adad8e3413973e"
+        }
+      ],
+      "business_context": {
+        "current_request": "好的，继续。",
+        "effective_changes": [],
+        "hypothesis_sets": [],
+        "original_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+        "owner_id": "rq_981955065b221559d789",
+        "prior_tasks": [
+          {
+            "original_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+            "source_data_identities": {
+              "M03-source-1": {
+                "ancestor_version_ids": [
+                  "dv_30fe290e2f65dd82"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:9fa4270f5c157487874e607626a82d6b2eda636dba8d0d63a21d37d20c1cbff1",
+                "parent_version_ids": [
+                  "dv_30fe290e2f65dd82"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:8991a4403be7172d55d5d5727dfa37be4f192bf368eaf8f2948881ca8f4acbe5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:af0ea95f9b1c3fd821dbf7621d786c8a99f77466b1dc0abb68730a77376bea13",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:6bb37f5e5eeeeb93a0987847ae24818c63370cf1bdf98bad2de2dda11ed6e91b"
+                  }
+                ],
+                "version_id": "dv_0c12415eddd3a82b"
+              },
+              "M03-source-2": {
+                "ancestor_version_ids": [
+                  "dv_0b0a8558c5fd9a57"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:1b326c882cae0f0d22d557a1405851acb9587b4c2d966f59fe55888b22daaad1",
+                "parent_version_ids": [
+                  "dv_0b0a8558c5fd9a57"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:2b19a5727f11f7000a47ea51951e401a725ae66700e390c178a0e24c148f7e73",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f969c8dff5d4916e10c296c5971ad9444e965f5f6981de72fcababb55620e353",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:068d40b3e7eb0d156ac95f5ba296f42eb741499342c421a1bce793dc77d45b5c"
+                  }
+                ],
+                "version_id": "dv_58da1a53668f47df"
+              },
+              "M03-source-3": {
+                "ancestor_version_ids": [
+                  "dv_c723371594d7fa1b"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:f7d0b7d9c9ad3a5df3cf1c40853b898f07abbac89303eadba59d8b96975549a0",
+                "parent_version_ids": [
+                  "dv_c723371594d7fa1b"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:d5eac08a1e477befc68dbf6f0bb20592dc39c16888da3a2b555d86880ca597c5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:8789cb9785e3e9f154cd32ba1604880d977dbc0690daeac22e049bccfc1aed1c",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:5926ccd564461e574e3f2735b0d6768dfeba2ce4e62d63815dc0a8ed393ed50c"
+                  }
+                ],
+                "version_id": "dv_5e85ae5ba6705ce0"
+              },
+              "M03-source-4": {
+                "ancestor_version_ids": [
+                  "dv_7bce159e3230c81d"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:302c0ecf0d38b5254438c365df6ab536b251b1f66cf1f6e6e79bcdbdff0607cd",
+                "parent_version_ids": [
+                  "dv_7bce159e3230c81d"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:f48969d8bf9a25715a1de6b29f46d84d1826efa24da273ae565afaf8981fd643",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:75234ff62862fc97450f807c47e127b046383e43f47ab677405586aceb773f2e",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:bc28d85ea0b9f45f101270daf34b6222675e5debc5855501d5d3f0944a1eb8ee"
+                  }
+                ],
+                "version_id": "dv_6f8ea59050c4fda9"
+              },
+              "M03-source-5": {
+                "ancestor_version_ids": [
+                  "dv_03ed54ba7bb610fa"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:28b0ce137525c495b874149f530193932e5a3169de9c7ca88b50acfc709ffad1",
+                "parent_version_ids": [
+                  "dv_03ed54ba7bb610fa"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:7b351249b14a53a7de8991858a4acd210e669c340b8a0abbd4c0fb21fbfd6f33",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:3310e74e6bc359793e87ad253c5b93e4999f351298282b0081edad8a58f982b2",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:317e38faa57e42422c13fa6bd2ee533d28345ad87c626d641393cef418d78e6d"
+                  }
+                ],
+                "version_id": "dv_ca92da6b7766acdf"
+              },
+              "M03-source-6": {
+                "ancestor_version_ids": [
+                  "dv_c7baa0b9da3f7434"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:03424a61b3c3ff86710e0770a2a064e7bca9369f80decab7eab063053f2977e4",
+                "parent_version_ids": [
+                  "dv_c7baa0b9da3f7434"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:0ea9af3beaff03024e6bd713f7ec4bc4565ed72a8cd4490cbb807e63f1223b04",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:346a9a3f9bf3bc795ca9a8146ce2d3ed16fcb83c99a759ad3c6cd735df5f52d9",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:2cb5fbba1176f4bec9c7a63fe2b0285d96b5845a7f2930b231b399e19ee08e85"
+                  }
+                ],
+                "version_id": "dv_7bfca237d1cfd004"
+              }
+            },
+            "source_message_ref": "msg_984f7c4172124779b05f1821dc1a9ce5"
+          }
+        ],
+        "source_changes": [],
+        "source_data_identities": {
+          "M03-source-1": {
+            "ancestor_version_ids": [
+              "dv_30fe290e2f65dd82"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:9fa4270f5c157487874e607626a82d6b2eda636dba8d0d63a21d37d20c1cbff1",
+            "parent_version_ids": [
+              "dv_30fe290e2f65dd82"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:8991a4403be7172d55d5d5727dfa37be4f192bf368eaf8f2948881ca8f4acbe5",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:af0ea95f9b1c3fd821dbf7621d786c8a99f77466b1dc0abb68730a77376bea13",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:6bb37f5e5eeeeb93a0987847ae24818c63370cf1bdf98bad2de2dda11ed6e91b"
+              }
+            ],
+            "version_id": "dv_0c12415eddd3a82b"
+          },
+          "M03-source-2": {
+            "ancestor_version_ids": [
+              "dv_0b0a8558c5fd9a57"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:1b326c882cae0f0d22d557a1405851acb9587b4c2d966f59fe55888b22daaad1",
+            "parent_version_ids": [
+              "dv_0b0a8558c5fd9a57"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:2b19a5727f11f7000a47ea51951e401a725ae66700e390c178a0e24c148f7e73",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:f969c8dff5d4916e10c296c5971ad9444e965f5f6981de72fcababb55620e353",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:068d40b3e7eb0d156ac95f5ba296f42eb741499342c421a1bce793dc77d45b5c"
+              }
+            ],
+            "version_id": "dv_58da1a53668f47df"
+          },
+          "M03-source-3": {
+            "ancestor_version_ids": [
+              "dv_c723371594d7fa1b"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:f7d0b7d9c9ad3a5df3cf1c40853b898f07abbac89303eadba59d8b96975549a0",
+            "parent_version_ids": [
+              "dv_c723371594d7fa1b"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:d5eac08a1e477befc68dbf6f0bb20592dc39c16888da3a2b555d86880ca597c5",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:8789cb9785e3e9f154cd32ba1604880d977dbc0690daeac22e049bccfc1aed1c",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:5926ccd564461e574e3f2735b0d6768dfeba2ce4e62d63815dc0a8ed393ed50c"
+              }
+            ],
+            "version_id": "dv_5e85ae5ba6705ce0"
+          },
+          "M03-source-4": {
+            "ancestor_version_ids": [
+              "dv_7bce159e3230c81d"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:302c0ecf0d38b5254438c365df6ab536b251b1f66cf1f6e6e79bcdbdff0607cd",
+            "parent_version_ids": [
+              "dv_7bce159e3230c81d"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:f48969d8bf9a25715a1de6b29f46d84d1826efa24da273ae565afaf8981fd643",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:75234ff62862fc97450f807c47e127b046383e43f47ab677405586aceb773f2e",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:bc28d85ea0b9f45f101270daf34b6222675e5debc5855501d5d3f0944a1eb8ee"
+              }
+            ],
+            "version_id": "dv_6f8ea59050c4fda9"
+          },
+          "M03-source-5": {
+            "ancestor_version_ids": [
+              "dv_03ed54ba7bb610fa"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:28b0ce137525c495b874149f530193932e5a3169de9c7ca88b50acfc709ffad1",
+            "parent_version_ids": [
+              "dv_03ed54ba7bb610fa"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:7b351249b14a53a7de8991858a4acd210e669c340b8a0abbd4c0fb21fbfd6f33",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:3310e74e6bc359793e87ad253c5b93e4999f351298282b0081edad8a58f982b2",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:317e38faa57e42422c13fa6bd2ee533d28345ad87c626d641393cef418d78e6d"
+              }
+            ],
+            "version_id": "dv_ca92da6b7766acdf"
+          },
+          "M03-source-6": {
+            "ancestor_version_ids": [
+              "dv_c7baa0b9da3f7434"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:03424a61b3c3ff86710e0770a2a064e7bca9369f80decab7eab063053f2977e4",
+            "parent_version_ids": [
+              "dv_c7baa0b9da3f7434"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:0ea9af3beaff03024e6bd713f7ec4bc4565ed72a8cd4490cbb807e63f1223b04",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:346a9a3f9bf3bc795ca9a8146ce2d3ed16fcb83c99a759ad3c6cd735df5f52d9",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:2cb5fbba1176f4bec9c7a63fe2b0285d96b5845a7f2930b231b399e19ee08e85"
+              }
+            ],
+            "version_id": "dv_7bfca237d1cfd004"
+          }
+        }
+      },
+      "business_request": {
+        "action": "continue_analysis",
+        "arguments": {
+          "task_id": "rq_981955065b221559d789"
+        },
+        "owner_id": "rq_981955065b221559d789",
+        "source_message_ref": "msg_f775e857f06b4352954c0b5cbcd97178"
+      },
+      "claim_ids": [],
+      "context_claim_ids": [
+        "c_a44b10b46cae7c4106970320",
+        "c_20dc2d093ebfdfe38bf62d41",
+        "c_ed5910de5658d1538e0a59ef",
+        "c_953f1495b38b6ad474bf8d31",
+        "c_d287a8d56b4f64024e2886d8",
+        "c_8eceeb90a70d75cab753b8dd",
+        "c_b42c8bc13fc58405c8740400",
+        "c_5e77b43ad61805739a943b37",
+        "c_4b70beecf0b3997cd585ca83",
+        "c_15ba5b4b74ea37b586955707",
+        "c_c52d1f67e12b699a3b8b0140",
+        "c_4950f5808c471e3fe7469b27",
+        "c_27fda1d62551987ae71b20d7",
+        "c_064925138397bcaedf46fed9",
+        "c_34259b21831a37688c937470",
+        "c_63a1e7c26827fcdd125b8afb",
+        "c_5a5a0dd7a9d01efd22d008f6",
+        "c_3ba4d56e9ea6b8e04ffc4685",
+        "c_65789eac8eb2ee1b18578eca",
+        "c_2635b91d241ebabdcb85ed7c",
+        "c_7a3a9bec5ff6b89c7d53ceae",
+        "c_24bdfeff596f8b3865ddcaba",
+        "c_c8b49a65957e40d36dbeeaba",
+        "c_13e9aaa625f4991ec0f6a152",
+        "c_13722e8d7d48f859e67b68f4",
+        "c_3127da1d724c98c8610cd050",
+        "c_f27189d68b984e954ce13861",
+        "c_8c2164e69297a5e8860c4f17",
+        "c_4837bf91e9cae6cc0638530b",
+        "c_c85f8a27751e880b9f73a5a9",
+        "c_27c42d8a56ad39c27308e1c0",
+        "c_5ae0234fa4b0086d7aa9d5be",
+        "c_fb356c652bc7179d8d9e0e47",
+        "c_6efa7b2eed24928994cd68cd",
+        "c_dda5cfec66262c0ffc686aa8",
+        "c_9e713cfc1b21604f1b3871a5",
+        "c_c61ecfb42cf41b4e9a619cc0",
+        "c_73e6d0143cce6a0b67929b62",
+        "c_d2417af46cab4eb21869ea7c",
+        "c_5058b7893de191b5fd824378",
+        "c_85b63a56bc24d2ce676d5060",
+        "c_7adce1bd194998eff636b6c5",
+        "c_2eadfc412b1c7f3d64ab45aa",
+        "c_3520e757538fc56e72b37557",
+        "c_58cb62e3f8509250eeb52c22",
+        "c_0e985c66e2e6559ca7d166e6",
+        "c_c14e082770a854e1c37d073c",
+        "c_f139fab58d4d8bea606a4e9e",
+        "c_4a15231624986b73fc78f94e",
+        "c_fe5e8aa23abc38bf61a47bba",
+        "c_cb42aa80d8926cf784fd1b24",
+        "c_75c9ee0595b6fe798173c71b",
+        "c_4ae400f9302a81604d0a3520",
+        "c_97e22be05141741152b7e481",
+        "c_02947e7f4774726afa79b73d",
+        "c_3f3c63be4869074a173ac210",
+        "c_6300a2d3d3c1ff3c21a000fa",
+        "c_36b89e851f150fe76ca4a8bc",
+        "c_22a45fd40834043a0367734a",
+        "c_e6bc2c55c87528d959a9f4d0",
+        "c_499328f351e6a9cafa6adaae",
+        "c_3a8dd277821b06a8105497e6",
+        "c_73d8fed21552487df667b78d",
+        "c_023ec77f93d9cbaa4d475dd8",
+        "c_316fa788d13ab98f8fc8b210",
+        "c_b52057c3b515ca4927d77f00",
+        "c_6f44de7527966865c070a7d0",
+        "c_61eaa9feade656af0b6728e5",
+        "c_2415513521463b82a465cfef",
+        "c_3dfa4105b96c50b782c834c4",
+        "c_c28e2d6a62f89dc3330a772b",
+        "c_0e51fab8d61dfb13b01d2a64"
+      ],
+      "effect_ids": [],
+      "gap": null,
+      "id": "rq_1e51bdbf71d00cf3cbe7",
+      "open_purposes": [],
+      "pending_deliveries": [],
+      "product_artifact_ids": [
+        "artifact_5bd23835e7c12cef282beba9",
+        "artifact_0848e0ebe995b7adc6ceb583",
+        "artifact_6fac80ee19e02b4af86e9eb3",
+        "artifact_7ef98ad94360845b589100b6",
+        "artifact_3c2a45c00e20a3633db2a6eb",
+        "artifact_e10ccc691b5df931fb7b6098"
+      ],
+      "product_claim_ids": [
+        "c_a44b10b46cae7c4106970320",
+        "c_20dc2d093ebfdfe38bf62d41",
+        "c_ed5910de5658d1538e0a59ef",
+        "c_953f1495b38b6ad474bf8d31",
+        "c_d287a8d56b4f64024e2886d8",
+        "c_8eceeb90a70d75cab753b8dd",
+        "c_b42c8bc13fc58405c8740400",
+        "c_5e77b43ad61805739a943b37",
+        "c_4b70beecf0b3997cd585ca83",
+        "c_15ba5b4b74ea37b586955707",
+        "c_c52d1f67e12b699a3b8b0140",
+        "c_4950f5808c471e3fe7469b27",
+        "c_27fda1d62551987ae71b20d7",
+        "c_064925138397bcaedf46fed9",
+        "c_34259b21831a37688c937470",
+        "c_63a1e7c26827fcdd125b8afb",
+        "c_5a5a0dd7a9d01efd22d008f6",
+        "c_3ba4d56e9ea6b8e04ffc4685",
+        "c_65789eac8eb2ee1b18578eca",
+        "c_2635b91d241ebabdcb85ed7c",
+        "c_7a3a9bec5ff6b89c7d53ceae",
+        "c_24bdfeff596f8b3865ddcaba",
+        "c_c8b49a65957e40d36dbeeaba",
+        "c_13e9aaa625f4991ec0f6a152",
+        "c_13722e8d7d48f859e67b68f4",
+        "c_3127da1d724c98c8610cd050",
+        "c_f27189d68b984e954ce13861",
+        "c_8c2164e69297a5e8860c4f17",
+        "c_4837bf91e9cae6cc0638530b",
+        "c_c85f8a27751e880b9f73a5a9",
+        "c_27c42d8a56ad39c27308e1c0",
+        "c_5ae0234fa4b0086d7aa9d5be",
+        "c_fb356c652bc7179d8d9e0e47",
+        "c_6efa7b2eed24928994cd68cd",
+        "c_dda5cfec66262c0ffc686aa8",
+        "c_9e713cfc1b21604f1b3871a5",
+        "c_c61ecfb42cf41b4e9a619cc0",
+        "c_73e6d0143cce6a0b67929b62",
+        "c_d2417af46cab4eb21869ea7c",
+        "c_5058b7893de191b5fd824378",
+        "c_85b63a56bc24d2ce676d5060",
+        "c_7adce1bd194998eff636b6c5",
+        "c_2eadfc412b1c7f3d64ab45aa",
+        "c_3520e757538fc56e72b37557",
+        "c_58cb62e3f8509250eeb52c22",
+        "c_0e985c66e2e6559ca7d166e6",
+        "c_c14e082770a854e1c37d073c",
+        "c_f139fab58d4d8bea606a4e9e",
+        "c_4a15231624986b73fc78f94e",
+        "c_fe5e8aa23abc38bf61a47bba",
+        "c_cb42aa80d8926cf784fd1b24",
+        "c_75c9ee0595b6fe798173c71b",
+        "c_4ae400f9302a81604d0a3520",
+        "c_97e22be05141741152b7e481",
+        "c_02947e7f4774726afa79b73d",
+        "c_3f3c63be4869074a173ac210",
+        "c_6300a2d3d3c1ff3c21a000fa",
+        "c_36b89e851f150fe76ca4a8bc",
+        "c_22a45fd40834043a0367734a",
+        "c_e6bc2c55c87528d959a9f4d0",
+        "c_499328f351e6a9cafa6adaae",
+        "c_3a8dd277821b06a8105497e6",
+        "c_73d8fed21552487df667b78d",
+        "c_023ec77f93d9cbaa4d475dd8",
+        "c_316fa788d13ab98f8fc8b210",
+        "c_b52057c3b515ca4927d77f00",
+        "c_6f44de7527966865c070a7d0",
+        "c_61eaa9feade656af0b6728e5",
+        "c_2415513521463b82a465cfef",
+        "c_3dfa4105b96c50b782c834c4",
+        "c_c28e2d6a62f89dc3330a772b",
+        "c_0e51fab8d61dfb13b01d2a64"
+      ],
+      "request_root": true,
+      "source_request": "好的，继续。",
+      "source_turn": "msg_f775e857f06b4352954c0b5cbcd97178",
+      "text": "好的，继续。",
+      "verified_limits": [],
+      "withdrawn": false
+    }
+  ],
+  "claims": [],
+  "parts": [
+    {
+      "business_task": {
+        "current_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+        "effective_changes": [],
+        "hypothesis_sets": [],
+        "original_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+        "owner_id": "rq_981955065b221559d789",
+        "prior_tasks": [],
+        "source_changes": [],
+        "source_data_identities": {
+          "M03-source-1": {
+            "ancestor_version_ids": [
+              "dv_30fe290e2f65dd82"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:9fa4270f5c157487874e607626a82d6b2eda636dba8d0d63a21d37d20c1cbff1",
+            "parent_version_ids": [
+              "dv_30fe290e2f65dd82"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:8991a4403be7172d55d5d5727dfa37be4f192bf368eaf8f2948881ca8f4acbe5",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:af0ea95f9b1c3fd821dbf7621d786c8a99f77466b1dc0abb68730a77376bea13",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:6bb37f5e5eeeeb93a0987847ae24818c63370cf1bdf98bad2de2dda11ed6e91b"
+              }
+            ],
+            "version_id": "dv_0c12415eddd3a82b"
+          },
+          "M03-source-2": {
+            "ancestor_version_ids": [
+              "dv_0b0a8558c5fd9a57"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:1b326c882cae0f0d22d557a1405851acb9587b4c2d966f59fe55888b22daaad1",
+            "parent_version_ids": [
+              "dv_0b0a8558c5fd9a57"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:2b19a5727f11f7000a47ea51951e401a725ae66700e390c178a0e24c148f7e73",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:f969c8dff5d4916e10c296c5971ad9444e965f5f6981de72fcababb55620e353",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:068d40b3e7eb0d156ac95f5ba296f42eb741499342c421a1bce793dc77d45b5c"
+              }
+            ],
+            "version_id": "dv_58da1a53668f47df"
+          },
+          "M03-source-3": {
+            "ancestor_version_ids": [
+              "dv_c723371594d7fa1b"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:f7d0b7d9c9ad3a5df3cf1c40853b898f07abbac89303eadba59d8b96975549a0",
+            "parent_version_ids": [
+              "dv_c723371594d7fa1b"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:d5eac08a1e477befc68dbf6f0bb20592dc39c16888da3a2b555d86880ca597c5",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:8789cb9785e3e9f154cd32ba1604880d977dbc0690daeac22e049bccfc1aed1c",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:5926ccd564461e574e3f2735b0d6768dfeba2ce4e62d63815dc0a8ed393ed50c"
+              }
+            ],
+            "version_id": "dv_5e85ae5ba6705ce0"
+          },
+          "M03-source-4": {
+            "ancestor_version_ids": [
+              "dv_7bce159e3230c81d"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:302c0ecf0d38b5254438c365df6ab536b251b1f66cf1f6e6e79bcdbdff0607cd",
+            "parent_version_ids": [
+              "dv_7bce159e3230c81d"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:f48969d8bf9a25715a1de6b29f46d84d1826efa24da273ae565afaf8981fd643",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:75234ff62862fc97450f807c47e127b046383e43f47ab677405586aceb773f2e",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:bc28d85ea0b9f45f101270daf34b6222675e5debc5855501d5d3f0944a1eb8ee"
+              }
+            ],
+            "version_id": "dv_6f8ea59050c4fda9"
+          },
+          "M03-source-5": {
+            "ancestor_version_ids": [
+              "dv_03ed54ba7bb610fa"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:28b0ce137525c495b874149f530193932e5a3169de9c7ca88b50acfc709ffad1",
+            "parent_version_ids": [
+              "dv_03ed54ba7bb610fa"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:7b351249b14a53a7de8991858a4acd210e669c340b8a0abbd4c0fb21fbfd6f33",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:3310e74e6bc359793e87ad253c5b93e4999f351298282b0081edad8a58f982b2",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:317e38faa57e42422c13fa6bd2ee533d28345ad87c626d641393cef418d78e6d"
+              }
+            ],
+            "version_id": "dv_ca92da6b7766acdf"
+          },
+          "M03-source-6": {
+            "ancestor_version_ids": [
+              "dv_c7baa0b9da3f7434"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:03424a61b3c3ff86710e0770a2a064e7bca9369f80decab7eab063053f2977e4",
+            "parent_version_ids": [
+              "dv_c7baa0b9da3f7434"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:0ea9af3beaff03024e6bd713f7ec4bc4565ed72a8cd4490cbb807e63f1223b04",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:346a9a3f9bf3bc795ca9a8146ce2d3ed16fcb83c99a759ad3c6cd735df5f52d9",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:2cb5fbba1176f4bec9c7a63fe2b0285d96b5845a7f2930b231b399e19ee08e85"
+              }
+            ],
+            "version_id": "dv_7bfca237d1cfd004"
+          }
+        }
+      },
+      "kind": "request",
+      "part_id": "request:msg_984f7c4172124779b05f1821dc1a9ce5",
+      "purpose": "request_coverage",
+      "request_root": true,
+      "requirement_ids": [
+        "rq_981955065b221559d789"
+      ],
+      "source_turn": "msg_984f7c4172124779b05f1821dc1a9ce5",
+      "text": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+      "claim_refs": [],
+      "support_refs": []
+    },
+    {
+      "business_task": {
+        "current_request": "好的，继续。",
+        "effective_changes": [],
+        "hypothesis_sets": [],
+        "original_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+        "owner_id": "rq_981955065b221559d789",
+        "prior_tasks": [
+          {
+            "original_request": "请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。",
+            "source_data_identities": {
+              "M03-source-1": {
+                "ancestor_version_ids": [
+                  "dv_30fe290e2f65dd82"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:9fa4270f5c157487874e607626a82d6b2eda636dba8d0d63a21d37d20c1cbff1",
+                "parent_version_ids": [
+                  "dv_30fe290e2f65dd82"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:8991a4403be7172d55d5d5727dfa37be4f192bf368eaf8f2948881ca8f4acbe5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:af0ea95f9b1c3fd821dbf7621d786c8a99f77466b1dc0abb68730a77376bea13",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:6bb37f5e5eeeeb93a0987847ae24818c63370cf1bdf98bad2de2dda11ed6e91b"
+                  }
+                ],
+                "version_id": "dv_0c12415eddd3a82b"
+              },
+              "M03-source-2": {
+                "ancestor_version_ids": [
+                  "dv_0b0a8558c5fd9a57"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:1b326c882cae0f0d22d557a1405851acb9587b4c2d966f59fe55888b22daaad1",
+                "parent_version_ids": [
+                  "dv_0b0a8558c5fd9a57"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:2b19a5727f11f7000a47ea51951e401a725ae66700e390c178a0e24c148f7e73",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:f969c8dff5d4916e10c296c5971ad9444e965f5f6981de72fcababb55620e353",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:068d40b3e7eb0d156ac95f5ba296f42eb741499342c421a1bce793dc77d45b5c"
+                  }
+                ],
+                "version_id": "dv_58da1a53668f47df"
+              },
+              "M03-source-3": {
+                "ancestor_version_ids": [
+                  "dv_c723371594d7fa1b"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:f7d0b7d9c9ad3a5df3cf1c40853b898f07abbac89303eadba59d8b96975549a0",
+                "parent_version_ids": [
+                  "dv_c723371594d7fa1b"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:d5eac08a1e477befc68dbf6f0bb20592dc39c16888da3a2b555d86880ca597c5",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:8789cb9785e3e9f154cd32ba1604880d977dbc0690daeac22e049bccfc1aed1c",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:5926ccd564461e574e3f2735b0d6768dfeba2ce4e62d63815dc0a8ed393ed50c"
+                  }
+                ],
+                "version_id": "dv_5e85ae5ba6705ce0"
+              },
+              "M03-source-4": {
+                "ancestor_version_ids": [
+                  "dv_7bce159e3230c81d"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:302c0ecf0d38b5254438c365df6ab536b251b1f66cf1f6e6e79bcdbdff0607cd",
+                "parent_version_ids": [
+                  "dv_7bce159e3230c81d"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:f48969d8bf9a25715a1de6b29f46d84d1826efa24da273ae565afaf8981fd643",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:75234ff62862fc97450f807c47e127b046383e43f47ab677405586aceb773f2e",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:bc28d85ea0b9f45f101270daf34b6222675e5debc5855501d5d3f0944a1eb8ee"
+                  }
+                ],
+                "version_id": "dv_6f8ea59050c4fda9"
+              },
+              "M03-source-5": {
+                "ancestor_version_ids": [
+                  "dv_03ed54ba7bb610fa"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:28b0ce137525c495b874149f530193932e5a3169de9c7ca88b50acfc709ffad1",
+                "parent_version_ids": [
+                  "dv_03ed54ba7bb610fa"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:7b351249b14a53a7de8991858a4acd210e669c340b8a0abbd4c0fb21fbfd6f33",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:3310e74e6bc359793e87ad253c5b93e4999f351298282b0081edad8a58f982b2",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:317e38faa57e42422c13fa6bd2ee533d28345ad87c626d641393cef418d78e6d"
+                  }
+                ],
+                "version_id": "dv_ca92da6b7766acdf"
+              },
+              "M03-source-6": {
+                "ancestor_version_ids": [
+                  "dv_c7baa0b9da3f7434"
+                ],
+                "expression": "automatic safe type parsing at load",
+                "fingerprint": "sha256:03424a61b3c3ff86710e0770a2a064e7bca9369f80decab7eab063053f2977e4",
+                "parent_version_ids": [
+                  "dv_c7baa0b9da3f7434"
+                ],
+                "role": "analysis",
+                "source_fingerprint": "sha256:0ea9af3beaff03024e6bd713f7ec4bc4565ed72a8cd4490cbb807e63f1223b04",
+                "source_origins": [
+                  {
+                    "file_sha256": "sha256:346a9a3f9bf3bc795ca9a8146ce2d3ed16fcb83c99a759ad3c6cd735df5f52d9",
+                    "kind": "uploaded_file",
+                    "session_id": "d98ee2633b8a",
+                    "source_id": "sha256:2cb5fbba1176f4bec9c7a63fe2b0285d96b5845a7f2930b231b399e19ee08e85"
+                  }
+                ],
+                "version_id": "dv_7bfca237d1cfd004"
+              }
+            },
+            "source_message_ref": "msg_984f7c4172124779b05f1821dc1a9ce5"
+          }
+        ],
+        "source_changes": [],
+        "source_data_identities": {
+          "M03-source-1": {
+            "ancestor_version_ids": [
+              "dv_30fe290e2f65dd82"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:9fa4270f5c157487874e607626a82d6b2eda636dba8d0d63a21d37d20c1cbff1",
+            "parent_version_ids": [
+              "dv_30fe290e2f65dd82"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:8991a4403be7172d55d5d5727dfa37be4f192bf368eaf8f2948881ca8f4acbe5",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:af0ea95f9b1c3fd821dbf7621d786c8a99f77466b1dc0abb68730a77376bea13",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:6bb37f5e5eeeeb93a0987847ae24818c63370cf1bdf98bad2de2dda11ed6e91b"
+              }
+            ],
+            "version_id": "dv_0c12415eddd3a82b"
+          },
+          "M03-source-2": {
+            "ancestor_version_ids": [
+              "dv_0b0a8558c5fd9a57"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:1b326c882cae0f0d22d557a1405851acb9587b4c2d966f59fe55888b22daaad1",
+            "parent_version_ids": [
+              "dv_0b0a8558c5fd9a57"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:2b19a5727f11f7000a47ea51951e401a725ae66700e390c178a0e24c148f7e73",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:f969c8dff5d4916e10c296c5971ad9444e965f5f6981de72fcababb55620e353",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:068d40b3e7eb0d156ac95f5ba296f42eb741499342c421a1bce793dc77d45b5c"
+              }
+            ],
+            "version_id": "dv_58da1a53668f47df"
+          },
+          "M03-source-3": {
+            "ancestor_version_ids": [
+              "dv_c723371594d7fa1b"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:f7d0b7d9c9ad3a5df3cf1c40853b898f07abbac89303eadba59d8b96975549a0",
+            "parent_version_ids": [
+              "dv_c723371594d7fa1b"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:d5eac08a1e477befc68dbf6f0bb20592dc39c16888da3a2b555d86880ca597c5",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:8789cb9785e3e9f154cd32ba1604880d977dbc0690daeac22e049bccfc1aed1c",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:5926ccd564461e574e3f2735b0d6768dfeba2ce4e62d63815dc0a8ed393ed50c"
+              }
+            ],
+            "version_id": "dv_5e85ae5ba6705ce0"
+          },
+          "M03-source-4": {
+            "ancestor_version_ids": [
+              "dv_7bce159e3230c81d"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:302c0ecf0d38b5254438c365df6ab536b251b1f66cf1f6e6e79bcdbdff0607cd",
+            "parent_version_ids": [
+              "dv_7bce159e3230c81d"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:f48969d8bf9a25715a1de6b29f46d84d1826efa24da273ae565afaf8981fd643",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:75234ff62862fc97450f807c47e127b046383e43f47ab677405586aceb773f2e",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:bc28d85ea0b9f45f101270daf34b6222675e5debc5855501d5d3f0944a1eb8ee"
+              }
+            ],
+            "version_id": "dv_6f8ea59050c4fda9"
+          },
+          "M03-source-5": {
+            "ancestor_version_ids": [
+              "dv_03ed54ba7bb610fa"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:28b0ce137525c495b874149f530193932e5a3169de9c7ca88b50acfc709ffad1",
+            "parent_version_ids": [
+              "dv_03ed54ba7bb610fa"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:7b351249b14a53a7de8991858a4acd210e669c340b8a0abbd4c0fb21fbfd6f33",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:3310e74e6bc359793e87ad253c5b93e4999f351298282b0081edad8a58f982b2",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:317e38faa57e42422c13fa6bd2ee533d28345ad87c626d641393cef418d78e6d"
+              }
+            ],
+            "version_id": "dv_ca92da6b7766acdf"
+          },
+          "M03-source-6": {
+            "ancestor_version_ids": [
+              "dv_c7baa0b9da3f7434"
+            ],
+            "expression": "automatic safe type parsing at load",
+            "fingerprint": "sha256:03424a61b3c3ff86710e0770a2a064e7bca9369f80decab7eab063053f2977e4",
+            "parent_version_ids": [
+              "dv_c7baa0b9da3f7434"
+            ],
+            "role": "analysis",
+            "source_fingerprint": "sha256:0ea9af3beaff03024e6bd713f7ec4bc4565ed72a8cd4490cbb807e63f1223b04",
+            "source_origins": [
+              {
+                "file_sha256": "sha256:346a9a3f9bf3bc795ca9a8146ce2d3ed16fcb83c99a759ad3c6cd735df5f52d9",
+                "kind": "uploaded_file",
+                "session_id": "d98ee2633b8a",
+                "source_id": "sha256:2cb5fbba1176f4bec9c7a63fe2b0285d96b5845a7f2930b231b399e19ee08e85"
+              }
+            ],
+            "version_id": "dv_7bfca237d1cfd004"
+          }
+        }
+      },
+      "kind": "request",
+      "part_id": "request:msg_f775e857f06b4352954c0b5cbcd97178",
+      "purpose": "request_coverage",
+      "request_root": true,
+      "requirement_ids": [
+        "rq_1e51bdbf71d00cf3cbe7"
+      ],
+      "source_turn": "msg_f775e857f06b4352954c0b5cbcd97178",
+      "text": "好的，继续。",
+      "claim_refs": [],
+      "support_refs": []
+    }
+  ]
+}

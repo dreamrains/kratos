@@ -24,8 +24,9 @@ class ExplicitAuthorizationTransport:
         from tests.support.execution_authorization import is_authorization_request,authorization_response
         tools=kwargs.get('tools')
         front=is_authorization_request(tools)
-        names={(tool.get('function') or tool)['name'] for tool in tools or []}
-        role='authorization' if front else 'audit' if names=={'submit_review'} else 'main'
+        from data_agent.agent.publication.audit import AUDIT_INSTRUCTIONS
+        system=kwargs['messages'][0]['content']
+        role='authorization' if front else 'audit' if system==AUDIT_INSTRUCTIONS else 'main'
         self.physical_calls.append({'role':role,'stream':bool(kwargs.get('stream')),
                                     'num_retries':kwargs['num_retries']})
         if not front:
@@ -90,6 +91,7 @@ class M05Transport:
         self.audit_requests = []
         self.main_views = []
         self.authorization_requests = []
+        self.rewrite_arguments = []
         self._proposal_faulted = False
 
     def __call__(self, **kwargs):
@@ -98,6 +100,7 @@ class M05Transport:
         text, calls = "", []
         product_contracts = []
         from tests.support.execution_authorization import is_authorization_request,authorization_response
+        from data_agent.agent.publication.audit import AUDIT_INSTRUCTIONS
         if is_authorization_request(kwargs.get('tools')):
             request=json.loads(messages[-1]['content'])
             from copy import deepcopy
@@ -105,8 +108,10 @@ class M05Transport:
             response=authorization_response(request,permitted=_m05_permission_oracle(request))
             calls=[(c.id,c.name,c.arguments) for c in response.tool_calls]
             role='authorization'
-        elif "审核数据相关开放片段" in system:
-            request = json.loads(messages[-1]["content"])
+        elif system == AUDIT_INSTRUCTIONS:
+            assert kwargs.get('response_format')=={'type':'json_object'} and not kwargs.get('tools')
+            from data_agent.agent.publication.review_wire import expand_review_view
+            request = expand_review_view(json.loads(messages[-1]["content"]))
             self.audit_requests.append(request)
             # This is a bounded review replay with independent 12/120 inputs,
             # never a semantic judge or an unconditional all-accept fixture.
@@ -138,7 +143,10 @@ class M05Transport:
                         'support_refs': [ref for ref in decision['evidence_refs'] if ref in part['support_refs']],
                         'reason': 'Fixed original 12/120 retained-content coverage; no natural semantics claim.'}]
             from tests.support.audit_return import document
-            calls = [('review','submit_review', document(request, decisions))]
+            from jsonschema import Draft7Validator
+            wire=document(request, decisions)
+            Draft7Validator(request['response_contract']).validate(wire)
+            text=json.dumps(wire,ensure_ascii=False)
             role = "audit"
         else:
             context = json.loads(system.split("</accepted_answer_contract>\n", 1)[1])
@@ -196,6 +204,8 @@ class M05Transport:
             "offered_tools": list(offered),
             "tools": [c[1] for c in calls], "num_retries": kwargs["num_retries"], "product_contracts": product_contracts})
         raw_calls = [NS(id=cid, function=NS(name=name, arguments=json.dumps(args, ensure_ascii=False))) for cid, name, args in calls]
+        self.rewrite_arguments.extend(call.function.arguments for call in raw_calls
+                                      if call.function.name == 'rewrite_answer')
         if not kwargs.get("stream"):
             return NS(choices=[NS(message=NS(content=text, tool_calls=raw_calls), finish_reason="tool_calls" if calls else "stop")])
         def stream():

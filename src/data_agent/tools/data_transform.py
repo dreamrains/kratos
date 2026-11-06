@@ -57,6 +57,49 @@ def _transform_sources(arguments):
     return list(dict.fromkeys(names))
 
 
+def literal_date_filter_scope(arguments):
+    """Recognize only the actual native inclusive literal date predicate.
+
+    This describes executable parameters. It grants no read, field-risk or
+    business permission and never reads the user's question or a child label.
+    """
+    import ast
+    from datetime import date
+    import re
+    if arguments.get('operation') != 'filter':
+        return None
+    try:
+        condition = _transform_parameters(arguments).get('condition')
+        if not isinstance(condition, str):
+            return None
+        expression = ast.parse(condition, mode='eval').body
+        if not isinstance(expression, ast.BoolOp) or not isinstance(expression.op, ast.And) or len(expression.values) != 2:
+            return None
+        column, bounds = None, {}
+        for part in expression.values:
+            if (not isinstance(part, ast.Compare) or len(part.ops) != 1 or len(part.comparators) != 1
+                    or not isinstance(part.left, ast.Name) or not isinstance(part.comparators[0], ast.Constant)
+                    or type(part.comparators[0].value) is not str):
+                return None
+            if column is None:
+                column = part.left.id
+            if part.left.id != column:
+                return None
+            value = part.comparators[0].value
+            if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value) or date.fromisoformat(value).isoformat() != value:
+                return None
+            key = 'start_date' if isinstance(part.ops[0], ast.GtE) else 'end_date' if isinstance(part.ops[0], ast.LtE) else None
+            if key is None or key in bounds:
+                return None
+            bounds[key] = value
+        if set(bounds) != {'start_date', 'end_date'} or bounds['start_date'] > bounds['end_date']:
+            return None
+        return {'condition': condition, 'date_column': column,
+                'parameters': {**bounds, 'filters': {'date_column': column}}}
+    except (ValueError, TypeError, SyntaxError, RecursionError):
+        return None
+
+
 def _group_aggregate_result(frame, parameters):
     """One producer for original grouped tables and their whole-source facts.
 

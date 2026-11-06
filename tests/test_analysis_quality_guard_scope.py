@@ -1,4 +1,5 @@
 from __future__ import annotations
+from tests.support.publication_runtime import is_publication_review
 
 from types import SimpleNamespace
 
@@ -141,10 +142,14 @@ def test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_ans
     class Recovering(_NativeProductModel):
         attempts=0
         def chat(self,*args,**kwargs):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, *args, **kwargs)
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kwargs.get('tools')):
                 return super().chat(*args,**kwargs)
-            if '审核数据相关开放片段' not in kwargs.get('system',''):
+            if not is_publication_review(kwargs.get('system','')):
                 self.attempts+=1
                 if self.attempts==1:return Response(text='<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="run_python">')
             return super().chat(*args,**kwargs)
@@ -171,7 +176,7 @@ def test_finalization_tool_markup_recovery_is_bounded(engine):
         attempts=0
         def chat(self,**kwargs):
             self.attempts+=1
-            assert '审核数据相关开放片段' not in kwargs.get('system','')
+            assert not is_publication_review(kwargs.get('system',''))
             return Response(text='<｜｜DSML｜｜tool_calls>')
     from tests.support.execution_authorization import FixedAuthorizationClient
     client=Invalid();loop.client=client
@@ -216,10 +221,14 @@ def test_streaming_turn_wraps_up_long_tool_loops(engine,monkeypatch):
     class Model(_NativeProductModel):
         rounds=0
         def chat(self,messages,system='',**kwargs):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kwargs.get('tools'), **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kwargs.get('tools')):
                 return super().chat(messages,system=system,**kwargs)
-            if '审核数据相关开放片段' not in system:
+            if not is_publication_review(system):
                 self.rounds+=1
                 if self.rounds<=2:
                     return Response(tool_calls=[ToolCall('discovery'+str(self.rounds),'tool_search',{'keyword':'describe_dataset' if self.rounds==1 else 'list_data'})])

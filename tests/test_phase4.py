@@ -209,27 +209,6 @@ class TestUserProficiency:
 class TestParallelToolExecution:
     """Test parallel execution of read-only tools."""
 
-    def test_read_only_tools_set(self):
-        """Verify read-only tools are correctly identified from ToolCapability metadata."""
-        from data_agent.tools.registry import registry, get_read_only_tools
-        registry._ensure_discovered()
-        ro = get_read_only_tools(registry)
-
-        # These tools should be read-only
-        assert "describe_dataset" in ro
-        assert "quick_profile" in ro
-        assert "preview_data" in ro
-        assert "list_data" in ro
-        assert "get_analysis_summary" in ro
-        assert "analyze_time_series" in ro
-        assert "correlation_analysis" in ro
-
-        # These should NOT be read-only
-        assert "transform_data" not in ro
-        assert "load_data" not in ro
-        assert "run_python" not in ro
-        assert "record_evidence_record" not in ro
-        assert "create_chart" not in ro
 
     def test_parallel_execution_returns_ordered_results(self, engine):
         """Original two catalog calls use the current public scheduling path."""

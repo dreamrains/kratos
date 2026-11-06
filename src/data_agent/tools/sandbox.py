@@ -21,6 +21,8 @@ import pandas as pd
 
 from data_agent.session.workspace import workspace
 from data_agent.tools.registry import registry
+from data_agent.agent.publication.deliveries import business_scope_schema, validate_business_scope
+from data_agent.agent.publication.contracts import ContractError, encode
 
 
 def _get_dataset(name: str) -> pd.DataFrame | None:
@@ -199,9 +201,29 @@ def _assess_risk(code: str) -> str:
     return "low"
 
 
+def _python_parameter_schema():
+    schema = business_scope_schema()['properties']['parameters']
+    # The output key comes from outputs. Null means no additional scope.
+    schema['properties'].pop('python_output')
+    return dict(schema, type=['object', 'null'])
+
+
+def _python_parameters(value):
+    try:
+        if value is not None and not isinstance(value, dict):
+            raise ValueError('business_parameters must be an object or null')
+        if value is not None and 'python_output' in value:
+            raise ValueError('输出键由 outputs 单独拥有。')
+        params = validate_business_scope({'parameters': value or {}})['parameters']
+        if len(encode(params).encode('utf-8')) > 4096:
+            raise ValueError('business_parameters exceeds 4096 bytes')
+        return params
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ContractError('sandbox_business_parameters', str(exc), path=['business_parameters'],
+                            fault_scope='call', recoverability='correct_proposal') from exc
+
+
 def python_deliveries(context, arguments):
-    from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.deliveries import validate_business_scope
     inputs,outputs=arguments.get('inputs'),arguments.get('outputs')
     if (not isinstance(inputs,list) or not 0<=len(inputs)<=16 or any(not isinstance(n,str) or not n for n in inputs)
             or len(set(inputs))!=len(inputs) or not isinstance(outputs,list) or not 1<=len(outputs)<=32):
@@ -213,8 +235,7 @@ def python_deliveries(context, arguments):
             raise ContractError('python_outputs','Python输出须明确原结果字典键与原产品类型。',recoverability='correct_proposal')
         keys.append(item['key'])
     if len(set(keys))!=len(keys):raise ContractError('python_outputs','Python结果键不能重复。',recoverability='correct_proposal')
-    parameters=arguments.get('business_parameters') or {}
-    if 'python_output' in parameters:raise ContractError('python_parameters','输出键由outputs单独拥有。',recoverability='correct_proposal')
+    parameters = _python_parameters(arguments.get('business_parameters'))
     from data_agent.agent.publication.native import operation_deliveries
     effects=operation_deliveries(context,arguments,'run_python')
     if not inputs:return effects
@@ -238,6 +259,7 @@ def python_deliveries(context, arguments):
         "适用于现有工具无法覆盖的自定义分析需求。"
     ),
     schema_overrides={"timeout": {"minimum": 1, "maximum": 30},
+        'business_parameters': _python_parameter_schema(),
         'inputs':{'type':'array','maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
         'outputs':{'type':'array','minItems':1,'maxItems':32,'items':{'type':'object','additionalProperties':False,
             'required':['key','kind'],'properties':{'key':{'type':'string','minLength':1,'maxLength':128},
@@ -252,18 +274,12 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
     if type(timeout) is not int or not 1 <= timeout <= 30:
         return json.dumps({"error": "timeout 必须是 1 到 30 的整数秒",
                            "error_type": "sandbox_timeout_parameter"}, ensure_ascii=False)
-    python_deliveries(get_current_context(),{'code':code,'inputs':inputs,'outputs':outputs,'timeout':timeout,'purpose':purpose,'business_parameters':business_parameters})
-
-    from data_agent.agent.publication.deliveries import validate_business_scope
-    from data_agent.agent.publication.contracts import encode
     try:
-        if business_parameters is not None and not isinstance(business_parameters,dict): raise ValueError("business_parameters must be an object")
-        parameters=validate_business_scope({"parameters":business_parameters or {}})["parameters"]
-        if len(encode(parameters).encode("utf-8"))>4096: raise ValueError("business_parameters exceeds 4096 bytes")
-    except (ValueError,TypeError,KeyError) as exc:
-        return json.dumps({"error":str(exc),"error_type":"sandbox_business_parameters",
-            "phase":"admission","fault_scope":"call","recoverability":"correct_proposal",
-            "path":["business_parameters"]},ensure_ascii=False)
+        parameters = _python_parameters(business_parameters)
+        python_deliveries(get_current_context(), {'code': code, 'inputs': inputs, 'outputs': outputs,
+            'timeout': timeout, 'purpose': purpose, 'business_parameters': parameters})
+    except ContractError as exc:
+        return json.dumps(exc.as_tool_error(phase='admission'), ensure_ascii=False)
 
     # AST 级别安全检查（替代字符串匹配，防绕过）
     from data_agent.tools._utils import validate_python_code

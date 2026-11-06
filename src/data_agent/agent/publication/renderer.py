@@ -4,7 +4,7 @@ from html import escape
 import json
 from urllib.parse import quote
 
-from .contracts import encode
+from .contracts import ContractError, digest, encode
 
 STATUS_LABELS = {"partial":"部分完成", "not_computed":"未计算", "evidence_insufficient":"证据不足",
                  "needs_confirmation":"需要业务口径确认", "failed":"未完成"}
@@ -155,6 +155,7 @@ def _business_table(claim, context):
         return heading + "\n\n" + _table(["日期范围审计", "记录数"], [[labels.get(k, k), v] for k, v in value.items()])
     if output != "comparison":
         return None
+    from .source_units import comparison_leaf_unit
     dimensions = params["comparison_dimensions"]
     grouped = isinstance(value, list)
     entries = value if grouped else [{"dimension_values":{}, **value}]
@@ -173,11 +174,14 @@ def _business_table(claim, context):
         for groups, item in items:
             group = [groups.get(d) for d in dimensions]
             exact = item["exact_aggregates"]
-            pct = lambda v: "未知" if v is None else str(v) + "%"
+            def percentage(field):
+                value = item.get(field)
+                return ("未知" if value is None else
+                        str(value) + ("%" if comparison_leaf_unit(claim, [metric, field]) == "percent" else ""))
             observation = item["observation"]
-            row = group + [exact.get(a), exact.get(b), exact.get("diff"), pct(item.get("change_pct")), observation[a].get("effective_rows"), observation[b].get("effective_rows")]
+            row = group + [exact.get(a), exact.get(b), exact.get("diff"), percentage("change_pct"), observation[a].get("effective_rows"), observation[b].get("effective_rows")]
             if daily:
-                row += [item.get("daily_avg_a"), item.get("daily_avg_b"), item.get("daily_avg_diff"), pct(item.get("daily_avg_change_pct"))]
+                row += [item.get("daily_avg_a"), item.get("daily_avg_b"), item.get("daily_avg_diff"), percentage("daily_avg_change_pct")]
             rows.append(row)
             for key, label in ((a, "前期"), (b, "后期")):
                 audit = observation[key]
@@ -198,6 +202,28 @@ def _business_table(claim, context):
                       _table(list(dimensions) + ["时段", "分子合计", "分母合计"], operand_rows)]
         parts.extend(_cell(note) for note in dict.fromkeys(notes))
     return "\n\n".join(parts)
+
+
+def _curve_display_scale(claim):
+    display=claim.get('target',{}).get('curve_display',{})
+    scale=display.get('value_scale') if display.get('basis') in {'execution_parameters','plan_declaration'} else None
+    source=claim.get('target',{}).get('source_unit_proof',{})
+    verified=display.get('source_unit_verified') is True or (source.get('verified') is True
+        and claim.get('unit')=={'fraction':'proportion','percentage_points':'percent'}.get(scale))
+    return scale if verified else None
+
+
+def _curve_declared_note(claim):
+    display=claim.get('target',{}).get('curve_display',{})
+    if (_curve_display_scale(claim) is not None or display.get('source_unit_verified') is not False
+            or display.get('basis') not in {'execution_parameters','plan_declaration'}):return ''
+    scale=display.get('value_scale')
+    if scale not in {'fraction','percentage_points'}:return ''
+    path=claim['basis_refs'][0]['result_path'];value=claim['value']
+    values=[row['y'] for row in value] if path==['points'] and isinstance(value,list) else (
+        [value] if len(path)==3 and path[0]=='points' and path[-1]=='y' else [])
+    return ('按参数假设的呈现示例（非观测源单位，原值和单位未知保持）：'+
+        '；'.join(_declared_curve_number(v,scale) for v in values)) if values else ''
 
 
 def _declared_curve_number(value, scale):
@@ -323,6 +349,12 @@ def _observed_date_caption(scope):
 def _scope_caption(claim, context):
     scope = claim["scope"]
     details = [scope["dataset"], scope["population"], scope["grain"]]
+    versions = dict.fromkeys((name, identity['version_id'])
+        for basis in claim.get('basis_refs', [])
+        for name, identity in basis.get('data_identities', {}).items()
+        if identity.get('version_id'))
+    if versions:
+        details.append('来源版本 ' + '、'.join(f'{name} {version}' for name, version in versions))
     time_scope = scope["time_scope"]
     if claim.get("target", {}).get("tool") == "compare_periods":
         time_scope = _period_heading(claim, context, dates_only=True) or time_scope
@@ -358,11 +390,12 @@ def _curve_product_table(claim, context, *, include_context=True):
     value = claim["value"]
     title = {"points": "实际观测", "fits": "拟合模型与误差", "scenarios": "未验证参数情景（未来真实值未知）"}[path[0]]
     display = claim.get("target", {}).get("curve_display", {})
-    scale = display.get("value_scale") if display.get("basis") in {"execution_parameters","plan_declaration"} else None
+    scale = _curve_display_scale(claim)
     if path == ["points"] and scale in {"fraction", "percentage_points"}:
         value = [{**row, "y": _declared_curve_number(row["y"], scale)} for row in value]
     unit = "单位未知" if claim["unit"] is None else _cell(claim["unit"])
     pieces=[title, _structured_tables(value, labels=_CURVE_LABELS, fit_vectors=path == ["fits"])]
+    if _curve_declared_note(claim):pieces.append(_curve_declared_note(claim))
     if include_context:pieces += [_scope_caption(claim, context),unit,"；".join(_cell(v) for v in dict.fromkeys(claim["limitations"]))]
     return "\n\n".join(pieces)
 
@@ -387,11 +420,13 @@ def claim_text(claim, *, context=()):
     source_unit=target.get("source_unit_proof",{})
     literal_unit=source_unit.get("render_as_source_label",False)
     display=target.get("curve_display",{})
-    scale=display.get("value_scale") if display.get("basis") in {"execution_parameters","plan_declaration"} else None
+    scale=_curve_display_scale(claim)
     path=claim["basis_refs"][0]["result_path"]
     if target.get("tool")=="curve_fitting" and path==["sensitivity"]:
         value=claim["value"]
         return _table(["日龄","普通均值（原值）","人数加权均值（原值）","绝对差（原值）"],[[p[k] for k in ("x","ordinary_mean","weighted_mean","absolute_difference")] for p in value["points"]])+"\n\n最大绝对口径敏感性差："+_cell(value["max_absolute_difference"])+"；对应日龄："+_cell(value["max_difference_x"])+"。\n\n"+"；".join(_cell(x) for x in claim["limitations"])
+    if target.get("tool")=="curve_fitting" and _curve_declared_note(claim):
+        return _cell(claim["label"])+"："+_shown_claim_value(claim)+"；单位未知。\n\n"+_curve_declared_note(claim)+"；"+"；".join(_cell(x) for x in claim["limitations"])
     if target.get("tool")=="curve_fitting" and len(path)==3 and path[0]=="points" and path[-1]=="y" and scale in {"fraction","percentage_points"}:
         return _cell(claim["label"])+"："+_cell(_declared_curve_number(claim["value"],scale))+"；"+"；".join(_cell(x) for x in claim["limitations"])
     table = _business_table(claim, context)
@@ -438,7 +473,18 @@ def artifact_text(artifact):
     reference=artifact["path"].replace("\\", "/")
     if not reference.startswith("sessions/"): reference="sessions/"+artifact["session_id"]+"/"+reference
     path = "/api/files/" + quote(reference, safe="/")
-    return "[" + label + "](" + path + ")"
+    link = "[" + label + "](" + path + ")"
+    target = artifact.get("target", {})
+    target = target if isinstance(target, dict) else {}
+    dataset = target.get("dataset")
+    identities = target.get("data_identities")
+    identity = identities.get(dataset) if isinstance(dataset, str) and isinstance(identities, dict) else None
+    if (artifact.get("type") == "chart" and target.get("tool") == "create_chart"
+            and isinstance(dataset, str) and dataset and isinstance(identities, dict)
+            and set(identities) == {dataset} and isinstance(identity, dict)
+            and isinstance(identity.get("version_id"), str) and identity["version_id"].strip()):
+        return "图表数据来源：" + _cell(dataset) + "；数据版本：" + _cell(identity["version_id"]) + "。\n\n" + link
+    return link
 
 
 def hypothesis_text(part, decision):
@@ -495,6 +541,7 @@ class Renderer:
         self._reviewed_text_spans = {}
         self._curve_bundles = {}
         self._curve_spans = {}
+        self._last_text_origin = None
 
     @staticmethod
     def _curve_identity(claim):
@@ -553,19 +600,54 @@ class Renderer:
             disposition="accepted",reason="",start=start,end=end,rendered_text=value))
 
     def add(self, value, *, part_id, kind, ref=None, requirement_ids=(), disposition="accepted", reason="",
-            purpose=None, claim_refs=(), semantic_reviewed=False, source_turns=()):
+            purpose=None, claim_refs=(), semantic_reviewed=False, source_turns=(), text_origin=None):
         self._flush_claims()
         start = end = None
+        origin = None
+        parent_text = None
+        if kind == 'text' and disposition == 'accepted' and value is not None and text_origin:
+            span = text_origin.get('source', text_origin)
+            parent_sha = text_origin.get('parent_sha256', text_origin.get('sha256'))
+            substring_sha = text_origin.get('unit_sha256', text_origin.get('substring_sha256'))
+            if (type(span.get('start')) is not int or type(span.get('end')) is not int
+                    or not 0 <= span['start'] < span['end'] or span['end'] - span['start'] != len(value)
+                    or substring_sha != digest(value) or not parent_sha or not text_origin.get('parent_part_id')):
+                raise ContractError('text_origin', '保留单元的原文位置或摘要无效。')
+            parent_text = text_origin.get('text')
+            if parent_text is not None and (digest(parent_text) != parent_sha
+                    or parent_text[span['start']:span['end']] != value):
+                raise ContractError('text_origin', '保留单元不属于准确原全文。')
+            origin = (text_origin['parent_part_id'], parent_sha, tuple(source_turns), span['start'], span['end'])
         identity = (value,tuple(sorted(set(claim_refs))),tuple(sorted(set(source_turns)))) if kind=="text" and semantic_reviewed and source_turns and value is not None else None
+        if identity is not None and origin is not None:
+            identity += (origin,)
         shared=self._reviewed_text_spans.get(identity) if identity is not None else None
         if shared is not None:
             start,end=shared
+            self._last_text_origin = None
         elif value is not None:
-            start = self._length + (2 if self._pieces else 0)
+            gap = ''
+            if origin is not None and self._last_text_origin is not None and parent_text is not None:
+                gap = parent_text[self._last_text_origin[4]:origin[3]]
+            contiguous = (origin is not None and self._last_text_origin is not None
+                and origin[:3] == self._last_text_origin[:3] and origin[3] >= self._last_text_origin[4]
+                and (origin[3] == self._last_text_origin[4] or parent_text is not None and not gap.strip())
+                and self._last_text_origin[5] == len(self._pieces) - 1)
+            leading = (gap if contiguous else parent_text[:origin[3]]
+                if parent_text is not None and not parent_text[:origin[3]].strip() else '')
+            trailing = (parent_text[origin[4]:] if parent_text is not None
+                and not parent_text[origin[4]:].strip() else '')
+            start = self._length + (0 if contiguous else 2 if self._pieces else 0) + len(leading)
             end = start + len(value)
-            self._pieces.append(value)
-            self._length = end
+            if contiguous:
+                self._pieces[-1] += leading + value + trailing
+            else:
+                self._pieces.append(leading + value + trailing)
+            self._length = end + len(trailing)
+            self._last_text_origin = (*origin, len(self._pieces) - 1) if origin is not None else None
             if identity is not None:self._reviewed_text_spans[identity]=(start,end)
+        else:
+            self._last_text_origin = None
         self.trace.append(dict(part_id=part_id,kind=kind,ref=ref,requirement_ids=list(requirement_ids),
             disposition=disposition,reason=reason,start=start,end=end,rendered_text=value))
         if kind == 'request':
@@ -589,12 +671,15 @@ class Renderer:
         for req,status,missing,coverage,reason in gaps:
             key=(req['source_turn'],req['source_request']) if req.get('source_request') else ('requirement',req['id'])
             groups.setdefault(key,[]).append((req,status,missing,coverage,reason))
-        for group in groups.values():
+        for number,group in enumerate(groups.values(),1):
             first=group[0][0]
             details=list(dict.fromkeys(detail for req,status,missing,coverage,_ in group
                 for detail in _public_gap_details(req,status,missing,coverage)))
             labels='、'.join(dict.fromkeys(STATUS_LABELS[status] for _,status,*_ in group))
-            value=first.get('source_request',first['text'])+'：'+labels+'；'+'；'.join(details)+'。'
+            # Canonical input is preserved in the answer's source snapshot,
+            # not copied as unaudited protocol/instruction text into its body.
+            label=('原请求'+('（'+str(number)+'）' if len(groups)>1 else '')) if first.get('request_root') else first.get('source_request',first['text'])
+            value=label+'：'+labels+'；'+'；'.join(details)+'。'
             span=None
             for req,_,_,_,reason in group:
                 self.add(value if span is None else None,part_id='gap:'+req['id'],kind='gap',ref=req['id'],
@@ -636,13 +721,15 @@ class Renderer:
         rows = []
         for claim, _, _, _, _ in pending:
             display = claim.get("target", {}).get("curve_display", {})
-            scale = display.get("value_scale") if display.get("basis") in {"execution_parameters","plan_declaration"} else None
+            scale = _curve_display_scale(claim)
             path = claim["basis_refs"][0]["result_path"]
             shown = (_declared_curve_number(claim["value"], scale) if claim["value"] is not None and
                      claim.get("target", {}).get("tool") == "curve_fitting" and len(path) == 3 and path[0] == "points" and path[-1] == "y" and scale in {"fraction", "percentage_points"}
                      else _shown_claim_value(claim, for_table=True))
             rows.append([claim["label"], shown])
         table = _table(["指标", "已核值与单位"], rows)
+        notes=list(dict.fromkeys(_curve_declared_note(c) for c,*_ in pending if _curve_declared_note(c)))
+        if notes:table+="\n\n"+"\n\n".join(notes)
         limits = list(dict.fromkeys(first["limitations"]))
         pieces = ([table, _scope_caption(first, context), "\n".join("- " + _cell(v) for v in limits)]
                   if first.get("target", {}).get("tool") == "describe_dataset" else

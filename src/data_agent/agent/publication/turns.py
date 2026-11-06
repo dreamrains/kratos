@@ -11,29 +11,183 @@ from contextvars import ContextVar
 from .contracts import ContractError, SCHEMA, encode, strict_loads
 
 _owner = ContextVar("main_response_owner", default=None)
+_baseline_metadata_owner = ContextVar("selected_baseline_metadata_owner", default=None)
+
+
+def current_baseline_metadata_selection(context=None):
+    """Private metadata-only association, confined to one actual response."""
+    binding = _baseline_metadata_owner.get()
+    if binding is None:
+        return None
+    from data_agent.agent.context import get_current_context
+    import threading
+    import asyncio
+    from data_agent.session.history import load_canonical_history
+    ctx = context or get_current_context()
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:
+        task = None
+    if (ctx is None or id(ctx) != binding['context_identity'] or threading.get_ident() != binding['thread_identity']
+            or id(task) != binding['task_identity'] or ctx.session_id != binding['session_id']
+            or id(ctx.analysis_state) != binding['state_identity']):
+        return None
+    loop, frame = binding['loop'], binding['frame']
+    frame.validate(loop)
+    if load_canonical_history(ctx.session_id).sha256 != binding['history_digest']:
+        raise ContractError('stale_answer_baseline', '选择期间原规范请求已变化。')
+    return deepcopy(binding['proof'])
+
+
+
+def current_baseline_metadata_owner(context=None):
+    """Revalidate the current exact choice at every metadata freshness fence.
+
+    A response-local selector has priority. After it closes, only the CURRENT
+    canonical root's persisted original selection can supply an association;
+    a new request and the active-business cursor cannot inherit this right.
+    """
+    from data_agent.agent.context import get_current_context
+    from data_agent.session.history import load_canonical_history
+    from data_agent.session.public_messages import public_messages
+    from .runtime import _selected_rewrite_basis, read_answer
+    from .requirements import _source
+    from types import SimpleNamespace
+    ctx = context or get_current_context()
+    if ctx is None or ctx.analysis_state is None:
+        return None
+    selected = current_baseline_metadata_selection(ctx)
+    if selected is not None:
+        return selected
+    state = ctx.analysis_state
+    history = load_canonical_history(ctx.session_id)
+    root = current_request_root(state, history.messages)
+    if root is None or not root.get('source_answer_id'):
+        return None
+    proxy = SimpleNamespace(session_id=ctx.session_id, context=ctx)
+    ref = _selected_rewrite_basis(proxy, history, state.answer_requirements)
+    if ref is None:
+        return None
+    answer = read_answer(ctx.session_id, ref)
+    owners = [m for m in public_messages(list(history.messages), ctx.session_id)
+              if m.get('answer_ref') == ref]
+    if len(owners) != 1 or owners[0].get('content') != answer['body']:
+        raise ContractError('answer_baseline', '本次已选原答案没有唯一规范正文归属。')
+    if root.get('source_data_identities') != answer['source_snapshot']['data_identities']:
+        raise ContractError('answer_baseline', '本次已选原答案来源身份登记不一致。')
+    by_id = {r['id']: r for r in state.answer_requirements}
+    source_ids = {r['id'] for r in answer['source_snapshot']['requirements'] if not r['withdrawn']}
+    root_ids = []
+    for source in root.get('context_sources', []):
+        prior = by_id.get(source.get('requirement_id'))
+        if (prior is None or prior['id'] not in source_ids or prior.get('lifecycle_status') != 'active'
+                or not (prior.get('request_root') or prior.get('semantic_kind') == 'result')
+                or any(prior.get(key, {}) != source.get(key) for key in
+                       ('source_message_ref', 'business_scope', 'source_data_identities'))):
+            raise ContractError('answer_baseline', '本次已选原目标已撤回或来源范围变化。')
+        original = _source(history, prior['source_message_ref'])
+        if original[prior['source_start']:prior['source_end']] != prior['original_text']:
+            raise ContractError('answer_baseline', '本次已选原目标的规范原文不可核。')
+        root_ids.append(prior['id'])
+    if not root_ids or len(root_ids) != len(set(root_ids)):
+        raise ContractError('answer_baseline', '本次已选原目标没有唯一有界来源关联。')
+    return {'selection_kind': 'registered', 'session_id': ctx.session_id,
+            'request_id': root['source_message_ref'], 'answer_ref': deepcopy(ref),
+            'root_ids': root_ids, 'data_identities': deepcopy(answer['source_snapshot']['data_identities']),
+            'history_digest': history.sha256, 'requirement_revision': state.requirement_revision}
+
+
+@contextmanager
+def selected_baseline_metadata(loop, frame, baseline, answer_ref):
+    """Associate only this selected historical source; never grant raw access."""
+    import asyncio
+    import threading
+    from .runtime import _baseline_expected_views
+    frame.validate(loop)
+    manifest, _ = _baseline_expected_views(loop, answer_ref)
+    import json
+    if manifest != json.loads(frame.products_json).get('baseline_views', {}).get(baseline['answer_id']):
+        raise ContractError('stale_answer_baseline', '选择的原答案期望与冻结原件不一致。')
+    state = loop.context.analysis_state
+    roots = [r for r in state.answer_requirements if r['id'] in baseline['source_requirement_ids']
+             and r.get('lifecycle_status') == 'active' and (r.get('request_root') or r['semantic_kind'] == 'result')]
+    if not roots:
+        raise ContractError('answer_baseline', '准确原接受对象没有可核活动原目标。')
+    from data_agent.session.history import load_canonical_history
+    from .requirements import _source
+    history = load_canonical_history(loop.session_id)
+    for root in roots:
+        original = _source(history, root['source_message_ref'])
+        if original[root['source_start']:root['source_end']] != root['original_text']:
+            raise ContractError('answer_baseline', '原答案关联的规范原目标不可核。')
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:
+        task = None
+    proof = {'selection_kind': 'response', 'session_id': loop.session_id, 'request_id': frame.request_id,
+             'answer_ref': deepcopy(answer_ref), 'root_ids': [r['id'] for r in roots],
+             'data_identities': deepcopy(baseline['data_identities']), 'history_digest': frame.history_digest}
+    token = _baseline_metadata_owner.set({'context_identity': id(loop.context), 'state_identity': id(state),
+        'thread_identity': threading.get_ident(), 'task_identity': id(task), 'session_id': loop.session_id,
+        'loop': loop, 'frame': frame, 'history_digest': frame.history_digest, 'proof': proof})
+    try:
+        yield deepcopy(proof)
+    except ContractError as error:
+        try:
+            from .runtime import _archive_product_failure
+            if not getattr(error, '_product_view_diagnostic_attempted', False):
+                _archive_product_failure(loop, frame, None, '', error, None, None, None, None,
+                    selection={'metadata_selection': proof, 'workspace_scope': vars(loop.context.workspace_scope)},
+                    stage='selected_metadata_read')
+        except Exception:
+            pass  # Diagnostics cannot mask the original product refusal.
+        raise
+    finally:
+        _baseline_metadata_owner.reset(token)
+
+
 TERMINAL_CHANNEL = 'submit_answer'
 
 
 def terminal_tool_definition(loop=None, *, rewrite=False):
     """The actual terminal business contract, independent of plan stages."""
     string = {'type':'string','minLength':1,'maxLength':12000}
-    properties = {'content': {'type':'array','maxItems':256,'items': {
+    content_item = {
         'type':'object','additionalProperties':False,'required':['purpose','text'],
         'properties':{'purpose':{'enum':['knowledge','interpretation','limitation','conditional_action']},
                       'text':string,
+                      'text_units':{'type':'array','minItems':1,'maxItems':32,
+                          'description':'可选原文Unicode区间[start,end)，顺序完整覆盖非空白正文；每单元保完整前提/否定/AND和停止条件，原一次审核独立去留，不自动切句或改写。',
+                          'items':{'type':'object','additionalProperties':False,'required':['start','end'],
+                              'properties':{'start':{'type':'integer','minimum':0},'end':{'type':'integer','minimum':1}}}},
                       'position':{'enum':['before_products','after_products'],
-                                  'description':'正文在本次已核产品块之前或之后；只控制排版。'}}}}}
+                                  'description':'正文在本次已核产品块之前或之后；只控制排版。'}}}
+    if not rewrite:
+        from .answer_references import run_schema
+        content_item['properties']['runs'] = run_schema()
+        # A product node is an explicit selection, not prose-to-fact inference.
+        # Both selection forms feed the same owner/fresh checks and renderer.
+        content_item.pop('required')
+        content_item['properties']['product'] = {
+            'type':'string','pattern':r'^product_[0-9]+$',
+            'description':'显式选择本次product_slots中的一个产品，沿原产品块呈现真实值/图；不填数值或解释文本。'}
+        content_item['oneOf'] = [
+            {'required':['purpose','text'],'not':{'anyOf':[{'required':['product']},{'required':['runs']}]}},
+            {'required':['purpose','runs'],'not':{'anyOf':[{'required':['product']},{'required':['text']}]}},
+            {'required':['product'],'not':{'anyOf':[{'required':[key]}
+                for key in ('purpose','text','runs','position','text_units')]}}]
+    properties = {'content': {'type':'array','maxItems':256,'items':content_item}}
     required=['content']
     if not rewrite:
         properties['products'] = {'type':'array','uniqueItems':True,'maxItems':2048,
             'items':{'type':'string','pattern':r'^product_[0-9]+$'},
-            'description':'选择本次product_slots中的正文产品；只控制展示，不改变原请求或必要效果。'}
+            'description':'只为原问选需要附加展示的本次product_slots。included_by_default为true的必要结果由宿主交付，可省略，无须再选择或抄写数值。其他可选结果按实际需要选择。不得造槽，选择不改变原义务、范围、方法或权限。'}
     if rewrite:
         properties.update(source_answer={'type':'string','pattern':r'^answer_[0-9]+$'}, audience={'enum':['business','analyst','manager','plain','technical']},
                           scope={'enum':['turn','session']})
         required += ['source_answer','audience','scope']
     return {'name':'rewrite_answer' if rewrite else TERMINAL_CHANNEL,
-            'description':('同源改写明确提供的原接受答案，保留事实、范围与限制。' if rewrite else '提交实质终稿；已核事实由宿主绑定。') + '终稿独立提交，开放内容沿原一次审核。',
+            'description':('同源改写明确提供的原接受答案，保留事实、范围与限制。' if rewrite else '提交解释、额外限制和条件建议。默认产品由宿主发布，可用products或{product:产品槽}附加需要展示的原产品。每个文字节点只有一个purpose和一种文字形态。') + '终稿独立提交，开放内容沿原一次审核。',
             'parameters':{'type':'object','additionalProperties':False,'required':required,'properties':properties}}
 
 
@@ -110,6 +264,31 @@ def prior_request_slots(loop):
     return {'request_'+str(i):row for i,row in enumerate(rows)}
 
 
+def original_request_slots(loop):
+    """Exact old same-business text, without creating an inferred goal graph."""
+    from data_agent.session.history import load_canonical_history
+    from .requirements import _source, selected_business_owners
+    state=loop.context.analysis_state
+    root=current_request_root(state,loop.messages)
+    owners=selected_business_owners(state,[root['id']] if root else [])
+    if len(owners)!=1:return {}
+    business=next(iter(owners))
+    history=load_canonical_history(loop.session_id)
+    rows=[]
+    for req in state.answer_requirements:
+        if (not req.get('request_root') or req.get('lifecycle_status')!='active'
+                or req.get('business_requirement_id')!=business or req['id']==root['id']
+                or req.get('source_answer_id')):continue
+        original=_source(history,req['source_message_ref'])
+        a,b=req['source_start'],req['source_end']
+        if original[a:b]!=req['original_text']:
+            raise ContractError('scope_amendment_origin','旧原请求原文与规范历史不一致。')
+        rows.append({'owner_requirement_id':req['id'],'business_requirement_id':business,
+            'source_message_ref':req['source_message_ref'],'source_start':a,'source_end':b,
+            'original_text':req['original_text']})
+    return {'original_'+str(i):row for i,row in enumerate(rows)}
+
+
 @contextmanager
 def bind_turn_owner(loop, frame):
     token = _owner.set((loop, frame))
@@ -142,6 +321,7 @@ class RequestFrame:
     products_json: str = "{}"
     bindings_json: str = "[]"
     plan_state_json: str = "{}"
+    rules_json: str = "{}"
 
     @classmethod
     def capture(cls, loop, *, tools=None):
@@ -159,7 +339,8 @@ class RequestFrame:
                    encode(sources), encode(view), encode(tools or []), encode(loop._current_method_binding()),
                    encode(source), encode(goals), encode(getattr(loop, '_publication_terminal_products', {})),
                    encode(getattr(loop, '_publication_terminal_requirements', [])),
-                   encode(loop.context.analysis_state.analysis_plan or {}))
+                   encode(loop.context.analysis_state.analysis_plan or {}),
+                   encode(getattr(loop,"_effective_rule_context",{})))
 
     def source_span(self, source_ref=None):
         import json
@@ -174,6 +355,17 @@ class RequestFrame:
             raise ContractError('request_source_ref', '原文引用没有精确的当前消息归属。')
         return span
 
+    def original_span(self, loop, reference):
+        """Resolve only a source actually offered by this current response."""
+        import json
+        self.validate_admission(loop)
+        offered=json.loads(self.view_json).get('original_request_slots',{})
+        row=offered.get(reference) if isinstance(reference,str) else None
+        if row is None or original_request_slots(loop).get(reference)!=row:
+            raise ContractError('scope_amendment_origin','具名变更须选择本次实际提供的同业务旧原请求。',
+                path=['original_ref'],fault_scope='call',recoverability='correct_proposal')
+        return deepcopy(row)
+
     def visible_refs(self):
         import json
         view = json.loads(self.view_json)
@@ -187,9 +379,9 @@ class RequestFrame:
                 visible[row['kind']].append(row['ref'])
         return visible
 
-    def answer_baseline(self, loop, answer_slot):
+    def answer_baseline(self, loop, answer_slot, *, with_products=False):
         import json
-        from .runtime import answer_baselines
+        from .runtime import answer_baselines, _baseline_expected_views, _baseline_product_views, _archive_product_failure, expand_reusable_answer_requirements
         offered = json.loads(self.view_json).get('reusable_answers', [])
         if len({b['answer_id'] for b in offered}) != len(offered):
             raise ContractError('answer_baseline','实际提供的原接受答案身份重复。')
@@ -198,12 +390,38 @@ class RequestFrame:
             raise ContractError('answer_baseline', '改写须选择本次提供的精确原接受答案。',
                 path=['source_answer'], fault_scope='call', recoverability='correct_proposal')
         baseline = candidates[0]
-        sources = loop.context.workspace._publication_source_identities()
-        if any(sources.get(n) != identity for n, identity in baseline['data_identities'].items()):
-            raise ContractError('stale_answer_baseline', '原接受答案的来源版本已变化。')
-        if baseline not in answer_baselines(loop):
-            raise ContractError('stale_answer_baseline', '实际提供的原接受答案已变化或来源不再有效。')
-        return baseline
+        pinned = json.loads(self.products_json).get('baseline_views', {}).get(baseline['answer_id'])
+        try:
+            from .continuation_view import answer_summary
+            fresh = answer_baselines(loop)
+            if 'original_requests' in baseline:
+                exact = [b for b in fresh if answer_summary(b) == baseline]
+                if len(exact) != 1:
+                    raise ContractError('stale_answer_baseline', '本次原答案身份摘要与完整原对象不一致。')
+                baseline = exact[0]
+            else:  # Historical immutable frames retain their original reader.
+                logical = expand_reusable_answer_requirements(json.loads(self.view_json), session_id=loop.session_id)
+                baseline = next(b for i,b in enumerate(logical.get('reusable_answers', [])) if 'answer_'+str(i) == answer_slot)
+            if pinned is None or baseline not in fresh:
+                raise ContractError('stale_answer_baseline', '实际提供的原接受答案已变化或来源不再有效。')
+            manifest, products = _baseline_expected_views(loop, pinned['answer_ref'])
+            if manifest != pinned:
+                raise ContractError('stale_answer_baseline', '准确原答案视图与本次冻结引用不一致。')
+            if with_products:
+                with selected_baseline_metadata(loop, self, baseline, pinned['answer_ref']):
+                    manifest, products = _baseline_product_views(loop, pinned['answer_ref'])
+                    if manifest != pinned:
+                        raise ContractError('stale_answer_baseline', '选择后fresh视图与原期望不一致。')
+        except (ValueError, OSError, KeyError, TypeError) as cause:
+            exc = (cause if isinstance(cause, ContractError) and cause.code == 'stale_answer_baseline'
+                   else ContractError('stale_answer_baseline', '准确原答案原件或完整视图不能重新核定。'))
+            if not getattr(cause, '_product_view_diagnostic_attempted', False):
+                _archive_product_failure(loop, self, None, '', exc, None, None, pinned, None,
+                    selection={'answer_id': baseline['answer_id'], 'answer_ref': (pinned or {}).get('answer_ref')},
+                    stage='selected_baseline', first_error=cause)
+            if exc is cause: raise
+            raise exc from cause
+        return (baseline, products) if with_products else baseline
 
     def prior_request(self,loop,slot,*,business_id):
         import json
@@ -248,6 +466,8 @@ class RequestFrame:
                 or load_canonical_history(loop.session_id).sha256 != self.history_digest):
             raise ContractError("stale_request_frame", "请求期间原消息或需求发生未声明变化。")
         import json
+        if encode(getattr(loop,'_effective_rule_context',{}))!=self.rules_json:
+            raise ContractError('stale_request_rules','主请求实际规则上下文发生变化。')
         current = loop.context.workspace._publication_source_identities()
         if current != json.loads(self.sources_json):
             raise ContractError("stale_request_source", "请求期间来源版本发生变化。")
@@ -303,7 +523,7 @@ class RequestFrame:
         loop._native_admission_state = (self, admission[1][:3] + (encode(expected),), *admission[2:])
 
 
-def ensure_request_root(loop):
+def ensure_request_root(loop, *, consultation_only=False):
     """Retain the original request before any selected child or model call."""
     from data_agent.session.history import load_canonical_history
     from .requirements import ORIGIN
@@ -317,18 +537,36 @@ def ensure_request_root(loop):
     existing = next((r for r in state.answer_requirements if r['id'] == rid), None)
     if existing is None:
         uploads = getattr(loop, '_current_uploads', {})
-        data_context = bool(uploads.get('uploads')) and uploads.get('request_id') in {None, message['request_id']}
+        pending_uploads = None
+        if not consultation_only and uploads.get('uploads') and uploads.get('request_id') is None:
+            # Only real new-root creation claims the ingestion waiting for it.
+            # Rendering, admission retries and same-root resume never rebind it.
+            pending_uploads = deepcopy(uploads)
+            pending_uploads['request_id'] = message['request_id']
+        bound_uploads = pending_uploads if pending_uploads is not None else uploads
+        data_context = bool(bound_uploads.get('uploads')) and bound_uploads.get('request_id') == message['request_id']
         existing = dict(id=rid, original_text=message['content'], semantic_kind='request',
             lifecycle_status='active', origin=ORIGIN, business_scope={}, request_root=True,
             uses_data=data_context,
             source_message_ref=message['request_id'], source_start=0, source_end=len(message['content']),
             source_history_revision=history.revision, source_history_digest=history.sha256)
-        if state.active_business_requirement_id:
-            existing['prior_business_requirement_id']=state.active_business_requirement_id
+        if consultation_only:
+            existing['consultation_only'] = True
+        else:
+            if data_context:
+                from data_agent.agent.local_analysis_permission import bind_analysis_sources
+                sources = bind_analysis_sources(loop, bound_uploads['uploads'], message['content'])
+                if sources:
+                    existing['local_analysis_sources'] = sources
+            if state.active_business_requirement_id:
+                existing['prior_business_requirement_id']=state.active_business_requirement_id
         state.answer_requirements.append(existing)
         state.requirement_revision += 1
         state.save()
-    elif existing['original_text'] != message['content'] or existing['lifecycle_status'] != 'active':
+        if pending_uploads is not None:
+            loop._current_uploads = pending_uploads
+    elif (existing['original_text'] != message['content'] or existing['lifecycle_status'] != 'active'
+            or existing.get('consultation_only', False) != consultation_only):
         raise ContractError('request_origin', '原请求已变化或撤回。')
     loop.context.turn_requirement_ids = list(dict.fromkeys([rid] + list(loop.context.turn_requirement_ids)))
     loop.context.requirement_revision = state.requirement_revision
@@ -349,6 +587,25 @@ def current_request_root(state, messages):
     return roots[0]
 
 
+def finish_consultation_probe(loop, root, *, history_digest, requirement_revision, isolated):
+    """Verify the original request before either outcome of isolated generation."""
+    from data_agent.session.history import load_canonical_history
+    state = loop.context.analysis_state
+    history = load_canonical_history(loop.session_id)
+    if (history.sha256 != history_digest or state.requirement_revision != requirement_revision
+            or current_request_root(state, history.messages) is not root
+            or root.get('uses_data') or root.get('business_requirement_id')
+            or root.get('execution_authorization') or loop.context.turn_receipt_ids):
+        raise ContractError('consultation_scope', '咨询生成期间原请求或执行范围已变化。')
+    if not isolated:
+        return
+    root.pop('prior_business_requirement_id', None)
+    root['consultation_only'] = True
+    state.requirement_revision += 1
+    loop.context.requirement_revision = state.requirement_revision
+    state.save()
+
+
 def current_business_owner(loop):
     """The selected business of this canonical request, independent of intent tags."""
     state = loop.context.analysis_state
@@ -358,7 +615,7 @@ def current_business_owner(loop):
     return next(iter(selected_business_owners(state, [root['id']]).values()), None)
 
 
-def admit_native_call(loop, frame, call, tool, arguments):
+def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparation=None):
     """Bind execution products to the original request, without creating goals."""
     from data_agent.agent.intent import TurnIntent
     from data_agent.session.task_manager import task_manager
@@ -370,6 +627,8 @@ def admit_native_call(loop, frame, call, tool, arguments):
     errors = tool.argument_errors(arguments)
     if errors:
         raise ContractError('invalid_tool_arguments', encode(errors), path=errors[0]['path'], fault_scope='call', recoverability='correct_proposal')
+    from .continuation_view import reject_repeated_calculation
+    reject_repeated_calculation(loop, frame, tool, arguments)
     if tool.name in {'record_evidence_record','propose_hypotheses'} and current_business_owner(loop) is None:
         raise ContractError('business_binding_required', '注解或候选须属于本次已明确选择的真实业务；不能从工具错误创建业务。',
                             fault_scope='call', recoverability='correct_proposal')
@@ -396,8 +655,30 @@ def admit_native_call(loop, frame, call, tool, arguments):
     if metadata_only:
         # Declare the original request's desired transition before dispatch.
         # A failed mutation retains this pending requirement, never a fake effect.
+        input_retirement = None
+        from .native import INPUT_OPERATIONS
+        if tool.name in INPUT_OPERATIONS:
+            # Keep the original permission/frame boundary before retirement.
+            from data_agent.tools.registry import registry
+            from data_agent.agent.execution_authorization import require_tool_permission
+            frame.validate_admission(loop)
+            frame.require_offered_tool(loop, registry, tool.name)
+            require_tool_permission(loop, tool.name, arguments)
         try:
             with task_manager.plan_transaction():
+                if tool.name in INPUT_OPERATIONS:
+                    frame.validate_admission(loop)
+                    scope = loop.context.workspace_scope
+                    if scope is not None and scope.phase not in {'legacy','error'}:
+                        if not callable(on_input_preparation):
+                            raise ContractError('input_transaction_owner', 'Input preparation needs this invocation rollback owner.')
+                        if scope.plan_id and task_manager.get_active_plan_id(loop.session_id, loop.context.project_name or '') != scope.plan_id:
+                            raise ContractError('stale_admission', 'The original task plan changed before input preparation.')
+                        sources = frame.admitted_sources(loop)
+                        input_retirement = loop.prepare_for_bound_upload()
+                        # Same-invocation cleanup only; never a model product,
+                        # receipt field, cache or alternative permission proof.
+                        on_input_preparation(input_retirement, sources)
                 if tool.name in {'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source'}:
                     from data_agent.tools.analysis_flow import _business_owner
                     from .native import operation_spec
@@ -417,11 +698,19 @@ def admit_native_call(loop, frame, call, tool, arguments):
                 loop.context.turn_intent = TurnIntent('directed_analysis', 'clear', 'data_loaded', 'execute', 'guide_analysis')
                 frame._validate_owner(loop)
                 state.save()
-        except Exception:
+        except Exception as error:
+            if getattr(error, 'code', None) == 'input_rollback_conflict':
+                raise  # Never overwrite a successor after compensation refused.
+            # The task transaction restores task files; restore the original
+            # preparation projection/scope too, never a successor projection.
+            if input_retirement is not None:
+                loop.rollback_bound_upload(input_retirement)
             state.__dict__.clear();state.__dict__.update(before)
             loop.context.turn_requirement_ids=previous_ids
             loop.context.turn_intent=previous_intent
             loop.context.requirement_revision=state.requirement_revision
+            if tool.name in INPUT_OPERATIONS:
+                state.save(touch=False)
             raise
         binding = {'requirement_ids': [root['id']], 'required_delivery_ids': [d['id'] for d in outputs],
                    'execution_deliveries': outputs, 'method': tool.name, 'method_parameters': deepcopy(arguments)}
@@ -508,7 +797,7 @@ def admit_native_call(loop, frame, call, tool, arguments):
                 from .requirements import business_input_current
                 if any(not business_input_current(state,business,n,identity) for n,identity in identities.items()):
                     raise ContractError('business_source_binding','计算来源不属于已登记原业务版本；须先沿原业务事务变更。',recoverability='correct_proposal')
-            commit_analysis_plan(plan, dispatch_step_id=step_id)
+            committed = commit_analysis_plan(plan, dispatch_step_id=step_id, _return_plan_locator=True)
             loop.context.turn_requirement_ids = list(dict.fromkeys(previous_ids + [root['id']]))
             loop.context.requirement_revision = state.requirement_revision
             loop.context.turn_intent = TurnIntent('directed_analysis', 'clear', 'data_loaded', 'execute', 'guide_analysis')
@@ -524,6 +813,14 @@ def admit_native_call(loop, frame, call, tool, arguments):
     loop._native_admission_state = (frame, (state.requirement_revision, encode(state.analysis_plan or {}),
         encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']),
         frame.admitted_sources(loop)))
+    locator = committed.get("_plan_artifact_locator")
+    if type(locator) is dict:
+        loop._native_admission_state += ({"_formal_plan_artifact": {
+            "plan_id": committed["plan"]["id"],
+            "plan_sha256": committed["plan"]["plan_sha256"],
+            "step_id": step_id, "method": tool.name,
+            "method_parameters": deepcopy(arguments), "locator": deepcopy(locator),
+        }},)
     suspension = loop._confirm_native_input_fields(tool, arguments, declarations)
     if suspension is not None:
         return suspension
@@ -531,32 +828,59 @@ def admit_native_call(loop, frame, call, tool, arguments):
 
 
 def accept_rewrite(loop, frame, arguments):
-    """Reuse an exact offered accepted object in the original requirement store."""
+    """Fresh qualify first, then apply one staged original-owner transition."""
     from data_agent.agent.intent import TurnIntent
-    baseline = frame.answer_baseline(loop, arguments['source_answer'])
-    state = loop.context.analysis_state
-    roots = [r for r in state.answer_requirements if r['id'] in baseline['source_requirement_ids'] and r.get('lifecycle_status') == 'active' and (r['semantic_kind'] == 'result' or r.get('request_root'))]
-    if not roots:
-        raise ContractError('answer_baseline', '原答案没有当前有效的原目标。')
-    root = ensure_request_root(loop)
-    root.update(uses_data=True, source_answer_id=baseline['answer_id'],
-        source_data_identities=deepcopy(baseline['data_identities']),
-        context_sources=[{'requirement_id':r['id'], **{k:deepcopy(r.get(k,{})) for k in ('source_message_ref','business_scope','source_data_identities')}} for r in roots])
-    # Style is a whole-answer obligation; it does not create four content goals.
-    from .requirements import update_requirements
     from data_agent.session.history import load_canonical_history
-    ids = update_requirements(state, load_canonical_history(loop.session_id), frame.request_id,
-        [{'op':'add','start':0,'end':len(root['original_text']),'kind':'presentation',
-          'presentation_role':'style','presentation_style':arguments['audience'],
-          'presentation_scope':arguments['scope'],'source_answer_id':baseline['answer_id']}],
-        expected_revision=state.requirement_revision)
-    style = next(r for r in state.answer_requirements if r['id'] in ids)
-    style['context_sources'] = deepcopy(root['context_sources'])
-    loop.context.turn_requirement_ids = list(dict.fromkeys([root['id']] + [r['id'] for r in roots] + ids))
-    loop.context.turn_intent = TurnIntent('result_followup', 'clear', 'data_loaded', 'synthesis', 'guide_analysis')
-    loop.context.requirement_revision = state.requirement_revision
-    state.save()
-    loop._prompt_cache_dirty = True
+    from .requirements import update_requirements
+    from copy import copy
+    from data_agent.utils.atomic_files import rollback_atomic_writes
+    # Existing tool writer RLock plus repeated canonical/revision CAS. Public
+    # same-session requests additionally use the existing SessionBusy owner.
+    with loop._tool_lock:
+        frame.validate(loop)
+        state = loop.context.analysis_state
+        baseline, products = frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
+        roots = [r for r in state.answer_requirements if r['id'] in baseline['source_requirement_ids']
+                 and r.get('lifecycle_status') == 'active' and (r.get('request_root') or r['semantic_kind'] == 'result')]
+        if not roots:
+            raise ContractError('answer_baseline', '原答案没有当前有效的原目标。')
+        staged = copy(state)
+        staged.answer_requirements = deepcopy(state.answer_requirements)
+        root = next((r for r in staged.answer_requirements if r.get('request_root')
+                     and r.get('source_message_ref') == frame.request_id), None)
+        if root is None:
+            raise ContractError('request_origin', '改写前没有原规范请求。')
+        root.update(uses_data=True, source_answer_id=baseline['answer_id'],
+            source_data_identities=deepcopy(baseline['data_identities']),
+            context_sources=[{'requirement_id':r['id'], **{k:deepcopy(r.get(k,{})) for k in
+                ('source_message_ref','business_scope','source_data_identities')}} for r in roots])
+        ids = update_requirements(staged, load_canonical_history(loop.session_id), frame.request_id,
+            [{'op':'add','start':0,'end':len(root['original_text']),'kind':'presentation',
+              'presentation_role':'style','presentation_style':arguments['audience'],
+              'presentation_scope':arguments['scope'],'source_answer_id':baseline['answer_id']}],
+            expected_revision=state.requirement_revision)
+        style = next(r for r in staged.answer_requirements if r['id'] in ids)
+        style['context_sources'] = deepcopy(root['context_sources'])
+        new_ids = list(dict.fromkeys([root['id']] + [r['id'] for r in roots] + ids))
+        intent = TurnIntent('result_followup', 'clear', 'data_loaded', 'synthesis', 'guide_analysis')
+        if (encode(staged.answer_requirements) != encode(state.answer_requirements)
+                and staged.requirement_revision == state.requirement_revision):
+            staged.requirement_revision += 1
+        frame.validate(loop)
+        old_requirements, old_revision, old_updated = state.answer_requirements, state.requirement_revision, state.updated_at
+        try:
+            with rollback_atomic_writes():
+                state.answer_requirements = staged.answer_requirements
+                state.requirement_revision = staged.requirement_revision
+                state.save()
+        except BaseException:
+            state.answer_requirements, state.requirement_revision, state.updated_at = old_requirements, old_revision, old_updated
+            raise
+        loop.context.turn_requirement_ids = new_ids
+        loop.context.turn_intent = intent
+        loop.context.requirement_revision = state.requirement_revision
+        loop._prompt_cache_dirty = True
+        return baseline, products
 
 
 def prepare_terminal_draft(loop, response):
@@ -570,6 +894,7 @@ def prepare_terminal_draft(loop, response):
     from .runtime import snapshot_for_turn
     frame = response.request_frame
     frame.validate(loop)
+    loop._publication_rule_context = json.loads(frame.rules_json)
     calls = getattr(response, 'tool_calls', [])
     if not calls:
         raise ContractError('typed_terminal_required', '终稿须通过本次提供的 submit_answer 结构化通道提交，不能从散文提取JSON。')
@@ -595,19 +920,49 @@ def prepare_terminal_draft(loop, response):
     view = json.loads(frame.view_json)
     visible = frame.visible_refs()
     selected = set()
+    rewrite_products = None
+    baseline = None
     slots = view.get('product_slots', {})
+    from .answer_references import (build_reference_catalog, compile_runs, reference_slots,
+                                    resolve_run_slots, terminal_reference_catalog)
+    frozen_products = json.loads(frame.products_json)
+    reference_catalog = build_reference_catalog(
+        [p for cid,p in frozen_products.get('claim', {}).items() if cid in visible.get('claim', [])],
+        product_slots=slots, requirements=json.loads(frame.bindings_json))
+    offered_refs = view.get('answer_references', {})
+    operands = terminal_reference_catalog(reference_catalog)
+    offered_slots = {slot: ref for slot, ref in reference_slots(operands).items()
+                     if offered_refs.get(slot) == operands[ref]}
+    reference_catalog = {ref: reference_catalog[ref] for ref in offered_slots.values()}
+    inline_content = {}
+    for index,item in enumerate(raw['content']):
+        if index in local_errors or 'runs' not in item:
+            continue
+        try:
+            runs = [resolve_run_slots(run, offered_slots) for run in item['runs']]
+            compiled = compile_runs(runs, reference_catalog)
+            if len(compiled['text']) > 12000:
+                raise ContractError('typed_terminal_schema', '引用渲染后的正文超过原长度上限。')
+            inline_content[index] = compiled
+        except ContractError as exc:
+            local_errors[index] = exc
     if call.name == 'rewrite_answer':
-        baseline = frame.answer_baseline(loop, raw['source_answer'])
+        baseline, rewrite_products = accept_rewrite(loop, frame, raw)
         selected = {(p['kind'],p['ref']) for p in baseline['published_products']}
-        accept_rewrite(loop, frame, raw)
+        for kind, rows in rewrite_products.items():
+            visible[kind].extend(rows)
     else:
-        for slot in raw.get('products', []):
+        selections = list(raw.get('products', []))
+        selections.extend(item['product'] for index,item in enumerate(raw['content'])
+                          if index not in local_errors and 'product' in item)
+        for slot in selections:
             if slot not in slots:
                 raise ContractError('request_product_slot', '展示产品未在本次实际请求提供。', path=['products',slot])
             row = slots[slot]
             selected.add((row['kind'],row['ref']))
     introduced = call.name == 'rewrite_answer'
-    snapshot = snapshot_for_turn(loop).as_dict()
+    fresh_snapshot = snapshot_for_turn(loop)
+    snapshot = fresh_snapshot.as_dict()
     requirements = [r for r in snapshot['requirements'] if not r['withdrawn'] and not r.get('answer_constraint')]
     previous = json.loads(frame.bindings_json)
     # Registration may introduce the first direct answer's goals. Otherwise a
@@ -617,22 +972,44 @@ def prepare_terminal_draft(loop, response):
     eligible = {(kind,ref) for req in requirements
         for kind,key in (('claim','claim_ids'),('artifact','artifact_ids'),('effect','effect_ids'))
         for ref in req.get(key,[]) + req.get('product_'+key,[])}
+    from .contracts import claim_is_result_product
+    claim_map = {c['id']:c for c in snapshot['claims']}
+    eligible = {(kind,ref) for kind,ref in eligible if kind!='claim' or
+        any(claim_is_result_product(claim_map.get(ref),req) for req in requirements)}
     if not selected.issubset(eligible):
         raise ContractError('request_product_owner', '展示产品不属于本次原请求的有效来源与业务。')
     frozen = json.loads(frame.products_json)
     fresh = {kind: {p['id']: p for p in snapshot[key]} for kind, key in
              (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
+    verified = set()
     def require_product(kind, ref):
+        if (kind, ref) in verified:
+            return
         if ref not in visible.get(kind, []):
             raise ContractError('request_product_view', '宿主必答产品与实际请求视图不一致。', path=[kind, ref])
-        if ref not in fresh[kind] or frozen.get(kind, {}).get(ref) != fresh[kind][ref]:
-            raise ContractError('stale_terminal_product', '产品原件、版本、范围或证明在请求期间变化。')
+        expected = (rewrite_products[kind][ref] if rewrite_products is not None and ref in rewrite_products[kind]
+                    else frozen.get(kind, {}).get(ref))
+        if ref not in fresh[kind] or expected != fresh[kind][ref]:
+            from .runtime import _archive_product_failure
+            exc = ContractError('stale_terminal_product', '产品原件、版本、范围或证明在请求期间变化。')
+            _archive_product_failure(loop, frame, loop._publication_runtime[1], encode(raw), exc, kind, ref,
+                expected, fresh[kind].get(ref), selection={'answer_id': baseline['answer_id'],
+                    'manifest': frozen.get('baseline_views', {}).get(baseline['answer_id'])} if baseline else None,
+                stage='terminal_product')
+            raise exc
+        verified.add((kind, ref))
     sections, product_sections = [], {}
     for requirement in requirements:
         has_product = False
+        prior = requirement.get('prior_delivery', {}).get('products', {})
         for kind, key in (('claim', 'claim_ids'), ('artifact', 'artifact_ids'), ('effect', 'effect_ids')):
-            for ref in dict.fromkeys(requirement.get(key, []) +
+            needed = [] if requirement.get('inherited_answer') else [r for r in requirement.get(key, [])
+                                                                     if r not in prior.get(kind, ())]
+            for ref in dict.fromkeys(needed +
+                    [r for r in requirement.get(key, []) if (kind,r) in selected] +
                     [r for r in requirement.get('product_'+key, []) if (kind,r) in selected]):
+                if kind=='claim' and not claim_is_result_product(claim_map.get(ref),requirement):
+                    raise ContractError('request_product_owner', '该引用不具备当前原需求的正式产品资格。')
                 require_product(kind, ref)
                 has_product = True
                 # The same immutable product can satisfy the result and its
@@ -647,20 +1024,48 @@ def prepare_terminal_draft(loop, response):
     owner = answer_owner(requirements, frame.request_id)
     offered_owner = answer_owner(previous, frame.request_id)
     offered_context = {'text':offered_owner['source_request'],
-                       'claim_refs':offered_owner.get('context_claim_ids',offered_owner['claim_ids'])}
+                       'claim_refs':[ref for ref in offered_owner.get('context_claim_ids',offered_owner['claim_ids'])
+                                     if ref in frame.visible_refs()['claim']]}
     if view.get('answer_request') != offered_context:
         raise ContractError('request_context_view', '实际投递的原请求回答范围与宿主冻结绑定不一致。')
-    supported = [] if view.get('model_view_issue') else owner.get('context_claim_ids', owner['claim_ids'])
+    supported = ([] if view.get('model_view_issue') else [ref for ref in
+        owner.get('context_claim_ids', owner['claim_ids']) if ref in visible['claim']])
     if not set(supported).issubset(visible['claim']):
         raise ContractError('request_context_view', '当前回答范围引用未投递的事实。')
+    for ref in supported:
+        require_product('claim', ref)
     ids = [owner['id']]
+    if baseline is not None:
+        # Only this admitted rewrite payload belongs to its exact new style
+        # owner. Unrelated text in this turn does not acquire that association.
+        for requirement in requirements:
+            style = requirement.get('answer_style', {})
+            if (requirement.get('source_turn') == frame.request_id
+                    and style.get('source_answer_id') == baseline['answer_id']
+                    and style.get('scope') == raw['scope']
+                    and style.get('style') == raw['audience']):
+                ids.extend([requirement['id']] + style['source_requirement_ids'])
+        ids = list(dict.fromkeys(ids))
     issues = []
     preceding, following = [], []
     for index, item in enumerate(raw['content']):
         try:
             if index in local_errors:
                 raise local_errors[index]
+            if 'product' in item:
+                continue  # Already selected; the original product block owns rendering.
             refs = supported
+            compiled = inline_content.get(index)
+            rendered_text = compiled['text'] if compiled else item['text']
+            if compiled and not set(compiled['claim_refs']).issubset(supported):
+                raise ContractError('unbound_text_claim', '行内引用不属于当前原问的已核证据。')
+            if 'text_units' in item:
+                from .contracts import text_unit_spans
+                spans = text_unit_spans(rendered_text,item['text_units'])
+                if compiled:
+                    from .answer_references import slice_host_bindings
+                    for span in spans:
+                        slice_host_bindings(rendered_text,compiled['host_bindings'],span['start'],span['end'])
         except ContractError as exc:
             # No guessed binding or reference repair. The original publisher
             # owns partial delivery, rejected parts and unmet obligations.
@@ -669,15 +1074,17 @@ def prepare_terminal_draft(loop, response):
                      'submitted_part': deepcopy(item)}
             issues.append(issue)
             continue
-        # A reference to an offered but now changed proof is global, not a
-        # locatable model mistake; it must never enter partial publication.
-        for ref in refs: require_product('claim', ref)
         target = preceding if item.get('position') == 'before_products' else following
         target.append({'requirement_ids': ids, 'parts': [{'kind': 'text',
-            'purpose': item['purpose'], 'text': item['text'], 'claim_refs': refs}]})
+            'purpose': item['purpose'], 'text': rendered_text, 'claim_refs': refs,
+            **({'host_bindings':deepcopy(compiled['host_bindings']),
+                'inline_claim_refs':list(compiled['selected_claim_refs'])} if compiled else {}),
+            **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]})
     sections = preceding + sections + following
+    if sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'])>256:
+        raise ContractError('parts_size','展开原文单元后仍须遵守原256节点上限。')
     from .contracts import PreparedDraft
     return PreparedDraft(encode({'schema': SCHEMA, 'sections': sections, 'issues': issues,
         'submission_trace': {'raw_arguments': original if isinstance(original,str) else encode(call.arguments),
                              'execution_progress': response.text}}),
-                         loop._publication_runtime[1].digest)
+                         fresh_snapshot.digest, snapshot=fresh_snapshot)

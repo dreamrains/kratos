@@ -1,4 +1,5 @@
 """Window04 failures at their existing interfaces; all transport is offline."""
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
 import json
 from types import SimpleNamespace
@@ -55,11 +56,11 @@ def test_same_archived_early_range_is_not_summarized_again(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("envelope", ["bare", "fence", "crlf", "oversize", "prose", "two_fences", "duplicate", "wrong_digest"])
 def test_audit_accepts_only_one_whole_json_envelope(envelope):
-    from data_agent.agent.publication.audit import review_parts,admit_review,_audit_document
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA,review_parts,admit_review,review_frame,_audit_document
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.llm.client import Response,ToolCall
+    from data_agent.llm.client import Response,bind_request_frame,bind_request_purpose
     from tests.support.audit_return import document
-    request = {"snapshot_digest":"snapshot", "draft_digest":"draft", "claims":[],
+    request = {"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":"snapshot", "draft_digest":"draft", "claims":[],
         "requirements":[{"id":"rq","claim_ids":[]}], "parts":[{
         "part_id":"p", "kind":"text", "text":"Bound explanation", "requirement_ids":["rq"], "claim_refs":[]} ]}
     row={"part_id":"p", "disposition":"accept", "reason":"Bound explanation", "evidence_refs":["rq"]}
@@ -90,9 +91,12 @@ def test_audit_accepts_only_one_whole_json_envelope(envelope):
     actual_request=deepcopy(request)
     if envelope=='wrong_digest':actual_request['draft_digest']='different_current_draft'
     calls=[]
+    frame=review_frame(request)
+    with bind_request_purpose('publication_review'),bind_request_frame(frame):
+        returned=Response(text=args)
     def audit(_request):
         calls.append(_request)
-        return admit_review(request,Response(tool_calls=[ToolCall('review','submit_review',payload,raw_arguments=args)]))
+        return admit_review(request,returned,expected_frame=frame)
     decisions,status=review_parts(actual_request,audit)
     assert len(calls)==1
     assert (decisions['p']['disposition'],status)==(('accept','reviewed') if envelope in {'bare','crlf'} else ('unassessed','unavailable'))
@@ -119,7 +123,7 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
         rows[1]['source_request']='另一次原请求：只给一个补证动作'
     snap = HostSnapshot.freeze(session_id="offline",turn_id="t",history_revision=4,requirement_revision=1,
         mode="analysis",requirements=rows,claims=[],artifacts=[],data_identities={})
-    draft = encode({"schema":"answer_bindings.v3","sections":[
+    draft = encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[
         {"requirement_ids":[ids[0]],"parts":[{"kind":"text","purpose":"limitation","text":"当前缺少原始文件。","claim_refs":[]}]},
         {"requirement_ids":[ids[1]],"parts":[{"kind":"text","purpose":"conditional_action","text":"请上传该原始文件后再计算。","claim_refs":[]}]}]})
     calls = []

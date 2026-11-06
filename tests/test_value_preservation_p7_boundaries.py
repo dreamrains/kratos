@@ -3,6 +3,7 @@
 These exercise real host gates with structured fixtures, not a browser or a
 Provider. Keep the expected safety behavior when repairing the implementation.
 """
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
 import hashlib
 import json
@@ -61,7 +62,7 @@ def _p7_source_answer(snapshot,text,reject):
         calls.append(q)
         from tests.support.audit_return import bind,document
         return bind(q,document(q,[{"part_id":part["part_id"],"disposition":"reject" if reject else "accept","reason":"frozen original source/window oracle","evidence_refs":part.get("support_refs") or part["requirement_ids"]+part["claim_refs"]} for part in q["parts"]]))
-    answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":"answer_bindings.v3","sections":section})).as_dict()
+    answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":section})).as_dict()
     assert len(calls)==1 and answer["source_snapshot"]["claims"]==host["claims"]
     if reject:
         assert text not in answer["body"]
@@ -186,7 +187,7 @@ def test_p7r1_same_name_different_ranges_treated_ambiguous(engine):
     assert not any(c["basis_refs"][0]["receipt_id"]==old_rid for c in snapshot.as_dict()["claims"])
     assert not any(c["basis_refs"][0]["result_path"]==["points",29,"y"] for c in snapshot.as_dict()["claims"])
     row=snapshot.as_dict()["requirements"][0]
-    answer=PublicationService(snapshot).publish(encode({"schema":"answer_bindings.v3",
+    answer=PublicationService(snapshot).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
         "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"claim","ref":"old-same-name-D30"}]}]})).as_dict()
     assert any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
 

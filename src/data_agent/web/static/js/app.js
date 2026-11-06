@@ -11,6 +11,7 @@ function chatApp() {
             return s ? (s.summary || s.session_id) : this.currentSessionId;
         },
         currentSessionId: null,
+        _sessionViewGeneration: 0,
         sessionReadOnly: false,
         inputText: '',
         isUploading: false,
@@ -130,6 +131,14 @@ function chatApp() {
                 isCompact: false,
                 activeSteps: [],
                 _interrupted: false,
+                runGeneration: 0,
+                _localStreamActive: false,
+                _localRunId: null,
+                _historyRunKey: null,
+                _historyRevision: null,
+                _snapshotGeneration: 0,
+                readOnly: false,
+                _interruptPending: false,
             };
         },
 
@@ -150,6 +159,7 @@ function chatApp() {
             s.tokenPct = this.tokenPct;
             s.tokenSupported = this.tokenSupported;
             s.isCompact = this.isCompact;
+            s.readOnly = this.sessionReadOnly;
         },
 
         // Restore reactive properties from per-session state
@@ -160,6 +170,7 @@ function chatApp() {
             this.tokenPct = s.tokenPct;
             this.tokenSupported = s.tokenSupported;
             this.isCompact = s.isCompact;
+            this.sessionReadOnly = s.readOnly === true;
         },
 
         _syncSessionUrl(sessionId) {
@@ -250,6 +261,12 @@ function chatApp() {
                 if (!document.hidden && this.currentSessionId) {
                     this.loadTasks();
                     this.loadSessionArtifacts();
+                    const sid = this.currentSessionId;
+                    const state = this._getSessionState(sid);
+                    // A focus refresh also sees history-only changes (such as
+                    // compaction) that do not create a new execution turn.
+                    void this._loadObservedSession(sid, state, state._serverRun || null)
+                        .catch(() => {}).finally(() => this._watchRunState(sid, state));
                 }
             });
         },
@@ -947,6 +964,8 @@ function chatApp() {
         async newSession() {
             if (this.isLoading && !confirm('任务正在运行，确认新建会话？')) return;
             this._saveCurrentState();
+            this._stopRunObserver(this.currentSessionId);
+            this._sessionViewGeneration += 1;
             this.currentSessionId = null;
             this.sessionReadOnly = false;
             this._trustRequestGeneration += 1;
@@ -967,10 +986,13 @@ function chatApp() {
         async switchSession(sessionId) {
             if (sessionId === this.currentSessionId) {
                 this._syncSessionUrl(sessionId);
+                this._watchRunState(sessionId, this._getSessionState(sessionId));
                 return;
             }
             // Save current session state (allows background SSE to keep running)
             this._saveCurrentState();
+            this._stopRunObserver(this.currentSessionId);
+            const viewGeneration = ++this._sessionViewGeneration;
             this.currentSessionId = sessionId;
             this._trustRequestGeneration += 1;
             this.trustView = null;
@@ -981,45 +1003,21 @@ function chatApp() {
             this.activeProjectName = '';
             this.lastWorkbenchResult = null;
 
-            // Load fresh data from backend if not already loaded
             const state = this._getSessionState(sessionId);
-            if (state.turns.length === 0) {
-                try {
-                    const res = await fetch(`/api/sessions/${sessionId}`);
-                    const data = await res.json();
-                    if (data.messages) {
-                        state.turns = this._reconstructTurns(data.messages);
-                        this.turns = state.turns;
-                    }
-                    this.activeProjectName = data.project_name || '';
-                    if (data.token_usage) {
-                        state.tokenPct = data.token_usage.pct || 0;
-                        state.tokenSupported = true;
-                    } else {
-                        state.tokenPct = 0;
-                        state.tokenSupported = false;
-                    }
-                    this.tokenPct = state.tokenPct;
-                    this.tokenSupported = state.tokenSupported;
-                    this.connectionError = '';
-                } catch {
-                    this.connectionError = '加载会话失败';
+            // Cached history is not current history. One public snapshot owns
+            // both saved replies and confirmation recovery, unless local SSE
+            // still owns this session's in-progress reply.
+            const sess = this.sessions.find(s => s.session_id === sessionId);
+            this.activeProjectName = sess?.project_name || '';
+            if (!state._localStreamActive) {
+                try { await this._loadObservedSession(sessionId, state); }
+                catch {
+                    if (this.currentSessionId === sessionId && this._sessionViewGeneration === viewGeneration)
+                        this.connectionError = '加载会话失败';
                 }
-            } else {
-                // Find activeProjectName from sessions list
-                const sess = this.sessions.find(s => s.session_id === sessionId);
-                if (sess) this.activeProjectName = sess.project_name || '';
             }
-            try {
-                const confirmationRes = await fetch(`/api/sessions/${sessionId}`);
-                const data = await confirmationRes.json();
-                this.sessionReadOnly = data.read_only === true;
-                this._applyRunState(sessionId, state, data.run_state || {});
-                if (state.isLoading) this._watchRunState(sessionId, state);
-                const activeConfirmation = this._confirmationFromPayload(data.active_confirmation);
-                this._restoreActiveConfirmation(state, activeConfirmation);
-                this.turns = state.turns;
-            } catch {}
+            if (this.currentSessionId !== sessionId || this._sessionViewGeneration !== viewGeneration) return;
+            this._watchRunState(sessionId, state);
             await Promise.all([
                 this.loadAnalysisState(sessionId),
                 this.loadTrustView(sessionId),
@@ -1034,6 +1032,7 @@ function chatApp() {
             const res = await fetch(`/api/sessions/${sessionId}`, { method: 'DELETE' });
             // Immediately remove from local sessions array for instant UI update
             this.sessions = this.sessions.filter(s => s.session_id !== sessionId);
+            this._stopRunObserver(sessionId);
             delete this._sessionStates[sessionId];
             if (this.currentSessionId === sessionId) {
                 this.currentSessionId = null;
@@ -1265,6 +1264,19 @@ function chatApp() {
                     this.trustLoading = false;
                 }
             }
+        },
+
+        inflightReply(turn) {
+            const state = this._sessionStates[this.currentSessionId];
+            const reply = this.trustView?.inflight_reply;
+            if (!reply || !state || state.runStatus !== 'running' || state.runId !== reply.turn_id) return '';
+            return state.turns.at(-1) === turn && !turn.replyId && !turn.content ? reply.content : '';
+        },
+
+        renderInflightReply(turn) {
+            return this.renderMarkdown(this.inflightReply(turn), {
+                acceptedChartArtifacts: this.trustView?.inflight_reply?.artifacts || [],
+            });
         },
 
         async _refreshCompletedSession(sessionId) {
@@ -1626,7 +1638,10 @@ function chatApp() {
             state._interrupted = false;
             state.runStatus = 'running';
             state.runId = null;
+            state._localRunId = null;
             state.runGeneration = (state.runGeneration || 0) + 1;
+            state._localStreamActive = true;
+            state._historyRunKey = null;
             state.isLoading = true;
             const runGeneration = state.runGeneration;
             this._trustRequestGeneration += 1;
@@ -1693,6 +1708,7 @@ function chatApp() {
                 this.connectionError = e.message;
             } finally {
                 if (state.runGeneration !== runGeneration) return;
+                state._localStreamActive = false;
                 if (!['running', 'cancelling'].includes(state.runStatus)) {
                     state.isLoading = false;
                     if (this.currentSessionId === completedSessionId) {
@@ -1703,6 +1719,7 @@ function chatApp() {
                 await this.loadSessions();
                 await this.loadTasks();
                 if (completedSessionId === this.currentSessionId) {
+                    this._watchRunState(completedSessionId, state, state.isLoading);
                     await Promise.all([
                         this.loadAnalysisState(completedSessionId),
                         this.loadSessionArtifacts(completedSessionId),
@@ -1814,7 +1831,10 @@ function chatApp() {
             state._interrupted = false;
             state.runStatus = 'running';
             state.runId = null;
+            state._localRunId = null;
             state.runGeneration = (state.runGeneration || 0) + 1;
+            state._localStreamActive = true;
+            state._historyRunKey = null;
             state.isLoading = true;
             const runGeneration = state.runGeneration;
             this._trustRequestGeneration += 1;
@@ -1887,6 +1907,7 @@ function chatApp() {
                 }
             } finally {
                 if (state.runGeneration !== runGeneration) return;
+                state._localStreamActive = false;
                 state._resuming = false;
                 if (!['running', 'cancelling'].includes(state.runStatus)) {
                     state.isLoading = false;
@@ -1898,6 +1919,7 @@ function chatApp() {
                 await this.loadSessions();
                 await this.loadTasks();
                 if (completedSessionId === this.currentSessionId) {
+                    this._watchRunState(completedSessionId, state, state.isLoading);
                     await Promise.all([
                         this.loadAnalysisState(completedSessionId),
                         this.loadSessionArtifacts(completedSessionId),
@@ -1969,6 +1991,8 @@ function chatApp() {
             const state = this._getSessionState(this.currentSessionId);
             const sid = this.currentSessionId;
             state._interrupted = true;
+            state._interruptPending = true;
+            state._snapshotGeneration += 1;
             state.runStatus = 'cancelling';
             state.isLoading = true;
             this.isLoading = true;
@@ -1980,27 +2004,48 @@ function chatApp() {
                     body: JSON.stringify({ session_id: sid }),
                 });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                this._watchRunState(sid, state);
             } catch (error) {
                 this.connectionError = `停止请求未确认：${error.message}`;
+            } finally {
+                state._interruptPending = false;
                 this._watchRunState(sid, state);
             }
         },
 
         _applyRunState(sid, state, run) {
-            if (state.runId && run.turn_id && state.runId !== run.turn_id) return;
-            if (run.turn_id) state.runId = run.turn_id;
+            // A live local POST/SSE owns its reply and generation. An observer
+            // owns only a server snapshot, whose turn may legitimately advance.
+            if (state._localStreamActive || state._interruptPending || (run.session_id && run.session_id !== sid)) return false;
+            state._serverRun = run;
+            state.runId = run.turn_id || null;
             state.runStatus = run.status || 'idle';
             state.isLoading = ['running', 'cancelling'].includes(state.runStatus);
-            const activeTurn = state.turns[state.turns.length - 1];
-            if (activeTurn?.role === 'assistant') activeTurn.isResponding = state.isLoading;
+            let activeTurn = state.turns[state.turns.length - 1];
+            if (state.isLoading && (!activeTurn || activeTurn.role !== 'assistant' || activeTurn.replyId)) {
+                activeTurn = {role: 'assistant', content: '', toolCalls: [], artifacts: [], confirmation: null,
+                    isThinking: true, isResponding: true, _observedRun: state.runId};
+                state.turns.push(activeTurn);
+            }
+            if (activeTurn?.role === 'assistant' && !activeTurn.replyId) {
+                activeTurn.isResponding = state.isLoading;
+                activeTurn.isThinking = state.isLoading;
+                activeTurn.thinkingText = state.runStatus === 'cancelling'
+                    ? '正在停止，请等待后台请求退出…' : '后台任务正在运行…';
+            }
             const notice = run.notice || ({
                 failed: '**执行失败：** 本轮分析未完成。',
                 cancelled: '**已停止：** 本轮执行已取消，未完成的分析不代表有效结论。',
                 unknown: '执行终态尚未确认，请勿将本轮视为分析完成。',
             }[state.runStatus] || '');
+            // Runtime status never edits the body of an accepted, identified
+            // answer. A new run's failure/unknown notice is a separate turn.
+            if (notice && activeTurn?.replyId && !activeTurn.content.includes(notice)) {
+                state.turns.push({role: 'assistant', content: '', toolCalls: [], artifacts: [],
+                    confirmation: null, isThinking: false, isResponding: false});
+            }
             this._appendExecutionNotice(state, notice);
             if (this.currentSessionId === sid) this.isLoading = state.isLoading;
+            return true;
         },
 
         _appendExecutionNotice(state, notice) {
@@ -2016,42 +2061,127 @@ function chatApp() {
             turn.executionStatus = state.runStatus;
         },
 
-        _watchRunState(sid, state) {
-            if (!sid || sid === '_pending_' || state._runWatcher) return;
-            // Poll only an acknowledged active/uncertain run. This restores
-            // lifecycle after disconnect; it never reloads to hide a failed check.
-            state._runWatcher = true;
+        _runStateKey(run = {}) {
+            return JSON.stringify([run.turn_id || null, run.status || 'idle', run.updated_at || null,
+                run.history_revision ?? null]);
+        },
+
+        _observationIsCurrent(sid, state, generation, viewGeneration) {
+            return this.currentSessionId === sid && this._sessionStates[sid] === state
+                && this._sessionViewGeneration === viewGeneration
+                && (state.runGeneration || 0) === generation && !state._localStreamActive && !state._interruptPending;
+        },
+
+        async _loadObservedSession(sid, state, observedRun = null) {
             const generation = state.runGeneration || 0;
-            const poll = async () => {
-                try {
-                    const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/run-state`);
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const run = await res.json();
-                    if ((state.runGeneration || 0) !== generation) { state._runWatcher = false; return; }
-                    this._applyRunState(sid, state, run);
-                    if (!state.isLoading) {
-                        state._runWatcher = false;
-                        if (this.currentSessionId === sid) {
-                            const snapshot = await fetch(`/api/sessions/${encodeURIComponent(sid)}`);
-                            if (!snapshot.ok) throw new Error(`HTTP ${snapshot.status}`);
-                            const data = await snapshot.json();
-                            if (this.currentSessionId === sid && data.messages) {
-                                state.turns = this._reconstructTurns(data.messages);
-                                this._applyRunState(sid, state, data.run_state || run);
-                                this._restoreActiveConfirmation(state, this._confirmationFromPayload(data.active_confirmation));
-                                this.turns = [...state.turns];
-                            }
-                            await this._refreshCompletedSession(sid);
-                            await Promise.all([this.loadTasks(), this.loadAnalysisState(sid), this.loadSessionArtifacts(sid)]);
-                        }
-                        return;
-                    }
-                } catch (error) {
-                    if (this.currentSessionId === sid) this.connectionError = `执行状态暂不可用：${error.message}`;
+            const viewGeneration = this._sessionViewGeneration;
+            const requestGeneration = ++state._snapshotGeneration;
+            if (!this._observationIsCurrent(sid, state, generation, viewGeneration)) return false;
+            const response = await fetch(`/api/sessions/${encodeURIComponent(sid)}`);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            if (!this._observationIsCurrent(sid, state, generation, viewGeneration)
+                || state._snapshotGeneration !== requestGeneration) return false;
+            if ((data.session_id && data.session_id !== sid) || !Array.isArray(data.messages)) return false;
+            const revision = Number.isInteger(data.history_revision) ? data.history_revision : null;
+            if (revision !== null && state._historyRevision !== null && revision < state._historyRevision) return false;
+            const historyChanged = revision === null || revision !== state._historyRevision;
+            // Reconstruct from public messages even at an unchanged revision:
+            // transient progress/confirmation placeholders are not saved replies.
+            state.turns = this._reconstructTurns(data.messages);
+            state._historyRevision = revision;
+            // If run-state A raced with snapshot B, adopt B now but mark only A
+            // read. The next cheap poll reads B's history once, after B began.
+            // This also covers history-read -> run-state-read inside GET session.
+            state._historyRunKey = observedRun ? this._runStateKey(observedRun) : null;
+            this.sessionReadOnly = data.read_only === true;
+            state.readOnly = this.sessionReadOnly;
+            this.activeProjectName = data.project_name || '';
+            state.tokenPct = data.token_usage?.pct || 0;
+            state.tokenSupported = !!data.token_usage;
+            this._applyRunState(sid, state, data.run_state || observedRun || {});
+            if (!this.sessionReadOnly) this._restoreActiveConfirmation(state, data.active_confirmation);
+            this._restoreState(sid);
+            this.turns = [...state.turns];
+            this.connectionError = '';
+            if (historyChanged) this._scrollToBottom();
+            return true;
+        },
+
+        async _observeRunState(sid, state) {
+            const generation = state.runGeneration || 0;
+            const viewGeneration = this._sessionViewGeneration;
+            const snapshotGeneration = state._snapshotGeneration;
+            if (!this._observationIsCurrent(sid, state, generation, viewGeneration)) return false;
+            const response = await fetch(`/api/sessions/${encodeURIComponent(sid)}/run-state`);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const run = await response.json();
+            if (!this._observationIsCurrent(sid, state, generation, viewGeneration)
+                || state._snapshotGeneration !== snapshotGeneration
+                || (run.session_id && run.session_id !== sid)) return false;
+            if (this._runStateKey(run) === state._historyRunKey) {
+                const loaded = this.trustView?.inflight_revision;
+                if (run.status === 'running' && run.product_revision > 0
+                    && (loaded?.turn_id !== run.turn_id || loaded.version < run.product_revision)) {
+                    await this.loadTrustView(sid);
                 }
-                setTimeout(poll, 1000);
+                return false;
+            }
+            const applied = await this._loadObservedSession(sid, state, run);
+            if (applied && this._observationIsCurrent(sid, state, generation, viewGeneration)) {
+                await this._refreshCompletedSession(sid);
+            }
+            return applied;
+        },
+
+        _stopRunObserver(sid) {
+            const state = this._sessionStates[sid];
+            if (!state?._runWatcher) return;
+            clearTimeout(state._runWatcher.timer);
+            state._runWatcher.stopped = true;
+            state._runWatcher = null;
+        },
+
+        _watchRunState(sid, state, immediate = true) {
+            if (!sid || sid === '_pending_' || this.currentSessionId !== sid) return;
+            if (state._runWatcher) {
+                if (immediate) state._runWatcher.wake();
+                return;
+            }
+            // Observe the visible session even while idle: another client can
+            // begin a run. Only the small durable status is polled; history and
+            // workbench projections are read on a run/status/revision change.
+            const watcher = {timer: null, busy: false, stopped: false, wake: null};
+            state._runWatcher = watcher;
+            const poll = async () => {
+                if (watcher.stopped || watcher.busy) return;
+                if (this.currentSessionId !== sid || this._sessionStates[sid] !== state) {
+                    watcher.stopped = true;
+                    if (state._runWatcher === watcher) state._runWatcher = null;
+                    return;
+                }
+                watcher.busy = true;
+                const generation = state.runGeneration || 0;
+                const viewGeneration = this._sessionViewGeneration;
+                try {
+                    if (!state._localStreamActive && !document.hidden) await this._observeRunState(sid, state);
+                } catch (error) {
+                    if (!watcher.stopped && this._observationIsCurrent(sid, state, generation, viewGeneration))
+                        this.connectionError = `执行状态暂不可用：${error.message}`;
+                } finally {
+                    watcher.busy = false;
+                    if (!watcher.stopped) {
+                        const delay = document.hidden ? 30000 : (state.isLoading ? 1000 : 5000);
+                        watcher.timer = setTimeout(poll, delay);
+                    }
+                }
             };
-            void poll();
+            watcher.wake = () => {
+                clearTimeout(watcher.timer);
+                if (!watcher.busy) return poll();
+            };
+            if (immediate) watcher.wake();
+            else watcher.timer = setTimeout(poll, state.isLoading ? 1000 : 5000);
         },
 
         async uploadFile(event) {
@@ -2242,8 +2372,10 @@ function chatApp() {
                 catch { return link; }
                 // Current accepted reply artifacts own these host-produced links.
                 // A same-name session artifact or a document URL cannot grant a chart.
-                const matches = ((turn && turn.artifacts) || []).filter(art =>
-                    art.type === 'chart' && art.path === path &&
+                const candidates = turn && Array.isArray(turn.acceptedChartArtifacts)
+                    ? turn.acceptedChartArtifacts : ((turn && turn.artifacts) || []);
+                const matches = candidates.filter(art =>
+                    art && art.type === 'chart' && art.path === path &&
                     this._artifactBelongsToSession(art, this.currentSessionId));
                 if (matches.length !== 1) return link;
                 if (paths.has(path)) return link;
@@ -2611,12 +2743,19 @@ function chatApp() {
                     const dispatchedType = eventType;
                     const eventData = eventDataLines.join('\n');
                     try {
-                        if (state.runGeneration !== runGeneration) {
+                        if (state.runGeneration !== runGeneration || terminalReceived) {
                             eventType = '';
                             eventDataLines = [];
                             return;
                         }
-                        const updated = this._handleEvent(eventType, JSON.parse(eventData), turn, state, effectiveSid);
+                        const payload = JSON.parse(eventData);
+                        if (dispatchedType !== 'turn_start' && state._localRunId
+                            && payload.turn_id && payload.turn_id !== state._localRunId) {
+                            eventType = '';
+                            eventDataLines = [];
+                            return;
+                        }
+                        const updated = this._handleEvent(eventType, payload, turn, state, effectiveSid);
                         if (updated) effectiveSid = updated;
                         if (dispatchedType === 'turn_end' && !terminalReceived) {
                             terminalReceived = true;
@@ -2732,7 +2871,8 @@ function chatApp() {
             switch (type) {
                 case 'turn_start':
                     turn.isResponding = true;
-                    state.runId = data.turn_id || null;
+                    state._localRunId = data.turn_id || null;
+                    state.runId = state._localRunId;
                     if (data.session_id && sessionId === '_pending_') {
                         // Migrate _pending_ state to real session ID
                         const oldState = this._sessionStates['_pending_'];
@@ -2842,11 +2982,16 @@ function chatApp() {
                     }
                     break;
                 case 'turn_end':
+                    state._localStreamActive = false;
                     turn.isThinking = false;
                     turn.isResponding = false;
                     if (data.reply_id && typeof data.reply_content === 'string') {
                         turn.replyId = data.reply_id;
                         turn.content = data.reply_content;
+                        if (Array.isArray(data.reply_artifacts)) {
+                            turn.acceptedChartArtifacts = data.reply_artifacts;
+                            for (const art of data.reply_artifacts) this._addTurnArtifact(turn, art, sessionId);
+                        }
                     }
                     state.runStatus = data.status || 'unknown';
                     turn.executionStatus = state.runStatus;
@@ -2944,6 +3089,10 @@ function chatApp() {
                             toolCalls: [], artifacts: [], confirmation: null,
                             isThinking: false, isResponding: false, _copied: false,
                         };
+                    }
+                    if (Array.isArray(msg.accepted_artifacts)) {
+                        currentAssistant.acceptedChartArtifacts = msg.accepted_artifacts;
+                        for (const art of msg.accepted_artifacts) this._addTurnArtifact(currentAssistant, art, this.currentSessionId);
                     }
                 } else if (msg.role === 'tool' && currentAssistant) {
                     const c = msg.content || '';

@@ -183,7 +183,8 @@ def test_autosave_and_reconstruction_preserve_derived_values_and_identity(contex
         loop.messages = [{"role": "user", "content": "derive"}, {"role": "assistant", "content": "computed"}]
         loop._auto_save()
     meta = get_config().sessions_resolved / context.session_id / "workspace_meta.json"
-    assert "derived" in json.loads(meta.read_text(encoding="utf8"))
+    from data_agent.session.workspace_metadata import workspace_metadata_datasets
+    assert "derived" in workspace_metadata_datasets(json.loads(meta.read_text(encoding="utf8")))
     restored = AgentLoop(client=object(), session_id=context.session_id)
     restored._restore_workspace()
     with use_agent_context(restored.context):
@@ -250,8 +251,14 @@ def test_sandbox_internal_import_error_explains_supported_subset():
     assert "numpy._core._methods" in str(exc.value)
 
 
-def test_formal_chart_rejects_unrelated_or_stale_evidence(context):
+def test_formal_chart_rejects_unrelated_or_stale_evidence(context, monkeypatch):
     from data_agent.tools.visualization import create_chart
+    from plotly.graph_objects import Figure
+
+    def png_unavailable(*args, **kwargs):
+        raise OSError('Optional PNG unavailable; the evidence-bound chart still requires HTML.')
+
+    monkeypatch.setattr(Figure, 'to_image', png_unavailable)
     context.workspace.add("series", pd.DataFrame({"x": [1, 2], "y": [5, 8]}))
     identity = context.workspace.get_data_identity("series")
     state = context.analysis_state

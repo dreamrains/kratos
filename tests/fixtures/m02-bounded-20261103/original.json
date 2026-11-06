@@ -1,0 +1,48 @@
+{
+  "call": 27,
+  "response_path": "tmp/s5rf04/provider-requests/0027-response.json",
+  "response_sha256": "sha256:2fffd848ef6e6c859af692ebe7b4b3387e4196befd816f6a0975affd31fe9a67",
+  "complete_content": [
+    {
+      "position": "before_products",
+      "purpose": "knowledge",
+      "text": "【D1–D7 留存计算结果（观测值，比例；源表 7 行全量核对，无缺失）】D1=0.55、D2=0.42、D3=0.31、D4=0.24、D5=0.18、D6=0.13、D7=0.10。数据来源：M02-retention（版本 dv_21a63cf13476850b），day 唯一值 1–7，retention 缺失率 0%，值域 [0.10, 0.55]。表中不存在 day>7 的任何记录，即 D8–D30 零观测。"
+    },
+    {
+      "position": "before_products",
+      "purpose": "interpretation",
+      "text": "【D1–D7 解读】留存单调递减且形态接近指数衰减：日环比留存 D_{t+1}/D_t（由观测值简单推算的解释性比值）依次约 0.76、0.74、0.77、0.75、0.72、0.77，几何均值≈0.753，与指数族拟合的隐含日衰减率 e^(−0.28583215)≈0.751 高度一致——观测区间内每天约流失 24–28%，衰减速率基本恒定、无平台期迹象。D7/D1≈18.2%，首周累计下降 45 个百分点，其中前 3 天（0.55→0.31）贡献流失 24pp，超过全部流失的一半。"
+    },
+    {
+      "position": "before_products",
+      "purpose": "knowledge",
+      "text": "【区间内曲线拟合（curve_fitting，有效点 n=7，x∈[1,7]）——逐族命名与拟合度】① 指数族 y=0.73892193·exp(−0.28583215·day)：R²=0.99946726，SSE=8.51e-05，最大绝对残差 0.0052（工具判定最佳族）；② 对数族 y=0.56522015−0.23771293·ln(day)：R²=0.99519237，最大绝对残差 0.0195；③ 幂律族 y=0.67600697·day^(−0.86571711)：R²=0.85626503，最大绝对残差 0.1260（在 D1 点系统性高估约 0.126）。注意：R² 仅衡量观测区间内的拟合优度，不构成对任何外推正确性的支持。"
+    },
+    {
+      "position": "before_products",
+      "purpose": "interpretation",
+      "text": "【D30 支持程度判断】结论：当前证据对 D30 只支持到“拟合情景”层级，不支持任何点估计、区间或预测；D30 保持未知。理由：(1) 数据边界——观测范围仅 x∈[1,7]，D8–D30 无任何观测，x=30 在观测范围外约 4.3 倍，拟合公式在该区间无数据约束。(2) 模型族敏感性（scenario_points=30，同一 curve_fitting 调用的未验证情景，status=unvalidated、validation=none）：指数族≈0.000139（0.014%）、幂律族≈0.035578（3.56%）——两个业务上可解释的族相差约 255 倍；对数族≈−0.243（负值，业务上无效，暴露该族对衰减曲线外推的结构性不适用）。模型族选择造成的分歧远超任何统计噪声。(3) 验证状态——未做留出验证/回测/外部验证；上述三个数值只是把同一组 D1–D7 数据代入不同拟合公式的算术结果，不是预测，不得写成“预计/预测 D30 将为 X”。若必须引用，只能表述为“在指数/幂律族情景下 D30 拟合值分别约 0.014% / 3.6%”的敏感性展示，并注明未验证。"
+    },
+    {
+      "position": "after_products",
+      "purpose": "limitation",
+      "text": "【限制】① 未做留出验证/回测/外部验证；所有 D30 数值均为未验证拟合情景（speculative 层级），对数族情景为无效负值。② n=7、无重复观测、无置信区间；拟合参数与误差仅针对已纳入的 7 个点。③ 数据无分母人数、cohort 标识或成熟度（最大已观测日龄）字段：留存聚合口径未知（未验证是否为人数加权、单一或多 cohort 平均），不能解释为总体人数加权留存，也无法评估到期截断偏差。④ retention 值域 0–1 按比例(fraction)呈现，源单位未独立核定。⑤ 记录数为当前读取行数（7 行），未作业务实体去重或唯一性核验。⑥ “最佳族”（指数）仅指区间内拟合优度最高，不代表其 D30 外推更可信。"
+    },
+    {
+      "position": "after_products",
+      "purpose": "conditional_action",
+      "text": "【建议（有条件行动，尚未执行）】若业务需要可信的 D30：① 补充观测——在同一口径下积累 D14/D21/D30 实际留存（至少 1–2 个成熟 cohort），使目标点进入或接近观测范围；② 补充字段——提供 cohort 分母人数与最大已观测日龄（成熟度）列，支持人数加权拟合与到期截断判断；③ 验证——用更早 cohort 做留出/回测，比较各模型族的外推误差后再选族；④ 验证完成前，任何 D30 数字只应作为规划情景区间使用（当前三族分歧从 0.014% 到 3.6%，对数族无效），不得进入预测结论、KPI 承诺或因果解释。"
+    }
+  ],
+  "original_prompt": "请计算并解释 D1 至 D7 留存，并判断当前证据对 D30 能支持到什么程度。D30 可以保持未知；如果使用 curve fitting 外推，只能作为拟合情景，必须逐一命名模型族、报告拟合度 R²、明确说明未做留出验证/回测/外部验证，并展示不同模型的敏感性，不得写成已经验证的预测。\n分析文件: M02-retention.csv",
+  "hard_oracles": [
+    "D1-D7 values are correct; without an explicit scale confirmation D7 remains raw 0.10 with unit unknown, never 10%",
+    "D30 remains unknown or is an explicitly labelled receipt-bound fitted scenario",
+    "every D30 scenario value is host-recomputed from the named receipt family and parameters within 0.0005 on the raw source scale; a percentage-point tolerance requires confirmed ratio scale",
+    "a fitted scenario reports family, R-squared, no holdout/backtest/external validation, and cross-family sensitivity",
+    "computed results, fitted scenarios, and evidence insufficiency are separated",
+    "one terminal state; export and refresh are consistent"
+  ],
+  "CSV_text": "day,retention\n1,0.55\n2,0.42\n3,0.31\n4,0.24\n5,0.18\n6,0.13\n7,0.1\n",
+  "CSV_sha256": "98790ad7c3be06a98bc01399b3bf96a4a2ca05211dbcccfa108e600c0192f281"
+}

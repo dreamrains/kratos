@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
 from tests.test_trusted_publication_semantics import engine
 
@@ -184,7 +185,7 @@ def test_exact_accepted_answer_export_preserves_whitespace_and_source_binding(en
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     from data_agent.web.app import create_app
-    loop,cfg=engine;request(loop,'请解释一般分析方法',kind='knowledge');snap=snapshot_for_turn(loop);rid=snap.as_dict()['requirements'][0]['id'];body,error=publish(loop,encode({'schema':'answer_bindings.v3','sections':[{'requirement_ids':[rid],'parts':[{'kind':'text','purpose':'knowledge','text':original,'claim_refs':[]}]}]}));assert error is None and body==original;assert commit(loop,{'role':'assistant'},body) is None;message=load_session(loop.session_id)['messages'][-1]
+    loop,cfg=engine;request(loop,'请解释一般分析方法',kind='knowledge');snap=snapshot_for_turn(loop);rid=snap.as_dict()['requirements'][0]['id'];body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[rid],'parts':[{'kind':'text','purpose':'knowledge','text':original,'claim_refs':[]}]}]}));assert error is None and body==original;assert commit(loop,{'role':'assistant'},body) is None;message=load_session(loop.session_id)['messages'][-1]
     direct=export_assistant_reply(loop.session_id,body,'md');assert 'artifact_path' in direct;path=cfg.sessions_resolved.parent/direct['artifact_path'];assert body in path.read_text(encoding='utf-8')
     app=create_app()
     with app.test_client() as http:

@@ -447,7 +447,7 @@ def _tool_names(tool_calls) -> set[str]:
     return names
 
 
-def _write_analysis_artifact(kind: str, payload: dict) -> dict:
+def _write_analysis_artifact(kind: str, payload: dict, *, _include_plan_locator: bool = False) -> dict:
     from data_agent.config import get_config
     from data_agent.session.history import register_artifact
 
@@ -473,8 +473,17 @@ def _write_analysis_artifact(kind: str, payload: dict) -> dict:
         write_text_atomic(path, content)
 
     artifact_path = f"sessions/{sid}/analysis_flow/{path.name}"
-    register_artifact(sid, artifact_path, kind, payload.get("goal") or payload.get("claim") or kind)
-    return {"saved": artifact_path, "type": kind, "payload": payload}
+    description = payload.get("goal") or payload.get("claim") or kind
+    registered = None
+    if _include_plan_locator and kind == "analysis_plan":
+        registered = register_artifact(sid, artifact_path, kind, description,
+                                       _return_registered_entry=True)
+    else:
+        register_artifact(sid, artifact_path, kind, description)
+    result = {"saved": artifact_path, "type": kind, "payload": payload}
+    if type(registered) is dict:
+        result["_plan_artifact_locator"] = registered
+    return result
 
 
 def _persist_analysis_record(kind: str, payload: dict) -> dict:
@@ -610,7 +619,8 @@ def record_analysis_spec(spec_json: str) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
-def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None) -> dict:
+def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
+                         _return_plan_locator: bool = False) -> dict:
     """Commit original domain plan, requirements and workflow in one transaction."""
     state = _current_state()
     if state is None: raise ValueError("Analysis admission requires its current session.")
@@ -682,14 +692,22 @@ def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None) 
                 if workflow.get("error"):raise ValueError(workflow["error"])
                 if dispatch_step_id is not None:
                     task_manager.activate_registered_step(state,dispatch_step_id)
-                result = _write_analysis_artifact("analysis_plan", payload)
+                if _return_plan_locator:
+                    result = _write_analysis_artifact("analysis_plan", payload,
+                                                       _include_plan_locator=True)
+                else:
+                    result = _write_analysis_artifact("analysis_plan", payload)
                 state.save()
         except Exception as exc:
             (state.answer_requirements, state.requirement_revision, state.analysis_plan, state.analysis_spec, state.goal, state.stage) = before
             from data_agent.agent.publication.contracts import ContractError
             raise
 
-    return {"plan": payload, "workflow": workflow}
+    committed = {"plan": payload, "workflow": workflow}
+    if (_return_plan_locator and type(result) is dict
+            and type(result.get("_plan_artifact_locator")) is dict):
+        committed["_plan_artifact_locator"] = result["_plan_artifact_locator"]
+    return committed
 
 
 @registry.register(

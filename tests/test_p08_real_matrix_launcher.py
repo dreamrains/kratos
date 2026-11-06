@@ -266,16 +266,49 @@ def test_preflight_stdout_is_ascii_safe_without_losing_unicode_content():
 
 
 def test_real_batch_uses_explicit_64k_output_cap_without_changing_product_default(tmp_path, monkeypatch):
+    import os
+    from scripts.testing.run_regression import EVIDENCE_ENVIRONMENT_NAMES
     launcher = _launcher_module()
-    for name in ("WORKSPACE_DIR", "SESSIONS_DIR", "MCP_ENABLED", "SKILL_AUTO_DISCOVER",
-                 "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED", "MAX_TOKENS"):
-        monkeypatch.setenv(name, "")
-    launcher._configure_isolation(tmp_path)
-    assert launcher.P08_OUTPUT_MAX_TOKENS == 65_536
-    assert __import__("os").environ["MAX_TOKENS"] == "65536"
-    assert __import__("os").environ["DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED"] == "0"
-    launcher._configure_isolation(tmp_path, network_enabled=True)
-    assert __import__("os").environ["DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED"] == "1"
+    names = (*EVIDENCE_ENVIRONMENT_NAMES, "WORKSPACE_DIR", "SESSIONS_DIR", "MCP_ENABLED",
+             "SKILL_AUTO_DISCOVER", "DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED", "MAX_TOKENS",
+             "PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "GIT_OPTIONAL_LOCKS")
+    assert len(names) == len(set(names)) == 40
+    # The real launcher mutates these process variables. Exercise existing and
+    # absent inherited values; register every key BEFORE either real call.
+    for initial in ("present", "absent"):
+        with monkeypatch.context() as inherited:
+            for name in names:
+                if initial == "present":
+                    inherited.setenv(name, "before-isolation:" + name)
+                else:
+                    inherited.delenv(name, raising=False)
+            original = {name: os.environ.get(name) for name in names}
+            run = tmp_path / initial
+            with monkeypatch.context() as isolated:
+                for name in names:
+                    # setenv records pytest's notset sentinel for absent keys;
+                    # delenv(raising=False) alone would not record those keys.
+                    isolated.setenv(name, os.environ.get(name, ""))
+                isolated.syspath_prepend(str(Path(__file__).parents[1]))
+                launcher._configure_isolation(run)
+                assert launcher.P08_OUTPUT_MAX_TOKENS == 65_536
+                assert __import__("os").environ["MAX_TOKENS"] == "65536"
+                assert __import__("os").environ["DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED"] == "0"
+                launcher._configure_isolation(run, network_enabled=True)
+                assert __import__("os").environ["DATA_AGENT_REAL_PROVIDER_NETWORK_ENABLED"] == "1"
+                saved = json.loads((run / "evidence-env.json").read_text(encoding="utf-8"))
+                assert set(saved) == set(EVIDENCE_ENVIRONMENT_NAMES)
+                assert all(os.environ[key] == value for key, value in saved.items())
+            assert {name: os.environ.get(name) for name in names} == original
+            # A real frozen-identity rejection also mutates the network flag
+            # before raising. Restoration must run on this failure path too.
+            with pytest.raises(SystemExit, match="frozen evidence isolation identity changed"):
+                with monkeypatch.context() as isolated:
+                    for name in names:
+                        isolated.setenv(name, os.environ.get(name, ""))
+                    isolated.syspath_prepend(str(Path(__file__).parents[1]))
+                    launcher._configure_isolation(run, frozen={"evidence_environment": {}})
+            assert {name: os.environ.get(name) for name in names} == original
 
 
 def test_final_scenario_supplement_requires_a_complete_call_cap_stop(tmp_path):

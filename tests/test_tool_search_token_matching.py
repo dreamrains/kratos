@@ -130,13 +130,13 @@ def test_complete_discovery_preserves_scores_order_and_summary_range(engine,monk
   text=' '.join([t['name'],t['public_description'],json.dumps(t['parameters'],ensure_ascii=False)]).lower().replace('_',' ');score=4 if kw in t['name'].lower() else 0
   hits=sum(token in text for token in tokens)
   if hits:score+=2*hits+int(kw in t['description'].lower())
-  if score:expected.append((t['name'],score,t['public_description']))
+  if score:expected.append((t['name'],score,t['description']))
  expected.sort(key=lambda item:-item[1])
  result=json.loads(tool_search(keyword) if route=='direct' else registry.execute('tool_search',{'keyword':keyword}).summary)
  _save_discovery('scope_'+route+'_'+keyword.replace(' ','_')+'.json',{'result':result,'registered_tools':definitions,'expected':expected,'provider_calls':0})
  assert result['matches']==result['returned']==len(expected)==len(result['tools'])
  assert [(t['name'],t['relevance']) for t in result['tools']]==[(n,s) for n,s,d in expected]
- assert [(t['description'],t['description_truncated']) for t in result['tools']]==[(d,False) for n,s,d in expected]
+ assert [(t['description'],t['description_truncated']) for t in result['tools']]==[(d[:200],len(d)>200) for n,s,d in expected]
 
 @pytest.mark.parametrize('keyword',['',' ','\t\n'])
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -165,3 +165,60 @@ def test_search_discovers_before_matching_and_uses_existing_expansion(engine,mon
  monkeypatch.setattr(package,'discover_tools',discover)
  result=json.loads(tool_search('synthesize'));assert calls==[True] and any(t['name']=='synthesize_time_series' for t in result['tools']) and 'eda' in registry._get_active_groups()
 
+
+
+@pytest.mark.parametrize('target', [
+    'load_data', 'transform_data', 'derive_field', 'preview_data', 'describe_dataset',
+    'analyze_time_series',
+    'ask_user_question',
+    'compare_periods',
+    'continue_analysis',
+    'create_chart',
+    'curve_fitting',
+    'export_data',
+    'list_data',
+    'propose_hypotheses',
+    'record_evidence_record',
+    'reload_data',
+    'replace_current_analysis_source',
+    'run_python',
+    'start_analysis',
+    'synthesize_time_series',
+    'withdraw_current_analysis',
+])
+def test_fixed_rehearsal_discovery_reaches_complete_native_contract(engine, monkeypatch, target):
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    from data_agent.agent.context import AgentContext, use_agent_context
+
+    _, cfg = engine
+    monkeypatch.setitem(globals(), '_DISCOVERY_CASE_OUT',
+                        _DISCOVERY_OUT / 'evidence' / cfg.sessions_resolved.parents[1].name)
+    tool = registry.get(target)
+    assert tool is not None
+    keyword = ScriptedClient._discovery_keyword(target)
+    assert keyword != target and keyword in tool.explanation()
+    # Unmapped queries and plugin targets retain their literal original input.
+    for original in ('load_sql', 'data', 'unknown_plugin_tool'):
+        assert ScriptedClient._discovery_keyword(original) == original
+    context = AgentContext('fixed_discovery_' + target)
+    with use_agent_context(context):
+        actual = registry.execute('tool_search', {'keyword': keyword})
+        payload = json.loads(actual.summary)
+        active = registry.active_definitions()
+    _save_discovery('fixed_author_' + target + '.json', {
+        'target': target, 'actual_keyword': keyword, 'result': payload,
+        'expected_public_description': tool.explanation(),
+        'expected_public_parameters': tool.argument_schema(),
+        'active_definitions': active, 'provider_calls': 0,
+        'layer': 'native discovery and complete schema readiness only; no new-group activation/C14 offered permission/task-completion claim',
+    })
+    assert payload['keyword'] == keyword
+    assert payload['returned'] == payload['matches'] == len(payload['tools'])
+    found = [entry for entry in payload['tools'] if entry['name'] == target]
+    assert len(found) == 1
+    assert found[0]['description_truncated'] == (len(tool.description) > 200)
+    assert found[0]['description'] == tool.description[:200]
+    assert 'tool_parameters' not in found[0]
+    definitions = [(entry.get('function') or entry) for entry in active]
+    offered = [entry for entry in definitions if entry['name'] == target]
+    assert len(offered) == 1 and offered[0]['parameters'] == tool.argument_schema()

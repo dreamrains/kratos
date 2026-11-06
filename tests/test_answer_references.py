@@ -1,0 +1,218 @@
+"""Bounded original-value witnesses for the single typed-reference compiler."""
+from copy import deepcopy
+
+import pytest
+
+from data_agent.agent.publication.answer_references import (
+    build_reference_catalog, compile_runs, literal_roles, part_reference_catalog,
+    public_reference_catalog, selected_inline_claim_refs, slice_host_bindings,
+    validate_host_bindings, verify_literal,
+)
+from data_agent.agent.publication.contracts import ContractError, digest
+
+
+VALUES = [.55, .42, .31, .24, .18, .13, .10]  # Original M02 seven observations.
+ORIGINAL = '计算D1至D7原值，D30可以保持未知。分析文件: M02-retention.csv。窗口2026-09-01至2026-09-07。'
+
+
+def context():
+    curve = {'id': 'curve', 'label': '原七点', 'value': [{'x': i + 1, 'y': v} for i, v in enumerate(VALUES)],
+             'unit': None, 'scope': {'dataset': 'M02-retention', 'population': 'same seven', 'time_scope': 'D1-D7'},
+             'limitations': ['未验证外推'],
+             'target': {'tool': 'curve_fitting', 'business_product': {'kind': 'series'}},
+             'basis': {'host_only_receipt_proof': 'never a model operand'}}
+    total = {'id': 'total', 'label': '原12行合计', 'value': 120, 'unit': None,
+             'scope': {'dataset': 'M01-sales'}, 'target': {'tool': 'describe_dataset'}}
+    req = {'id': 'r', 'source_turn': 'msg', 'source_request': ORIGINAL,
+           'claim_ids': ['curve', 'total'], 'context_claim_ids': ['curve', 'total']}
+    request = {'claims': [curve, total], 'requirements': [req]}
+    part = {'kind': 'text', 'part_id': 'p', 'purpose': 'interpretation',
+            'text': '', 'claim_refs': ['curve', 'total'], 'requirement_ids': ['r']}
+    return request, part
+
+
+def ref(catalog, claim, path, kind='quantity'):
+    return next(key for key, row in catalog.items()
+                if row['kind'] == kind and row.get('claim_id') == claim and row.get('path') == path)
+
+
+def ratio(catalog):
+    return {'expression': {'op': 'ratio', 'inputs': [{'ref': ref(catalog, 'curve', [6, 'y'])}, {'ref': ref(catalog, 'curve', [0, 'y'])}]},
+            'display': {'style': 'percent', 'decimals': 1}}
+
+
+def test_original_m02_label_raw_value_ratio_and_free_text_share_one_compiler():
+    request, part = context()
+    catalog = part_reference_catalog(request, part)
+    label = next(key for key, row in catalog.items() if row.get('text') == 'M02-retention.csv')
+    original = deepcopy(catalog)
+    compiled = compile_runs([
+        {'text': '来源：'}, {'ref': label, 'display': 'label'}, {'text': '；D7原值为'},
+        {'ref': ref(catalog, 'curve', [6, 'y']), 'display': {'style': 'raw', 'decimals': 2}},
+        {'text': '；D7/D1约为'}, ratio(catalog), {'text': '。D30仍未知。'}], catalog)
+    assert compiled['text'] == '来源：M02-retention.csv；D7原值为0.10；D7/D1约为18.2%。D30仍未知。'
+    assert compiled['claim_refs'] == ['curve'] and compiled['selected_claim_refs'] == []
+    assert catalog == original
+    part.update(text=compiled['text'], host_bindings=compiled['host_bindings'])
+    assert validate_host_bindings(request, part) == compiled['host_bindings']
+    assert selected_inline_claim_refs(compiled['host_bindings']) == []
+    free = compile_runs([{'text': compiled['text']}], catalog)
+    assert free == {'text': compiled['text'], 'host_bindings': [], 'claim_refs': [], 'selected_claim_refs': []}
+    assert verify_literal(ratio(catalog), catalog, '18.2％')['proof']['exact_result'].startswith('18.1818')
+
+
+def test_only_whole_scalar_ref_selects_product_and_public_projection_has_same_handles():
+    request, part = context()
+    full = build_reference_catalog(request['claims'], {'product_0': {'kind': 'claim', 'ref': 'total'}}, request['requirements'])
+    public_claims = [{k: v for k, v in c.items() if k != 'basis'} for c in reversed(request['claims'])]
+    public = build_reference_catalog(public_claims, requirements=request['requirements'])
+    assert set(full) == set(public)
+    assert all('_claim' not in entry and 'basis' not in entry for entry in public_reference_catalog(full).values())
+    compiled = compile_runs([{'text': '合计'}, {'ref': ref(full, 'total', [])}], full)
+    assert compiled['text'] == '合计120' and compiled['selected_claim_refs'] == ['total']
+    part.update(text=compiled['text'], host_bindings=compiled['host_bindings'])
+    checked = validate_host_bindings({'claims': public_claims, 'requirements': request['requirements']}, part)
+    assert selected_inline_claim_refs(checked) == ['total']
+
+
+@pytest.mark.parametrize('free_literal', ['120.0', '+120', '120'])
+def test_free_scalar_binding_rechecks_exact_original_spelling(free_literal):
+    request, part = context()
+    catalog = part_reference_catalog(request, part)
+    run = {'ref': ref(catalog, 'total', [])}
+    binding = verify_literal(run, catalog, free_literal)
+    assert binding['literal'] == free_literal
+    part.update(text=free_literal, host_bindings=[binding])
+    assert validate_host_bindings(request, part) == [binding]
+    assert selected_inline_claim_refs(part['host_bindings']) == ['total']
+
+
+def test_free_and_generated_rounded_whole_scalar_keep_the_same_selection_authority():
+    request, part = context()
+    request['claims'][1]['value'] = 2.272727272727273
+    catalog = part_reference_catalog(request, part)
+    key = ref(catalog, 'total', [])
+    compiled = compile_runs([{'ref': key, 'display': {'style': 'raw', 'decimals': 2}}], catalog)
+    assert compiled['text'] == '2.27'
+    free = verify_literal({'ref': key}, catalog, '2.27')
+    assert free['proof'] == compiled['host_bindings'][0]['proof']
+    assert selected_inline_claim_refs([free]) == selected_inline_claim_refs(compiled['host_bindings']) == ['total']
+    assert free['proof']['value'] == 2.272727272727273
+    part.update(text='2.27', host_bindings=[free])
+    assert validate_host_bindings(request, part) == [free]
+    with pytest.raises(ContractError):
+        verify_literal({'ref': key}, catalog, '2.28')
+
+
+def test_free_ratio_binding_keeps_unicode_percent_but_rejects_wrong_precision_or_unit():
+    request, part = context()
+    catalog = part_reference_catalog(request, part)
+    run = ratio(catalog)
+    binding = verify_literal(run, catalog, '18.2％')
+    part.update(text='18.2％', host_bindings=[binding])
+    assert validate_host_bindings(request, part) == [binding]
+    for wrong in ('18.20％', '18.2', '18.3％'):
+        with pytest.raises(ContractError):
+            verify_literal(run, catalog, wrong)
+
+
+@pytest.mark.parametrize('fault', ['foreign', 'unknown_unit', 'arity', 'ordinary_arithmetic', 'wrong_value'])
+def test_nearby_reference_misuses_do_not_gain_proof(fault):
+    request, part = context()
+    catalog = part_reference_catalog(request, part)
+    run = ratio(catalog)
+    if fault == 'foreign': run['expression']['inputs'][0] = {'ref': 'q_foreign'}
+    elif fault == 'unknown_unit':
+        run = {'expression': {'op': 'percentage_display', 'inputs': [{'ref': ref(catalog, 'curve', [0, 'y'])}]},
+               'display': {'style': 'percent', 'decimals': 0}}
+    elif fault == 'arity': run['expression']['inputs'].pop()
+    elif fault == 'ordinary_arithmetic': run['expression']['inputs'] = [{'ref': ref(catalog, 'total', [])}] * 2
+    with pytest.raises(ContractError):
+        if fault == 'wrong_value': verify_literal(run, catalog, '19.2%')
+        else: compile_runs([run], catalog)
+
+
+@pytest.mark.parametrize('fault', ['stale', 'literal', 'proof', 'overlap'])
+def test_current_allowed_claims_and_exact_spans_revalidate_host_bindings(fault):
+    request, part = context()
+    catalog = part_reference_catalog(request, part)
+    compiled = compile_runs([{'ref': ref(catalog, 'total', [])}], catalog)
+    part.update(text=compiled['text'], host_bindings=deepcopy(compiled['host_bindings']))
+    if fault == 'stale': request['claims'][1]['value'] = 121
+    elif fault == 'literal': part['text'] = '121'
+    elif fault == 'proof': part['host_bindings'][0]['proof']['value'] = 121
+    elif fault == 'overlap': part['host_bindings'].append(deepcopy(part['host_bindings'][0]))
+    with pytest.raises(ContractError): validate_host_bindings(request, part)
+
+
+def test_hypothetical_scale_keeps_exact_assumption_and_never_becomes_factual():
+    request, part = context()
+    catalog = part_reference_catalog(request, part)
+    assumption = '仅作假设：若源值采用0—1比例尺度'
+    run = {'expression': {'op': 'percentage_display', 'inputs': [{'ref': ref(catalog, 'curve', [0, 'y'])}]},
+           'display': {'style': 'percent', 'decimals': 0}, 'asserted_as': 'hypothetical',
+           'scale_binding': 'assume_fraction', 'assumption': assumption}
+    compiled = compile_runs([{'text': assumption + '，示例为'}, run, {'text': '，并未确认实际单位。'}], catalog)
+    assert '55%' in compiled['text']
+    assert compiled['host_bindings'][0]['proof']['authority'] == 'hypothetical_only'
+    part.update(text=compiled['text'], host_bindings=compiled['host_bindings'])
+    assert validate_host_bindings(request, part)
+    assert verify_literal(run, catalog, '55%', context_text=compiled['text'])['proof']['status'] == 'illustrative'
+    with pytest.raises(ContractError): compile_runs([run], catalog)
+    wrong = deepcopy(run)
+    wrong['asserted_as'] = 'factual'
+    with pytest.raises(ContractError): compile_runs([{'text': assumption}, wrong], catalog)
+
+
+def test_public_display_capabilities_come_from_the_same_current_scale_owner():
+    from data_agent.agent.publication.answer_references import public_reference_catalog
+    request, part = context()
+    catalog = part_reference_catalog(request, part)
+    key = ref(catalog, 'curve', [0, 'y'])
+    public = public_reference_catalog(catalog)[key]
+    assert public['display_styles'] == ['raw']
+    assert 'ratio' in public['expression_operations']
+    assert 'percentage_display' not in public['expression_operations']
+    assert public['hypothetical_scales'] == ['assume_fraction', 'assume_percentage_points']
+    request['claims'][0]['target']['curve_scale_binding'] = {'unit': 'proportion'}
+    catalog = part_reference_catalog(request, part)
+    key = ref(catalog, 'curve', [0, 'y'])
+    public = public_reference_catalog(catalog)[key]
+    assert public['display_styles'] == ['raw', 'percent']
+    assert 'percentage_display' in public['expression_operations']
+    assert compile_runs([{'ref': key, 'display': {'style': 'percent', 'decimals': 0}}], catalog)['text'] == '55%'
+
+
+def test_whole_labels_dates_and_syntax_roles_do_not_certify_measurements():
+    request, part = context()
+    part['text'] = '1. 方法：数据 M02-retention.csv，窗口2026-09-01。\n2. D30仍未知，提升40%没有依据。'
+    roles = literal_roles(request, part)
+    assert any(r['literal'] == 'M02-retention.csv' and r['kind'] == 'identifier' for r in roles)
+    assert any(r['literal'] == '2026-09-01' and r['kind'] == 'date' for r in roles)
+    assert [r['literal'] for r in roles if r['kind'] == 'list_marker'] == ['1', '2']
+    assert any(r['literal'] == 'D30' and r['kind'] == 'coordinate_label' for r in roles)
+    forty = part['text'].index('40%')
+    assert not any(r['source']['start'] <= forty < r['source']['end'] for r in roles)
+    part['text'] = '方法：M02-foreign.csv。'
+    assert not literal_roles(request, part)
+
+
+def test_reference_slicing_keeps_identity_and_rejects_partial_quantity():
+    request, part = context()
+    catalog = part_reference_catalog(request, part)
+    compiled = compile_runs([{'text': 'A。合计'}, {'ref': ref(catalog, 'total', [])}, {'text': '。B。'}], catalog)
+    start, end = 2, len(compiled['text']) - 2
+    sliced = slice_host_bindings(compiled['text'], compiled['host_bindings'], start, end)
+    part.update(text=compiled['text'][start:end], host_bindings=sliced)
+    assert validate_host_bindings(request, part) == sliced
+    assert sliced[0]['text_sha256'] == digest(part['text'])
+    span = compiled['host_bindings'][0]['source']
+    with pytest.raises(ContractError):
+        slice_host_bindings(compiled['text'], compiled['host_bindings'], span['start'] + 1, span['end'])
+
+
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), float('-inf')])
+def test_nonfinite_products_never_enter_numeric_reference_catalog(value):
+    request, _ = context()
+    request['claims'][1]['value'] = value
+    with pytest.raises(ContractError): build_reference_catalog(request['claims'])

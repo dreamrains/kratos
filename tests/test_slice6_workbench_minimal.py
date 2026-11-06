@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
 from tests.test_trusted_publication_semantics import engine
 
@@ -140,20 +141,19 @@ def test_u02_pending_findings_are_separate_from_verified(engine):
     assert causal['status']=='evidence_insufficient' and causal['relation']=='unresolved'
     goal=next(p for p in workbench['pending_findings'] if p['claim']=='需要区分订单量因果影响')
     assert goal['status']=='partial' 
-
-
-def test_u03_pending_findings_carry_status_text_basis_gap_and_next_step(engine):
-    pending=build_trust_view(_hypothesis_state(engine))["workbench"]["pending_findings"]
+    # All original U03 assertions share this identical, read-only projection.
+    pending=workbench["pending_findings"]
     causal=next(p for p in pending if p["claim"]=="需要区分订单量因果影响")
     assert causal["status_label"]=="部分完成" and "候选解释：orders cause amount changes" in causal["gap"] and "未决" in causal["gap"]
     assert causal["basis"] and causal["next_step"]
     assert "artifact_path" not in causal and "plan_id" not in causal
-
-
-def test_u03_supported_hypothesis_not_projected_as_pending(engine):
-    workbench=build_trust_view(_hypothesis_state(engine))["workbench"]
     assert any(c["claim"]=="amount changes" for c in workbench["verified_conclusions"])
     assert all(p["claim"]!="当前描述假设" for p in workbench["pending_findings"])
+
+
+
+
+
 
 
 def test_u04_stale_fingerprint_hides_verified_and_upgrades_nowhere(engine):
@@ -306,7 +306,7 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
         from tests.support.audit_return import response
         return response(result)
     loop.client = SimpleNamespace(chat=review)
-    raw = encode({"schema":"answer_bindings.v3", "sections":sections})
+    raw = encode({"schema":CURRENT_ANSWER_SCHEMA, "sections":sections})
     body,error = publish(loop,raw);assert error is None and len(requests) == 1
     if fault == "old_untyped":
         historical = deepcopy(loop._accepted_answer);historical.pop("answer_id")

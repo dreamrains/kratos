@@ -7,28 +7,184 @@ from __future__ import annotations
 
 def _create_execution_authorization_owner():
     from copy import deepcopy
-    from dataclasses import dataclass
+    from dataclasses import asdict, dataclass, replace
     import hashlib
     import json
     from pathlib import Path
 
     from .publication.contracts import ContractError, digest, encode, fields, strict_loads
+    from .execution_control import ToolExecutionBudget as BudgetDefinition
 
 
-    SCHEMA = 'request_execution_authorization.v1'
+    LEGACY_SCHEMA = 'request_execution_authorization.v1'
+    SCHEMA = 'request_execution_authorization.v2'
+    SCOPED_SCHEMA = 'request_execution_authorization.v3'
     CHANNEL = 'submit_authorization'
     MAX_RESPONSE_BYTES = 64000
-    INSTRUCTIONS = (
+    INSTRUCTION_PREFIX = (
         '独立核对本请求允许的操作，只通过唯一submit_authorization返回，不执行操作、不制定计划、不判完成。'
         'current_request是本次原文，prior_business仅帮助解析继续/代词，不能沿用历史授权。'
-        '对tool_catalog每个实际合同给allow/deny/unknown；只有用户当前请求允许的动作才能allow。'
+    )
+    ACTION_POLICY = (
         '原问只要概念/方案、只改表达或明确不计算数据时，不允许业务启动、读取/计算/变换当前数据及为该计算发现工具。'
         '已有附件、历史曾分析、模型可能想用工具都不是计算许可。知识检索、独立文件/规则操作也须当前请求允许。'
         '当前请求明确要数据分析时，可允许实现该请求所需的现有方法和业务控制，不在这里挑算法、解释字段或代答确认。'
+        '主Agent初始只呈现部分工具，其他已许可方法须经既有tool_search发现后取得真实调用合同；C14本次目录不是主Agent当轮已获的完整工具视图。当前原请求明确需要数据分析且实现所需能力不在初始工具视图时，tool_search是发现现有工具合同的元数据动作，应随本请求所需非初始能力一并允许，不要求用户逐工具点名，也不在此挑算法。发现不授予执行权，不读取或计算用户数据；被发现方法仍须本次自身许可及原来源、字段、确认和参数guard，搜索消耗既有预算。纯咨询、只改表达或明确不计算数据时，仍不为不存在的分析授权发现；不得从历史许可、reason或unknown推定额外放行。'
         '参数/字段/窗口仍不明确不等于请求禁止分析；真实歧义沿现有确认门解决。'
-        '不能确定是否请求该动作就unknown；不能把reason或意图标签当额外许可。'
-        '本次许可不证明来源、方法、用户确认或结论成立，后置一次审核独立核原问题和完成。'
     )
+    COMPLETION_POLICY = '本次许可不证明来源、方法、用户确认或结论成立，后置一次审核独立核原问题和完成。'
+    LEGACY_INSTRUCTIONS = (
+        INSTRUCTION_PREFIX
+        + '对tool_catalog每个实际合同给allow/deny/unknown；只有用户当前请求允许的动作才能allow。'
+        + ACTION_POLICY
+        + '不能确定是否请求该动作就unknown；不能把reason或意图标签当额外许可。'
+        + COMPLETION_POLICY
+        + 'reason只给本次核心许可依据，按原合同保持1至500字符，不逐工具重复说明；decisions仍须按本次tool_catalog完整返回全部槽位，不省略、不截断、不用reason代替槽位裁决。'
+    )
+    INSTRUCTIONS = (
+        INSTRUCTION_PREFIX
+        + 'tool_catalog是本次完整工具索引。allowed_slots只列当前原问明确允许的独立工具槽；没有明确许可就返回空列表。'
+        + ACTION_POLICY
+        + '普通描述、比较、拟合、出图及基于结果的条件建议直接使用真实计算回执。仅在原问确需登记研究备注或核定竞争假设时许可record_evidence_record；仅在实际任务需要比较竞争解释时许可propose_hypotheses。'
+        + COMPLETION_POLICY
+        + '每槽单独判断，不按类别整组授权。未列的槽没有许可，reason不授予许可。'
+    )
+    BUDGET_POLICY_SCHEMA = 'turn_budget_policy.v1'
+    BUDGET_SELECTION_SCHEMA = 'turn_budget_selection.v1'
+    # The original budget constructor remains the numeric authority. This is
+    # only its frozen three-profile view for the same C14 request contract.
+    BUDGET_PROFILES = {}
+    for profile in ('interactive', 'analysis', 'deep'):
+        original_budget = BudgetDefinition(profile=profile)
+        BUDGET_PROFILES[profile] = {key: getattr(original_budget, key)
+                                    for key in ('max_tool_calls', 'max_fallback_calls')}
+    BUDGET_INSTRUCTIONS = (
+        '同一次许可还可用budget_profile选择原有预算档位：interactive用于简短交流、咨询、表达或数据操作，'
+        'analysis用于针对问题分析，deep仅用于当前原问明确要求的综合报告。'
+        '按current_request及合法上下文判断，不按模型打算调用多少工具、附件数量或结果升级。'
+        '只能选择给定三档，不能返回数值额度；省略沿当前analysis兼容默认。'
+        '档位不授工具、来源、字段、方法或完成权限，不重置恢复中的额度。'
+    )
+
+
+    def _budget_policy(request):
+        policy = request.get('budget_policy')
+        if policy is None and 'budget_policy' not in request:
+            return None  # Exact original v1 protocol, including its old parser.
+        if (not isinstance(policy, dict) or set(policy) != {'schema', 'profiles', 'host_restrictions'}
+                or policy['schema'] != BUDGET_POLICY_SCHEMA or policy['profiles'] != BUDGET_PROFILES
+                or not isinstance(policy['host_restrictions'], dict)
+                or set(policy['host_restrictions']) - set(BUDGET_PROFILES['analysis'])
+                or any(type(v) is not int or v < 0 or v > BUDGET_PROFILES['deep'][k]
+                       for k, v in policy['host_restrictions'].items())):
+            raise ContractError('execution_authorization_budget_policy', '原预算政策版本或宿主限制不可核。')
+        return policy
+
+
+    def _request_instructions(request):
+        legacy = request['schema'] == LEGACY_SCHEMA
+        instructions = LEGACY_INSTRUCTIONS if legacy else INSTRUCTIONS
+        if _budget_policy(request) is not None:
+            instructions += BUDGET_INSTRUCTIONS
+        if 'reason_sources' in request:
+            _reason_schema(request)
+            instructions += (' 本次reason是reason_sources中精确的原文依据引用，只返回current_request，'
+                '不另写自由长理由。该引用定位本次完整原问，不授予许可')
+            instructions += '；所有实际裁决仍须逐槽完整返回。' if legacy else '。'
+        if request['schema'] == SCOPED_SCHEMA:
+            instructions = (INSTRUCTION_PREFIX + '仅核 proposed_actions 中实际提出的工具、对象和参数是否为原问授权。'
+                            '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
+        return instructions
+
+
+    def _reason_schema(request):
+        schema = {'type':'string','minLength':1,'maxLength':500}
+        if 'reason_sources' in request:
+            binding = request['binding']
+            expected = {'current_request': {'source_message_ref':binding['request_id'],
+                        'source_sha256':binding['source_sha256']}}
+            if request['reason_sources'] != expected:
+                raise ContractError('execution_authorization_origin','短依据引用没有绑定本次完整规范原问。')
+            # Narrow the same required bounded field. Never truncate an SDK
+            # response, accept partial decisions, or infer permission from it.
+            schema['enum'] = list(expected)
+        return schema
+
+
+    def _new_budget_policy(loop, binding):
+        state = getattr(loop.context, 'turn_state', None)
+        if state is None:
+            # A direct host/kernel permission check has no turn budget owner.
+            # Keep its original v1 protocol; normal model dispatch requires the
+            # real host-created execution state before any physical call.
+            return None
+        origin = getattr(state, '_budget_policy_origin', None)
+        if origin is None:
+            return None  # Existing direct-host budgets are not a fresh selection.
+        if origin != (loop.session_id, binding['request_id']):
+            raise ContractError('execution_authorization_budget_state', '原预算初始化不属于当前请求。')
+        budget = getattr(state, 'budget', None)
+        if budget is None or budget.profile not in BUDGET_PROFILES:
+            raise ContractError('execution_authorization_budget_state', '原请求缺少可核的宿主预算。')
+        restrictions = {}
+        for key, default in BUDGET_PROFILES[budget.profile].items():
+            actual = getattr(budget, key, None)
+            if type(actual) is not int or not 0 <= actual <= default:
+                raise ContractError('execution_authorization_budget_state', '未知自定义预算不能扩大或重新解释。')
+            if budget.profile != 'analysis' or actual < default:
+                restrictions[key] = actual
+        return {'schema': BUDGET_POLICY_SCHEMA, 'profiles': deepcopy(BUDGET_PROFILES),
+                'host_restrictions': restrictions}
+
+
+    def _budget_fence(state):
+        if state is None:
+            return None
+        return encode({'budget': asdict(state.budget), 'started_at': state.started_at,
+                       'tool_calls': state.tool_calls, 'fallback_calls': state.fallback_calls,
+                       'chart_calls': state.chart_calls, 'call_order': state._call_order,
+                       'seen_calls': state.seen_calls, 'successful_calls': sorted(state.successful_calls),
+                       'tool_errors': state.tool_errors, 'tool_receipt_ids': state.tool_receipt_ids,
+                       'consecutive_errors': state.consecutive_errors, 'repeated_errors': state.repeated_errors})
+
+
+    def _selected_budget(request, decisions):
+        policy = _budget_policy(request)
+        if policy is None:
+            return None
+        profile = decisions.get('budget_profile', 'analysis')
+        limits = {key: min(value, policy['host_restrictions'].get(key, value))
+                  for key, value in BUDGET_PROFILES[profile].items()}
+        return {'schema': BUDGET_SELECTION_SCHEMA, 'profile': profile,
+                'origin': 'explicit' if 'budget_profile' in decisions else 'default',
+                'policy_sha256': digest(encode(policy)), **limits}
+
+
+    def _apply_budget(loop, record, *, state=None, initial=False):
+        if record is None or record['status'] != 'decided' or 'budget_selection' not in record:
+            return  # Original v1 checkpoints keep their exact original limits.
+        state = state if state is not None else getattr(loop.context, 'turn_state', None)
+        if state is None or getattr(state, 'budget', None) is None:
+            raise ContractError('execution_authorization_budget_state', '已核预算缺少原执行对象。')
+        selected = record['budget_selection']
+        wanted = {key: selected[key] for key in ('profile', 'max_tool_calls', 'max_fallback_calls')}
+        current = {key: getattr(state.budget, key, None) for key in wanted}
+        binding = (loop.session_id, record['binding']['request_id'])
+        pending = getattr(state, '_authorization_pending_binding', None)
+        if current != wanted:
+            if (not initial or pending != binding or state.tool_calls != 0 or state.fallback_calls != 0
+                    or state._call_order or state.seen_calls or state.successful_calls or state.tool_receipt_ids):
+                raise ContractError('execution_authorization_budget_state', '当前或恢复预算与原独立选择不一致；未重置额度。')
+            # Replace only the three profile-derived fields of the same original
+            # execution object. Elapsed time, counters and every other limit stay.
+            state.budget = replace(state.budget, **wanted)
+        if pending == binding:
+            del state._authorization_pending_binding
+
+
+    def validate_execution_budget(loop, *, state=None):
+        """Check the original choice without applying or resetting a checkpoint."""
+        _apply_budget(loop, _current_record(loop), state=state)
 
 
     def _canonical(loop):
@@ -85,6 +241,31 @@ def _create_execution_authorization_owner():
         raise TypeError('Unsupported executable code constant: ' + type(value).__name__)
 
 
+    # This private bounded cache contains only complete fingerprints of exact
+    # immutable CodeType objects. Live schemas, owners, capabilities, request
+    # permission, source versions and budgets are never cached here.
+    from collections import OrderedDict
+    from threading import Lock
+    code_digests = OrderedDict()
+    code_digest_lock = Lock()
+
+    def _code_digest(code):
+        from types import CodeType
+        if type(code) is not CodeType:
+            return hashlib.sha256(encode(_code_identity(code)).encode('utf-8')).hexdigest()
+        with code_digest_lock:
+            key = id(code)
+            cached = code_digests.get(key)
+            if cached is not None and cached[0] is code:
+                code_digests.move_to_end(key)
+                return cached[1]
+            fingerprint = hashlib.sha256(encode(_code_identity(code)).encode('utf-8')).hexdigest()
+            code_digests[key] = (code, fingerprint)
+            if len(code_digests) > 256:
+                code_digests.popitem(last=False)
+            return fingerprint
+
+
     def _tool_contract(definition):
         def owner(callable_value):
             if callable_value is None:
@@ -95,28 +276,37 @@ def _create_execution_authorization_owner():
                 code = getattr(getattr(type(value), '__call__', None), '__code__', None)
             return {'module': getattr(value, '__module__', type(value).__module__),
                     'qualname': getattr(value, '__qualname__', type(value).__qualname__),
-                    'code_sha256': hashlib.sha256(encode(_code_identity(code)).encode('utf-8')).hexdigest() if code is not None else None}
+                    'code_sha256': _code_digest(code) if code is not None else None}
         capability = definition.capability
         return {'definition': definition.to_llm_schema(), 'origin': definition.origin,
                 'capability': capability.to_dict() if capability is not None else None,
                 'owners': {name: owner(getattr(definition, name)) for name in ('func', 'declare', 'input_fields')}}
 
 
-    def _catalog():
+    def _catalog(names=None):
         from data_agent.tools.registry import registry
         # Complete discovery is the same registry operation used by tool_search.
         rows = {}
-        for index, name in enumerate(sorted(registry.tool_names)):
+        for index, name in enumerate(sorted(registry.tool_names) if names is None else names):
             contract = _tool_contract(registry.get(name))
             rows['tool_' + str(index)] = {'name': name, 'contract': contract,
                                          'contract_sha256': digest(encode(contract))}
         return rows
 
 
-    def _catalog_view(catalog):
-        # Authorization judges actions, not method parameters. Keep every actual
-        # action and complete capability; the full schema/owner remains hash-bound
-        # in the immutable local original rather than duplicated into model input.
+    def _catalog_view(catalog, schema):
+        if schema in {SCHEMA, SCOPED_SCHEMA}:
+            index = {}
+            for slot, row in catalog.items():
+                contract = row['contract']
+                capability = contract['capability'] or {}
+                description = contract['definition']['description'].split('\n能力与前提：', 1)[0]
+                index[slot] = {'name': row['name'], 'description': description[:200],
+                               'origin': contract['origin']}
+                index[slot].update({key: capability[key] for key in
+                    ('category', 'risk_level', 'requires_confirmation') if key in capability})
+            return index
+        # Rebuild the exact archived view when verifying a v1 original.
         return {slot: {'name': row['name'],
                       'description': row['contract']['definition']['description'],
                       'capability': row['contract']['capability'],
@@ -154,17 +344,28 @@ def _create_execution_authorization_owner():
 
 
     def tool_definition(request):
-        decisions = {slot: {'enum': ['allow', 'deny', 'unknown']}
-                     for slot in sorted(request['tool_catalog'])}
-        return {'name': CHANNEL, 'description': '提交本次独立执行许可；不是主回答、执行计划或完成裁决。',
+        slots = sorted(request['tool_catalog'])
+        if request['schema'] == LEGACY_SCHEMA:
+            key = 'decisions'
+            selection = {'type': 'object', 'additionalProperties': False,
+                         'required': slots, 'properties': {slot: {'enum': ['allow', 'deny', 'unknown']}
+                                                            for slot in slots}}
+        else:
+            key = 'allowed_slots'
+            selection = {'type': 'array', 'uniqueItems': True, 'maxItems': len(slots)}
+            if slots:
+                selection['items'] = {'type': 'string', 'enum': slots}
+        tool = {'name': CHANNEL, 'description': '提交本次独立执行许可；不是主回答、执行计划或完成裁决。',
             'parameters': {'type': 'object', 'additionalProperties': False,
-                'required': ['decisions', 'reason'], 'properties': {
-                    'decisions': {'type': 'object', 'additionalProperties': False,
-                                  'required': list(decisions), 'properties': decisions},
-                    'reason': {'type': 'string', 'minLength': 1, 'maxLength': 500}}}}
+                'required': [key, 'reason'], 'properties': {key: selection, 'reason': _reason_schema(request)}}}
+        if _budget_policy(request) is not None:
+            tool['parameters']['properties']['budget_profile'] = {'enum': list(BUDGET_PROFILES)}
+        return tool
 
 
     def _parse_decisions(request, original):
+        if request['schema'] != LEGACY_SCHEMA and original.get('finish_reason') not in {'stop', 'tool_calls'}:
+            raise ContractError('execution_authorization_truncated', '前置许可没有完整结束，不能使用其中的许可。')
         calls = original.get('tool_calls')
         if (not isinstance(calls, list) or len(calls) != 1
                 or not isinstance(calls[0], dict) or calls[0].get('name') != CHANNEL):
@@ -279,41 +480,51 @@ def _create_execution_authorization_owner():
         loop._active_request_frame = None
 
 
-    def _allowed(request, decisions):
-        return {row['name']: row['contract_sha256'] for slot, row in request['tool_catalog'].items()
-                if decisions['decisions'][slot] == 'allow'}
+    def _allowed(request, catalog, decisions):
+        slots = (decisions['allowed_slots'] if request['schema'] != LEGACY_SCHEMA else
+                 [slot for slot, choice in decisions['decisions'].items() if choice == 'allow'])
+        if request['schema'] == SCOPED_SCHEMA:
+            return {slot: digest(encode([catalog[slot]['contract_sha256'], request['proposed_actions'][slot]]))
+                    for slot in slots}
+        return {catalog[slot]['name']: catalog[slot]['contract_sha256'] for slot in slots}
 
 
-    def _current_record(loop):
-        _, root, _, binding = _canonical(loop)
+    def _current_record(loop, canonical=None):
+        _, root, _, binding = canonical or _canonical(loop)
         record = root.get('execution_authorization')
         if record is None:
             return None
         if isinstance(record, dict):
             fields(record, {'schema', 'binding', 'status', 'input_digest', 'request_ref', 'allowed_contracts'},
-                   {'response_ref', 'error_code', 'failure_ref'})
-        if (not isinstance(record, dict) or record.get('schema') != SCHEMA
+                   {'response_ref', 'error_code', 'failure_ref', 'budget_selection'})
+        if (not isinstance(record, dict) or record.get('schema') not in {SCOPED_SCHEMA, SCHEMA, LEGACY_SCHEMA}
                 or record.get('binding') != binding
                 or record.get('status') not in {'requested', 'decided', 'rejected', 'unavailable'}):
             raise ContractError('execution_authorization_identity', '本次执行许可身份或状态无效。')
         original = _read_original(loop, record.get('request_ref'))
         request = original.get('input')
+        catalog = original.get('tool_catalog_original')
         if (not isinstance(request, dict) or request.get('binding') != binding
+                or request.get('schema') != record['schema']
                 or digest(encode(request)) != record.get('input_digest')
-                or original.get('system') != INSTRUCTIONS
+                or original.get('system') != _request_instructions(request)
                 or original.get('tools') != [tool_definition(request)]
-                or digest(encode(original.get('tool_catalog_original'))) != request.get('catalog_sha256')
-                or _catalog_view(original['tool_catalog_original']) != request.get('tool_catalog')
+                or not isinstance(catalog, dict) or digest(encode(catalog)) != request.get('catalog_sha256')
+                or _catalog_view(catalog, request['schema']) != request.get('tool_catalog')
                 or digest(encode(original.get('source_identities_original'))) != request.get('source_identities_sha256')
                 or _source_view(original['source_identities_original']) != request.get('source_identities')):
             raise ContractError('execution_authorization_original', '授权请求原件与本次原根不一致。')
         if record['status'] == 'decided':
             response = _read_original(loop, record.get('response_ref'))
             decisions = _parse_decisions(request, response)
-            if _allowed(request, decisions) != record.get('allowed_contracts'):
+            if _allowed(request, catalog, decisions) != record.get('allowed_contracts'):
                 raise ContractError('execution_authorization_original', '许可集合与原SDK裁决不一致。')
+            selected = _selected_budget(request, decisions)
+            if ((selected is None and 'budget_selection' in record)
+                    or selected is not None and record.get('budget_selection') != selected):
+                raise ContractError('execution_authorization_original', '原预算选择与实际SDK响应不一致。')
         else:
-            if record.get('allowed_contracts') != {}:
+            if record.get('allowed_contracts') != {} or 'budget_selection' in record:
                 raise ContractError('execution_authorization_original', '未取得有效授权的原请求不能含许可集合。')
             if record['status'] == 'rejected':
                 original_response = _read_original(loop, record.get('response_ref'))
@@ -348,9 +559,14 @@ def _create_execution_authorization_owner():
         sources_json: str
         root_json: str
         requirement_revision: int
+        budget_json: str | None
+        execution_state: object
 
         def validate(self, loop):
             request = json.loads(self.request_json)
+            names = ([request['proposed_actions']['tool_' + str(i)]['name']
+                      for i in range(len(request['proposed_actions']))]
+                     if request['schema'] == SCOPED_SCHEMA else None)
             _, root, _, binding = _canonical(loop)
             state = loop.context.analysis_state
             if (loop._interrupt_event.is_set() or self.session_id != loop.session_id
@@ -359,50 +575,98 @@ def _create_execution_authorization_owner():
                     or state.requirement_revision != self.requirement_revision
                     or encode(root) != self.root_json
                     or encode(loop.context.workspace._publication_source_identities()) != self.sources_json
-                    or digest(encode(_catalog())) != request['catalog_sha256']):
+                    or digest(encode(_catalog(names))) != request['catalog_sha256']
+                    or loop.context.turn_state is not self.execution_state
+                    or _budget_fence(loop.context.turn_state) != self.budget_json):
                 raise ContractError('stale_execution_authorization', '前置请求期间原文、来源、目录或原根已变化。')
 
 
     def authorization_needed(loop):
-        return _current_record(loop) is None
+        canonical = _canonical(loop)
+        record = _current_record(loop, canonical)
+        if record is not None:
+            _apply_budget(loop, record, initial=True)
+        return record is None and not canonical[1].get('local_analysis_sources')
 
 
-    def authorize_once(loop):
+    def _research_allowed(source, name):
+        if name not in {'record_evidence_record', 'propose_hypotheses'}:
+            return True
+        from .request_language import keyword_group_state
+        terms = ('竞争假设', '竞争性假设', 'competing hypotheses')
+        if name == 'record_evidence_record':
+            terms += ('研究备注', '记录证据', '登记证据', 'evidence note')
+        return keyword_group_state(source['text'].casefold(), terms) == 'affirmative'
+
+
+    def _action(name, arguments):
+        from .publication.native import operation_requested, operation_spec
+        if operation_requested(name, arguments):
+            return operation_spec(name, arguments)
+        return {'name': name, 'arguments': deepcopy(arguments)}
+
+
+    def authorize_once(loop, *, proposed=()):
         """Exactly one independent closed response per canonical request."""
-        if _current_record(loop) is not None:
+        existing = _current_record(loop)
+        if existing is not None:
+            _apply_budget(loop, existing, initial=True)
             return
         from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
         from data_agent.llm.request_policy import ONE_SHOT
         history, root, source, binding = _canonical(loop)
         sources = loop.context.workspace._publication_source_identities()
-        catalog = _catalog()
-        request = {'schema': SCHEMA, 'binding': binding,
+        catalog = _catalog([call.name for call in proposed] if proposed else None)
+        actions = {}
+        if proposed:
+            for index, call in enumerate(proposed):
+                slot = 'tool_' + str(index)
+                actions[slot] = {'name': call.name, 'action': _action(call.name, call.arguments)}
+        from data_agent.web.blueprints.uploads import current_request_uploads
+        schema = SCOPED_SCHEMA if proposed else SCHEMA
+        request = {'schema': schema, 'binding': binding,
             'current_request': source, 'source_identities': _source_view(sources),
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
-            'current_uploads': deepcopy(getattr(loop, '_current_uploads', {})),
-            'prior_business': _prior_business(loop, history, root), 'tool_catalog': _catalog_view(catalog)}
+            'current_uploads': current_request_uploads(loop, binding['request_id']),
+            'prior_business': _prior_business(loop, history, root), 'tool_catalog': _catalog_view(catalog, schema)}
+        if proposed:
+            request['proposed_actions'] = actions
+        request['reason_sources'] = {'current_request': {
+            'source_message_ref':binding['request_id'], 'source_sha256':binding['source_sha256']}}
+        policy = None if proposed else _new_budget_policy(loop, binding)
+        if policy is not None:
+            request['budget_policy'] = policy
+        execution_state = loop.context.turn_state
+        if policy is not None and (execution_state.tool_calls != 0 or execution_state.fallback_calls != 0
+                or execution_state._call_order or execution_state.seen_calls
+                or execution_state.successful_calls or execution_state.tool_receipt_ids):
+            raise ContractError('execution_authorization_budget_state', '独立预算选择必须先于本请求已计工具。')
+        if policy is not None:
+            execution_state._authorization_pending_binding = (loop.session_id, binding['request_id'])
         client = loop.auxiliary_llm_client or loop.client
         if isinstance(client, LLMClient):
             client = client.for_purpose(request_policy=ONE_SHOT)
         tools = [tool_definition(request)]
         folder = 'authorization_' + digest(encode([binding, 'C14'])).removeprefix('sha256:')[:24]
+        instructions = _request_instructions(request)
         request_ref = _write_original(loop, folder, 'request.json',
-            {'input': request, 'system': INSTRUCTIONS, 'tools': tools,
+            {'input': request, 'system': instructions, 'tools': tools,
              'tool_catalog_original': catalog, 'source_identities_original': sources})
-        record = {'schema': SCHEMA, 'binding': binding, 'status': 'requested',
+        record = {'schema': schema, 'binding': binding, 'status': 'requested',
                   'input_digest': digest(encode(request)), 'request_ref': request_ref,
                   'allowed_contracts': {}}
         _save_root(loop, root, record)
         frame = AuthorizationFrame(loop.session_id, loop._publication_turn_id, source['request_id'],
                                    encode(request), encode(sources), encode(root),
-                                   loop.context.analysis_state.requirement_revision)
+                                   loop.context.analysis_state.requirement_revision,
+                                   _budget_fence(execution_state), execution_state)
         loop._execution_authorization_client = client
         try:
             if loop._interrupt_event.is_set():
                 raise ContractError('cancelled', '前置请求已取消，未派发新的授权调用。')
             with bind_request_purpose('execution_authorization'), bind_request_frame(frame):
                 response = client.chat([{'role': 'user', 'content': encode(request)}],
-                                       system=INSTRUCTIONS, tools=tools)
+                                       system=instructions, tools=tools)
             if getattr(response, 'request_frame', None) is not frame:
                 raise ContractError('execution_authorization_identity', '前置响应不属于本次独立调用。')
             frame.validate(loop)
@@ -421,7 +685,7 @@ def _create_execution_authorization_owner():
         finally:
             if getattr(loop, '_execution_authorization_client', None) is client:
                 loop._execution_authorization_client = None
-        original = {'text': response.text, 'tool_calls': [
+        original = {'text': response.text, 'finish_reason': response.finish_reason, 'tool_calls': [
             {'id': c.id, 'name': c.name, 'arguments': c.arguments, 'raw_arguments': c.raw_arguments}
             for c in response.tool_calls]}
         response_ref = _write_original(loop, folder, 'response.json', original)
@@ -431,8 +695,12 @@ def _create_execution_authorization_owner():
             completed = dict(record, status='rejected', response_ref=response_ref, error_code=exc.code)
         else:
             completed = dict(record, status='decided', response_ref=response_ref,
-                             allowed_contracts=_allowed(request, decisions))
+                             allowed_contracts=_allowed(request, catalog, decisions))
+            selected = _selected_budget(request, decisions)
+            if selected is not None:
+                completed['budget_selection'] = selected
         _save_root(loop, root, completed)
+        _apply_budget(loop, completed, initial=True)
 
 
     def _allowed_names(record):
@@ -448,12 +716,43 @@ def _create_execution_authorization_owner():
 
 
     def allowed_tool_names(loop):
-        return _allowed_names(_current_record(loop))
+        canonical = _canonical(loop)
+        source = canonical[2]
+        record = _current_record(loop, canonical)
+        _apply_budget(loop, record)
+        if (record is None or record['schema'] == SCOPED_SCHEMA) and canonical[1].get('local_analysis_sources'):
+            from .local_analysis_permission import LOCAL_TOOLS
+            discovered = getattr(loop.context.turn_state, 'discovered_tools', ())
+            return LOCAL_TOOLS | {name for name in discovered if _research_allowed(source, name)}
+        return frozenset(name for name in _allowed_names(record) if _research_allowed(source, name))
 
 
-    def require_tool_permission(loop, name):
+    def require_tool_permission(loop, name, arguments=None):
         from data_agent.tools.registry import registry
-        record = _current_record(loop)
+        from .local_analysis_permission import check_unit_proposal, current_analysis_sources, deny_action, local_action_allowed
+        canonical = _canonical(loop)
+        source = canonical[2]
+        record = _current_record(loop, canonical)
+        _apply_budget(loop, record)
+        if not _research_allowed(source, name):
+            deny_action()
+        if record is None or record['schema'] == SCOPED_SCHEMA:
+            root = canonical[1]
+            receipts = (r for r in loop.context.analysis_state.tool_receipts
+                        if r.get('request_requirement_id') == root['id'])
+            sources = current_analysis_sources(loop, root.get('local_analysis_sources', {}))
+            if local_action_allowed(name, arguments, sources, receipts=receipts):
+                check_unit_proposal(loop, name, arguments)
+                return
+        if record is not None and record['schema'] == SCOPED_SCHEMA:
+            tool = registry.get(name)
+            if tool is not None and isinstance(arguments, dict):
+                if digest(encode([digest(encode(_tool_contract(tool))),
+                                  {'name': name, 'action': _action(name, arguments)}])) in record['allowed_contracts'].values():
+                    if loop.context.workspace._publication_source_identities() == _read_original(
+                            loop, record['request_ref'])['source_identities_original']:
+                        return
+            deny_action()
         expected = record['allowed_contracts'].get(name) if record is not None else None
         tool = registry.get(name)
         if expected is None or tool is None or digest(encode(_tool_contract(tool))) != expected:
@@ -462,14 +761,52 @@ def _create_execution_authorization_owner():
                 fault_scope='call', recoverability='correct_proposal')
 
 
+    def pending_action_proposals(loop, calls):
+        from .local_analysis_permission import LOCAL_TOOLS
+        from data_agent.tools.registry import registry
+        canonical = _canonical(loop)
+        source = canonical[2]
+        if _current_record(loop, canonical) is not None or not canonical[1].get('local_analysis_sources'):
+            return ()
+        return tuple(call for call in calls if call.name not in LOCAL_TOOLS and registry.get(call.name) is not None
+                     and _research_allowed(source, call.name) and not registry.get(call.name).argument_errors(call.arguments))
+
+
+    def authorize_proposed_actions(loop, frame, calls):
+        from data_agent.tools.registry import registry
+        frame.validate_admission(loop)
+        for call in calls:
+            frame.require_offered_tool(loop, registry, call.name)
+        authorize_once(loop, proposed=calls)
+        # Advance only this response's admission checkpoint, just as for a
+        # committed native action. No new model response or source view exists.
+        state = loop.context.analysis_state
+        loop._active_request_frame = frame
+        loop._native_admission_state = (frame, (state.requirement_revision, encode(state.analysis_plan or {}),
+            encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']), frame.sources_json))
+
+
     def prompt_hint(loop):
-        record = _current_record(loop)
+        canonical = _canonical(loop)
+        record = _current_record(loop, canonical)
+        if (record is None or record['schema'] == SCOPED_SCHEMA) and canonical[1].get('local_analysis_sources'):
+            return '当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。必要结果由原回执直接交付。'
         return encode({'status': record['status'] if record else 'not_requested',
                        'permitted_tools': sorted(_allowed_names(record)),
                        'boundary': '仅以上动作可派发；不授来源/字段/方法或完成，不扩大工具合同。'})
 
-    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint
+    def rejected_publication_boundary(loop):
+        # Only a recorded failure needs this extra projection. Decided normal
+        # paths keep their existing checks and incur no additional proof read.
+        _, root, _, _ = _canonical(loop)
+        if root.get('execution_authorization', {}).get('status') != 'rejected':
+            return None
+        record = _current_record(loop)  # Re-check the original SDK rejection.
+        return {'source_message_ref':record['binding']['request_id'],
+                'status':'rejected', 'error_code':record['error_code']}
+
+    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions
 
 
-(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

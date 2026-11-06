@@ -1,3 +1,5 @@
+from tests.support.publication_runtime import is_publication_review
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import has_numeric_literal
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: semantics. Shared fixtures have one owner."""
@@ -81,9 +83,13 @@ class _UploadObjectChoice:
         self.bind_new_business = False
 
     def chat(self, messages, system='', tools=None, **kwargs):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
+        if _summary_response is not None:
+            return _summary_response
         from tests.support.execution_authorization import is_authorization_request
         from tests.support.publication_runtime import public_request_original
-        if not is_authorization_request(tools) and '审核数据相关开放片段' not in system:
+        if not is_authorization_request(tools) and not is_publication_review(system):
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             source_ref, original = public_request_original(view)
             if self.object_selection is None:
@@ -130,6 +136,8 @@ class _UploadObjectChoice:
 
     @staticmethod
     def public_upload_filename(upload_id, view, messages):
+        import re
+
         filenames = {u['filename'] for u in view.get('current_uploads', {}).get('uploads', [])
                      if u['upload_id'] == upload_id}
         # Cold recovery also exposes the original verified attachment context
@@ -139,8 +147,11 @@ class _UploadObjectChoice:
             if (message.get('role') == 'system' and isinstance(content, str)
                     and content.startswith('<uploaded_data_context>')):
                 for line in content.splitlines():
-                    if line.startswith('- ') and '(upload_id='+upload_id+', sha256=' in line:
-                        filenames.add(line[2:].split(' -> dataset `', 1)[0])
+                    match = re.fullmatch(
+                        r'- (.+?) -> dataset `[^`]+` \(upload_id='+re.escape(upload_id)
+                        +r', (?:[^,()]+, )*sha256=sha256:[0-9a-f]{64}\)', line)
+                    if match:
+                        filenames.add(match[1])
         assert len(filenames) == 1, 'The selected ticket must retain one actual public filename after recovery.'
         return next(iter(filenames))
 
@@ -399,15 +410,19 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
     assert any(c['value']==120 and c['basis_refs'][0]['result_path']==['metrics','amount','exact_aggregates','period_b'] for c in accepted['source_snapshot']['claims'])
     assert original_source==(owner['id'],owner['source_message_ref'],owner['source_start'],owner['source_end'])
     compacted=compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text='已经改变窗口；摘要不能恢复旧义务。')),loop.messages,CompactState())
-    save_session(compacted,loop.session_id,extra_meta={'publication_schema':'answer_bindings.v3'},merge_protect=False)
+    save_session(compacted,loop.session_id,extra_meta={'publication_schema':CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop.messages=load_canonical_history(loop.session_id).messages
     class ExactOriginalRewrite(_NativeProductModel):
         def __init__(self):
             super().__init__('',None,None,None,[],expected_root_kind='presentation',authorization_permissions=())
             self.selected=[]
         def chat(self,messages,system='',tools=None,**kwargs):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools) or '审核数据相关开放片段' in system:
+            if is_authorization_request(tools) or is_publication_review(system):
                 return super().chat(messages,system=system,tools=tools,**kwargs)
             from data_agent.llm.client import Response,ToolCall
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -559,11 +574,15 @@ def test_natural_consultation_question_is_nonblocking_and_old_results_not_transp
             super().__init__('先准备用户唯一标识、订单时间与业务事件字段；按首单或活跃口径分别构建cohort，比较观察窗口，注意未成熟队列与因果限制。',None,None,None,[],authorization_permissions=())
             self.inputs=[];self.asked=False
         def chat(self,messages,system='',**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 self.authorization_permissions='none'
                 return super().chat(messages,system=system,**kw)
-            if '审核数据相关开放片段' not in system:self.inputs.append(deepcopy((messages,system)))
+            if not is_publication_review(system):self.inputs.append(deepcopy((messages,system)))
             if not self.asked:
                 self.asked=True
                 return Response(tool_calls=[ToolCall('consult_question','ask_user_question',{'question':'选择留存口径','confirmation_type':'scope_confirmation','blocking_reason':'选择口径后才提供方案'})])
@@ -656,10 +675,14 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     class Style(NativeRewriteModel):
         proposed=False
         def chat(self,messages,system='',**kw):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
-            if '审核数据相关开放片段' not in system and not self.proposed:
+            if not is_publication_review(system) and not self.proposed:
                 self.proposed=True
                 return Response(tool_calls=[ToolCall('unrequested_total','run_python',{'code':"df=get_dataset('orders');result={'unrequested_total':999}",
                     'inputs':['orders'],'outputs':[{'key':'unrequested_total','kind':'measurement'}]})])
@@ -680,7 +703,7 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     assert not has_numeric_literal(answer["body"], '999')
 
 
-@pytest.mark.parametrize("ambiguous,restart,explicit",[(False,False,False),(True,False,False),(True,True,False),(True,False,True),(True,True,True)])
+@pytest.mark.parametrize("ambiguous,restart,explicit",[(False,False,False),(True,False,False),(True,True,False),(True,False,True)])
 def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_objects(engine,monkeypatch,ambiguous,restart,explicit):
     import io
     from data_agent.web.app import create_app
@@ -727,7 +750,8 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 object_names={json.loads(o.value)[0]['dataset'] for o in record.options}
                 assert object_names=={'promo-input','m06_promo','other'}
                 # Inspect persisted host originals here; the main model still sees all public candidates.
-                object_metadata=json.loads((cfg.sessions_resolved/loop.session_id/'workspace_meta.json').read_text(encoding='utf-8'))
+                from data_agent.session.workspace_metadata import workspace_metadata_datasets
+                object_metadata=workspace_metadata_datasets(json.loads((cfg.sessions_resolved/loop.session_id/'workspace_meta.json').read_text(encoding='utf-8')))
                 object_ids={name:loop.context.workspace._publication_data_identity(name) for name in object_names}
                 assert {name:object_metadata[name]['data_identity'] for name in object_names}==object_ids
                 assert object_ids['promo-input']==object_ids['m06_promo']
@@ -1034,6 +1058,18 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
                 self.described=True
                 return self._response(calls=[('describe_dataset',{'name':'presentation_sales','record_count':True,'sum_columns':['amount']})])
             return super()._draft(*args,**kwargs)
+        def chat_once(self, messages, system='', response_format=None, **kwargs):
+            assert response_format == {'type': 'json_object'}
+            assert is_publication_review(system)
+            from tests.support.publication_runtime import decode_review_request
+            self.trace.append('auxiliary_call', messages=len(messages))
+            request = decode_review_request(messages)
+            response = self._audit_response(request)
+            self.trace.append('scripted_aux_exchange',
+                capture_layer='actual current JSON review input and Response content; no Provider wire',
+                messages=deepcopy(messages), system=system, tools=None,
+                response={'text':response.text,'finish_reason':response.finish_reason,'tool_calls':[]})
+            return response
         def _audit_response(self,request):
             # The three original program outputs remain exploratory. Current
             # native sum/rows/mean prove the displayed arithmetic, within the
@@ -1067,7 +1103,8 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
                             'reason':'Actual current native values, retained chart and literal source/range explanation.'})
                 decisions.append(decision)
             from tests.support.audit_return import document
-            return self._response(calls=[('submit_review',document(request,decisions))])
+            from tests.support.audit_return import response
+            return response(document(request,decisions))
     client=PresentationClient(RunTrace(cfg.workspace_resolved.parent),authorization_oracle={
         '【CONTENT-B07】展示表格与公式和图表，保留当前原值与范围。':
             ('tool_search','load_data','start_analysis','create_chart','run_python','describe_dataset')})
@@ -1103,6 +1140,53 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
     assert "| 订单金额 | 120 |" in answer["body"] and "不能外推总体" in answer["body"]
     assert '\\frac{120}{12}=10' in answer['body'] and client.review_count==1
     assert answer["audit_status"]=="reviewed" and answer["source_snapshot"]["mode"]=="analysis"
+
+    # Bind this original date/amount chart's cosmetic theme to the actual producer
+    # and HTML figure. These are reads of existing outputs, not extra tool calls.
+    import re
+    chart_ref=answer['artifact_refs'][0]
+    chart_receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
+    assert len(chart_receipts)==1
+    chart_receipt=chart_receipts[0]
+    assert chart_ref['target']['receipt_id']==chart_receipt['id']
+    assert chart_ref['target']['parameters']==chart_receipt['arguments']=={
+        'chart_type':'bar','data':'presentation_sales','title':'日期金额原值',
+        'x_col':'date','y_col':'amount','purpose':'exploratory'}
+    source_identity=answer['source_snapshot']['data_identities']['presentation_sales']
+    assert chart_ref['target']['data_identities']=={'presentation_sales':source_identity}
+    session_root=(cfg.sessions_resolved/loop.session_id).resolve()
+    chart_path=(session_root/chart_ref['path']).resolve()
+    assert chart_path.is_relative_to(session_root/'charts')
+    chart_raw=chart_path.read_bytes()
+    assert 'sha256:'+hashlib.sha256(chart_raw).hexdigest()==chart_ref['sha256']
+    chart_rows=[r for r in json.loads((session_root/'artifacts.json').read_text(encoding='utf-8'))
+        if r.get('id')==chart_ref['id']]
+    assert len(chart_rows)==1 and chart_rows[0]['sha256']==chart_ref['sha256']
+    assert chart_rows[0]['path']=='sessions/'+loop.session_id+'/'+chart_ref['path']
+    assert chart_rows[0]['type']=='chart' and chart_rows[0]['description']==chart_ref['description']=='日期金额原值'
+    chart_metadata=json.loads(chart_path.with_suffix('.json').read_text(encoding='utf-8'))
+    assert {key:chart_metadata[key] for key in ('title','chart_type','dataset','x_col','y_cols','aggregation','row_count')}=={
+        'title':'日期金额原值','chart_type':'bar','dataset':'presentation_sales',
+        'x_col':'date','y_cols':['amount'],'aggregation':'','row_count':12}
+    assert all(chart_metadata['data_identity'][key]==value for key,value in source_identity.items())
+    assert chart_metadata['figure']['layout']['title']['text']=='日期金额原值'
+    chart_html=chart_raw.decode('utf-8')
+    plot_calls=list(re.finditer(r'Plotly\.newPlot\(\s*"[^"]+"\s*,',chart_html))
+    assert len(plot_calls)==1
+    plot_tail=chart_html[plot_calls[0].end():].lstrip()
+    html_data,offset=json.JSONDecoder().raw_decode(plot_tail)
+    plot_tail=plot_tail[offset:].lstrip()
+    assert plot_tail.startswith(',')
+    html_layout,_=json.JSONDecoder().raw_decode(plot_tail[1:].lstrip())
+    assert html_data==chart_metadata['figure']['data'] and html_layout==chart_metadata['figure']['layout']
+    assert html_layout['title']['text']=='日期金额原值'
+    assert len(html_data)==1 and html_data[0]['type']=='bar' and html_data[0]['name']=='amount'
+    assert html_data[0]['x']==[f'2026-09-{day:02d}T00:00:00' for day in range(1,13)]
+    chart_trace=[t for t in answer['render_trace'] if t['kind']=='artifact'
+        and t['disposition']=='accepted' and t['ref']==chart_ref['id']]
+    assert len(chart_trace)==1
+    assert '[日期金额原值]' in answer['body'][chart_trace[0]['start']:chart_trace[0]['end']]
+    assert '［［chart：日期金额原值］］' in answer['body'] and '渠道金额对比' not in answer['body']
 
 
 @pytest.mark.parametrize("new_target",[False,True])

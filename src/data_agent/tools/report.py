@@ -29,12 +29,22 @@ class _ExportHTMLRenderer(mistune.HTMLRenderer):
         self.chart_entries = {"/api/files/" + quote(e["path"], safe="/"): e
                               for e in (chart_entries or []) if e.get("path")}
         self.used_chart_paths = set()
+        self.chart_occurrences = {}
 
     def link(self, text, url, title=None):
         entry = self.chart_entries.get(url)
         if entry is not None:
             self.used_chart_paths.add(entry["path"])
-            return entry["html"].replace('<p class="metadata">Supplemental chart / 补充图表</p>', '', 1)
+            occurrence = self.chart_occurrences.get(entry["path"], 0) + 1
+            self.chart_occurrences[entry["path"]] = occurrence
+            html = entry["html"]
+            if occurrence > 1 and entry.get("_render_figure") is not None:
+                # Re-encode the same already validated figure with a distinct
+                # DOM target; never replace identifiers inside figure values.
+                div_id = entry["_div_id"] + "-occurrence-" + str(occurrence)
+                html = (entry["_html_prefix"] + entry["_render_figure"].to_html(
+                    full_html=False, include_plotlyjs=False, div_id=div_id) + "</div>")
+            return html.replace('<p class="metadata">Supplemental chart / 补充图表</p>', '', 1)
         return super().link(text, url, title)
 
     def text(self, text: str) -> str:
@@ -242,7 +252,7 @@ def _export_pdf_from_html(session_id: str, html_artifact_path: str, title: str) 
     return {"status": "exported", "format": "pdf", "artifact_path": artifact_path}
 
 
-def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = None) -> list[dict[str, Any]]:
+def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = None, *, render_instances: bool = False) -> list[dict[str, Any]]:
     from data_agent.session.history import session_charts_dir
 
     charts_dir = session_charts_dir(session_id)
@@ -264,6 +274,7 @@ def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = No
         html_path = meta_path.with_suffix(".html")
         if not html_path.exists() or not html_path.resolve().is_relative_to(charts_dir.resolve()):
             continue
+        figure = None
         if metadata.get("figure"):
             import plotly.graph_objects as go
             from data_agent.tools.chart_contract import validate_figure_renderability
@@ -327,6 +338,13 @@ def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = No
                 ),
             }
         )
+        if render_instances and figure is not None:
+            # Ephemeral render state must never enter source snapshots/digests.
+            # Remove only this entry's just-produced chart body and closing div.
+            entry = entries[-1]
+            entry.update(_render_figure=figure,
+                         _div_id="conversation-chart-" + hashlib.sha256(own_path.encode()).hexdigest()[:20],
+                         _html_prefix=entry["html"][:-len(chart_body + "</div>")])
     return entries
 
 
@@ -476,7 +494,7 @@ def _conversation_outputs(session_id, result):
 
 def export_assistant_reply(session_id: str, content: str = "", format: str = "markdown", *, reply_id: str = "", title: str = "Assistant Reply", include_charts: bool = True, _in_transaction: bool = False) -> dict:
     from data_agent.session.history import load_session
-    from data_agent.session.public_messages import assistant_replies
+    from data_agent.session.public_messages import assistant_replies, accepted_chart_artifacts
     if format not in {"html", "md", "markdown"} or (not reply_id and (not isinstance(content, str) or not content.strip())):
         return {"error": "Expected a non-empty persisted reply and html/markdown format"}
     data = load_session(session_id) or {}
@@ -488,9 +506,14 @@ def export_assistant_reply(session_id: str, content: str = "", format: str = "ma
     if len(matches) != 1:
         return {"error": "Reply text is ambiguous; use the conversation export", "error_type": "ambiguous_reply"}
     reply = matches[0]
+    chart_paths = list(reply["chart_paths"])
+    if include_charts and reply.get("answer_ref"):
+        for artifact in accepted_chart_artifacts(reply, session_id):
+            if artifact["path"] not in chart_paths:
+                chart_paths.append(artifact["path"])
     message = {"role": "assistant", "content": reply["content"], "answer_ref": reply.get("answer_ref")}
     return json.loads(_export_public_messages(
-        session_id, title, format, [message], include_charts, reply["chart_paths"], _in_transaction=_in_transaction
+        session_id, title, format, [message], include_charts, chart_paths, _in_transaction=_in_transaction
     ))
 
 
@@ -556,7 +579,7 @@ def _render_public_messages(session_id, title, format, messages, include_charts=
         + "\n\n".join(blocks)
     )
     output_format = "markdown" if format in {"md", "markdown"} else format
-    entries = _validated_chart_entries(session_id, chart_paths) if include_charts else []
+    entries = _validated_chart_entries(session_id, chart_paths, render_instances=output_format != "markdown") if include_charts else []
     if output_format == "markdown":
         markdown += "".join(entry["markdown"] for entry in entries)
         artifact_path = _write_report_artifact(

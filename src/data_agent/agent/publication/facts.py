@@ -47,8 +47,48 @@ def load_execution_plan(context,receipt):
         if 'sha256:'+hashlib.sha256(raw).hexdigest()!=artifact['sha256']:
             raise ContractError('artifact_digest','解析的原计划字节与登记摘要不一致。')
         return json.loads(raw)
+    def hinted_artifact(artifacts):
+        # Locator metadata only; never catches target I/O/validator exceptions.
+        try:
+            locator = receipt.get("plan_artifact_locator")
+            if (type(artifacts) is not list or type(locator) is not dict
+                    or set(locator) != {"id", "path", "type", "sha256"}
+                    or any(type(locator[key]) is not str for key in locator)
+                    or locator["type"] != "analysis_plan"
+                    or not locator["id"].startswith("artifact_") or len(locator["id"]) != 33
+                    or any(c not in "0123456789abcdef" for c in locator["id"][9:])):
+                return None
+            start = prefix + "analysis_flow/af_"
+            if (not locator["path"].startswith(start) or not locator["path"].endswith(".json")
+                    or len(locator["path"][len(start):-5]) != 40
+                    or any(c not in "0123456789abcdef" for c in locator["path"][len(start):-5])
+                    or not locator["sha256"].startswith("sha256:") or len(locator["sha256"]) != 71
+                    or any(c not in "0123456789abcdef" for c in locator["sha256"][7:])
+                    or any(type(row) is not dict or type(row.get("id")) is not str
+                           or type(row.get("path")) is not str for row in artifacts)):
+                return None
+            matches = [row for row in artifacts
+                       if all(row.get(key) == value for key, value in locator.items())]
+            if (len(matches) != 1
+                    or sum(row["id"] == locator["id"] for row in artifacts) != 1
+                    or sum(row["path"].replace("\\", "/") == locator["path"] for row in artifacts) != 1):
+                return None
+            return matches[0]
+        except Exception:
+            # Failure of this optional metadata observation means legacy search.
+            # Never swallow original manifest/target errors or BaseException.
+            return None
+    artifacts = list_artifacts(context.session_id)
+    hinted = hinted_artifact(artifacts)
+    if hinted is not None:
+        try:
+            plan = validate(registered_candidate(hinted))
+            if plan:
+                return plan
+        except (ValueError, OSError, KeyError, TypeError):
+            pass
     deferred=[]
-    for artifact in list_artifacts(context.session_id):
+    for artifact in artifacts:
         try:
             candidate=registered_candidate(artifact)
             if candidate is None:continue
@@ -73,7 +113,8 @@ def load_execution_plan(context,receipt):
     return {}
 
 
-def load_receipt_result(*, session_id, receipt_id, operation=False):
+def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
+    """Original common receipt/plan/path/byte integrity; no currentness waiver."""
     context = get_current_context()
     state = getattr(context,"analysis_state",None)
     if context is None or context.session_id != session_id or state is None:
@@ -114,12 +155,88 @@ def load_receipt_result(*, session_id, receipt_id, operation=False):
     path = _safe_path(detail["path"])
     if path.parent.name != "tool_outputs" or path.stat().st_size > MAX_RESULT_BYTES:
         raise ContractError("result_size", "结果文件位置无效或超过读取上限。")
-    byte_digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    raw = path.read_bytes()
+    byte_digest = "sha256:" + hashlib.sha256(raw).hexdigest()
     if byte_digest != detail["sha256"]:
         raise ContractError("result_file_digest", "结果文件内容与回执摘要不一致。")
+    return context, receipt, path, raw, step
+
+
+def load_receipt_result(*, session_id, receipt_id, operation=False):
+    """Default original fresh reader, including all original current checks."""
+    context, receipt, _, _, _ = _load_receipt_result_originals(
+        session_id=session_id, receipt_id=receipt_id, operation=operation)
+    detail = receipt['detail_ref']
     payload,binding = load_result_reference(detail["path"],expected_receipt_id=receipt_id)
     if isinstance(payload,dict) and (payload.get("error_type") or isinstance(payload.get("error"),str) and payload["error"]):
         raise ContractError("failed_result", "失败工具结果不能形成已核事实。")
+    return context, receipt, payload, binding
+
+
+def load_filter_historical_basis(claim, receipt_id):
+    """Only a child-self claim's exact added filter provenance is historical.
+
+    This returns original receipt metadata, never parent-current authority.
+    Default fresh result loading and all other proof kinds remain unchanged.
+    """
+    import json
+    from .native import validate_filter_source_scope, filter_claim_current_identities, _validate_transform_result, operation_spec
+    from data_agent.session.history import load_canonical_history
+    from .requirements import _source
+    proof = validate_filter_source_scope(claim)
+    child = proof['child_dataset'] if proof else None
+    if (proof is None or receipt_id != proof['producer_receipt_id']
+            or filter_claim_current_identities(claim) != {child: proof['child_data_identity']}):
+        raise ContractError('filter_historical_basis', '仅真实子表全表请求可读取这一个历史筛选来源。')
+    context, receipt, path, raw, step = _load_receipt_result_originals(
+        session_id=proof['session_id'], receipt_id=receipt_id, operation=True)
+    if (not path.resolve().is_relative_to((get_config().sessions_resolved / proof['session_id'] / 'tool_outputs').resolve())
+            or receipt['detail_ref'] != proof['producer_detail_ref']
+            or receipt.get('tool_name') != 'transform_data' or receipt.get('arguments', {}).get('operation') != 'filter'
+            or not receipt.get('plan_id') or not receipt.get('plan_sha256') or not receipt.get('step_id')
+            or not isinstance(step, dict) or step.get('method') != 'transform_data'):
+        raise ContractError('filter_historical_basis', '历史筛选来源没有精确原计划、回执或本会话原件。')
+    payload = json.loads(raw)
+    if isinstance(payload,dict) and (payload.get("error_type") or isinstance(payload.get("error"),str) and payload["error"]):
+        raise ContractError("failed_result", "失败工具结果不能形成已核事实。")
+    result_sha = 'sha256:' + hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')).hexdigest()
+    if result_sha != receipt.get('structured_result_sha256') or result_sha != proof['producer_result_sha256']:
+        raise ContractError('filter_historical_basis', '历史筛选结构化原件摘要与原回执不一致。')
+    identities = receipt['data_identities']
+    source = proof['source_dataset']
+    before = receipt.get('operation_binding', {})
+    spec = operation_spec('transform_data', receipt['arguments'])
+    declared = [d for d in step.get('required_deliveries', [])
+                if d.get('id') in receipt.get('required_delivery_ids', []) and d.get('kind') == 'operation'
+                and d.get('scope', {}).get('operation') == spec]
+    if (not declared or before.get('session_id') != context.session_id or before.get('permission_scope') != 'current_task_dataset'
+            or before.get('operation') != spec
+            or before.get('source_data_identities') != {source: proof['source_data_identity']}
+            or identities.get(source) != proof['source_data_identity'] or identities.get(child) != proof['child_data_identity']
+            or payload.get('dataset') != child or payload.get('parameters', {}).get('condition') != proof['condition']
+            or child in before.get('existing_objects', [])):
+        raise ContractError('filter_historical_basis', '历史筛选原参数、原权限或真实直接父子身份失配。')
+    state = context.analysis_state
+    describes = [r for r in state.tool_receipts if r.get('id') == claim['basis_refs'][0]['receipt_id']]
+    if len(describes) != 1 or describes[0].get('tool_name') != 'describe_dataset':
+        raise ContractError('filter_historical_basis', '历史来源没有唯一原描述消费者。')
+    roots = []
+    history = load_canonical_history(context.session_id)
+    for bound in (receipt, describes[0]):
+        found = [r for r in state.answer_requirements if r.get('id') == bound.get('request_requirement_id')
+                 and r.get('request_root') and r['id'] in bound.get('requirement_ids', [])]
+        if len(found) != 1 or _source(history, found[0]['source_message_ref']) != found[0]['original_text']:
+            raise ContractError('filter_historical_basis', '原生产者/消费者的规范请求归属不可核。')
+        roots.append(found[0])
+    business = roots[0].get('business_requirement_id')
+    if not business or roots[1].get('business_requirement_id') != business:
+        raise ContractError('filter_historical_basis', '历史筛选不能跨原业务借用。')
+    if (not context.workspace._receipt_identity_matches(child, proof['child_data_identity'])
+            or not context.workspace._publication_persisted_identity_matches(child, proof['child_data_identity'])):
+        raise ContractError('filter_historical_basis', '当前子表自身版本或持久原件不可核。')
+    binding = {'receipt_id': receipt_id, 'result_ref': receipt['detail_ref']['path'],
+               'result_sha256': result_sha, 'data_identities': deepcopy(identities)}
+    _validate_transform_result(receipt, payload, binding)
     return context, receipt, payload, binding
 
 

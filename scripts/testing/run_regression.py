@@ -13,24 +13,28 @@ import uuid
 
 EVIDENCE_ENVIRONMENT_NAMES = ('DATA_AGENT_S3_ASK_EVIDENCE', 'DATA_AGENT_S3_AXIS_SELECTION_EVIDENCE', 'DATA_AGENT_S3_BUSINESS_TABLE_EVIDENCE', 'DATA_AGENT_S3_CATEGORY_SCALE_EVIDENCE', 'DATA_AGENT_S3_CHART_AGGREGATION_EVIDENCE', 'DATA_AGENT_S3_CHART_BINDING_EVIDENCE', 'DATA_AGENT_S3_CHART_BOX_AXIS_EVIDENCE', 'DATA_AGENT_S3_CHART_ERROR_EVIDENCE', 'DATA_AGENT_S3_CHART_FINITE_EVIDENCE', 'DATA_AGENT_S3_CHART_FUNNEL_LINE_EVIDENCE', 'DATA_AGENT_S3_CHART_MODES_EVIDENCE', 'DATA_AGENT_S3_CHART_PARAMETERS_EVIDENCE', 'DATA_AGENT_S3_CHART_SELECTORS_EVIDENCE', 'DATA_AGENT_S3_CHART_SERIES_EVIDENCE', 'DATA_AGENT_S3_CHART_SOURCE_EVIDENCE', 'DATA_AGENT_S3_CHART_WRITE_EVIDENCE', 'DATA_AGENT_S3_COMPACT_INTEGRITY_EVIDENCE', 'DATA_AGENT_S3_HTML_TEXT_EVIDENCE', 'DATA_AGENT_S3_LINE_TIME_EVIDENCE', 'DATA_AGENT_S3_NUMERIC_AXIS_EVIDENCE', 'DATA_AGENT_S3_ORIGINAL_BUDGET_EVIDENCE', 'DATA_AGENT_S3_ORIGINAL_SCOPE_EVIDENCE', 'DATA_AGENT_S3_PIE_AGGREGATION_EVIDENCE', 'DATA_AGENT_S3_PYTHON_EVIDENCE', 'DATA_AGENT_S3_STACKED_GROUPS_EVIDENCE', 'DATA_AGENT_S3_SYNTHESIS_ALIAS_EVIDENCE', 'DATA_AGENT_S3_SYNTHESIS_EVIDENCE', 'DATA_AGENT_S3_SYNTHESIS_PERSISTENCE_EVIDENCE', 'DATA_AGENT_S3_UNBOUND_GROUP_EVIDENCE', 'DATA_AGENT_S3_UPLOAD_ATOMIC_EVIDENCE', 'DATA_AGENT_S3_DISTRIBUTION_ID_EVIDENCE')
 
+# Shared-owner smoke; explicit paths replace this set. Full collects every test.
 QUICK_TESTS = (
-    "tests/test_execution_control.py",
-    "tests/test_trusted_publication_pipeline.py",
-    "tests/test_trusted_publication_facts.py",
-    "tests/test_trusted_publication_semantics.py",
-    "tests/test_trusted_publication_runtime.py::test_actual_sync_stream_terminal_owns_same_saved_answer_and_export",
-    "tests/test_trusted_publication_runtime.py::test_old_session_is_readonly_at_api_manager_and_direct_loop",
-    "tests/test_publication_runtime_sessions.py::test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer",
-    "tests/test_confirmation_policy.py",
-    "tests/test_confirmation_service.py",
-    "tests/test_confirmation_runtime.py",
-    "tests/test_confirmation_continuation.py",
-    "tests/test_confirmation_session_api.py",
-    "tests/test_trusted_publication_native_families.py",
-    "tests/test_synthesis_policy.py",
-    "tests/test_tool_recovery.py",
-    "tests/test_web_overhaul.py",
-    "tests/test_web_sse_lifecycle.py",
+    "tests/test_execution_control.py::test_budget_soft_and_hard_thresholds",
+    "tests/test_execution_control.py::test_confirmation_checkpoint_preserves_physical_limits_errors_and_duplicates",
+    "tests/test_execution_control.py::test_confirmation_checkpoint_does_not_reset_elapsed_time_after_restart",
+    "tests/test_execution_control.py::test_confirmation_checkpoint_rejects_corruption_without_new_allowance",
+    "tests/test_s5_native_entry.py::test_native_two_turns_use_real_producer_and_exact_answer_once",
+    "tests/test_execution_authorization.py::test_authorized_original_normal_count_still_runs_native_method_and_once_review",
+    "tests/test_execution_authorization.py::test_closed_unknown_or_invalid_authorization_never_grants_data_execution",
+    "tests/test_execution_authorization.py::test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance",
+    "tests/test_execution_authorization.py::test_request_original_storage_failure_is_local_and_stops_before_any_physical_call",
+    "tests/test_execution_authorization.py::test_source_version_change_while_authorization_inflight_has_no_late_authority",
+    "tests/test_execution_authorization.py::test_cancellation_while_authorization_inflight_has_no_late_authority",
+    "tests/test_trusted_publication_runtime.py::test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_execute",
+    "tests/test_upload_object_binding.py::test_selected_upload_cannot_be_consumed_through_another_actual_input",
+    "tests/test_shared_contract_normal_chains.py::test_normal_upload_rows12_mean15_independent_review_cold_refresh_export",
+    "tests/test_trusted_publication_runtime.py::test_commit_failure_exposes_no_success_and_preserves_prior_history",
+    "tests/test_filter_scope_proof.py::test_actual_filter_proof_fresh_fence_rejects_original_changes",
+    "tests/test_trusted_publication_runtime.py::test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run",
+    "tests/test_trusted_publication_runtime.py::test_rewording_uses_exact_original_answer_and_its_current_receipts",
+    "tests/test_request_business_owner.py::test_prior_request_scope_rejects_wrong_namespace_business_and_stale_origin",
+    "tests/test_trusted_publication_runtime.py::test_workbench_api_after_restart_reads_same_answer_and_original_saved_data",
 )
 
 SLOW_TESTS = (

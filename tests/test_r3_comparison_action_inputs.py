@@ -1,3 +1,4 @@
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.plan_inputs import comparison_goal_deliveries
 """Original M01 action inputs through actual tools and one bounded review.
 
@@ -93,7 +94,7 @@ def raw(snapshot, text, *, only=None):
         if "conditional_action" in req["open_purposes"] and (only is None or req["id"] in only):
             parts.append({"kind":"text","purpose":"conditional_action","text":text,"claim_refs":req["claim_ids"]})
         sections.append({"requirement_ids":[req["id"]],"parts":parts})
-    return encode({"schema":"answer_bindings.v3","sections":sections})
+    return encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":sections})
 
 
 def reviewer(disposition, calls, *, accepted_request_ids=()):

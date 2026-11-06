@@ -1,3 +1,5 @@
+from tests.support.publication_runtime import is_publication_review, decode_review_request
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.plan_inputs import comparison_goal_deliveries
 from tests.support.rendered_text import has_numeric_literal
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
@@ -125,14 +127,40 @@ def test_terminal_publication_prepares_the_packet_and_rejects_unbound_comparison
 def test_three_point_limited_curve_does_not_require_m02_fit_binding(engine):
     import pandas as pd
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
-    loop,_=engine
+    loop,cfg=engine
     loop.context.workspace.add("three",pd.DataFrame({"x":[1,2,3],"value":[10,20,20]}))
     _v2_request(loop,"观察当前三点",{'kind': 'series', 'scope': {'datasets': ['three']}})
-    _,result=_v2_execute(loop,"curve_fitting",{"name":"three","x_col":"x","y_col":"value"})
+    rid,result=_v2_execute(loop,"curve_fitting",{"name":"three","x_col":"x","y_col":"value"})
     assert result["fits"]==[] and result["reason_code"]=="insufficient_points" and result["effective_n"]==3
     host=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(host));assert error is None
     assert all(str(v) in body for v in (10,20)) and "不支持外推或因果" in body
     assert not any(c["value"] for c in host.as_dict()["claims"] if c["basis_refs"][0]["result_path"]==["fits"])
+
+    import hashlib
+    from tests.support.rendered_text import table_rows
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    raw=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
+    assert json.loads(raw)==result and 'sha256:'+hashlib.sha256(raw).hexdigest()==receipt['detail_ref']['sha256']
+    points=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==rid and c['basis_refs'][0]['result_path']==['points'])
+    assert points['value']==result['points'] and [p['x'] for p in points['value']]==[1.,2.,3.]
+    assert [p['y'] for p in points['value']]==[10.,20.,20.]
+    assert points['target']['tool']=='curve_fitting' and points['target']['parameters']==receipt['arguments']
+    proof,=points['basis_refs']
+    assert proof['session_id']==loop.session_id and proof['result_sha256']==receipt['structured_result_sha256']
+    assert proof['data_identities']==receipt['data_identities']
+    answer=loop._accepted_answer
+    traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==points['id'] and t['disposition']=='accepted']
+    assert traces
+    for trace in traces:
+        shown=body[trace['start']:trace['end']]
+        assert shown==trace['rendered_text'] and shown
+        cells=[cell for table in table_rows(shown) for row in table for cell in row]
+        assert all(('未知' if value is None else str(value)) in cells for point in points['value'] for value in point.values())
+
+    from pathlib import Path
+    import os
+    evidence=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
+    (evidence/'curve_three_points_complete.json').write_text(json.dumps(dict(session_id=loop.session_id,receipt=receipt,result=result,host=host.as_dict(),answer=answer,body=body,raw_sha256=hashlib.sha256(raw).hexdigest(),scope='original snapshot/publish component only; no added commit/read or HTTP'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def test_confirmed_result_cannot_finish_without_a_current_computation_receipt(engine):
@@ -398,6 +426,11 @@ def test_streaming_corrects_one_invalid_proposal_and_never_projects_rejected_nar
     intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'quantity': 'rows'})
     class RepairClient(AppClient):
         def chat(self,*a,**k):
+            from tests.support.fixed_compaction import SUMMARY_SYSTEM
+            # Delegate the exact purpose before business repair selection. The
+            # original AppClient owns all-purpose counting, including failures.
+            if (k.get('system', a[1] if len(a)>1 else '') or '') == SUMMARY_SYSTEM:
+                return super().chat(*a,**k)
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(k.get('tools')):
                 return super().chat(*a,**k)
@@ -439,7 +472,11 @@ def test_m02_host_claims_preserve_raw_observation_and_unknown_d30(engine):
     assert {f['family'] for f in result['fits']}=={'power','exponential','logarithmic'}
 
 
-def test_m02_registered_result_bound_chart_survives_host_rendering(engine):
+def test_m02_registered_result_bound_chart_survives_host_rendering(engine,monkeypatch,tmp_path):
+    import hashlib,re
+    import plotly.graph_objects as go
+    def no_png(*args,**kwargs):raise RuntimeError('controlled static renderer unavailable; actual HTML retained')
+    monkeypatch.setattr(go.Figure,'to_image',no_png)
     loop,cfg,rid,result=_curve_actual(engine)
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     from data_agent.tools.analysis_flow import record_evidence_record
@@ -454,9 +491,43 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine):
     assert host.as_dict()['artifacts'] and answer['artifact_refs']
     artifact=answer['artifact_refs'][0]
     assert artifact['path'] in answer['body'] and 'D1-D7 curve' in answer['body']
+    original_chart_result=chart
+    chart=cfg.sessions_resolved/loop.session_id/artifact['path'];html_raw=chart.read_bytes();metadata_raw=chart.with_suffix('.json').read_bytes();metadata=json.loads(metadata_raw)
+    source_raw=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
+    assert 'sha256:'+hashlib.sha256(source_raw).hexdigest()==receipt['detail_ref']['sha256'] and json.loads(source_raw)==result
+    assert receipt['arguments']=={'name':'渠道 A','x_col':'day','y_col':'retention','scenario_points':[30]}
+    assert result['parameters']['zero_values']=='exclude' and result['zero_value_semantics']=='unknown'
+    assert [p['x'] for p in result['points']]==list(range(1,8)) and [p['y'] for p in result['points']]==[round(.5*day**(-.4),4) for day in range(1,8)]
+    assert result['points'][-1]['y']==.2296 and len(result['chart_data'])==7
+    for index,row in enumerate(result['chart_data']):
+        assert row['x']==result['points'][index]['x'] and row['actual']==result['points'][index]['y']
+        assert all(row[fit['family']+'_fit']==fit['predicted'][index] for fit in result['fits'])
+    assert metadata['source_kind']=='result_ref' and metadata['dataset']=='渠道 A'
+    assert metadata['result_binding']['receipt_id']==rid and metadata['result_binding']['result_ref']==receipt['detail_ref']['path']
+    assert metadata['result_binding']['result_sha256']==receipt['structured_result_sha256'] and metadata['result_binding']['data_identities']==receipt['data_identities']
+    assert artifact['sha256']=='sha256:'+hashlib.sha256(html_raw).hexdigest()
+    assert len(metadata['figure']['data'])==1 and metadata['figure']['data'][0]['name']=='actual'
+    from tests.test_publication_runtime_charts import _chart_aggregation_values
+    assert metadata['figure']['data'][0]['x']==[p['x'] for p in result['chart_data']]
+    assert _chart_aggregation_values(metadata['figure']['data'][0]['y'])==[p['actual'] for p in result['chart_data']]
+    match=re.search(r'Plotly\.newPlot\s*\(\s*"[^"]+"\s*,\s*',html_raw.decode('utf-8'));assert match
+    html_data,_=json.JSONDecoder().raw_decode(html_raw.decode('utf-8')[match.end():]);assert html_data==metadata['figure']['data']
+    spans=[t for t in answer['render_trace'] if t['kind']=='artifact' and t['ref']==artifact['id'] and t['disposition']=='accepted']
+    assert spans and all(answer['body'][t['start']:t['end']]==t['rendered_text'] and chart.name in t['rendered_text'] for t in spans)
+    assert metadata['static_image']['status']=='failed' and metadata['static_image']['attempts']==1 and metadata['static_image']['exception_type']=='RuntimeError'
+    before={'source_receipt':receipt,'source_result':result,'source_raw_sha256':hashlib.sha256(source_raw).hexdigest(),'chart_result':original_chart_result,'metadata':metadata,'metadata_sha256':hashlib.sha256(metadata_raw).hexdigest(),'html_sha256':hashlib.sha256(html_raw).hexdigest(),'html_hex':html_raw.hex(),'answer':answer,'host':host.as_dict(),'published_spans':spans,'scope':'component actual HTML and host publication before real HTML tamper; no HTTP/commit/browser/PNG'}
+    (tmp_path/'curve-chart-host-before-tamper.json').write_text(json.dumps(before,ensure_ascii=False,indent=2),encoding='utf-8')
     (cfg.sessions_resolved/loop.session_id/artifact['path']).write_text('changed',encoding='utf-8')
     assert snapshot_for_turn(loop).as_dict()['artifacts']==[]
     assert any(c['value']==.2296 for c in snapshot_for_turn(loop).as_dict()['claims'])
+
+    changed_raw=chart.read_bytes();assert changed_raw==b'changed' and changed_raw!=html_raw
+    after=snapshot_for_turn(loop).as_dict()
+    source_after=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
+    assert source_after==source_raw and not after['artifacts']
+    retained=next(c for c in after['claims'] if c['basis_refs'][0]['receipt_id']==rid and c['basis_refs'][0]['result_path']==['points',6,'y'])
+    assert retained['value']==.2296 and retained['basis_refs'][0]['result_sha256']==receipt['structured_result_sha256']
+    (tmp_path/'curve-chart-host-complete.json').write_text(json.dumps(dict(before=before,changed_html_hex=changed_raw.hex(),changed_html_sha256=hashlib.sha256(changed_raw).hexdigest(),after=after,retained=retained,provider_calls=0,browser_visual='unassessed',static_png='controlled first failure'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def test_host_keeps_current_curve_facts_when_other_receipts_fill_prompt_budget(engine):
@@ -1048,15 +1119,6 @@ def test_provenance_taxonomy_rejects_unsupported_assertions_without_phrase_enume
 
 class TestESeriesPacket:
 
-    def test_b03_explicit_all_sources_request_retains_every_source_with_facts(self,engine):
-        from tests.test_trusted_publication_pipeline import accept_all
-        loop,receipts=_six_computed(engine)
-        host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
-        assert {p['receipt_id'] for c in host.as_dict()['claims'] for p in c['basis_refs']}==set(receipts)
-        assert len({c['scope']['dataset'] for c in host.as_dict()['claims']})==6
-        assert {r['tool_name'] for r in loop.context.analysis_state.tool_receipts if r['id'] in receipts}=={'analyze_time_series','compare_periods','distribution_analysis','funnel_analysis','curve_fitting','correlation_analysis'}
-        assert len(answer['requirement_outcomes'])==6 and all(o['status']=='answered' for o in answer['requirement_outcomes'])
-        assert all(name in visible_text(answer['body']) for name in ['revenue_a','a_vs_b','long_tail','checkout','power','weak'])
 
     def test_e01_all_primary_subquestion_sources_kept(self,engine):
         from tests.test_trusted_publication_pipeline import accept_all
@@ -1189,6 +1251,9 @@ def test_r1_publication_validator_exception_never_releases_candidate(engine):
     _v2_execute(loop,"describe_dataset",{"name":"orders"})
     host=snapshot_for_turn(loop);raw=json.loads(_v2_draft(host));raw["sections"][0]["parts"].append({"kind":"text","purpose":"interpretation","text":"收入为999。","claim_refs":host.as_dict()["requirements"][0]["claim_ids"]})
     class BrokenAudit:
+        def chat_once(self, messages, system='', response_format=None, **kwargs):
+            assert response_format == {'type': 'json_object'}
+            return self.chat(messages, system=system, **kwargs)
         def chat(self,*a,**k): raise ZeroDivisionError("unavailable audit")
     loop.client=BrokenAudit()
     body,error=publish(loop,json.dumps(raw));assert error is None
@@ -1279,16 +1344,23 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
     from data_agent.llm.client import ToolCall
     from tests.support.audit_return import document
     class FollowClient:
+        def chat_once(self, messages, system='', response_format=None, **kwargs):
+            assert response_format == {'type': 'json_object'}
+            return self.chat(messages, system=system, **kwargs)
         def chat(self,messages,system='',**kwargs):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            _summary_response = fixed_compaction_response(self, messages, system=system, tools=kwargs.get('tools'), **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
+            if _summary_response is not None:
+                return _summary_response
             from tests.support.execution_authorization import is_authorization_request,authorization_response
             if is_authorization_request(kwargs.get('tools')):
-                request=json.loads(messages[-1]['content'])
+                request=decode_review_request(messages)
                 assert request['current_request']['text']==text
                 from copy import deepcopy
                 self.authorization_requests=getattr(self,'authorization_requests',[])+[deepcopy(request)]
                 return authorization_response(request,permitted='none')
-            if '审核数据相关开放片段' in system:
-                data=json.loads(messages[-1]['content'])
+            if is_publication_review(system):
+                data=decode_review_request(messages)
                 bad={p['part_id'] for p in data['parts'] if p.get('kind')=='text' and p.get('text')=='订单合计180块钱。'}
                 rows=[]
                 for part in data['parts']:
@@ -1302,7 +1374,7 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
                             'reason':'Only the retained original baseline supports the requested rewrite.'}]
                         if not support:row['disposition']='reject'
                     rows.append(row)
-                return Response(tool_calls=[ToolCall('unit_review','submit_review',document(data,rows))])
+                return Response(text=encode(document(data,rows)))
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             slots=view.get('answer_slots',{})
             if not slots:
@@ -1381,7 +1453,7 @@ def _open_answer(host,text,disposition,*,claim_refs=None):
     source.pop('schema',None)
     scoped=HostSnapshot.freeze(**source)
     refs=claim_refs if claim_refs is not None else request['claim_ids']
-    raw={'schema':'answer_bindings.v3','sections':[{'requirement_ids':[request['id']],'parts':[{'kind':'text','purpose':'interpretation','text':text,'claim_refs':refs}]}]}
+    raw={'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[request['id']],'parts':[{'kind':'text','purpose':'interpretation','text':text,'claim_refs':refs}]}]}
     def audit(payload):
         calls.append(payload)
         from tests.support.audit_return import bind,document

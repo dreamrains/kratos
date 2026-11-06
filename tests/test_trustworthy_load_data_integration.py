@@ -48,10 +48,16 @@ def test_load_data_creates_trust_workflow_records(tmp_path):
         assert "contract=duc_orders_" in result
         route_count = len(state.route_proposals)
         assert f"routes={route_count}" in result
-        assert len(state.cleaning_logs) == 1
-        assert len(state.preview_digests) == 1
-        assert len(state.dataset_contracts) == 1
-        assert state.data_pool[0]["dataset_contract_id"] == state.dataset_contracts[0]["id"]
+        assert len(state.cleaning_logs) == 2
+        assert {ref['dataset'] for ref in state.cleaning_logs} == {'orders','orders__raw'}
+        assert len({ref['id'] for ref in state.cleaning_logs}) == 2
+        assert len(state.preview_digests) == 2
+        assert {ref['dataset'] for ref in state.preview_digests} == {'orders','orders__raw'}
+        assert len({ref['id'] for ref in state.preview_digests}) == 2
+        assert len(state.dataset_contracts) == 2
+        assert {ref['dataset'] for ref in state.dataset_contracts} == {'orders','orders__raw'}
+        assert len({ref['id'] for ref in state.dataset_contracts}) == 2
+        assert state.data_pool[0]["dataset_contract_id"] == next(ref["id"] for ref in state.dataset_contracts if ref["dataset"]=="orders")
         assert route_count >= 1
 
         tool_outputs_dir = tmp_path / "sessions" / "trust_load" / "tool_outputs"
@@ -68,14 +74,18 @@ def test_load_data_creates_trust_workflow_records(tmp_path):
                 _assert_under(artifact_path, tool_outputs_dir)
                 artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
                 assert artifact["id"] == ref["id"]
-                assert artifact["dataset"] == "orders"
+                assert artifact["dataset"] == ref["dataset"]
+                assert ref['dataset'] in {'orders','orders__raw'}
 
         saved_state = tmp_path / "sessions" / "trust_load" / "analysis_state.json"
         assert saved_state.exists()
         saved = json.loads(saved_state.read_text(encoding="utf-8"))
-        assert len(saved["cleaning_logs"]) == 1
-        assert len(saved["preview_digests"]) == 1
-        assert len(saved["dataset_contracts"]) == 1
+        assert len(saved["cleaning_logs"]) == 2
+        assert {ref['dataset'] for ref in saved["cleaning_logs"]} == {'orders','orders__raw'}
+        assert len(saved["preview_digests"]) == 2
+        assert {ref['dataset'] for ref in saved["preview_digests"]} == {'orders','orders__raw'}
+        assert len(saved["dataset_contracts"]) == 2
+        assert {ref['dataset'] for ref in saved["dataset_contracts"]} == {'orders','orders__raw'}
         assert len(saved["route_proposals"]) == route_count
     finally:
         config._config = old_cfg

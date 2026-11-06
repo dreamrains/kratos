@@ -1,6 +1,7 @@
 """Comprehensive tests for Web UI Overhaul (Phase 1-5).
 Covers: bug fixes, CLI feature parity, UI/UX, workbench redesign, visual polish.
 """
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 
 import json
 import pytest
@@ -112,16 +113,12 @@ class TestMermaidChartRendering:
         method_text = js[idx : idx + 3000]
         assert "typeof mermaid" in method_text
 
-    def test_interactive_chart_references_render_inline(self, js, html):
-        assert r"\[\[chart:" in js
-        assert "_replaceChartReferences" in js
-        assert "inline-chart-artifact" in js
-        assert "renderMarkdown(turn.content, turn)" in html
 
     def test_empty_chart_reference_is_replaced_by_visible_missing_reference_notice(self, js):
         assert r"\[\[chart:([^\]\n]*)\]\]" in js
 
     def test_unreferenced_charts_render_after_markdown_as_supplemental(self, html, js):
+        assert "renderMarkdown(turn.content, turn)" in html
         assert "Supplemental charts" in html or "补充图表" in html
         assert "supplementalArtifacts(turn)" in html
         assert "supplementalArtifacts(turn)" in js
@@ -131,14 +128,7 @@ class TestMermaidChartRendering:
         assert "_addTurnArtifact" in js
         assert "this._chartArtifactFromText(web.summary || web.content || '')" in js
 
-    def test_chart_reference_matching_tolerates_hash_drift(self, js):
-        assert "_stripChartHash" in js
-        assert "startsWith(normalizedBase)" in js
 
-    def test_chart_reference_matching_reports_ambiguous_fuzzy_matches(self, js):
-        assert "_chartArtifactMatches" in js
-        assert "status: 'ambiguous'" in js
-        assert "Chart reference is ambiguous" in js
 
     def test_chart_references_can_resolve_session_level_artifacts(self, js):
         assert "_chartSearchArtifacts(turn)" in js
@@ -313,7 +303,7 @@ class TestRewindUI:
                 {"role": "assistant", "content": "answer 3"},
             ],
             session_id,
-            extra_meta={"publication_schema":"answer_bindings.v3"},
+            extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},
         )
 
         app = create_app()

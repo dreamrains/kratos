@@ -85,6 +85,7 @@ class Workspace:
         self._metadata: dict[str, dict[str, Any]] = {}
         self._derived_lineage: dict[str, dict[str, Any]] = {}
         self._transform_log: list[dict[str, Any]] = []
+        self._lineage_known = True
         self._active_project: Optional[str] = None
 
     @staticmethod
@@ -205,6 +206,7 @@ class Workspace:
         self,
         session_id: str,
         dataset_names: Optional[Iterable[str]] = None,
+        *, namespace_authorized: bool = False, permitted_names: Optional[Iterable[str]] = None,
     ) -> None:
         """Save workspace metadata to session directory for later restore."""
         from data_agent.session.history import _session_dir
@@ -213,13 +215,16 @@ class Workspace:
 
         # Saving one execution scope must not erase snapshots of other
         # datasets already persisted by this same session.
-        datasets_meta = json.loads(meta_path.read_text(encoding="utf-8")) if dataset_names is not None and meta_path.exists() else {}
-        names = self._datasets if dataset_names is None else dataset_names
-        for name in names:
-            if name not in self._datasets:
-                continue
+        from .workspace_metadata import decode_workspace_metadata, encode_workspace_metadata
+        previous_state = None
+        previous_meta = {}
+        if meta_path.exists():
+            previous_meta, previous_state = decode_workspace_metadata(json.loads(meta_path.read_text(encoding="utf-8")))
+        datasets_meta = copy.deepcopy(previous_meta) if dataset_names is not None or not self._lineage_known else {}
+        names = tuple(self._datasets if dataset_names is None else dataset_names)
+        def current_info(name):
             df = self._datasets[name]
-            datasets_meta[name] = {
+            return {
                 "shape": list(df.shape),
                 "columns": list(df.columns),
                 "data_identity": copy.deepcopy(
@@ -233,9 +238,54 @@ class Workspace:
                 "version_archive": {key:self._metadata.get(name,{}).get(key,"")
                     for key in ("archived_from","archived_version_id")},
             }
+        for name in names:
+            if name in self._datasets:
+                datasets_meta[name] = current_info(name)
 
         from data_agent.utils.atomic_files import write_text_atomic
-        write_text_atomic(meta_path, json.dumps(datasets_meta, ensure_ascii=False, indent=2))
+        # Real RAM fields are saved at the existing atomic commit, after mutation.
+        known=((dataset_names is None or namespace_authorized) and self._lineage_known
+               and set(names)==set(self._datasets) and set(datasets_meta)==set(self._datasets)
+               and all(info.get('data_identity',{})==self.get_data_identity(name)
+                       for name,info in datasets_meta.items()))
+        if not known and self._lineage_known and previous_state is not None and previous_state['lineage_known']:
+            # Fresh same-asset equivalence, not a cached proof or a new ledger:
+            # every unselected RAM field must equal its old persisted value.
+            # Only changes/edges currently readable through the original host
+            # scope may extend that complete namespace; otherwise keep unknown.
+            permitted=set(names if permitted_names is None else permitted_names)
+            old_ids=previous_state['data_identities']
+            changed_objects={n for n in set(previous_meta)|set(self._datasets)
+                if n not in previous_meta or n not in self._datasets
+                or previous_meta[n]!=current_info(n)}
+            changed_edges={n for n in set(previous_state['lineage'])|set(self._derived_lineage)
+                if previous_state['lineage'].get(n)!=self._derived_lineage.get(n)}
+            def edge_allowed(name):
+                if name not in permitted:return False
+                for edge in (previous_state['lineage'].get(name),self._derived_lineage.get(name)):
+                    if edge is not None and not set(edge.get('sources',[edge.get('source')])).issubset(permitted):return False
+                return True
+            log=previous_state['transform_log']
+            added=self._transform_log[len(log):]
+            known=(set(datasets_meta)==set(self._datasets)
+                and changed_objects.issubset(permitted) and changed_objects.issubset(set(names))
+                and all(datasets_meta[n]==current_info(n) for n in self._datasets)
+                and all(self._frame_fingerprint(frame)==self.get_data_identity(n).get('fingerprint')
+                        for n,frame in self._datasets.items())
+                and all(edge_allowed(n) for n in changed_edges)
+                and self._transform_log[:len(log)]==log
+                and all(entry.get('from') in permitted and entry.get('to') in permitted for entry in added)
+                and all(n in permitted or old_ids.get(n)==self.get_data_identity(n) for n in self._datasets))
+        if known:
+            document=encode_workspace_metadata(datasets_meta,self._derived_lineage,self._transform_log,lineage_known=True)
+        elif previous_state is not None:
+            # Keep the actual old asset values/order/identities, explicitly not
+            # current. A partial scope must not persist new hidden RAM history.
+            document=encode_workspace_metadata(datasets_meta,previous_state['lineage'],previous_state['transform_log'],
+                lineage_known=False,data_identities=previous_state['data_identities'])
+        else:
+            document=encode_workspace_metadata(datasets_meta,None,None,lineage_known=False)
+        write_text_atomic(meta_path, json.dumps(document, ensure_ascii=False, indent=2))
         logger.info("Workspace meta saved", extra={"extra_data": {"session_id": session_id, "datasets": list(datasets_meta)}})
 
     def persist_dataset(self, session_id: str, name: str) -> str | None:
@@ -277,6 +327,7 @@ class Workspace:
         info, frame = snapshot
         with self._namespace_transaction():
             result = self.add(name, frame)
+            self._lineage_known = False  # A partial snapshot is not a whole namespace.
             if result.startswith("Error:"):
                 raise ValueError(result)
             self.set_metadata(name, "data_identity", copy.deepcopy(info["data_identity"]))
@@ -288,6 +339,25 @@ class Workspace:
                 for key, value in (info.get(group) or {}).items():
                     if key in {"_upload_id", "_original_filename", "_source_sha256", "archived_from", "archived_version_id"}:
                         self.set_metadata(name, key, value)
+        return True
+
+    def restore_persisted_namespace_metadata(self, session_id: str) -> bool:
+        """Restore same-owner graph/log only after actual original snapshots."""
+        from data_agent.session.history import _session_dir
+        from .workspace_metadata import decode_workspace_metadata
+        self._lineage_known=False
+        try:
+            datasets,state=decode_workspace_metadata(json.loads(
+                (_session_dir(session_id)/'workspace_meta.json').read_text('utf8')))
+            if state is None or not state['lineage_known'] or set(datasets)!=set(self._datasets):return False
+            for name,info in datasets.items():
+                identity=info.get('data_identity',{})
+                if (not identity or identity!=self.get_data_identity(name)
+                        or self._frame_fingerprint(self._datasets[name])!=identity.get('fingerprint')):return False
+        except (OSError,ValueError,TypeError,KeyError):return False
+        self._derived_lineage=copy.deepcopy(state['lineage'])
+        self._transform_log=copy.deepcopy(state['transform_log'])
+        self._lineage_known=True
         return True
 
     def get(self, name: str) -> Optional[pd.DataFrame]:
@@ -374,6 +444,8 @@ class Workspace:
 
     def get_transform_log(self) -> list[dict[str, Any]]:
         """返回变换血缘日志。"""
+        if not self._lineage_known:
+            raise ValueError("workspace_lineage_unavailable: recorded namespace lineage was not fully restored")
         return list(self._transform_log)
 
     def list_datasets(self) -> dict[str, dict]:
@@ -416,11 +488,11 @@ class Workspace:
     def _namespace_transaction(self):
         """Single owner for ingestion namespace rollback; frames are copy-on-write."""
         before = (dict(self._datasets), copy.deepcopy(self._metadata),
-                  copy.deepcopy(self._derived_lineage), copy.deepcopy(self._transform_log))
+                  copy.deepcopy(self._derived_lineage), copy.deepcopy(self._transform_log), self._lineage_known)
         try:
             yield
         except BaseException:
-            self._datasets, self._metadata, self._derived_lineage, self._transform_log = before
+            self._datasets, self._metadata, self._derived_lineage, self._transform_log, self._lineage_known = before
             raise
 
     def commit_ingestion(self, commit, state=None):
@@ -659,6 +731,8 @@ def _create_workspace_registry(
             # Control plane only: source session comes from the bound owner,
             # no caller-supplied frame, identity, path or session is accepted.
             return owner is not None and storage.restore_persisted_snapshot(owner.session_id, args[0])
+        if operation == "restore_persisted_namespace_metadata":
+            return owner is not None and storage.restore_persisted_namespace_metadata(owner.session_id)
         if operation == "scope":
             return scope
         if operation == "get":
@@ -758,6 +832,15 @@ def _create_workspace_registry(
                 return {"reason":"源单位的原对象身份不能核定。","units":[],"valid_rows":0}
             from data_agent.agent.publication.source_units import source_unit_observation
             return source_unit_observation(storage.get(name),metric,column,tool,result)
+        if operation == "publication_comparison_input_binding":
+            name, expected = args
+            if storage.get_data_identity(name) != expected:
+                return None
+            # A hash of host-owned method metadata, never raw data exposure.
+            # The existing frame identity separately binds every input value.
+            payload = storage.get_metadata(name, "_column_algebra")
+            return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                                             allow_nan=False).encode("utf-8")).hexdigest()
         if operation == "publication_period_comparison_result":
             arguments=args[0];frame=storage.get(arguments["name"])
             if frame is None:return None
@@ -815,6 +898,63 @@ def _create_workspace_registry(
             name,identity=args;snapshot=_read_persisted_snapshot(owner.session_id,name)
             return bool(snapshot is not None and snapshot[0].get("data_identity")==identity
                 and snapshot[1].equals(storage.get(name)))
+        if operation == "publication_filter_scope":
+            # Storage-private verification returns only bounded provenance.
+            # It neither exposes frames nor changes the model's raw-read scope.
+            source_name, child_name, arguments, source_identity, child_identity = args
+            if owner is None or source_name == child_name or arguments.get('name') != source_name:
+                return None
+            from data_agent.tools.data_transform import literal_date_filter_scope
+            parsed = literal_date_filter_scope(arguments)
+            if parsed is None:
+                return None
+            if (storage.get_data_identity(source_name) != source_identity
+                    or storage.get_data_identity(child_name) != child_identity
+                    or child_identity.get('parent_version_ids') != [source_identity.get('version_id')]
+                    or child_identity.get('source_fingerprint') != source_identity.get('fingerprint')
+                    or child_identity.get('source_origins') != source_identity.get('source_origins')):
+                return None
+            source, child = storage.get(source_name), storage.get(child_name)
+            if source is None or child is None or parsed['date_column'] not in source.columns:
+                return None
+            try:
+                for name, frame, identity in ((source_name, source, source_identity), (child_name, child, child_identity)):
+                    persisted = _read_persisted_snapshot(owner.session_id, name)
+                    if persisted is None or persisted[0].get('data_identity') != identity:
+                        return None
+                    pd.testing.assert_frame_equal(persisted[1], frame, check_dtype=True,
+                        check_index_type=True, check_column_type=True, check_names=True, check_exact=True)
+                dates = source[parsed['date_column']]
+                if (not pd.api.types.is_datetime64_any_dtype(dates.dtype)
+                        or isinstance(dates.dtype, pd.DatetimeTZDtype) or dates.isna().any()
+                        or not dates.dt.normalize().equals(dates)):
+                    return None
+                # Re-run the actual unchanged predicate, not a min/max or count
+                # approximation. Index, ordering, columns, dtypes and every
+                # value must equal the actual persisted child.
+                expected = source.query(parsed['condition'])
+                pd.testing.assert_frame_equal(expected, child, check_dtype=True,
+                    check_index_type=True, check_column_type=True, check_names=True, check_exact=True)
+                origins = source_identity.get('source_origins', [])
+                files = [origin for origin in origins if origin.get('kind') in {'uploaded_file', 'file_input'}]
+                if files:
+                    from data_agent.tools.data_io import _resolve_source
+                    original = _resolve_source(storage.get_metadata(source_name, '_source_path') or '')
+                    source_id = 'sha256:' + hashlib.sha256(str(original.resolve()).encode('utf-8')).hexdigest()
+                    actual_sha = 'sha256:' + hashlib.sha256(original.read_bytes()).hexdigest()
+                    if len(files) != 1 or files[0].get('source_id') != source_id or files[0].get('file_sha256') != actual_sha:
+                        return None
+                parameters = parsed['parameters']
+                return {'schema': 'native_filter_scope.v1', 'session_id': owner.session_id,
+                        'source_dataset': source_name, 'source_data_identity': copy.deepcopy(source_identity),
+                        'child_dataset': child_name, 'child_data_identity': copy.deepcopy(child_identity),
+                        'condition': parsed['condition'],
+                        'condition_sha256': 'sha256:' + hashlib.sha256(parsed['condition'].encode('utf-8')).hexdigest(),
+                        'date_column': parsed['date_column'], 'lower': parameters['start_date'],
+                        'upper': parameters['end_date'], 'inclusive_lower': True, 'inclusive_upper': True,
+                        'parameters': copy.deepcopy(parameters)}
+            except (AssertionError, ValueError, TypeError, KeyError, OSError, PermissionError):
+                return None
         if operation == "register_child_contract":
             if owner is None or scope.phase in {"planning","synthesis","error"}:return False
             receipt_id=args[0];receipt=next((r for r in owner.analysis_state.tool_receipts if r.get("id")==receipt_id),{})
@@ -960,7 +1100,8 @@ def _create_workspace_registry(
                              else storage.derive_multi(sources,name,frame,expression))
                     if message.startswith("Error:"):return message
                     storage.persist_dataset(owner.session_id,name)
-                    storage.save_meta(owner.session_id,[name])
+                    storage.save_meta(owner.session_id,[name], permitted_names=tuple(
+                        n for n in storage._datasets if readable(scope,n,storage)))
                     snapshot=_read_persisted_snapshot(owner.session_id,name)
                     if (snapshot is None or not snapshot[1].equals(storage.get(name))
                             or snapshot[0].get("data_identity")!=storage.get_data_identity(name)):
@@ -1004,7 +1145,10 @@ def _create_workspace_registry(
             names = None if scope.phase == "legacy" else tuple(name for name in storage._datasets if readable(scope,name,storage))
             if scope.phase in {"synthesis", "error"}:
                 names = ()
-            return storage.save_meta(args[0], names)
+            return storage.save_meta(args[0], names, namespace_authorized=(
+                scope.phase in {"legacy", "execution"}
+                and (names is None or set(names) == set(storage._datasets))),
+                permitted_names=names if scope.phase in {"legacy", "execution"} else ())
         if operation == "persist":
             session_id, name = args
             return storage.persist_dataset(session_id, name) if readable(scope, name, storage) else None
@@ -1141,6 +1285,9 @@ class WorkspaceProxy:
     def _native_input_schema(self, name: str) -> dict | None:
         return self.__operate('native_input_schema', name)
 
+    def _restore_persisted_namespace_metadata(self) -> bool:
+        return self.__operate("restore_persisted_namespace_metadata")
+
     def _restore_persisted_snapshot(self, name: str) -> bool:
         """Host recovery; materialization does not change tool read permissions."""
         return self.__operate("restore_persisted_snapshot", name)
@@ -1171,6 +1318,9 @@ class WorkspaceProxy:
     def _publication_source_unit_observation(self,name,identity,metric,column,tool,result):
         """Host-only bounded source units;does not grant any model frame access."""
         return self.__operate("publication_source_unit_observation",name,identity,metric,column,tool,result)
+
+    def _publication_comparison_input_binding(self, name, identity):
+        return self.__operate("publication_comparison_input_binding", name, identity)
 
     def _publication_period_comparison_result(self, arguments):
         """Storage-owned period sums and original ratios, without frame exposure."""
@@ -1203,6 +1353,10 @@ class WorkspaceProxy:
     def _publication_persisted_identity_matches(self, name, identity):
         """Host verifies an exact owned durable snapshot; no raw frame leaves storage."""
         return self.__operate("persisted_identity_matches", name, identity)
+
+    def _publication_filter_scope(self, source, child, arguments, source_identity, child_identity):
+        """Host-only full native filter proof; no raw-frame or tool grant."""
+        return self.__operate("publication_filter_scope", source, child, arguments, source_identity, child_identity)
 
     def _register_child_contract(self, receipt_id):
         """Host checks the real child through its exact successful operation receipt."""
@@ -1364,8 +1518,8 @@ def _read_persisted_snapshot(session_id, name, *, sessions_root=None):
         meta_path = (root / "workspace_meta.json").resolve()
         if not root.is_relative_to(sessions) or not data.is_relative_to(root) or not meta_path.is_relative_to(root):
             return None
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        if not isinstance(meta, dict): return None
+        from .workspace_metadata import workspace_metadata_datasets
+        meta = workspace_metadata_datasets(json.loads(meta_path.read_text(encoding="utf-8")))
         info = meta.get(name)
         if not isinstance(info, dict) or not isinstance(info.get("data_identity"), dict) or not info["data_identity"]:
             return None

@@ -235,6 +235,31 @@ def push_message(session_id: str, message: dict) -> None:
 
 
 @_history_synchronized
+def ensure_native_session_identity(session_id: str) -> None:
+    """Bind the native protocol before its first durable message append.
+
+    Only the existing native execution owner calls this. Historical sessions
+    are never upgraded, and an incomplete protocol write cannot admit a turn.
+    """
+    from data_agent.agent.publication.runtime import (
+        SCHEMA, ReadOnlySessionError, is_read_only_session,
+    )
+    stored = load_session(session_id)
+    if is_read_only_session(stored):
+        raise ReadOnlySessionError("旧会话仅供查阅和导出，请新建会话开始分析。")
+    sdir = _session_dir(session_id)
+    path = sdir / "meta.json"
+    meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not isinstance(meta, dict):
+        raise ValueError("Native session protocol metadata is not an object")
+    if meta.get("publication_schema") == SCHEMA:
+        return
+    # Explicit incompatible protocols and unmarked historical messages were
+    # rejected above. Preserve every existing metadata field of a fresh host.
+    _write_json_atomic(path, {**meta, "publication_schema": SCHEMA})
+
+
+@_history_synchronized
 def push_messages(session_id: str, messages: list[dict]) -> None:
     """批量追加多条消息到 JSONL。"""
     sdir = _session_dir(session_id)
@@ -372,7 +397,8 @@ def load_session(session_id: str) -> Optional[dict]:
             pass
 
     snapshot = load_canonical_history(session_id)
-    messages = list(snapshot.messages) if meta.get("publication_schema") in {"answer_bindings.v2", "answer_bindings.v3"} else _sanitize_messages(list(snapshot.messages))
+    from data_agent.agent.publication.contracts import READABLE_SCHEMAS
+    messages = list(snapshot.messages) if meta.get("publication_schema") in READABLE_SCHEMAS else _sanitize_messages(list(snapshot.messages))
     result = {
         "session_id": session_id,
         "publication_schema": meta.get("publication_schema", ""),
@@ -604,7 +630,8 @@ def branch_session(parent_id: str, branch_name: str = "") -> dict:
     if parent_data is None:
         return {"success": False, "message": f"Session {parent_id} not found"}
     conv = deepcopy(parent_data["messages"])
-    current = parent_data.get("publication_schema") in {"answer_bindings.v2", "answer_bindings.v3"}
+    from data_agent.agent.publication.contracts import READABLE_SCHEMAS, SCHEMA
+    current = parent_data.get("publication_schema") in READABLE_SCHEMAS
     archives = {}
     try:
         if current:
@@ -644,7 +671,7 @@ def branch_session(parent_id: str, branch_name: str = "") -> dict:
     extra = {"forked_from": parent_id, "branch_name": branch_name,
              "project_name": parent_data.get("project_name")}
     if current:
-        extra["publication_schema"] = "answer_bindings.v3"
+        extra["publication_schema"] = SCHEMA
     save_session(conv, new_id, tag=branch_name or f"branch-{new_id[:6]}",
                  data_file="", extra_meta=extra, merge_protect=False)
     if parent_data.get("project_name"):
@@ -681,13 +708,54 @@ def list_branches(session_id: str) -> list[dict]:
 
 # ── Artifact 清单 ─────────────────────────────────────────
 
-def register_artifact(session_id: str, path: str, artifact_type: str, description: str = "") -> str:
+def _registered_analysis_plan_locator(manifest, session_id, path, description, identity):
+    """Optional metadata only, after the ORIGINAL registration succeeded."""
+    try:
+        prefix = "sessions/" + session_id + "/analysis_flow/af_"
+        if (type(manifest) is not list or type(path) is not str
+                or not path.startswith(prefix) or not path.endswith(".json")
+                or len(path[len(prefix):-5]) != 40
+                or any(c not in "0123456789abcdef" for c in path[len(prefix):-5])
+                or type(identity) is not str or not identity.startswith("sha256:")
+                or len(identity) != 71
+                or any(c not in "0123456789abcdef" for c in identity[7:])):
+            return None
+        # Bad NEW metadata observation cannot invalidate an original early hit.
+        if any(type(row) is not dict or type(row.get("id")) is not str
+               or type(row.get("path")) is not str for row in manifest):
+            return None
+        matches = [row for row in manifest if row.get("path") == path
+            and row.get("type") == "analysis_plan"
+            and row.get("description") == description and row.get("sha256") == identity]
+        if len(matches) != 1:
+            return None
+        registered = matches[0]
+        artifact_id = registered["id"]
+        if (not artifact_id.startswith("artifact_") or len(artifact_id) != 33
+                or any(c not in "0123456789abcdef" for c in artifact_id[9:])
+                or sum(row["id"] == artifact_id for row in manifest) != 1
+                or sum(row["path"].replace("\\", "/") == path for row in manifest) != 1):
+            return None
+        return {key: registered[key] for key in ("id", "path", "type", "sha256")}
+    except Exception:
+        # This contains only the newly optional metadata scan. Original manifest
+        # I/O, registration checks, hashing and writes remain OUTSIDE this catch.
+        # BaseException control/system termination is deliberately not caught.
+        return None
+
+
+def register_artifact(session_id: str, path: str, artifact_type: str, description: str = "",
+                      *, _return_registered_entry: bool = False) -> str | dict | None:
     """将输出物注册到会话的 artifact 清单。"""
     with _artifact_manifest_lock:
+        if _return_registered_entry:
+            return _register_artifact_locked(session_id, path, artifact_type, description,
+                                             _return_registered_entry=True)
         return _register_artifact_locked(session_id, path, artifact_type, description)
 
 
-def _register_artifact_locked(session_id: str, path: str, artifact_type: str, description: str) -> str:
+def _register_artifact_locked(session_id: str, path: str, artifact_type: str, description: str,
+                              *, _return_registered_entry: bool = False) -> str | dict | None:
     sdir = _session_dir(session_id)
     manifest_path = sdir / "artifacts.json"
 
@@ -712,10 +780,16 @@ def _register_artifact_locked(session_id: str, path: str, artifact_type: str, de
     }
     if any(item.get("path") == path and item.get("type") == artifact_type
            and item.get("description") == description and item.get("sha256") == identity for item in manifest):
+        if _return_registered_entry:
+            return (_registered_analysis_plan_locator(manifest, session_id, path, description, identity)
+                    if artifact_type == "analysis_plan" else None)
         return path
     manifest.append(entry)
     from data_agent.utils.atomic_files import write_text_atomic
     write_text_atomic(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2))
+    if _return_registered_entry:
+        return (_registered_analysis_plan_locator(manifest, session_id, path, description, identity)
+                if artifact_type == "analysis_plan" else None)
     return path
 
 

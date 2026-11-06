@@ -424,6 +424,32 @@ def _register_loaded_data_bundle(
     _save_trust_state(state, session_id)
 
 
+def _validate_native_input_commit(action, arguments):
+    """Recheck this original native admission before an input mutates storage."""
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.turns import current_turn_owner
+    try:
+        loop, frame = current_turn_owner()
+    except ContractError as exc:
+        if exc.code != 'request_frame':
+            raise
+        # Bare/host ingestion retains its original scope and producer controls.
+        return
+    if get_current_context() is not loop.context:
+        raise ContractError('request_frame', 'Input producer does not belong to this native context.')
+    frame.validate_admission(loop)
+    admission = getattr(loop, '_native_admission_state', None)
+    binding = admission[2] if admission and len(admission) > 2 and admission[0] is frame else None
+    if not isinstance(binding, dict) or binding.get('method') != action:
+        raise ContractError('input_admission', 'Input producer has no matching original action admission.')
+    from data_agent.agent.publication.native import operation_spec
+    if operation_spec(action, arguments) != operation_spec(action, binding.get('method_parameters')):
+        raise ContractError('input_admission', 'Input producer parameters differ from the original admitted operation.')
+    from data_agent.agent.execution_authorization import require_tool_permission
+    require_tool_permission(loop, action, arguments)
+
+
 def _load_data(
     source: str,
     name: str = "main",
@@ -504,6 +530,8 @@ def _load_data(
                 arguments={'source':source,'name':name,'fmt':fmt,'context':context},
                 input_file={'sha256':source_origin['file_sha256'],'source_id':source_origin['source_id'],
                     'path':str(resolved),'size':len(source_bytes)},frame=frame)
+            _validate_native_input_commit('reload_data' if replace_existing else 'load_data',
+                {'source':source,'name':name,'fmt':fmt,'context':context})
             installed = workspace.install_loaded_data(
                 name, raw_df, analysis_df, source_origin,
                 "automatic safe type parsing at load" if applied else "analysis copy of raw upload; no automatic conversion applied",
@@ -846,6 +874,8 @@ def load_sql(connection_string: str, query: str, name: str = "main") -> str:
             "read_only_mode": "sqlite_query_only_verified",
         }
         def commit():
+            _validate_native_input_commit('load_sql',
+                {'connection_string':connection_string,'query':query,'name':name})
             installed = workspace.install_loaded_data(
                 name, df, df, origin, "analysis copy of SQL query snapshot; no automatic conversion applied",
             )
