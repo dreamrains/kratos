@@ -1717,7 +1717,8 @@ def retain_verified_results(loop, reason):
     """Close with verified local products after a failed controlled action."""
     try:
         snapshot = snapshot_for_turn(loop)
-        if not any(r.get('direct_product_refs') for r in snapshot.as_dict()['requirements']
+        if not any(r.get('direct_product_refs') or r.get('effect_ids') or r.get('product_effect_ids')
+                   for r in snapshot.as_dict()['requirements']
                    if not r['withdrawn'] and not r.get('inherited_answer')):
             return None
         retained = _publish_verified_results(loop, snapshot,

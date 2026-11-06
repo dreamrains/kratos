@@ -299,7 +299,20 @@ class PublicationService:
             if not settled or remainder:
                 review_requests.append(part)
         audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts
-        if self.live_review and not (open_parts or hypothesis_parts or constraint_parts or style_parts):
+        # A duty whose necessary products are all delivered and still has
+        # support belongs in the one semantic review even without open prose;
+        # missing necessities stay a named gap without spending the call.
+        if self.live_review and not (open_parts or hypothesis_parts):
+            for part in review_requests:
+                owners = [rid for rid in part['requirement_ids'] if rid in active]
+                remainder = part.get('unsettled_ranges') or []
+                available = (set(products_by_owner.get(owners[0], ())) | prior_refs[owners[0]]) if len(owners) == 1 else None
+                if (available is not None and part.get('support_refs')
+                        and all(duty.get('kind') not in ('result', 'operation') for duty in remainder)
+                        and all(ref in available for ref in active[owners[0]].get('display_product_refs', ()))):
+                    part['_duty_review'] = True
+        if (self.live_review and not (open_parts or hypothesis_parts or constraint_parts or style_parts)
+                and not any(part.get('_duty_review') for part in review_requests)):
             decisions = {p['part_id']: {'disposition':'unassessed',
                 'reason':'原义务没有可审核的对应正文。'} for p in review_requests}
             audit_status = 'incomplete' if review_requests else 'not_applicable'

@@ -129,6 +129,10 @@ def _duty_bindings(request):
                 if not mechanical and candidate['part_id'] in owned and coordinates <= set(_COORDINATE.findall(prose)):
                     for purpose in sorted(roles & set(purposes) if purposes else roles, key=str):
                         groups.setdefault(purpose, []).append(candidate['part_id'])
+            if not groups and part.get('_duty_review'):
+                # No authored segment exists; the supported duty is judged on
+                # the original request itself within the same single review.
+                groups = {'duty': [part['part_id']]}
             yield part, duty, groups
 
 

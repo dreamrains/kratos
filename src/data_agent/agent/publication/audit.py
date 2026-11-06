@@ -53,7 +53,8 @@ def coverage_slots(request):
 
 def decision_slots(request):
     if '_review_decisions' in request:return request['_review_decisions']
-    return {'part_'+str(i):p for i,p in enumerate(request['parts']) if p.get('kind')!='request'}
+    return {'part_'+str(i):p for i,p in enumerate(request['parts'])
+            if p.get('kind')!='request' or p.get('_duty_review')}
 
 
 def reference_slots(request):
