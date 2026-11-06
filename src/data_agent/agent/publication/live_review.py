@@ -4,6 +4,7 @@ Each authored segment carries only its assigned evidence and unresolved duties.
 The return contains one verdict per segment. The host settles original duties.
 """
 from copy import deepcopy
+import json
 import re
 
 from .contracts import ContractError, encode, fields
@@ -131,6 +132,19 @@ def _duty_bindings(request):
             yield part, duty, groups
 
 
+_PROVENANCE_KEYS = frozenset({'observation', 'completion_gaps', 'percentage_limitation'})
+
+
+def _compact_value(value, depth=0):
+    """Keep judgement inputs; drop provenance bookkeeping the host verifies."""
+    if isinstance(value, dict):
+        return {key: _compact_value(child, depth + 1)
+                for key, child in value.items() if key not in _PROVENANCE_KEYS}
+    if isinstance(value, list) and depth < 4:
+        return [_compact_value(item, depth + 1) for item in value]
+    return deepcopy(value)
+
+
 def _lean_claim(claim, slot, source_versions):
     row = {'id': slot, 'label': claim['label'], 'unit': claim.get('unit')}
     value = claim.get('value')
@@ -140,12 +154,21 @@ def _lean_claim(claim, slot, source_versions):
         value = {**shared, 'families': [{name: item[name]
                   for name in ('family', 'value', 'x', 'status', 'validation', 'observed_x_range')
                   if name in item and name not in shared} for item in value]}
-    row['value'] = value
+    row['value'] = _compact_value(value)
     scope = claim.get('scope', {})
     if scope.get('dataset'):
         row['dataset'] = scope['dataset']
-    if scope.get('time_scope'):
-        row['range'] = scope['time_scope']
+    # A compact window descriptor is judgement-relevant; a serialized dataset
+    # statistics dump is not per-claim evidence and once dominated the
+    # dispatch message (r6 #09: claims 59.3% of the body).
+    time_scope = scope.get('time_scope')
+    if isinstance(time_scope, str):
+        try:
+            time_scope = json.loads(time_scope)
+        except ValueError:
+            time_scope = None
+    if isinstance(time_scope, (dict, list)) and len(encode(time_scope)) <= 128:
+        row['range'] = deepcopy(time_scope)
     if source_versions:
         row['source_versions'] = source_versions
     return row
