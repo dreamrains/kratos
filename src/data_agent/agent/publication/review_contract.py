@@ -110,13 +110,10 @@ def compile_correction(request, part, runs, *, retained=None, bind_literals=None
         raise ContractError('audit_correction_quantity', '纠偏中的实际数量须用当前已核引用。')
     original = set(selected_inline_claim_refs(part.get('host_bindings', [])))
     corrected_products = set(selected_inline_claim_refs(corrected['host_bindings']))
-    published = {node['ref'] for node in request.get('answer_context', {}).get('nodes', [])
-                 if node['kind'] == 'claim' and 'error' not in node
-                 and set(node['requirement_ids']).intersection(part['requirement_ids'])}
-    for requirement in request['requirements']:
-        if requirement['id'] in part['requirement_ids'] and not requirement.get('inherited_answer'):
-            published.update(requirement.get('claim_ids', []))
-            published.update(requirement.get('direct_product_refs', []))
+    from .deliveries import declared_product_refs
+    published = declared_product_refs(request['requirements'],
+                                      request.get('answer_context', {}).get('nodes', ()),
+                                      requirement_ids=set(part['requirement_ids']))
     if not original <= corrected_products <= original | published:
         raise ContractError('audit_correction_products', '审核纠偏不得移除或新增终稿选择的产品。')
     return corrected

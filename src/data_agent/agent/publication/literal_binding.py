@@ -26,11 +26,9 @@ _LABELS = {
 
 
 def _published(request):
-    result = {ref for req in request['requirements'] if not req.get('inherited_answer')
-              for key in ('claim_ids', 'direct_product_refs') for ref in req.get(key, [])}
-    result.update(node['ref'] for node in request.get('answer_context', {}).get('nodes', [])
-                  if node['kind'] == 'claim' and 'error' not in node)
-    return result
+    from .deliveries import declared_product_refs
+    return declared_product_refs(request['requirements'],
+                                 request.get('answer_context', {}).get('nodes', ()))
 
 
 def _role_candidates(catalog, text, span, published):
