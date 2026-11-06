@@ -110,8 +110,7 @@ class M05Transport:
             role='authorization'
         elif system == AUDIT_INSTRUCTIONS:
             assert kwargs.get('response_format')=={'type':'json_object'} and not kwargs.get('tools')
-            from data_agent.agent.publication.review_wire import expand_review_view
-            request = expand_review_view(json.loads(messages[-1]["content"]))
+            request = json.loads(messages[-1]["content"])
             self.audit_requests.append(request)
             # This is a bounded review replay with independent 12/120 inputs,
             # never a semantic judge or an unconditional all-accept fixture.

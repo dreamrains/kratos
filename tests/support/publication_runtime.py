@@ -18,8 +18,7 @@ def is_publication_review(system):
 def decode_review_request(messages):
     """Read the complete declared wire view without changing source choices."""
     import json
-    from data_agent.agent.publication.review_wire import expand_review_view
-    return expand_review_view(json.loads(messages[-1]['content']))
+    return json.loads(messages[-1]['content'])
 
 
 def public_request_original(view):
@@ -401,8 +400,7 @@ class _NativeProductModel:
             from data_agent.agent.publication.live_review import PROTOCOL
             if request.get('protocol') == PROTOCOL:
                 return self.review_live(request)
-            from data_agent.agent.publication.review_wire import expand_review_view
-            request=expand_review_view(request)
+            request=json.loads(request) if isinstance(request, str) else request
             self.audit_requests.append(request)
             # Fixed transport decisions only. Numerical/method/source oracles
             # belong to each test, never to this model or the host matcher.
