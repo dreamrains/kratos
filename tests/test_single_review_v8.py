@@ -43,10 +43,15 @@ def envelope(q,decisions,coverage=None):
     from tests.support.review_contract_author import current_text_wire, current_coverage_wire
     from data_agent.agent.publication.audit import decision_slots, coverage_slots
     slots=decision_slots(q)
-    authored={key:current_text_wire(q,slots[key],value) if key in slots and slots[key]['kind']=='text' else deepcopy(value)
+    from tests.support.review_contract_author import v6_live, v6_coverage, v6_decision
+    live=v6_live(q)
+    authored={key:(v6_decision(current_text_wire(q,slots[key],value)) if live else
+                   current_text_wire(q,slots[key],value)) if key in slots and slots[key]['kind']=='text'
+              else (v6_decision(value) if live else deepcopy(value))
               for key,value in decisions.items()}
     roots=coverage_slots(q)
-    checked={key:current_coverage_wire(roots[key],value) if key in roots else deepcopy(value)
+    checked={key:(v6_coverage(q,roots[key],value) if live else current_coverage_wire(roots[key],value))
+             if key in roots else deepcopy(value)
              for key,value in (coverage or {}).items()}
     return {'command':'submit_review','decisions':authored,'coverage':checked}
 

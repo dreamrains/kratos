@@ -369,35 +369,26 @@ class _NativeProductModel:
         """Explicit test-author decision in the same original audit, no extra call."""
         return decision
     def review_live(self, view):
-        """Fixed transport witness using the actual authored slots and supports."""
+        """Fixed transport witness answering the host-enumerated obligations."""
         from data_agent.llm.client import Response
         self.audit_requests.append(deepcopy(view))
-        part_slots = {p['support_ref'] for p in view['parts'].values()
-                      if p.get('support_ref') and p['kind'] == 'text'}
-        typed = {c['id'] for c in view['claims'] + view.get('artifacts', []) + view.get('effects', [])
-                 if c.get('value', True) is not None and not c.get('target', {}).get('completion_gap')}
-        product_slots = {slot for slot, ref in view['reference_slots'].items() if ref in typed}
         decisions = {}
         for slot, part in view['parts'].items():
-            if part['kind'] == 'text':
-                decisions[slot] = {'disposition':'accept', 'reason':'固定作者验证开放段传输'}
+            if part['kind'] == 'hypothesis':
+                decisions[slot] = {'disposition': 'accept', 'relation': 'unresolved',
+                                   'limitations': [], 'reason': '固定作者验证候选传输'}
+            else:
+                decisions[slot] = {'disposition': 'accept', 'reason': '固定作者验证开放段传输'}
         coverage = {}
         for slot, scope in view['coverage'].items():
-            kind = self.expected_root_kind
-            chosen = part_slots if kind in {'explanation', 'presentation'} else product_slots
-            refs = {ref: True for ref in scope['supports'] if ref in chosen}
-            missing = self.expected_result_available is False or not refs
-            row = {'disposition':'reject' if missing else 'accept', 'reason':'固定作者使用公开支持槽'}
-            if scope['root']:
-                result = {'outcome':'missing' if missing else self.expected_root_outcome,
-                          'support_refs':refs, 'reason':'独立业务断言另核完整度'}
-                anchors = scope['retained_obligations']
-                row['obligation_checks'] = ([dict(result, obligation_id=anchor) for anchor in anchors]
-                                            if anchors else [dict(result, kind=kind)])
-            else:
-                row['evidence_refs'] = refs or dict.fromkeys(scope['requirement_refs'], True)
-            coverage[slot] = row
-        return Response(text=encode({'command':'submit_review', 'decisions':decisions, 'coverage':coverage}))
+            if not scope.get('root'):
+                continue
+            missing = self.expected_result_available is False
+            outcomes = {row['id']: {'kind': row.get('kind') or self.expected_root_kind,
+                                    'outcome': 'missing' if missing else self.expected_root_outcome}
+                        for row in scope['obligations']}
+            coverage[slot] = {'outcomes': outcomes, 'reason': '固定作者按宿主枚举义务作答'}
+        return Response(text=encode({'command':'submit_review', 'decisions': decisions, 'coverage': coverage}))
 
     def chat_once(self,messages,system='',response_format=None,**kw):
         assert response_format=={'type':'json_object'}

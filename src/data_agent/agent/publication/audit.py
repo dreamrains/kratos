@@ -802,7 +802,7 @@ def review_parts(request, auditor):
                     e=request['_review_preparation_errors'][pid]
                     raise ContractError(e['code'],e['reason'],path=e.get('path',[]))
                 fields(row,{"part_id","disposition","reason"}
-                    | ({'semantic_sources'} if current_text else {'evidence_refs'})
+                    | ({'semantic_sources'} if current_text and not live else {'evidence_refs'})
                     | ({'obligation_checks'} if part.get('request_root') else set())
                     | ({'professional_checks'} if not live and part.get('kind')=='text' else set())
                     | ({'relation', 'limitations'} if part.get('kind') == 'hypothesis' else set()),
@@ -819,7 +819,7 @@ def review_parts(request, auditor):
                                   'source': deepcopy(part.get('text_origin') or {'part_id': pid,
                                                 'start': 0, 'end': len(part['text'])})}
                     part = corrected
-                if current_text:
+                if current_text and not live:
                     from .review_sources import select_semantic_sources
                     evidence_refs = select_semantic_sources(request, part, row['semantic_sources'])
                 else:

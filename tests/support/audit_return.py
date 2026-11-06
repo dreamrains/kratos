@@ -16,6 +16,7 @@ def document(request, decisions):
     """Construct current fixture output explicitly; bind never migrates responses."""
     from copy import deepcopy
     from data_agent.agent.publication.audit import coverage_slots,decision_slots,reference_slots
+    from tests.support.review_contract_author import v6_live, v6_decision
     requests = {p['part_id']:slot for slot,p in coverage_slots(request).items()}
     parts = {p['part_id']:slot for slot,p in decision_slots(request).items()}
     references={ref:slot for slot,ref in reference_slots(request).items()}
@@ -53,13 +54,14 @@ def document(request, decisions):
         for check in row.get('obligation_checks',[]):
             check['support_refs']=selected(check['support_refs'])
         if request.get('schema')==AUDIT_REQUEST_SCHEMA and pid in requests:
-            from tests.support.review_contract_author import current_coverage_wire
-            row=current_coverage_wire(originals[pid],row)
+            from tests.support.review_contract_author import current_coverage_wire,v6_coverage
+            row=(v6_coverage(request,originals[pid],row) if v6_live(request)
+                 else current_coverage_wire(originals[pid],row))
 
         if pid in requests:
             coverage[requests[pid]] = row
         else:
-            fragments[parts.get(pid,pid)]=row
+            fragments[parts.get(pid,pid)]=(v6_decision(row) if v6_live(request) else row)
     value={'decisions':fragments,'coverage':coverage}
     if request.get('schema')==AUDIT_REQUEST_SCHEMA:
         for slot,row in coverage.items():

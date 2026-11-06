@@ -110,19 +110,19 @@ def test_original_m01_inline_scalars_publish_once_and_survive_cold_export(engine
                 raise HardRequestTimeout('Controlled original M01 review deadline')
             slot, coverage = next(iter(q['coverage'].items()))
             refs = q['reference_slots']
-            products = {s: True for s in coverage['supports'] if refs[s] in {rows[0]['id'], sums[0]['id']}}
+            products = {s: True for s, ref in refs.items() if ref in {rows[0]['id'], sums[0]['id']}}
             assert len(products) == 2 and coverage['root']
-            decisions = {s: {'disposition':'accept', 'reason':'固定作者交付验证'}
-                         for s, p in q['parts'].items() if p['kind'] == 'text'}
-            residual = ''.join(coverage['origin_ranges'].values())
+            decisions = {s: ({'disposition':'accept', 'relation':'unresolved', 'limitations':[],
+                              'reason':'固定作者交付验证'} if p['kind'] == 'hypothesis' else
+                             {'disposition':'accept', 'reason':'固定作者交付验证'})
+                         for s, p in q['parts'].items()}
+            residual = ''.join(o['text'] for o in coverage['obligations'])
             assert '有条件的行动建议' in residual and '停止条件' in residual
             assert '关键业务事实' not in residual and '分析文件:' not in residual
-            support = {p['support_ref']: True for p in q['parts'].values()}
-            checks = [{'kind':'explanation', 'outcome':'satisfied',
-                       'source':{'first': origin, 'last': origin}, 'support_refs':support}
-                      for origin in coverage['origin_ranges']]
+            outcomes = {o['id']: {'kind': o.get('kind') or 'explanation', 'outcome': 'satisfied'}
+                        for o in coverage['obligations']}
             return Response(text=encode({'command':'submit_review', 'decisions':decisions,
-                                         'coverage':{slot:{'obligation_checks':checks}}}))
+                                         'coverage':{slot:{'outcomes':outcomes}}}))
 
     # The reviewer checks only the unresolved language. Actual result
     # support and its final render trace belong to the host.

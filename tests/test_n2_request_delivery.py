@@ -45,16 +45,15 @@ class RemainingReview(_NativeProductModel):
             return super().chat(messages, system=system, **kwargs)
         q = json.loads(messages[-1]['content'])
         self.wire.append(q)
-        decisions = {slot: {'disposition': 'accept', 'reason': 'Independent fixed prose witness.'}
-                     for slot in q['parts']}
-        support = {part['support_ref']: True for part in q['parts'].values() if part['kind'] == 'text'}
+        decisions = {slot: ({'disposition': 'accept', 'relation': 'unresolved', 'limitations': [],
+                             'reason': 'Independent fixed prose witness.'} if part['kind'] == 'hypothesis' else
+                            {'disposition': 'accept', 'reason': 'Independent fixed prose witness.'})
+                     for slot, part in q['parts'].items()}
         coverage = {}
         for slot, part in q['coverage'].items():
-            first, *rest = part['origin_ranges']
-            coverage[slot] = {'disposition': 'accept', 'reason': 'Only the remaining explanation.',
-                'obligation_checks': [{'source': {'first': first, 'last': rest[-1] if rest else first},
-                    'kind': 'explanation', 'outcome': 'satisfied', 'support_refs': support,
-                    'reason': 'Actual retained prose.'}]}
+            outcomes = {row['id']: {'kind': row.get('kind') or 'explanation', 'outcome': 'satisfied'}
+                        for row in part['obligations']}
+            coverage[slot] = {'outcomes': outcomes, 'reason': 'Only the remaining explanation.'}
         return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions,
                                          'coverage': coverage}))
 
@@ -90,8 +89,9 @@ def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(e
     if kind == 'mixed':
         q, = reviewer.wire
         assert 'requests' not in q
-        assert list(q['coverage'].values())[0]['origin_ranges'] == {'r1': '解释比较前应固定什么口径。'}
-        assert all('记录数' not in text for part in q['coverage'].values() for text in part['origin_ranges'].values())
+        row, = q['coverage'].values()
+        assert [(o['id'], o['text']) for o in row['obligations']] == [('r1', '解释比较前应固定什么口径。')]
+        assert all('记录数' not in o['text'] for part in q['coverage'].values() for o in part['obligations'])
     from data_agent.agent.publication.renderer import claim_text
     extra, = [c for c in answer['source_snapshot']['claims']
               if c['target'].get('statistic') == ('rows' if kind == 'sum' else 'sum')]

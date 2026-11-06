@@ -71,20 +71,23 @@ def test_current_fixed_author_never_converts_a_stale_numeric_response():
 @pytest.mark.parametrize('fault', ['none', 'source_map', 'invented_kind', 'old_proof'])
 def test_live_review_anchors_semantic_verdict_without_model_proofs(fault):
     from data_agent.agent.publication.audit import reference_slots
-    from data_agent.agent.publication.live_review import PROTOCOL
+    from data_agent.agent.publication.live_review import PROTOCOL, scoped_request, review_view
 
-    q = request('比较之前应先核对分组和观察口径。', curve=False, root=True)
+    base = request('比较之前应先核对分组和观察口径。', curve=False, root=True)
+    base['answer_context'] = {'nodes': []}
+    obligation = review_view(scoped_request(deepcopy(base)))['coverage']['request']['obligations'][0]['id']
+    q = deepcopy(base)
     q['wire_protocol'] = PROTOCOL
     refs = {identity: slot for slot, identity in reference_slots(q).items()}
-    row = {'disposition': 'accept', 'semantic_sources': [refs['r']]}
+    row = {'disposition': 'accept', 'reason': '固定作者按宿主义务作答。'}
     if fault == 'source_map':
         row['semantic_sources'] = {refs['r']: True}
     elif fault == 'old_proof':
         row['professional_checks'] = []
+    answer = {'kind': 'limitation' if fault == 'invented_kind' else 'explanation',
+              'outcome': 'satisfied'}
     raw = {'command': 'submit_review', 'decisions': {'part_0': row},
-           'coverage': {'request': {'obligation_checks': [{
-               'kind': 'limitation' if fault == 'invented_kind' else 'explanation',
-               'outcome': 'satisfied', 'support_refs': {refs['p']: True}}]}}}
+           'coverage': {'request': {'outcomes': {obligation: answer}}}}
     decisions, status = review_parts(q, lambda actual: bind(actual, raw))
     assert (status == 'reviewed') == (fault == 'none'), decisions
     assert (decisions['root']['disposition'] == 'accept') == (fault == 'none')
@@ -145,8 +148,7 @@ def test_live_correction_keeps_exact_proven_ratio_without_reauthoring_it(keep):
     row = review_view(q)['parts']['part_0']
     assert row['retained_bindings']['b0'] == '18.2%'
     raw = {'command': 'submit_review', 'coverage': {}, 'decisions': {'part_0': {
-        'disposition': 'correct', 'text': '当前观测比值为{{' + keep + '}}，未来留存未知。',
-        'semantic_sources': row['sources']}}}
+        'disposition': 'correct', 'text': '当前观测比值为{{' + keep + '}}，未来留存未知。'}}}
     decisions, status = review_parts(q, lambda actual: bind(actual, raw))
     if keep == 'b0':
         assert status == 'reviewed', decisions

@@ -57,7 +57,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     current = next(r for r in answer['source_snapshot']['requirements'] if r.get('source_request') == '好的，继续。')
     scope, = q['coverage'].values()
     assert scope['source_turn'] == current['source_turn']
-    assert list(scope['origin_ranges'].values()) == ['好的，继续。']
+    assert [o['text'] for o in scope['obligations']] == ['好的，继续。']
     assert 'requests' not in q
     assert all(not v['claims'] and not v['reusable_products'] and not v['product_slots'] for v in follow.views)
     assert all('body' not in b and 'published_products' not in b
@@ -137,23 +137,17 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
 
         def review_live(self, view):
             self.audit_requests.append(deepcopy(view))
-            decisions = {slot:{'disposition':'accept','reason':'独立作者核原产品与描述性边界保留。',
-                **({'semantic_sources':part['sources']} if part['kind']!='text' else {})}
+            decisions = {slot:({'disposition':'accept','relation':'unresolved','limitations':[],
+                'reason':'独立作者核候选边界保留。'} if part['kind']=='hypothesis' else
+                {'disposition':'accept','reason':'独立作者核原产品与描述性边界保留。'})
                 for slot,part in view['parts'].items()}
             coverage = {}
-            text_refs = {p['support_ref'] for p in view['parts'].values() if p['kind']=='text'}
             for slot,part in view['coverage'].items():
-                supports = dict.fromkeys(part['supports'], True)
-                row = {'disposition':'accept','reason':'原保留交付与本轮重述分别核定。'}
-                if part['root']:
-                    anchors = part['retained_obligations']
-                    row['obligation_checks'] = ([{'obligation_id':anchor,'outcome':'satisfied',
-                        'support_refs':supports,'reason':'原义务的实际产品仍在正式正文。'} for anchor in anchors]
-                        if anchors else [{'kind':'presentation','outcome':'satisfied',
-                            'support_refs':{r:True for r in supports if r in text_refs},'reason':'新增重述实际保留。'}])
-                else:
-                    row['evidence_refs'] = supports
-                coverage[slot] = row
+                if not part.get('root'):
+                    continue
+                outcomes = {row['id']:{'kind':row.get('kind') or 'presentation','outcome':'satisfied'}
+                            for row in part['obligations']}
+                coverage[slot] = {'outcomes':outcomes,'reason':'原保留交付与本轮重述分别核定。'}
             return Response(text=json.dumps({'command':'submit_review','decisions':decisions,'coverage':coverage}))
     model = Rewrite()
     loop.client = loop.auxiliary_llm_client = model

@@ -193,3 +193,43 @@ def selected_reference(request, part, claim_id, path, *, kind='quantity'):
     if len(matches) == 1:
         return matches[0]
     return 'invalid_fixture_reference:' + encode({'kind': kind, 'claim_id': claim_id, 'path': path})
+
+
+def v6_live(request):
+    """Whether the request rides the live verdict-protocol wire (v6)."""
+    from data_agent.agent.publication import live_review
+    return request.get('wire_protocol') == live_review.PROTOCOL
+
+
+def v6_decision(row):
+    """Minimal live verdict row: dispositions only, host owns evidence."""
+    keep = ('disposition', 'reason', 'text', 'relation', 'limitations')
+    return {key: deepcopy(row[key]) for key in keep if key in row}
+
+
+def v6_coverage(request, part, row):
+    """Convert authored span checks into outcomes over host obligation ids."""
+    from copy import deepcopy
+    from data_agent.agent.publication import live_review
+    duties = live_review._obligations(request, part)
+    outcomes = {}
+    for check in row.get('obligation_checks', []):
+        if not isinstance(check, dict):
+            continue
+        span, kind, outcome = check.get('source'), check.get('kind'), check.get('outcome')
+        key = None
+        for oid, duty in duties.items():
+            if span is not None and duty.get('source') == span and (duty.get('kind') or kind) == (duty.get('kind') or kind):
+                key = oid
+                break
+        if key is None:
+            for oid, duty in duties.items():
+                duty_span = duty.get('source') or {}
+                if (span is not None and duty_span.get('start') == span.get('start')
+                        and duty_span.get('end') == span.get('end')):
+                    key = oid
+                    break
+        assert key is not None, ('authored check has no matching host obligation', check)
+        outcomes[key] = {'kind': kind or duties[key].get('kind') or 'explanation',
+                         'outcome': outcome}
+    return {'outcomes': outcomes, 'reason': row.get('reason', '固定作者按宿主枚举义务作答。')}

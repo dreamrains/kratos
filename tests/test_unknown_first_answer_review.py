@@ -271,14 +271,11 @@ class _FixedFirstAnswer:
             decisions[slot] = {'disposition': 'reject' if rejected else 'accept',
                                'reason': 'Fixed review of the original open text.'}
         slot, root = next(iter(request['coverage'].items()))
-        assert root['root'] and self.request == ''.join(root['origin_ranges'].values())
-        support = {part['support_ref']: True for part in request['parts'].values()
-                   if part['support_ref'] in root['supports']}
-        satisfied = self.outcome == 'satisfied'
+        assert root['root'] and self.request == ''.join(o['text'] for o in root['obligations'])
+        outcomes = {o['id']: {'kind': o.get('kind') or self.kind, 'outcome': self.outcome}
+                    for o in root['obligations']}
         return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions, 'coverage': {
-            slot: {'disposition': 'accept' if satisfied else 'reject', 'reason': 'Fixed original input oracle.',
-                   'obligation_checks': [{'kind': self.kind, 'outcome': self.outcome,
-                      'support_refs': support if satisfied else {}, 'reason': 'Only an actually reviewed explanation counts.'}]}
+            slot: {'outcomes': outcomes, 'reason': 'Fixed original input oracle.'}
         }}, ensure_ascii=False))
 
     def stream_chat_structured(self, *args, **kwargs):
@@ -401,7 +398,7 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     assert len(roots) == 1 and roots[0]["original_text"] == author.request
     reviewed = author.audit_requests[0]
     reviewed_root, = [p for p in reviewed["coverage"].values() if p["root"]]
-    assert ''.join(reviewed_root["origin_ranges"].values()) == author.request
+    assert ''.join(o["text"] for o in reviewed_root["obligations"]) == author.request
     assert reviewed_root["source_turn"] == roots[0]["source_message_ref"]
     assert public_request_original(author.main_views[0])[1] == author.request
     assert len(state.accepted_answers) == 1
