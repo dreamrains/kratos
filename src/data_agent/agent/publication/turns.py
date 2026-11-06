@@ -953,13 +953,13 @@ def prepare_terminal_draft(loop, response):
     # product becoming stale/ambiguous during this request cannot be substituted.
     if not introduced and previous != snapshot['requirements']:
         raise ContractError('stale_terminal_products', '当前原需求的产品绑定与实际请求视图不一致。')
-    eligible = {(kind,ref) for req in requirements
-        for kind,key in (('claim','claim_ids'),('artifact','artifact_ids'),('effect','effect_ids'))
-        for ref in req.get(key,[]) + req.get('product_'+key,[])}
+    # One admission universe from the product owner; no second eligibility rule.
     from .contracts import claim_is_result_product
+    from .deliveries import candidate_products
     claim_map = {c['id']:c for c in snapshot['claims']}
-    eligible = {(kind,ref) for kind,ref in eligible if kind!='claim' or
-        any(claim_is_result_product(claim_map.get(ref),req) for req in requirements)}
+    available = {kind: {row['id']: row for row in snapshot[key]} for kind, key in
+                 (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
+    eligible = candidate_products(requirements, available)
     if not selected.issubset(eligible):
         raise ContractError('request_product_owner', '展示产品不属于本次原请求的有效来源与业务。')
     frozen = json.loads(frame.products_json)

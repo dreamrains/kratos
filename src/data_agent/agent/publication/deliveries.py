@@ -271,6 +271,45 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None):
     return rows
 
 
+def candidate_products(requirements, available):
+    """The selection-agnostic admission universe under the current owners.
+
+    Every product at least one active requirement could legitimately own:
+    required ids, direct and prior-carried refs, effect-derived refs and the
+    declared optional product_* selections. Claims stay gated by the scope
+    owner (display set) and result-product shape; withdrawn-only claims never
+    return. Draft admission consumes this pool instead of a second rule.
+    """
+    from .contracts import claim_is_result_product
+    from .presentation_scope import request_effect_refs
+    active = [req for req in requirements if not req['withdrawn'] and not req.get('answer_constraint')]
+    withdrawn_only = {cid for req in requirements if req['withdrawn'] for cid in req['claim_ids']} - {
+        cid for req in active for cid in req['claim_ids']}
+    pool = set()
+    for req in active:
+        inherits = bool(req.get('inherited_answer'))
+        direct = set(req.get('direct_product_refs', []))
+        carried = req.get('prior_delivery', {}).get('products', {})
+        display = req.get('display_product_refs')
+        for kind, products in available.items():
+            key = kind + '_ids'
+            refs = set(req.get(key, [])) | set(req.get('product_' + key, [])) | direct | set(carried.get(kind, ()))
+            if kind == 'effect' and products and not inherits:
+                refs.update(request_effect_refs(req, products.values()))
+            declared = set(req.get(key, [])) | set(req.get('product_' + key, []))
+            for ref in refs:
+                if ref not in products:
+                    continue
+                if kind != 'effect' and display is not None and ref not in display and ref not in carried.get(kind, ()):
+                    continue
+                if kind == 'claim':
+                    owner_req = req if ref in declared else None
+                    if ref in withdrawn_only or not claim_is_result_product(products[ref], owner_req):
+                        continue
+                pool.add((kind, ref))
+    return pool
+
+
 def formal_product_owners(requirements, available, *, selected=None):
     """Project products eligible for formal presentation under the current owners.
 
