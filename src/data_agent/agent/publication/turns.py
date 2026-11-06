@@ -920,17 +920,12 @@ def prepare_terminal_draft(loop, response):
     rewrite_products = None
     baseline = None
     slots = view.get('product_slots', {})
-    from .answer_references import (build_reference_catalog, compile_runs, reference_slots,
-                                    resolve_run_slots, terminal_reference_catalog)
+    from .answer_references import compile_runs, resolve_run_slots
     frozen_products = json.loads(frame.products_json)
-    reference_catalog = build_reference_catalog(
-        [p for cid,p in frozen_products.get('claim', {}).items() if cid in visible.get('claim', [])],
-        product_slots=slots, requirements=json.loads(frame.bindings_json))
-    offered_refs = view.get('answer_references', {})
-    operands = terminal_reference_catalog(reference_catalog)
-    offered_slots = {slot: ref for slot, ref in reference_slots(operands).items()
-                     if offered_refs.get(slot) == operands[ref]}
-    reference_catalog = {ref: reference_catalog[ref] for ref in offered_slots.values()}
+    offered = frozen_products.get('terminal_references', {})
+    offered_slots = {slot: offered[slot]['ref'] for slot in view.get('answer_references', {})}
+    reference_catalog = {row['ref']: row['operand'] for slot, row in offered.items()
+                         if slot in offered_slots}
     inline_content = {}
     for index,item in enumerate(raw['content']):
         if index in local_errors or 'runs' not in item:

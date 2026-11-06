@@ -94,14 +94,20 @@ def test_saved_mixed_request_settles_products_only_and_keeps_open_obligation(cas
         assert not supported
         assert not any(row.get('purposes') for row in residual)
         return
-    claim, = [row for row in snapshot['claims'] if row['id'] in supported]
-    open_part, = [row for row in residual if row.get('purposes')]
+    claims = [row for row in snapshot['claims'] if row['id'] in supported]
+    open_part = next(row for row in residual if row.get('purposes'))
     assert root['source_request'][open_part['source']['start']:open_part['source']['end']] == open_part['text']
     if case == 'windows':
+        claim, = claims
         assert [claim['value']['amount'][window] for window in ('period_a','period_b')] == [700,770]
         assert set(open_part['purposes']) == {'interpretation', 'conditional_action'}
         assert any('否则暂停增加预算' in row['text'] for row in residual)
     else:
-        assert [row['y'] for row in claim['value']] == [.55,.42,.31,.24,.18,.13,.1]
+        products = {tuple(row['basis_refs'][0]['result_path']): row['value'] for row in claims}
+        assert set(products) == {('points',), ('scenarios',)}
+        assert [row['y'] for row in products['points',]] == [.55,.42,.31,.24,.18,.13,.1]
+        assert {row['family']: row['r_squared'] for row in products['scenarios',]} == {
+            'exponential': .99946726, 'logarithmic': .99519237, 'power': .85626503}
         assert open_part['purposes'] == ['interpretation']
         assert any('D30' in row['text'] for row in residual)
+        assert any('敏感性' in row['text'] for row in residual)

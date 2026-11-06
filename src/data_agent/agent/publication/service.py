@@ -161,15 +161,6 @@ class PublicationService:
                     else:
                         node["requirement_ids"] = owners
                 elif part["kind"] == "text":
-                    if 'host_bindings' in part:
-                        from .answer_references import validate_host_bindings, selected_inline_claim_refs
-                        validated = validate_host_bindings({'claims':list(claims.values()),
-                            'requirements':list(active.values())}, node)
-                        if part.get('inline_claim_refs', []) != selected_inline_claim_refs(validated):
-                            raise ContractError('inline_selection', '行内结果选择与实际宿主绑定不同。')
-                        node['inline_claim_refs'] = inline_products(validated, rids)
-                        if set(selected_inline_claim_refs(validated)) - set(node['inline_claim_refs']):
-                            error = ('unbound_deliverable_ref', '行内结果越出本问展示范围。')
                     supported_rids = supported_open_goals(active,rids,part['purpose'],pure_consultation=pure_consultation)
                     if not supported_rids:
                         error = ("unrequested_purpose","片段不属于当前需求的开放交付。")
@@ -178,7 +169,21 @@ class PublicationService:
                         error = ("unbound_text_claim","开放片段引用不属于该目标的当前同范围解释证据。")
                     else:
                         node["requirement_ids"] = supported_rids
-                        open_parts.append(node)
+                        if 'host_bindings' in part:
+                            from .answer_references import validate_host_bindings, selected_inline_claim_refs
+                            try:
+                                validated = validate_host_bindings({'claims':list(claims.values()),
+                                    'requirements':list(active.values())}, node)
+                                selected_inline = selected_inline_claim_refs(validated)
+                                if part.get('inline_claim_refs', []) != selected_inline:
+                                    raise ContractError('inline_selection', '行内结果选择与实际宿主绑定不同。')
+                                node['inline_claim_refs'] = inline_products(validated, supported_rids)
+                                if set(selected_inline) - set(node['inline_claim_refs']):
+                                    raise ContractError('unbound_deliverable_ref', '行内结果越出本问展示范围。')
+                            except ContractError as exc:
+                                error = (exc.code, str(exc))
+                        if error is None:
+                            open_parts.append(node)
                 if error:
                     issues.append({"code":error[0],"reason":error[1],"part_id":pid,"requirement_ids":rids})
                     node["error"] = error[1]
@@ -300,6 +305,9 @@ class PublicationService:
             if settled:
                 host_checks[part['part_id']] = settled
                 part['unsettled_ranges'] = remainder
+                if remainder and all(span.get('kind') == 'explanation' for span in remainder):
+                    settled_refs = {ref for check in settled for ref in check['support_refs']}
+                    part['support_refs'] = [ref for ref in part['support_refs'] if ref not in settled_refs]
             if not settled or remainder:
                 review_requests.append(part)
         audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts

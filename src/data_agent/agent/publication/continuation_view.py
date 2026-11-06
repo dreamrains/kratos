@@ -16,6 +16,32 @@ def bare_continuation(text):
                              r'(?:请)?(?:继续|continue)[。.!！\s]*', text, re.I))
 
 
+def readback_only(host, state, request_id, completed):
+    """Choose a reply-only continuation after proving the original results."""
+    root = next((r for r in state.answer_requirements if r.get('source_message_ref') == request_id
+                 and r.get('request_root')), None)
+    if not root or not bare_continuation(root['original_text']):
+        return False
+    owner = root.get('business_requirement_id') or root.get('prior_business_requirement_id')
+    if not owner or owner == root['id'] or state.active_business_requirement_id != owner:
+        return False
+    prior = [r for r in host['requirements'] if r.get('request_root') and not r['withdrawn']
+             and r['source_turn'] != request_id and r.get('business_context', {}).get('owner_id') == owner]
+    if not prior:
+        return False
+    from .presentation_scope import mechanical_settlements
+    for requirement in prior:
+        if requirement['id'] in completed:
+            continue
+        products = requirement.get('prior_delivery', {}).get('products', {})
+        selected = {ref for refs in products.values() for ref in refs}
+        settled, remainder = mechanical_settlements(requirement, host['claims'], selected,
+                                                   artifacts=host['artifacts'])
+        if not settled or remainder:
+            return False
+    return True
+
+
 def partial_delivery_refs(host, request_id, baselines):
     """Find previously rendered products with the exact current proof.
 
@@ -94,14 +120,22 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
                 receipts.add(receipt['id'])
         except (ValueError, TypeError):
             continue
-    if not receipts:
+    whole_comparison = tool.name == 'compare_periods' and not expected['dimensions'] and not expected['metric_formulas']
+    if not receipts and not whole_comparison:
         return
     from .runtime import answer_baselines, snapshot_for_turn
     host = snapshot_for_turn(loop).as_dict()
     baselines = answer_baselines(loop)
-    current = {claim['id']: claim for claim in host['claims']
-               if not claim.get('target', {}).get('completion_gap')
-               and any(proof['receipt_id'] in receipts for proof in claim['basis_refs'])}
+    owner_receipts = {r['id']: r for r in state.tool_receipts if r['tool_name'] == tool.name
+                      and r.get('request_requirement_id') == owner}
+    current = {}
+    for claim in host['claims']:
+        if claim.get('target', {}).get('completion_gap'):
+            continue
+        if any(proof['receipt_id'] in receipts for proof in claim['basis_refs']):
+            current[claim['id']] = claim
+        elif whole_comparison and _covers_whole_comparison(claim, host['claims'], owner_receipts, expected, parameters):
+            current[claim['id']] = claim
     completed = completed_requirement_ids(host, frame.request_id, baselines)
     partial = {r['id']: r['prior_delivery'] for r in host['requirements'] if r.get('prior_delivery')}
     for baseline in baselines:
@@ -113,6 +147,30 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
                 raise ContractError('calculation_already_delivered',
                     '相同来源、版本及参数的计算已交付在本次可读取的原答。请保留旧结果，只继续真正未决的义务。',
                     fault_scope='call', recoverability='correct_proposal')
+
+
+def _covers_whole_comparison(claim, claims, receipts, expected, normalize):
+    from .presentation_scope import complete_comparison_metrics
+
+    target = claim['target']
+    product = target.get('business_product', {})
+    scope = product.get('parameters', {})
+    if (target.get('tool') != 'compare_periods' or scope.get('comparison_output') != 'comparison'
+            or not scope.get('comparison_dimensions') or len(claim['basis_refs']) != 1):
+        return False
+    basis, = claim['basis_refs']
+    receipt = receipts.get(basis['receipt_id'])
+    if receipt is None:
+        return False
+    try:
+        earlier = normalize(receipt['arguments'])
+    except (ValueError, TypeError):
+        return False
+    if not earlier['dimensions'] or dict(earlier, dimensions=expected['dimensions']) != expected:
+        return False
+    metrics = complete_comparison_metrics(claim, claims)
+    return bool(metrics) and all(key in metrics and not metrics[key].get('completion_gaps')
+                                 for key in expected['metrics'])
 
 
 def answer_summary(baseline):

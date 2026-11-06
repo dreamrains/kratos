@@ -56,10 +56,15 @@ def project_analysis_tools(loop, tools, sources):
     """Show one canonical proposal shape while preserving native tool contracts."""
     current = current_analysis_sources(loop, sources)
     unit_columns = sorted({col for name in current for col in _text_unit_columns(loop, name)})
+    if not current:
+        tools[:] = [tool for tool in tools if tool['name'] != 'start_analysis']
     for tool in tools:
+        parameters = tool['parameters']['properties']
+        if tool['name'] == 'start_analysis':
+            parameters['datasets']['items']['enum'] = sorted(current)
+            parameters['datasets']['description'] = '只选择本轮验票绑定的当前分析数据集。原始血缘对象不属于可选业务来源。'
         if tool['name'] not in {'describe_dataset', 'compare_periods'}:
             continue
-        parameters = tool['parameters']['properties']
         if tool['name'] == 'compare_periods':
             parameters['metrics'].update(type='array',
                 description='实际 JSON 数组。原列用名称，窗口比率用 {name,formula} 节点。')

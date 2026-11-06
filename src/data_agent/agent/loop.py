@@ -1015,6 +1015,12 @@ class AgentLoop:
 
         # 判断任务级别
         datasets = workspace.list_datasets()
+        from data_agent.agent.publication.turns import current_request_root
+        root = current_request_root(self.context.analysis_state, self.messages)
+        if root and root.get('local_analysis_sources'):
+            from data_agent.agent.local_analysis_permission import current_analysis_sources
+            sources = current_analysis_sources(self, root['local_analysis_sources'])
+            datasets = {name: info for name, info in datasets.items() if name in sources}
         context_parts = []
         if self._forked_from:
             context_parts.append("这是仅继承聊天记录的会话分支。父会话内容只作历史语境；本分支未继承其数据、证据、确认或接受答案权威。结果需要本分支重新加载和计算。")
@@ -1181,7 +1187,10 @@ class AgentLoop:
                 if validation.ok:
                     bundle_fingerprint = str(validation.thaw_bundle().get("data_fingerprint") or "")
                     break
-            cache_key = (scope.fingerprint, bundle_fingerprint)
+            from data_agent.agent.publication.turns import current_request_root
+            root = current_request_root(state, self.messages) if state is not None else None
+            local_sources = (root or {}).get('local_analysis_sources', {})
+            cache_key = (scope.fingerprint, bundle_fingerprint, tuple(sorted(local_sources)))
             if self._prompt_cache_dirty or not self._prompt_cache or cache_key != self._prompt_cache_key:
                 self._prompt_cache = self._build_system_prompt()
                 self._prompt_cache_dirty = False
@@ -1660,6 +1669,8 @@ class AgentLoop:
         turn_state = self.context.turn_state
         if turn_state is not None:
             names.update(turn_state.discovered_tools)
+        if root and root['source_message_ref'] == getattr(self, '_publication_readback_request', None):
+            names.intersection_update({'continue_analysis', 'ask_user_question'})
         # Evidence handles are already in the current publication view. Offer
         # their existing paged reader without requiring another discovery
         # call. This is only a tool contract: current-request permission,

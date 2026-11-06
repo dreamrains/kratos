@@ -4,9 +4,9 @@ from copy import deepcopy
 from .contracts import ContractError, encode, fields
 
 
-PROTOCOL = 'open_content_review.v4'
+PROTOCOL = 'open_content_review.v5'
 INSTRUCTIONS = (
-    '只审核新增开放段与原问未决义务。claims 等是宿主已核证据，host_products 是已交付的支持槽。'
+    '只审核新增开放段与原问未决义务。claims 是供判断语义所需的已核证据。'
     '不复算、复述或重新证明已核事实。判断段落有无错值、错源、错单位、越界、失实推论或缺必要前提。'
     '完整保留 AND、否定、触发和停止条件。拟合情景不是已验证预测，未知尺度不转换成百分比。'
     '观测值不能自行充当行动规则；硬门槛须有原用户规则或明确适用的规范。'
@@ -15,8 +15,8 @@ INSTRUCTIONS = (
     '例中键须替换为本次实际槽位。开放文字用 accept、reject、unassessed 或 correct。'
     'correct 附 text 给整段修订文字；若保留段内已绑定数量，用原段列出的 {{b0}} 等标记原样引用。'
     '只保留与解释相关的已核数字，不写新的无绑定数字。未绑定数字需要改写为有据的解释，不能直接接受。'
-    'reject 或 unassessed 用 reason 说明具体缺口。只有需要指定语义来源时才用 semantic_sources 数组。'
-    '候选关系用 relation、limitations 和 evidence_refs；约束或改写用 disposition 和实际支持 evidence_refs。'
+    'reject 或 unassessed 用 reason 说明具体缺口。所有段型只用 semantic_sources 数组指定语义来源。'
+    '只选择对应段提供的 sources。额外裁决字段只在相应段的 decision_fields 中给出。'
     'coverage 只核未结算原文；kind 为 result、operation、explanation、presentation。'
     'outcome 为 satisfied、legitimate_unknown、missing；缺口写 reason。只用实际保留的段、已交付产品或实际效果。'
     '对每个 origin_ranges 区间逐一说明满足或缺失；多段时每项用 source 选择该区间，如 {"first":"r0","last":"r0"}。'
@@ -78,9 +78,6 @@ def review_view(request):
 
     references = reference_slots(request)
     slots = {ref: slot for slot, ref in references.items()}
-    direct = {ref for req in request['requirements']
-              for key in ('claim_ids', 'artifact_ids', 'effect_ids', 'direct_product_refs')
-              for ref in req.get(key, [])}
     parts = {}
     for slot, part in decision_slots(request).items():
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
@@ -95,6 +92,8 @@ def review_view(request):
         else:
             row['sources'] = [slots[ref] for ref in dict.fromkeys(
                 part['requirement_ids'] + part['claim_refs'] + part.get('support_refs', []))]
+            if part['kind'] == 'hypothesis':
+                row['decision_fields'] = ['relation', 'limitations']
         parts[slot] = row
 
     coverage = {}
@@ -105,7 +104,6 @@ def review_view(request):
             'root': bool(part.get('request_root')),
             'requirement_refs': [slots[ref] for ref in part['requirement_ids']],
             'supports': [slots[ref] for ref in part.get('support_refs', [])],
-            'host_products': [slots[ref] for ref in part.get('support_refs', []) if ref in direct],
             'retained_obligations': obligation_catalog(part),
             'origin_ranges': {row['id']: row['text'] for row in ranges},
         }
@@ -176,10 +174,17 @@ def prepare_decisions(request, document):
     errors, corrections = {}, {}
     for slot, part in decision_slots(request).items():
         row = decisions.get(slot)
-        if part['kind'] != 'text' or not isinstance(row, dict):
+        if not isinstance(row, dict):
             continue
         try:
-            if row.get('disposition') == 'correct':
+            if part['kind'] != 'text':
+                extra = {'relation', 'limitations'} if part['kind'] == 'hypothesis' else set()
+                fields(row, {'disposition', 'semantic_sources'} | extra, {'reason'})
+                sources = row.pop('semantic_sources')
+                if not isinstance(sources, list) or any(not isinstance(ref, str) for ref in sources):
+                    raise ContractError('audit_evidence', '语义来源须为当前段的槽位数组。')
+                row['evidence_refs'] = dict.fromkeys(sources, True)
+            elif row.get('disposition') == 'correct':
                 fields(row, {'disposition', 'text'}, {'reason', 'semantic_sources'})
                 corrected = _rewrite(request, part, row.pop('text'))
                 corrections[part['part_id']] = corrected
@@ -188,7 +193,8 @@ def prepare_decisions(request, document):
                 fields(row, {'disposition'}, {'reason', 'semantic_sources'})
                 if row['disposition'] == 'accept' and quantity_atoms(request, part):
                     raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
-            row.setdefault('semantic_sources', [])
+            if part['kind'] == 'text':
+                row.setdefault('semantic_sources', [])
             row.setdefault('reason', '本段通过语义审核。' if row['disposition'] == 'accept' else '本段语义未核定。')
         except (ValueError, TypeError, KeyError) as exc:
             errors[part['part_id']] = {'code': getattr(exc, 'code', 'audit_return_schema'), 'reason': str(exc)}

@@ -149,6 +149,56 @@ def presentation_products(root, rows, receipts, *, business=None):
     return list(dict.fromkeys(allowed)), list(dict.fromkeys(direct))
 
 
+def complete_comparison_metrics(claim, claims, observations=None):
+    """Read an ungrouped comparison, or prove one group covers both whole windows."""
+    value = claim['value']
+    basis, = claim['basis_refs']
+    product = claim['target']['business_product']
+    parameters = product['parameters']
+    dimensions = parameters.get('comparison_dimensions')
+    if parameters.get('filters'):
+        return {}
+    if not dimensions:
+        return value if basis['result_path'] == ['metrics'] and isinstance(value, dict) else {}
+    if (parameters.get('comparison_formulas') or basis['result_path'] != ['comparisons']
+            or not isinstance(value, list) or len(value) != 1):
+        return {}
+    row = value[0]
+    if set(row.get('dimension_values', {})) != set(dimensions):
+        return {}
+    if observations is None:
+        observations = comparison_observations(claims)
+    total = observations.get(basis['receipt_id'])
+    if total is None or total[0] != basis['data_identities']:
+        return {}
+    totals = total[1]
+    result = {}
+    for metric in product['metrics']:
+        item = row.get(metric, {})
+        groups = item.get('observation', {})
+        if any(type(groups.get(group, {}).get('source_rows')) is not int
+               or groups[group]['source_rows'] != totals.get(window + '_rows')
+               for group, window in (('a', 'period_a'), ('b', 'period_b'))):
+            continue
+        result[metric] = {**item, 'period_a': item.get('a'), 'period_b': item.get('b'),
+                          'observation': {'period_a': groups['a'], 'period_b': groups['b']}}
+    return result
+
+
+def comparison_observations(claims):
+    observations = {}
+    for claim in claims:
+        target = claim['target']
+        if (target.get('tool') != 'compare_periods' or target.get('completion_gap')
+                or target.get('business_product', {}).get('parameters', {}).get('comparison_output') != 'observation'
+                or not isinstance(claim['value'], dict) or len(claim['basis_refs']) != 1):
+            continue
+        basis, = claim['basis_refs']
+        if basis['result_path'] == ['observation']:
+            observations[basis['receipt_id']] = (basis['data_identities'], claim['value'])
+    return observations
+
+
 def _comparison_checks(spans, identities, claims, artifacts, selected):
     """Settle explicit per-source comparison presentation from published tables."""
     from .deliveries import catalogue
@@ -175,6 +225,7 @@ def _comparison_checks(spans, identities, claims, artifacts, selected):
     rows = {row['id']: row for row in catalogue(claims)}
     by_source = {}
     date_fields = {}
+    observations = comparison_observations(claims)
     for claim in claims:
         row = rows.get(claim['id'], {})
         source = claim.get('scope', {}).get('dataset')
@@ -182,10 +233,10 @@ def _comparison_checks(spans, identities, claims, artifacts, selected):
         if (claim['id'] not in selected or source not in identities or row.get('kind') != 'table'
                 or row.get('data_identities') != {source: identities[source]}
                 or parameters.get('comparison_output') != 'comparison'
-                or parameters.get('comparison_dimensions') or parameters.get('comparison_formulas')
+                or claim['target'].get('tool') != 'compare_periods'
                 or any(parameters.get(k) != v for k, v in windows.items())):
             continue
-        value = claim['value'].get(metric, {}) if isinstance(claim['value'], dict) else {}
+        value = complete_comparison_metrics(claim, claims, observations).get(metric, {})
         if (value.get('aggregation', {}).get('operator') != 'sum' or value.get('completion_gaps')
                 or any(type(value.get(key)) not in (int, float)
                        for key in ('period_a', 'period_b', 'diff', 'change_pct'))
@@ -255,18 +306,44 @@ def _window_results(text, rows, by_id, sources):
     support = []
     for row in rows:
         claim = by_id[row['id']]
-        value, parameters = claim['value'], row['parameters']
+        parameters = row['parameters']
         if (set(row['data_identities']) != sources or claim['target'].get('tool') != 'compare_periods'
-                or claim['basis_refs'][0]['result_path'] != ['metrics'] or not isinstance(value, dict)
-                or any(parameters.get(key) != window for key, window in windows.items())
-                or any(parameters.get(key) for key in ('filters', 'comparison_dimensions'))):
+                or parameters.get('comparison_output') != 'comparison'
+                or any(parameters.get(key) != window for key, window in windows.items())):
             continue
+        value = complete_comparison_metrics(claim, by_id.values())
         if all(isinstance(item := value.get(metric), dict)
                and item.get('aggregation', {}).get('operator') == 'sum' and not item.get('completion_gaps')
                and all(type(item.get(window)) in (int, float) for window in windows)
                for metric in metrics):
             support.append(row['id'])
     return (support, match.end()) if len(support) == 1 else ([], None)
+
+
+def _curve_scenario_products(rows, claims, horizon):
+    """A scenario table proves model names, fit scores and validation status."""
+    matching = []
+    for row in rows:
+        claim = claims[row['id']]
+        if (claim['target'].get('tool') != 'curve_fitting'
+                or claim['basis_refs'][0]['result_path'] != ['scenarios']):
+            continue
+        scenarios = claim['value']
+        if (not isinstance(scenarios, list) or not scenarios
+                or any(not isinstance(s, dict) or not s.get('family')
+                       or type(s.get('r_squared')) not in (int, float)
+                       or s.get('status') != 'unvalidated' or s.get('validation') != 'none'
+                       or type(s.get('value')) not in (int, float) for s in scenarios)):
+            continue
+        proof = claim['basis_refs'][0]
+        fits = [claims[item['id']]['value'] for item in rows
+                if claims[item['id']]['basis_refs'][0]['receipt_id'] == proof['receipt_id']
+                and claims[item['id']]['basis_refs'][0]['result_path'] == ['fits']]
+        projected = {s['family']: s['r_squared'] for s in scenarios if s.get('x') == horizon}
+        if (len(fits) == 1 and len(projected) > 1
+                and projected == {fit['family']: fit['r_squared'] for fit in fits[0]}):
+            matching.append(row['id'])
+    return matching if len(matching) == 1 else []
 
 
 def _settle_mixed_results(spans, identities, rows, by_id, selected):
@@ -290,6 +367,12 @@ def _settle_mixed_results(spans, identities, rows, by_id, selected):
     curve = re.compile(
         r'\s*(?:请\s*)?计算(?P<join>并|和)(?=解释\s*[Dd]\s*\d+\s*(?:至|到|–|—|-)\s*[Dd]\s*\d+)')
     coordinates = re.compile(r'解释\s*[Dd]\s*(\d+)\s*(?:至|到|–|—|-)\s*[Dd]\s*(\d+)\s*(?:留存|retention)', re.I)
+    curve_scenario = re.compile(
+        r'\s*如果使用\s*curve fitting\s*外推[，,]\s*只能作为拟合情景[，,]\s*'
+        r'必须逐一命名模型族[、，,]\s*报告拟合度\s*R²[、，,]\s*'
+        r'明确说明未做留出验证/回测/外部验证[，,]\s*(?=并展示)', re.I)
+    horizon = next((int(match[1]) for span in spans if (match := re.search(
+        r'判断当前证据对\s*[Dd]\s*(\d+)\s*能支持', span['text']))), None)
     full_source = set(identities)
     for span in spans:
         text = span['text']
@@ -336,6 +419,12 @@ def _settle_mixed_results(spans, identities, rows, by_id, selected):
                         purposes = ['interpretation']
                     else:
                         proof = []
+        if not proof and horizon is not None and len(identities) == 1 and (match := curve_scenario.match(text)):
+            proof = _curve_scenario_products(
+                [row for row in eligible if set(row['data_identities']) == full_source], by_id, horizon)
+            if proof:
+                split = match.end()
+                purposes = ['interpretation', 'limitation']
         if not proof and len(identities) == 1 and checks and (match := attachment.fullmatch(text)):
             from pathlib import PurePath
             stem = PurePath(match['name']).stem

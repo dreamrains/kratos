@@ -138,7 +138,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
         def review_live(self, view):
             self.audit_requests.append(deepcopy(view))
             decisions = {slot:{'disposition':'accept','reason':'独立作者核原产品与描述性边界保留。',
-                **({'evidence_refs':dict.fromkeys(part['sources'],True)} if part['kind']!='text' else {})}
+                **({'semantic_sources':part['sources']} if part['kind']!='text' else {})}
                 for slot,part in view['parts'].items()}
             coverage = {}
             text_refs = {p['support_ref'] for p in view['parts'].values() if p['kind']=='text'}
@@ -262,7 +262,8 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     actions += [('load_data', {'source':name+'.csv','name':name}) for name in names]
     actions += [('start_analysis', {'datasets':names})]
     actions += [('compare_periods', {'name':name,'date_col':'date','metrics':['amount'],
-        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for name in names]
+        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02',
+        **({'dimensions':'source'} if chart_purpose == 'exploratory' else {})}) for name in names]
     actions += [('create_chart', {'data':name,'chart_type':'bar','x_col':'date','y_col':'amount',
         'title':name, 'purpose':chart_purpose,'scale_mode':'raw'}) for name in names]
     class SixSourceMain(_NativeProductModel):
@@ -369,7 +370,17 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     def no_reaggregation(*args, **kwargs):
         raise AssertionError('Completed original comparison was recalculated.')
     monkeypatch.setattr(eda, '_period_comparison_result', no_reaggregation)
-    follow = ContinueMain()
+    class CoveredFollowup(ContinueMain):
+        def chat(self, messages, system='', **kwargs):
+            if '</accepted_answer_contract>\n' in system:
+                offered = {tool['name'] for tool in kwargs.get('tools', [])}
+                assert not offered.intersection({'tool_search','compare_periods','describe_dataset','create_chart'})
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                assert not any(row.get('text', '').endswith('.csv')
+                               for row in view['answer_references'].values())
+            return super().chat(messages, system=system, **kwargs)
+
+    follow = CoveredFollowup()
     loop.client = loop.auxiliary_llm_client = follow
     loop.run_turn_structured(matrix['prompts'][1])
     latest = read_answer(loop.session_id, state.accepted_answers[-1])

@@ -1274,6 +1274,9 @@ def publication_prompt(loop, *, base_prompt=""):
         (r.get('prior_business_requirement_id') or r.get('business_request', {}).get('action') == 'continue_analysis')
         for r in loop.context.analysis_state.answer_requirements)
     carried = {r['id']: r['prior_delivery'] for r in host['requirements'] if r.get('prior_delivery')}
+    from .continuation_view import readback_only
+    loop._publication_readback_request = source['request_id'] if readback_only(
+        host, loop.context.analysis_state, source['request_id'], completed) else None
     loop._publication_completed_history_request = (source['request_id']
         if data_continuation and prior_roots and prior_roots.issubset(completed | carried.keys()) else None)
     messages = loop._provider_messages() or []
@@ -1396,12 +1399,14 @@ def publication_prompt(loop, *, base_prompt=""):
                     'file_sha256':ref['sha256'].removeprefix('sha256:')}
     context['product_details']=list(detail_handles.values())
     from .answer_references import build_reference_catalog, reference_slots, terminal_reference_catalog
-    reference_claim_ids = {c['id'] if isinstance(c,dict) else c[0] for c in context.get('claims', [])}
-    reference_claim_ids.update(c['id'] for c in context.get('reusable_products', []))
+    from .turns import answer_owner
+    owner = answer_owner(original_snapshot['requirements'], source['request_id'])
+    reference_claim_ids = set(context['answer_request']['claim_refs'])
     reference_catalog = build_reference_catalog([p for cid,p in available['claim'].items() if cid in reference_claim_ids],
-        product_slots=context['product_slots'], requirements=original_snapshot['requirements'])
+        product_slots=context['product_slots'], requirements=[owner])
     operands = terminal_reference_catalog(reference_catalog)
-    context['answer_references'] = {slot: operands[ref] for slot, ref in reference_slots(operands).items()}
+    operand_slots = reference_slots(operands)
+    context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
     context['model_view_instruction'] += (
         ' content优先用runs把自然文字与answer_references中的ref或有界expression交错；'
         '用本次实际提供的短槽键作为ref，宿主负责显示。不要使用claim_id或其他轮次的槽。日期或标识用默认显示；只有确需转换且目录允许时才填写display。'
@@ -1433,8 +1438,6 @@ def publication_prompt(loop, *, base_prompt=""):
         context['model_view_issue']={'code':'publication_context_size',
             'reason':'必要交付及上下文超过当前模型完整请求的token容量预算；原件与产品保留，开放解释未核。'}
     if context.get('model_view_issue'):
-        from .turns import answer_owner
-        owner=answer_owner(original_snapshot['requirements'],source['request_id'])
         context['answer_request']={'text':owner['source_request'],
             'claim_refs':[ref for ref in owner.get('context_claim_ids',owner['claim_ids'])
                           if ref in {p['ref'] for p in full_product_slots.values() if p['kind'] == 'claim'}]}
@@ -1453,7 +1456,10 @@ def publication_prompt(loop, *, base_prompt=""):
             context['model_view_instruction'] += _REUSABLE_REQUIREMENT_REFERENCE_INSTRUCTION
     loop._publication_model_view_issue=context.get('model_view_issue')
     loop._publication_request_view = context
-    loop._publication_terminal_products = {**available, 'baseline_views': baseline_views}
+    loop._publication_terminal_products = {**available, 'baseline_views': baseline_views,
+        'terminal_references': {slot: {'ref': ref, 'operand': reference_catalog[ref]}
+                                for slot, ref in operand_slots.items()
+                                if slot in context['answer_references']}}
     return instruction+encode(context)
 
 

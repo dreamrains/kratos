@@ -54,6 +54,9 @@ def test_original_m01_inline_scalars_publish_once_and_survive_cold_export(engine
             assert offered['filename'] == 'M01-sales.csv' and offered['sha256'] == self.ticket['sha256']
             assert 'ask_user_question' not in {tool['name'] for tool in tools or []}
             describe = next(t for t in tools if t['name'] == 'describe_dataset')
+            start = next(t for t in tools if t['name'] == 'start_analysis')
+            assert start['parameters']['properties']['datasets']['items']['enum'] == [offered['dataset']]
+            assert not any(line.startswith('- ' + offered['dataset'] + '__raw:') for line in system.splitlines())
             unit_schema = describe['parameters']['properties']['source_unit_columns']['additionalProperties']
             assert 'amount' not in unit_schema['enum'] and 'channel' in unit_schema['enum']
             if not self.loaded:
