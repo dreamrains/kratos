@@ -1,67 +1,75 @@
-# 单测套件性能诊断（2026-11-07，P4 会话取证）
+# 单测套件性能诊断（2026-11-07，v2 复核修订版）
 
-## 一句话结论
+> **修订记录**：v1（同日早些时候）按叶帧归因，把 tiktoken 分词误归为 JSON 编码，并据此排出修复优先级。Codex 只读复核指出后，本文按**全栈归因**对 speedscope 原件重算（脚本：`.superpowers/sdd/2026-11-04-requirements-convergence-plan/reanalyze_profile.py`），关键数字与复核一致（tiktoken 12.96% / 标准库 JSON 叶帧 10.67% / jsonschema 叶帧 12.83% / execution_authorization 栈占比 25.56%）。v2 修正归因、撤销未经证实的推断、把优先级改为"具名计量先行"。v1 的结论骨架（单次开销 × 调用量的乘法问题、CPU 在算不在等〔限采样窗〕）维持。
 
-全量 `uv run pytest tests/` 慢不是单个挂起点，而是**乘法问题**：9477 个用例 × 每用例数百毫秒的结构性开销（JSON 反复编解码、每次落盘的目录探测与原子替换、SQLite 每操作重连、jsonschema 校验器重建），再叠加"全栈 HTTP+SSE+完整 agent loop 被当作单测跑"的用例形态。CPU 实际在算（77% 占用），不在等。
+## 一句话结论（v2）
 
-## 实测数据（全部可复现）
+全量 `uv run pytest tests/` 慢是**乘法问题**：9477 个用例 × 每用例结构性开销。30 秒采样窗（仅覆盖 p 块集成链）内可证实的最大具名链是**授权原件重读**（栈占比 25.56%，入口 `allowed_tool_names` 15.07%）与**同一请求重复分词**（叶帧 12.96%，`count_request_tokens`）；标准库 JSON 序列化叶帧 10.67%。这些数字只代表被采样的链，**不能外推到全 9477 项，也不能当各方案的预期提速**。
+
+## 实测数据（可复现）
 
 | 指标 | 值 | 取证方式 |
 |---|---|---|
-| 收集用例总数 | **9477**（其中 5 个 s3 证据文件贡献 1140 个） | `pytest tests/ --co -q` → `9477 tests collected in 10.76s` |
-| 全量墙钟/CPU（未跑完的观测窗） | 53min 墙钟 / 41min CPU（77% busy） | `Get-Process` CPU 计数器 |
+| 收集用例总数 | **9477**（5 个 s3 证据文件贡献 1140 个） | `pytest tests/ --co -q` → `9477 tests collected in 10.76s` |
+| 全量墙钟/CPU（观测窗） | ≥71min 墙钟 / ≥56min CPU（**仅一个逻辑核口径的忙碌度，不构成"全程无等待"的证明**） | `Get-Process` CPU 计数器 |
 | 中等重量文件均值 | ~1.2s/用例（9 文件 91 用例 107s） | 实测 |
-| 30s CPU 剖析 | speedscope 存档 `.superpowers/sdd/2026-11-04-requirements-convergence-plan/pyspy-baseline.speedscope` | `py-spy record --pid <pytest> --duration 30 --format speedscope` |
-| 主线程快照 | `EventQueue.iter → Queue.get`（SSE 流迭代，2s 心跳轮询，非死锁）；工作线程同时在跑 `AgentLoop._get_system_prompt` | `py-spy dump` |
+| 30s 剖析存档 | `pyspy-baseline.speedscope`（**采样位置：`test_publication_runtime_inference/modes` 附近，覆盖面有限**） | `py-spy record --duration 30 --format speedscope` |
+| 主线程快照 | `EventQueue.iter → Queue.get`（SSE 2s 心跳轮询，非死锁）；工作线程同时在 `_get_system_prompt`（`loop.py:1204`） | `py-spy dump` |
 
-### 剖析热点（30 秒采样，按叶帧占比）
+### 剖析热点（30 秒采样，**全栈归因**）
 
-| 占比 | 热点 | 归因 |
+| 栈/叶占比 | 热点 | v2 归因 |
 |---|---|---|
-| 13.0% + 6.8% + 3.4% ≈ **23%** | `Encoding.encode` / `JSONEncoder.iterencode` / `raw_decode` | JSON 反复编解码。`contracts.encode`（`src/data_agent/agent/publication/contracts.py:50`）= `json.dumps(sort_keys=True, ensure_ascii=False)` **再加一次全文 `.encode('utf-8')` 校验扫描**；`digest(encode(...))` 双重模式 src 全域 **106 处**（publication/ 占 67），同一请求对象在审核多道门重复整体编码 |
-| 6.5% + 5.7% + 4.2% + 3.4% ≈ **20%** | `Path.mkdir` / `realpath` / `Path.open` / `Path.replace` | 每次落盘的开销链：`_write_json_atomic`（`session/history.py:153`）**每次调用先 `path.resolve()` 仅为检查路径长度**（Windows 上 realpath 贵）→ uuid 临时文件 → replace；`save/load` 路径上多处 `mkdir(exist_ok=True)`（history.py:58/60/76/855/861/887）每次重探 |
-| 3.2% + 2.0% ≈ **5%** | `KnowledgeDatabase.connect` / `_KnowledgeConnection.__exit__` | `sqlite_store.py:29` 每次 `connect()` 新建连接 + 3 条 PRAGMA（WAL/busy_timeout/foreign_keys）+ 关闭；**21 个调用点**全是 `with self.connect() as conn:` 一次性模式，无连接复用 |
-| ≈ **6%** | jsonschema `Validator.evolve/descend/__attrs_post_init__` | `Draft7Validator(...)` 在 src 有 24 处构造点，逐次校验逐次构造 attrs 校验器对象 |
+| **25.56%**（栈含） | `execution_authorization.py`，入口 `allowed_tool_names` 15.07%、`prompt_hint` 3.57%、`authorization_needed` 2.51%、`authorize_once` 1.67% 等 | **授权原件被多消费者反复读取/编码**。与其他热点重叠，不可加总。修复须保持"变化后必须重核"语义 |
+| **12.96%**（叶） | tiktoken `Encoding.encode`，调用方 `count_request_tokens`（`request_policy.py:97`） | **token 预算估算**：每次预算检查把完整 messages+tools+schemas 序列化再分词（docstring 明示故意全量）。应查同一请求每轮被重复计数多少次 |
+| **10.67%**（叶） | 标准库 json `encoder/decoder` | 真正的 JSON 序列化开销（含 `contracts.encode`、原子写落盘、SSE 响应等）。`digest(encode())` 模式 src 全域 106 处是候选对象，但**本次采样未单独证实其占比** |
+| **12.83%**（叶）/19.83%（栈含） | jsonschema（`evolve/descend/__attrs_post_init__` 等） | **校验遍历成本**为主，非仅顶层构造器成本；缓存顶层 `Draft7Validator` 不会自动消除。`check_schema` 在本采样中 **0%**，"循环内 check_schema"未证实。`analysis_plan_contracts.py:37` 已有 `lru_cache` 私有 schema 模板缓存 |
+| ≈**9%**（叶，mkdir/realpath/replace/open 合计约 20% 中的项目内可归因部分） | FS 操作的直接项目内调用方：`replace_file@atomic_files.py` 2.69%、`_session_dir@history.py` 2.29%、**`AgentConfig.sessions_resolved` 2.03% + `workspace_resolved` 1.23%（配置属性每次访问都做路径解析）**、`_write_json_atomic` 1.10%、`_hydrate_current_trust_ref` 1.06%、`write_text_atomic` 0.93% | 落盘/路径解析链。**配置属性反复解析是比"缓存所有 mkdir"更准的靶子**（注意：测试会 monkeypatch `sessions_dir`，缓存须以原始值为键） |
+| **11.99%**（栈含） | `save_session`（最外项目帧 `web/chat.py`） | 每轮/每事件的会话落盘链。**save_session→index_session→记忆候选抽取→Store 初始化**这条链在本 30s 窗 **0%**（未观测到），列为待具名计量项而非已证热点 |
 
-另有间接信号：工作线程快照落在 `_get_system_prompt`（`loop.py:1204`）——prompt 组装含 legacy 三层合并（domain/experience/rules），每 turn 全量重算。
+**与 P4 的关系（v2 修正）**：本采样 2269 个栈中，四个历史模块（historical_audit/historical_review_contract/review_quantities/review_professional）出现 **0 次**——"P4 删除会自然减少本次采样热点"**未获证实**，撤销该推断。逻辑上 r/s 块测试确实在构造这些模块的 wire schema，但其成本未进本窗，复测时另行归因。
 
-## 两侧责任划分
+## 已落地的生产对照（新增，来自计划 §7:312）
 
-**实现侧（热路径单次开销被调用量放大）**
-1. `digest(encode(obj))` 无按对象身份缓存；审核链对同一 request 每道门重复整体编码（`audit.py` 内 3 处，live_review/runtime 更多）。P6-b 已证明同类缓存可行：manifest 按 `(path, sha256)` 缓存后避免了重复全读（见台账 8675d5c）。
-2. `_write_json_atomic` 每次 `resolve()` 探长度 + 每次落盘 mkdir 探测；读路径 `_read_canonical_snapshot` 同样重。
-3. SQLite 无连接复用，每操作 connect+PRAGMA+close。
-4. jsonschema 校验器无复用；`check_schema` 在循环里逐次执行。
+同输入 `known30` 配对：换源回执 **29.992→18.995s**、任务对账 29.230→18.355s、换源 HTTP+SSE 71.086→57.974s、runner 108.831→89.677s，最终完整核验保持 8→8。证明"消灭重复证明"有真实墙钟收益且不必牺牲终检。**新性能包应以该落地之后的源码为起点。**
 
-**测试侧（规模与形态问题）**
-1. 参数化矩阵爆炸：5 个 s3 证据文件 1140 用例；全量 9477。
-2. 全栈 HTTP+SSE+完整 agent loop 的用例当"单测"跑在默认套件里（py-spy 抓到的正是 `test_publication_runtime_inference` 的 SSE 等待+prompt 组装）。
-3. 固定 session id → 已知顺序依赖（既有记录：全量跑败、单跑过）。
-4. 运行态目录需要预置（2026-11-07 实录：`tmp/s3-*` 缺失导致 5 文件**收集期**失败）。
+## 两侧责任划分（v2）
 
-## 修复优先级（按性价比排序，均为独立可验收项）
+**实现侧**——按链而非按占比：① 授权原件重读（25.56% 栈）② 同请求重复分词（12.96% 叶）③ 落盘/路径解析链（配置属性解析 + 原子写 ~9% 可归因叶）④ 标准库 JSON 序列化（10.67% 叶，`digest(encode())` 106 处为候选）⑤ jsonschema 遍历（12.83% 叶，机制性成本）⑥ SQLite 每操作重连（本窗占比小，21 个 `with self.connect()` 点待具名计量）。
 
-| # | 项 | 入口 | 预期收益 | 验收 |
-|---|---|---|---|---|
-| ① | `digest(encode())` 按不可变对象身份缓存（audit 帧/manifest/snapshot 类调用点先改） | `contracts.py:50`、`audit.py` 3 处、`live_review.py`、`runtime.py` | 剖析 ~23% 的主要来源；真实回放批同样受益 | 复跑剖析 encode 占比显著下降；全量套件时长对照 |
-| ② | 落盘路径去掉每次 `resolve()`/`mkdir`：目录探测一次性缓存、长度检查改用缓存的绝对路径 | `session/history.py:153-160、58-76、855-887` | ~20% 的一部分 | 同上；会话读写行为不变（sha/CAS 语义不动） |
-| ③ | SQLite 连接复用（线程局部或随 Store 生命周期）+ PRAGMA 一次性 | `knowledge/sqlite_store.py:29-38` | ~5% | knowledge 套件全绿 |
-| ④ | jsonschema 校验器按 schema 对象复用；避免循环内 `check_schema` | 24 个构造点 | ~6% 的一部分 | schema 校验行为不变 |
-| ⑤ | 测试侧分层：参数化矩阵瘦身、全栈 e2e 打 marker 移出默认集、session id 隔离、预置目录改为 fixture 自建 | `tests/`（s3 系列为最大头） | 全量时长直接下降；顺序依赖收敛 | `--durations=50` 前后对照 |
+**测试侧**：规模（9477、5 文件 1140）与形态（全栈 HTTP+SSE 当单测）是事实；但 v1 两处归因需修正——
+- **顺序依赖的因果未定**：engine fixture（`test_trusted_publication_semantics.py:87`）逐测试 `tmp_path` 隔离 sessions/workspace/task 目录，"固定 session id 导致顺序依赖"不成立；全量败/单跑过的真因待查（候选：全局单例、残留线程、环境变量、monkeypatch 恢复）。
+- **证据目录预置是入口差异**：`run_regression.py:153` 已为全部证据分区设环境变量并 `mkdir(parents)`；裸 `pytest tests/` 缺这些是入口问题（CLAUDE.md 仍以裸 pytest 为文档入口，属文档/入口不一致，须修其一）。
 
-## 复测协议（下一任务的验收手段）
+## 修复优先级（v2：具名计量先行，再做有界复用）
+
+**第 0 步（先行，不改行为）**——三条具名计量，各产出一个数字：
+1. 同一请求对象在一个轮次内被 `count_request_tokens` 完整序列化+分词的次数；
+2. 一个轮次内授权原件（`allowed_tool_names`/`prompt_hint`/`authorization_needed` 触发的）被重读/重编码的次数，及哪些调用点在"授权未变"时重复取；
+3. 一次全量跑中 `save_session→index_session→Store 初始化` 链的触发次数分布（本窗未捕获，先量清再定靶）。
+   产出后按**计量结果**重排下列项的顺序，避免按采样占比拍脑袋。
+
+**第 1 步（有界复用，逐项独立验收，先证复用条件与变化后拒绝）**：
+- 授权重读：按"授权原件身份（digest）不变⇒复用，变化⇒重核"收口（对齐 P2 派发边界冻结绑定的既有模式）；
+- 重复分词：同一轮次内同 payload 的计数结果复用（payload 以内容摘要为键，非对象 id）；
+- 路径解析：`sessions_resolved/workspace_resolved` 以原始目录值为键缓存解析结果（monkeypatch 兼容）；
+- `digest(encode())`：仅限**一次受控操作内**（如同一审核帧的多道门）复用，不可按对象身份全局缓存（dict/list 可变，P6 manifest 缓存键是内容寻址的 `(path, sha256)`，不能推广为 id 缓存安全的证据）；
+- SQLite 连接：随 Store 生命周期复用（线程/事务/关闭语义先界定）。
+
+**第 2 步（测试侧，逐项核义务）**：快速集 vs 完整验收集分层（参数化矩阵逐项核独有义务与替代见证，不以数量定冗余）；入口统一（runner 或 conftest 二选一补齐环境）。
+
+## 复测协议
 
 ```bash
 # 环境：worktree 内必须先 uv sync --extra dev（裸 uv run 会用主仓 venv 测错树）
 uv run pytest tests/ -q --tb=no --durations=50 -p no:cacheprovider   # 时长 + 最慢用例
 uv run py-spy record --pid <pytest-pid> --duration 30 --format speedscope -o perf-after.speedscope
-# 对照本次存档 pyspy-baseline.speedscope（同参数）
+# 用 reanalyze_profile.py 同口径全栈归因对照本存档；多采几个不同块（p/s/slice3）的窗
 ```
 
-验收基线（本次观测）：全量 >53min（未完）、encode 族 ≈23%、FS 族 ≈20%、sqlite 连接族 ≈5%、validator 族 ≈6%。修复后全量时长与各族占比应同时显著下降；任何"提速"不得以跳过用例或放宽断言为代价。
+验收原则：百分比是**排查线索不是提速承诺**；任何提速不得以跳过用例或放宽断言为代价；每项复用改动须附"变化后拒绝"的动态见证。
 
 ## 边界与顺序
 
-- **不与行为改动混包**：本诊断产生于 P4（四历史模块删除）执行期间；性能修复应在 P4 冻结候选之后独立成包，否则行数对照（≈15,100）与行为对照（全量失败名集）都会被污染。
-- P4 删除 `historical_audit/historical_review_contract` 后，per-call 构造 wire schema 的部分负载会自然消失（`audit_tool_definition/json_review_schema` 在审核路径逐次构造），①④ 的收益中含这一块，复测时注意区分。
-- 取证均在本机 Windows；Linux 侧 realpath/replace 成本不同，占比会变，方法不变。
+- 性能包在 **P4 冻结候选之后**独立成包，以 known30 落地后的源码为起点，避免污染 P4 的行数/行为对照。
+- 本诊断全部取证在本机 Windows；Linux 侧各占比会变，方法不变。
