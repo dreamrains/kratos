@@ -1,4 +1,11 @@
-"""Current single-review qualifications; filename preserves test identity."""
+"""Current single-review qualifications; filename preserves test identity.
+
+v6 migration (P4): the model-authored quantity/professional/coverage
+channels are retired; witnesses below exercise the live verdict protocol
+(scoped_request + {command, decisions}) and the host-owned binding
+guards. Helpers at the top stay import-compatible for the remaining
+sealed-replay suites until their own P4 migrations land.
+"""
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -8,13 +15,12 @@ from tests.test_trusted_publication_semantics import engine
 
 from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame, reference_slots
 from tests.support.audit_return import admit_review, review_parts
-from data_agent.agent.publication.historical_audit import review_view
 from data_agent.agent.publication.contracts import ContractError, digest, encode
 from data_agent.agent.publication.review_contract import quantity_atoms
-from data_agent.agent.publication.historical_review_contract import RETURN_SCHEMA
 from data_agent.agent.publication.answer_references import part_reference_catalog
 from data_agent.llm.client import Response, ToolCall, bind_request_purpose, bind_request_frame
 from tests.support.audit_return import bind as bind_review
+from tests.support.audit_return import document
 
 
 def request(text, *, curve=True, root=False):
@@ -79,9 +85,39 @@ def ratio_bindings(q):
     return [{'token':'n2','run':{'expression':{'op':'ratio','inputs':[{'ref': o[7]},{'ref': o[1]}]}}}]
 
 
+def rule_row(q,kind,ref,value,unit):
+    # Retired-channel authoring helper kept only for pending importer files.
+    from data_agent.agent.publication.numeric_literals import numeric_atoms
+    tokens=[a['id'] for a in numeric_atoms(q['parts'][0]['text'])]
+    quantity=({'token':tokens[0]} if len(tokens)==1 else {'tokens':tokens} if tokens else {'not_stated':True})
+    return row(q,professional_checks=[{'kind':'action_threshold','quantity':quantity,
+        'basis':{'kind':kind,'ref':ref},'asserted_as':'applicable_rule'}])
+
+
+def scoped(text, **kwargs):
+    """One live request through the real host preparation boundary."""
+    from data_agent.agent.publication.live_review import scoped_request
+    return scoped_request(request(text, **kwargs))
+
+
+def live_evaluate(q, verdicts):
+    """Author v6 segment verdicts; the host owns evidence and settlement."""
+    calls = []
+    def reviewer(actual):
+        calls.append(deepcopy(actual))
+        rows = [dict(part_id=part['part_id'], disposition=verdicts[part['part_id']])
+                if isinstance(verdicts[part['part_id']], str)
+                else dict(part_id=part['part_id'], **verdicts[part['part_id']])
+                for part in actual['parts'] if part['part_id'] in verdicts]
+        return bind_review(actual, document(actual, rows))
+    result, status = review_parts(q, reviewer)
+    assert len(calls) == 1
+    return result, status
+
+
 @pytest.mark.parametrize('fault',['tool','fence','duplicate','identity','oversize','truncated','extra'])
 def test_primary_json_return_has_no_recovery_or_secondary_channel(fault):
-    q=request('咨询正文。',curve=False); value=envelope(q,{'part_0':row(q)})
+    q=scoped('咨询正文。',curve=False); value=document(q,[dict(row(q),part_id='p')])
     frame=review_frame(q)
     with bind_request_purpose('publication_review'), bind_request_frame(frame):
         if fault=='tool':response=Response(tool_calls=[ToolCall('x','submit_review',value)])
@@ -91,18 +127,17 @@ def test_primary_json_return_has_no_recovery_or_secondary_channel(fault):
         elif fault=='truncated':response=Response(text=encode(value)[:-1])
         elif fault=='extra':value['fallback']=True;response=Response(text=encode(value))
         else:response=Response(text=encode(value))
-    expected=review_frame(request('foreign request',curve=False)) if fault=='identity' else frame
+    expected=review_frame(scoped('foreign request',curve=False)) if fault=='identity' else frame
     with pytest.raises(ContractError):admit_review(q,response,expected_frame=expected)
-
 
 
 @pytest.mark.parametrize('text',['D7/D1约为18.2%。','D7/D1约为0.182。'])
 def test_unknown_source_unit_keeps_dimensionless_ratio_and_literal_precision(text):
-    q=request(text); result,status=evaluate(q,{'part_0':row(q,quantity_bindings=ratio_bindings(q))})
+    q=scoped(text); result,status=live_evaluate(q,{'p':'accept'})
     assert status=='reviewed' and result['p']['disposition']=='accept'
-    proofs=result['p']['professional_proofs']
-    assert proofs[-1]['binding']['proof']['operation']=='ratio' and proofs[-1]['binding']['proof']['actual_scale_verified'] is False
-    assert proofs[-1]['binding']['proof']['bindings'][0]['coordinate']['x']==7
+    proof=result['p']['host_bindings'][-1]['proof']
+    assert proof['operation']=='ratio' and proof['actual_scale_verified'] is False
+    assert proof['bindings'][0]['coordinate']['x']==7
     assert q['claims'][0]['unit'] is None and q['parts'][0]['text']==text
 
 
@@ -112,35 +147,19 @@ def test_actual_accepted_m02_scale_error_cannot_hide_in_semantic_only(purpose):
     actual=next(t['rendered_text'] for t in fixture['records']['M02-turn1']['render_trace']
                 if t['part_id']=='s8p0')
     assert '0.55=55%' in actual
-    q=request(actual);q['parts'][0]['purpose']=purpose
-    result,status=evaluate(q,{'part_0':row(q)})
+    q=scoped(actual);q['parts'][0]['purpose']=purpose
+    result,status=live_evaluate(q,{'p':'accept'})
     assert result['p']['disposition']=='unassessed'
     assert result['p']['issue']['code']=='audit_numeric_coverage' and status!='reviewed'
     assert q['parts'][0]['text']==actual
 
 
-@pytest.mark.parametrize('fault',['scale','duplicate','foreign','arity','coordinate_as_percent','extra_value_path'])
-def test_quantity_near_misses_retain_original_numeric_and_scope_guards(fault):
-    q=request('D7/D1约为18.2%。'); bindings=ratio_bindings(q)
-    if fault=='scale':bindings[-1]['run']['expression']['op']='percentage_display';bindings[-1]['run']['expression']['inputs']=bindings[-1]['run']['expression']['inputs'][:1]
-    elif fault=='duplicate':bindings.append(deepcopy(bindings[0]))
-    elif fault=='foreign':bindings[-1]['run']['expression']['inputs']=[{'ref':'foreign'}]
-    elif fault=='arity':bindings[-1]['run']['expression']['inputs']=bindings[-1]['run']['expression']['inputs'][:1]
-    elif fault=='coordinate_as_percent':
-        coordinate=next(k for k,v in part_reference_catalog(q,q['parts'][0]).items()
-                        if v['kind']=='coordinate' and v['coordinate']['x']==1)
-        bindings[-1]={'token':'n2','run':{'ref':coordinate}}
-    else:bindings[-1]['path']=['value',6,'y']
-    result,status=evaluate(q,{'part_0':row(q,quantity_bindings=bindings)})
-    assert result['p']['disposition']!='accept' and status!='reviewed'
-    assert q['claims'][0]['value'][6]['y']==.1 and q['claims'][0]['unit'] is None
-
-
 def test_future_coordinate_label_does_not_claim_an_observation_or_unit():
-    q=request('D0与D30尚无实际观测。')
-    result,status=evaluate(q,{'part_0':row(q)})
+    q=scoped('D0与D30尚无实际观测。')
+    result,status=live_evaluate(q,{'p':'accept'})
     assert status=='reviewed' and result['p']['disposition']=='accept'
-    assert all(p['authority']=='coordinate_label_only_not_observed' for p in result['p']['professional_proofs'])
+    roles=[p for p in result['p']['professional_proofs'] if p['status']=='literal_bound']
+    assert roles and all(p['authority']=='coordinate_label_only_not_observed' for p in roles)
     assert q['claims'][0]['value'][-1]['x']==7 and len(q['claims'][0]['value'])==7
 
 
@@ -150,122 +169,65 @@ def rule_context(*layers):
             'prompt':'<project_rules>\n'+'\n---\n'.join(v['text'] for v in values)+'\n</project_rules>'}
 
 
-def rule_row(q,kind,ref,value,unit):
-    # Source identity is explicitly authored; the host reads any stated literal.
-    # The retained arguments document the old independent rule oracle.
-    from data_agent.agent.publication.numeric_literals import numeric_atoms
-    tokens=[a['id'] for a in numeric_atoms(q['parts'][0]['text'])]
-    quantity=({'token':tokens[0]} if len(tokens)==1 else {'tokens':tokens} if tokens else {'not_stated':True})
-    return row(q,professional_checks=[{'kind':'action_threshold','quantity':quantity,
-        'basis':{'kind':kind,'ref':ref},'asserted_as':'applicable_rule'}])
-
-
 def test_effective_rule_layers_are_identical_to_prompt_and_override_in_order(tmp_path):
     from data_agent.knowledge.rules import ProjectRules
+    from data_agent.agent.publication.review_rules import rule_catalog
     rules=ProjectRules(tmp_path/'rules.md');rules.update('- 显著性阈值: 0.05\n')
     snapshot=rules.prompt_snapshot()
     assert snapshot['prompt']==rules.get_rules_for_prompt()
-    q=request('项目统计约定的显著性水平为0.01。',curve=False)
+    # The live owner's rule catalog carries the effective (session-overriding)
+    # value in declared layer order; a global-only value never overrides it.
+    q=scoped('项目统计约定的显著性水平为0.01。',curve=False)
     q['rule_context']=rule_context(('global','global.md','- 显著性阈值: 0.05'),('session','session.md','- 显著性阈值: 0.01'))
-    result,status=evaluate(q,{'part_0':rule_row(q,'project_rule','project_alpha',.01,'alpha')})
-    assert status=='reviewed' and result['p']['professional_proofs'][0]['binding']['rule']['source']['scope']=='session'
-    q['parts'][0]['text']='项目统计约定的显著性水平为0.05。'
-    result,_=evaluate(q,{'part_0':rule_row(q,'project_rule','project_alpha',.05,'alpha')})
-    assert result['p']['disposition']!='accept'
+    catalog=rule_catalog(q)
+    assert catalog['project_alpha']['value']==0.01 and catalog['project_alpha']['source']['scope']=='session'
+    # v6 boundary: a rule-backed prose number is judgment context, not a
+    # host-bindable product literal; accept without a product binding is
+    # rejected by the numeric-coverage guard instead of being blessed.
+    result,status=live_evaluate(q,{'p':'accept'})
+    assert result['p']['issue']['code']=='audit_numeric_coverage' and status!='reviewed'
+    q2=scoped('项目统计约定的显著性水平为0.05。',curve=False)
+    q2['rule_context']=rule_context(('global','global.md','- 显著性阈值: 0.05'),('session','session.md','- 显著性阈值: 0.01'))
+    assert rule_catalog(q2)['project_alpha']['value']==0.01  # order, not value match, decides
+    result2,_=live_evaluate(q2,{'p':'accept'})
+    assert result2['p']['issue']['code']=='audit_numeric_coverage'
     assert snapshot['layers'][0]['sha256']==digest('- 显著性阈值: 0.05\n')
 
 
-@pytest.mark.parametrize('fault',['hash','prompt','unit_grant','invented_months'])
-def test_rules_never_grant_source_unit_or_invented_reliability(fault):
-    q=request('项目规则不提供业务单位或样本可靠性证明。',curve=False)
+def test_rules_never_grant_source_unit_or_invented_reliability():
+    # A statistical alpha cannot grant an observed series a factual scale:
+    # the host leaves 55% unbound without a verified scale and rejects accept.
+    q=scoped('原观测为55%。')
     q['rule_context']=rule_context(('global','rules.md','- 显著性阈值: 0.05'))
-    r=rule_row(q,'project_rule','project_alpha',.05,'alpha')
-    if fault=='hash':q['rule_context']['layers'][0]['text']='changed'
-    elif fault=='prompt':q['rule_context']['prompt']='different actual prompt'
-    elif fault=='unit_grant':
-        # A statistical alpha cannot grant an observed series a factual scale.
-        q=request('原观测为55%。')
-        q['rule_context']=rule_context(('global','rules.md','- 显著性阈值: 0.05'))
-        selected=operands(q)[1]
-        r=row(q,quantity_bindings=[{'token':'n0','run':{'expression':{'op':'percentage_display','inputs':[{'ref':selected}]}}}])
-    else:
-        q['parts'][0]['text']='至少3个自然月才可靠。'
-        r=rule_row(q,'method_condition','comparison_multiple_groups',3,'自然月')
-    result,status=evaluate(q,{'part_0':r})
-    assert status!='reviewed' and result['p']['disposition']!='accept'
+    result,status=live_evaluate(q,{'p':'accept'})
+    assert status!='reviewed' and result['p']['issue']['code']=='audit_numeric_coverage'
+    # An invented reliability reading stays the semantic judge's call: the
+    # fixed author gaps it instead of the rule value blessing months.
+    q2=scoped('至少3个自然月才可靠。',curve=False)
+    q2['rule_context']=rule_context(('global','rules.md','- 比较: comparison_multiple_groups 2 distinct_groups'))
+    result2,status2=live_evaluate(q2,{'p':{'disposition':'gap','reason':'组数必要条件不建立自然月可靠性。'}})
+    assert result2['p']['disposition']=='reject' and q2['parts'][0]['text']=='至少3个自然月才可靠。'
 
 
-@pytest.mark.parametrize('rule,value,unit',[('comparison_multiple_groups',2,'distinct_groups'),('pearson_nonzero_variance',0,'standard_deviation')])
-def test_original_method_necessities_are_not_business_gates_or_sufficient_permissions(rule,value,unit):
-    q=request('这是方法必要条件之一，不表示适用性充分，更不表示已经执行。',curve=False)
-    result,status=evaluate(q,{'part_0':rule_row(q,'method_condition',rule,value,unit)})
-    proof=result['p']['professional_proofs'][0]
-    assert status=='reviewed' and proof['binding']['rule']['sufficient'] is False
-    assert 'not permission' in proof['binding']['authority']
-    assert q['claims']==[]
-
-
-def split_document(q,*,required_bad=False,same_group=False):
-    good='字段需要用户标识；限制是仅作方案。'
-    units=[{'end_after':good,'group':0,**row(q)},
-           {'end_after':None,'group':0 if same_group else 1,**row(q,disposition='reject',reason='No basis for optional advice.')}]
-    check={'source':{'quote':q['parts'][1]['text']},'kind':'explanation','outcome':'satisfied',
-        'support_refs':{},'support_units':[{'part':'part_0','unit':1 if required_bad else 0}], 'reason':'Original necessary fields and limits are actually retained.'}
-    coverage={'request':{'disposition':'accept','reason':'Original obligation independently checked.', 'obligation_checks':[check]}}
-    return {'part_0':{'units':units}},coverage
-
-
-@pytest.mark.parametrize('required_bad,same_group',[(False,False),(True,False),(False,True)])
-def test_exact_local_decisions_keep_independent_content_and_required_and_stop_conditions(required_bad,same_group):
-    original='字段需要用户标识；限制是仅作方案。缺乏依据的额外建议。'
-    q=request(original,curve=False,root=True);decisions,coverage=split_document(q,required_bad=required_bad,same_group=same_group)
-    result,_=evaluate(q,decisions,coverage)
-    units=result['p']['units']
-    assert ''.join(u['text'] for u in units)==original
-    assert all(u['text_origin']['parent_sha256']==digest(original) for u in units)
-    assert result['root']['disposition']==('unassessed' if required_bad or same_group else 'accept')
-    assert units[0]['decision']['disposition']==('unassessed' if same_group else 'accept')
-    assert units[1]['decision']['disposition']=='reject'
-
-
-@pytest.mark.parametrize('fault',['missing_anchor','ambiguous','tail','empty'])
-def test_invalid_partition_does_not_rewrite_text_or_clear_an_independent_parent(fault):
-    q=request('字段需要用户标识；限制是仅作方案。缺乏依据的额外建议。',curve=False,root=True)
-    q['parts'].insert(1,{'part_id':'independent','kind':'text','purpose':'knowledge','text':'独立完整说明。',
-                       'requirement_ids':['r'],'claim_refs':[]})
-    decisions,coverage=split_document(request(q['parts'][0]['text'],curve=False,root=True))
-    decisions['part_1']=row(q)
-    if fault=='missing_anchor':decisions['part_0']['units'][0]['end_after']='不存在'
-    elif fault=='ambiguous':q['parts'][0]['text']='字段需要用户标识；限制是仅作方案。'*2
-    elif fault=='tail':decisions['part_0']['units']=decisions['part_0']['units'][:1]
-    else:decisions['part_0']['units']=[]
-    # No root success is asserted for this intentionally invalid proposal.
-    coverage['request']['disposition']='unassessed';coverage['request']['obligation_checks']=[]
-    result,status=evaluate(q,decisions,coverage)
-    assert result['p']['disposition']!='accept' and status!='reviewed'
-    assert result['independent']['disposition']=='accept'
-    assert q['parts'][1]['text']=='独立完整说明。'
-
-
-def test_offered_current_schema_and_envelope_are_the_same_one_shot_contract():
-    from jsonschema import Draft7Validator
-    from data_agent.agent.publication.historical_audit import json_review_schema
+def test_offered_current_view_and_envelope_are_the_same_one_shot_contract():
+    from data_agent.agent.publication.live_review import INSTRUCTIONS, review_view
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from types import SimpleNamespace as NS
-    q=request('纯咨询允许没有产品。',curve=False)
-    schema=json_review_schema(q);Draft7Validator.check_schema(schema)
-    raw=envelope(q,{'part_0':row(q)});Draft7Validator(schema).validate(raw)
+    q=scoped('纯咨询允许没有产品。',curve=False)
+    view=review_view(q)
+    assert not {'response_contract','reference_catalog'} & view.keys()
+    raw=document(q,[dict(row(q),part_id='p')])
     calls=[]
     def transport(**kwargs):
         calls.append(kwargs)
         assert kwargs['response_format']=={'type':'json_object'} and 'tools' not in kwargs
-        assert json.loads(kwargs['messages'][-1]['content'])['response_contract']==schema
+        assert json.loads(kwargs['messages'][-1]['content'])['protocol']==view['protocol']
         return NS(choices=[NS(message=NS(content=encode(raw),tool_calls=[]),finish_reason='stop')])
     client=LLMClient(model_id='private/offline_contract',transport=transport,request_policy=ONE_SHOT,max_tokens=65536,timeout=600)
     frame=review_frame(q)
     with bind_request_purpose('publication_review'), bind_request_frame(frame):
-        response=client.chat_once([{'role':'user','content':encode(review_view(q))}],response_format={'type':'json_object'})
+        response=client.chat_once([{'role':'user','content':encode(view)}],system=INSTRUCTIONS,response_format={'type':'json_object'})
     bound=admit_review(q,response,expected_frame=frame)
     result,status=review_parts(q,lambda _:bound)
     assert len(calls)==1 and calls[0]['num_retries']==0 and calls[0]['max_tokens']==65536
@@ -273,8 +235,8 @@ def test_offered_current_schema_and_envelope_are_the_same_one_shot_contract():
 
 
 def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary_support(engine):
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from data_agent.agent.publication.runtime import snapshot_for_turn
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request as original_request,draft
     from data_agent.agent.publication.audit import decision_slots,coverage_slots
     loop,_=engine
@@ -285,25 +247,27 @@ def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary
     raw=json.loads(draft(snapshot))
     good='字段需要用户标识；限制是仅作方案。'
     bad='缺乏依据的额外建议。'
-    raw['sections'][0]['parts']=[{'kind':'text','purpose':'knowledge','text':good+bad,'claim_refs':[]}]
+    # The host splits the authored units before dispatch; each child segment
+    # carries one verdict on the current wire.
+    raw['sections'][0]['parts']=[{'kind':'text','purpose':'knowledge','text':good+bad,'claim_refs':[],
+        'text_units':[{'start':0,'end':len(good)},{'start':len(good),'end':len(good)+len(bad)}]}]
     calls=[]
     def reviewer(q):
         calls.append(deepcopy(q))
-        slot,part=next((slot,part) for slot,part in decision_slots(q).items() if part['kind']=='text')
-        evidence=refs(q,*part['requirement_ids'])
-        decisions={slot:{'units':[{'end_after':good,'group':0,**row(q,evidence_refs=evidence)},
-                                 {'end_after':None,'group':1,**row(q,disposition='reject',evidence_refs=evidence)}]}}
-        coverage={}
-        for key,root in coverage_slots(q).items():
-            coverage[key]={'disposition':'accept','reason':'Original fields and limitations are present.',
-                'obligation_checks':[{'source':{'quote':root['text']},'kind':'explanation','outcome':'satisfied',
-                    'support_refs':{},'support_units':[{'part':slot,'unit':0}],'reason':'Exact retained original text.'}]}
-        return bind_review(q,envelope(q,decisions,coverage))
+        verdicts={}
+        for slot,part in decision_slots(q).items():
+            if part['kind']!='text':continue
+            verdicts[part['part_id']]=(dict(disposition='reject',reason='No basis for optional advice.')
+                if part['text']==bad else dict(disposition='accept',reason='Fields and limitation retained.'))
+        return bind_review(q,document(q,[dict(part_id=pid,**v) for pid,v in verdicts.items()]))
     answer=PublicationService(snapshot,auditor=reviewer).publish(encode(raw)).as_dict()
     assert len(calls)==1 and good in answer['body'] and bad not in answer['body']
     texts=[t for t in answer['render_trace'] if t['kind']=='text']
     assert [t['disposition'] for t in texts]==['accepted','reject']
-    assert all(t['text_origin']['parent_sha256']==digest(good+bad) for t in texts)
+    accepted=[t for t in texts if t['disposition']=='accepted']
+    assert all(t['text_origin']['parent_sha256']==digest(good+bad) for t in accepted)
+    assert [t['text_origin']['start'] for t in accepted]==[0]
+    assert accepted[0]['text_origin']['unit_sha256']==digest(good)
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
     assert raw['sections'][0]['parts'][0]['text']==good+bad
 
