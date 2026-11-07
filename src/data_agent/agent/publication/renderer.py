@@ -434,7 +434,7 @@ def claim_text(claim, *, context=(), include_context=True):
             metrics=target["business_product"]["metrics"]
             details.append("逐指标源单位："+"；".join(metric+"→"+multiple[metric]["units"][0] if metric in multiple else metric+"→未知（未声明）" for metric in metrics))
         if not include_context:
-            details = details[common_count:]
+            details = ([] if claim['unit'] is None else [claim['unit']]) + details[common_count:]
         return table + ("\n\n" + "；".join(_cell(v) for v in details if v) if details else "")
     if (target.get("tool") == "list_data" and claim["scope"]["dataset"] is None
             and isinstance(claim["value"], (dict,list)) and claim["value"]):
@@ -444,7 +444,8 @@ def claim_text(claim, *, context=(), include_context=True):
         proof = target.get("source_unit_proof", {})
         unit = ("核定源单位：" + _cell(proof["units"][0]) if proof else "单位未知" if claim["unit"] is None else _cell(claim["unit"]))
         if not include_context:
-            return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"])])
+            return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"])]
+                + ([unit] if proof or claim['unit'] is not None else []))
         return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"]),
                                 _scope_caption(claim, context), unit,
                                 "；".join(_cell(v) for v in dict.fromkeys(claim["limitations"]))])
@@ -543,8 +544,8 @@ class Renderer:
         self._reviewed_text_spans = {}
         self._curve_bundles = {}
         self._curve_spans = {}
-        self._comparison_bundles = {}
-        self._comparison_spans = {}
+        self._receipt_bundles = {}
+        self._receipt_spans = {}
         self._last_text_origin = None
 
     @staticmethod
@@ -602,21 +603,24 @@ class Renderer:
         self.bind_curve_products(claims)
         groups = {}
         for claim in claims:
-            if claim.get('target', {}).get('tool') != 'compare_periods':
+            if claim.get('target', {}).get('tool') not in {'compare_periods', 'preview_data'}:
                 continue
             proofs = [{k:v for k,v in proof.items() if k != 'result_path'}
                       for proof in claim.get('basis_refs', [])]
             if len(proofs) != 1:
                 continue
-            key = encode([proofs, claim['scope']])
+            key = encode([proofs, claim['scope'],
+                          claim['limitations'] if claim['target']['tool'] == 'preview_data' else []])
             groups.setdefault(key, []).append(claim)
         for key, group in groups.items():
             if len(group) > 1:
                 for claim in group:
-                    self._comparison_bundles[claim['id']] = (key, group)
+                    self._receipt_bundles[claim['id']] = (key, group)
 
     @staticmethod
     def _comparison_cell_covered(claim, group):
+        if claim.get('target', {}).get('tool') != 'compare_periods':
+            return False
         path = claim['basis_refs'][0]['result_path']
         if type(claim['value']) not in (int, float, type(None)):
             return False
@@ -642,10 +646,10 @@ class Renderer:
                 return True
         return False
 
-    def _add_comparison_product(self, claim, context, part_id, ref, requirement_ids):
-        key, group = self._comparison_bundles[claim['id']]
+    def _add_receipt_product(self, claim, context, part_id, ref, requirement_ids):
+        key, group = self._receipt_bundles[claim['id']]
         self._flush_claims()
-        if key not in self._comparison_spans:
+        if key not in self._receipt_spans:
             pieces, scalars = [], []
             for item in group:
                 if self._comparison_cell_covered(item, group):
@@ -665,8 +669,8 @@ class Renderer:
             end = start + len(value)
             self._pieces.append(value)
             self._length = end
-            self._comparison_spans[key] = (start,end,value)
-        start,end,value = self._comparison_spans[key]
+            self._receipt_spans[key] = (start,end,value)
+        start,end,value = self._receipt_spans[key]
         self.trace.append(dict(part_id=part_id,kind='claim',ref=ref,requirement_ids=list(requirement_ids),
             disposition='accepted',reason='',start=start,end=end,rendered_text=value))
 
@@ -751,8 +755,8 @@ class Renderer:
             self.trace[-1].update(purpose=purpose, claim_refs=list(claim_refs), semantic_reviewed=semantic_reviewed)
 
     def add_claim(self, claim, *, context=(), part_id, ref, requirement_ids=()):
-        if claim['id'] in self._comparison_bundles:
-            self._add_comparison_product(claim,context,part_id,ref,requirement_ids)
+        if claim['id'] in self._receipt_bundles:
+            self._add_receipt_product(claim,context,part_id,ref,requirement_ids)
             return
         if claim["id"] in self._curve_bundles:
             self._add_curve_product(claim,context,part_id,ref,requirement_ids)

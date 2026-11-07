@@ -397,11 +397,18 @@ class PublicationService:
                 review_claims={cid:{k:(public_claim_target(c[k]) if k=='target' else deepcopy(c[k]))
                                    for k in ("id","label","value","unit","scope","limitations","target","derivation") if k in c}
                                for cid,c in claims.items() if cid in context_ids}
-                from .answer_references import source_version_labels
+                from .answer_references import source_version_labels, build_reference_catalog
+                # Keep complete host label provenance outside the lean model
+                # evidence. Label origins must not depend on which quantities
+                # this particular paragraph discusses; they grant no quantity.
+                labels = {key:row for key,row in build_reference_catalog(
+                    list(claims.values()), requirements=list(active.values())).items()
+                    if row['kind'] in {'identifier','date','version'}}
                 request = {"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":self.snapshot.digest,
                            "draft_digest":raw_digest,"requirements":list(active.values()),
                            "claims":list(review_claims.values()),"parts":audit_parts,"rule_context":deepcopy(self.rule_context),
-                           "claim_source_labels":{cid: sorted(source_version_labels(claims[cid])) for cid in review_claims},
+                           "claim_source_labels":{cid: sorted(source_version_labels(claim)) for cid,claim in claims.items()},
+                           "reference_labels":labels,
                            "answer_context":{ "artifacts":[a for aid,a in artifacts.items() if ('artifact',aid) in product_owners],
                                               "effects":[e for eid,e in effects.items() if ('effect',eid) in product_owners],
                                               "nodes":[n for n in nodes if selected_node(n)]}}

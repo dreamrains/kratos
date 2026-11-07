@@ -87,6 +87,70 @@ def test_exact_host_reference_survives_verdicts_without_a_second_numeric_return(
     assert result['p']['disposition'] == 'reject'
 
 
+def test_source_version_binding_survives_lean_review_and_changed_version_is_rejected():
+    from data_agent.agent.publication.answer_references import source_version_labels, validate_host_bindings
+    from data_agent.agent.publication.contracts import public_claim_target
+    q = request(scalar=True)
+    q['claims'][0]['basis_refs'] = [{'data_identities':{
+        'M02-retention.csv':{'version_id':'dv_actual_source_1'}}}]
+    catalog = part_reference_catalog(q, q['parts'][0])
+    version, = [key for key, row in catalog.items() if row.get('text') == 'dv_actual_source_1']
+    bind(q, [{'text':'本段仅引用当前来源版本 '}, {'ref':version}, {'text':'。'}])
+    expected = deepcopy(q['parts'][0]['host_bindings'])
+    lean = deepcopy(q)
+    lean['claim_source_labels'] = {c['id']:sorted(source_version_labels(c)) for c in q['claims']}
+    lean['claims'] = [{k:public_claim_target(v) if k == 'target' else v for k,v in c.items()
+                      if k != 'basis_refs'} for c in lean['claims']]
+    assert validate_host_bindings(lean, lean['parts'][0]) == expected
+    scoped(lean)  # This failed before any Provider dispatch in the original M01 chain.
+    changed = deepcopy(lean)
+    changed['claim_source_labels']['value'] = ['dv_changed_source_2']
+    with pytest.raises(ContractError):
+        validate_host_bindings(changed, changed['parts'][0])
+
+
+def test_label_origins_keep_full_host_identity_without_offering_extra_quantity():
+    from data_agent.agent.publication.answer_references import build_reference_catalog, source_version_labels, validate_host_bindings
+    q = request(scalar=True)
+    q['claims'][0]['scope']['time_scope'] = '2026-01-02'
+    other = deepcopy(q['claims'][0]); other.update(id='other',value=999)
+    q['claims'].append(other)
+    catalog = part_reference_catalog(q, q['parts'][0])
+    date = next(k for k,r in catalog.items() if r['kind']=='date' and r['text']=='2026-01-02')
+    bind(q,[{'text':'原日期标签 '},{'ref':date},{'text':'。'}])
+    labels = {k:r for k,r in build_reference_catalog(q['claims'],requirements=q['requirements']).items()
+              if r['kind'] in {'identifier','date','version'}}
+    q['claim_source_labels'] = {c['id']:sorted(source_version_labels(c)) for c in q['claims']}
+    q['reference_labels'] = labels
+    q['claims'] = q['claims'][:1]
+    q['parts'][0]['review_claim_refs'] = ['value']
+    assert validate_host_bindings(q,q['parts'][0])
+    narrowed = part_reference_catalog(q,q['parts'][0])
+    assert {r['claim_id'] for r in narrowed.values() if r['kind']=='quantity'} == {'value'}
+    broken = deepcopy(q)
+    broken['reference_labels'][date]['kind'] = 'quantity'
+    with pytest.raises(ContractError):
+        part_reference_catalog(broken,broken['parts'][0])
+
+
+@pytest.mark.parametrize('difference',['source','range','method'])
+def test_lean_label_context_keeps_each_distinct_source_range_and_method(difference):
+    from data_agent.agent.publication.live_review import review_view
+    q = request(scalar=True)
+    q['claims'][0]['scope']['time_scope'] = '2026-01-02'
+    other = deepcopy(q['claims'][0]); other.update(id='other',value=999)
+    if difference == 'source': other['scope']['dataset'] = 'another-source.csv'
+    if difference == 'range': other['scope']['time_scope'] = '2026-01-02~2026-01-04'
+    if difference == 'method': other['target']['business_product']['parameters'] = {'filters':{'channel':'a'}}
+    q['claims'].append(other)
+    q['requirements'][0]['claim_ids'].append('other')
+    q['parts'][0]['claim_refs'].append('other')
+    date = next(k for k,r in part_reference_catalog(q,q['parts'][0]).items()
+                if r['kind']=='date' and r['text']=='2026-01-02')
+    bind(q,[{'text':'日期标签 '},{'ref':date},{'text':'，各自范围保持独立。'}])
+    assert len(review_view(scoped(q))['claims']) == 2
+
+
 def test_bound_value_does_not_exempt_an_unbound_quantity_in_the_same_text():
     q = request()
     bind(q, [{'ref': handle(q, [0, 'y'])}, {'text': '=55%。'}])

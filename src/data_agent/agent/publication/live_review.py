@@ -54,11 +54,24 @@ def scoped_request(request):
             # context even when the prose does not quote that claim's scalar
             # day count. Keep only explicitly cited current origins;
             # labels still grant no quantity, result or coverage authority.
+            bound = mechanical_source_refs(active, part, [], part.get('host_bindings', []))
             label_context = []
             for role in literal_roles(active, part):
                 origins = set(role['proof'].get('source_claim_refs', ())) & set(refs)
-                label_context.extend(sorted(origins))
-            bound = mechanical_source_refs(active, part, [], part.get('host_bindings', []))
+                groups = {}
+                for cid in sorted(origins):
+                    claim = claims[cid]
+                    parameters = claim.get('target', {}).get('business_product', {}).get('parameters', {})
+                    key = encode([claim.get('scope'), active.get('claim_source_labels', {}).get(cid, []),
+                        claim.get('target', {}).get('tool'),
+                        {k:v for k,v in parameters.items() if k != 'comparison_output'}])
+                    groups.setdefault(key, []).append(cid)
+                # Source/date proof stays complete in the host catalogue. A
+                # repeated scalar is not extra semantic context for that same
+                # source, range and method. Keep each distinct scope, prefer a
+                # value already discussed, and never grant a new quantity.
+                for group in groups.values():
+                    label_context.append(next((cid for cid in group if cid in bound['claims']), group[0]))
             context = part['text'].casefold()
             refs = list(dict.fromkeys(bound['claims'] + label_context + [
                 ref for ref in refs if _describes_claim(context, claims[ref])

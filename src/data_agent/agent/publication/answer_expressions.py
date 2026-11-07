@@ -40,7 +40,10 @@ def expression_schema(catalog=None):
         return {'oneOf': [leaf, {'type': 'object', 'additionalProperties': False,
             'required': ['op', 'inputs'], 'properties': {'op': {'enum': list(OPERATIONS)},
                 'inputs': {'type': 'array', 'minItems': 1, 'maxItems': 2, 'items': node(depth + 1)}}}]}
-    return node(1)
+    result = node(1)
+    result['description'] = ('二元运算的叶必须来自同一完整产品（相同claim_id），且原量、单位和口径相同；'
+        '不能混算多个标量产品。已有变化率或成本每单等结果直接ref原工具产品叶；不同原量的比率须先由原工具核定。')
+    return result
 
 
 def assertion_schema():

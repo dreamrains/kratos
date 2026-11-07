@@ -361,7 +361,7 @@ def run_schema():
         {'type': 'object', 'additionalProperties': False, 'required': ['example'],
          'properties': {'example': example_schema()}},
         {'type': 'object', 'additionalProperties': False, 'required': ['text'],
-         'properties': {'text': {'type': 'string', 'minLength': 1, 'maxLength': 128000}}},
+         'properties': {'text': {'type': 'string', 'minLength': 0, 'maxLength': 128000}}},
         {'type': 'object', 'additionalProperties': False, 'required': ['ref'],
          'properties': {'ref': ref, 'display': display}},
         {'type': 'object', 'additionalProperties': False, 'required': ['expression', 'display'],
@@ -571,12 +571,38 @@ def compile_runs(runs, catalog, *, context_text=None, retained=None):
 def part_reference_catalog(request, part):
     from .audit import review_evidence_refs
     allowed = set(review_evidence_refs(request, part))
-    claims = [c for c in request['claims'] if c['id'] in allowed]
+    claims = request['claims']
     requirements = [r for r in request['requirements'] if r['id'] in part['requirement_ids'] and not r.get('withdrawn')]
     versions = {value for claim in claims
                 for value in request.get('claim_source_labels', {}).get(claim['id'], [])}
-    return build_reference_catalog(claims, requirements=requirements, source_labels=versions,
-                                   rule_context=request.get('rule_context', {}))
+    catalog = build_reference_catalog(claims, requirements=requirements, source_labels=versions,
+                                      rule_context=request.get('rule_context', {}))
+    # Source labels retain the host snapshot's origins across a lean semantic
+    # view. Only quantity/product operands are narrowed by segment evidence;
+    # dropping other label origins would change an already compiled proof.
+    catalog = {key:row for key,row in catalog.items()
+               if 'claim_id' not in row or row['claim_id'] in allowed}
+    # The lean review omits basis_refs, but the host has retained their exact
+    # claim-to-version mapping. Flattening it to a label set loses provenance
+    # and changes an otherwise identical binding's proof. These are the same
+    # host-owned current claims, not extra semantic evidence or quantities.
+    for row in catalog.values():
+        if row['kind'] != 'identifier':
+            continue
+        origins = set(row.get('source_claim_refs', ()))
+        origins.update(claim['id'] for claim in claims
+            if row['text'] in request.get('claim_source_labels', {}).get(claim['id'], ()))
+        if origins:
+            row['source_claim_refs'] = sorted(origins)
+    for key,row in request.get('reference_labels', {}).items():
+        if (row.get('kind') not in {'identifier','date','version'}
+                or set(row) - {'kind','text','authority','text_sha256','source_claim_refs'}
+                or row.get('authority') != 'label_only' or row.get('text_sha256') != digest(row.get('text', ''))
+                or key != _handle(row['kind'], [row['kind'],row['text']])
+                or not set(row.get('source_claim_refs', ())) <= set(request.get('claim_source_labels', {}))):
+            _fail('catalog', '宿主来源标签不属于本次完整快照。')
+        catalog[key] = deepcopy(row)
+    return catalog
 
 
 def validate_host_bindings(request, part):

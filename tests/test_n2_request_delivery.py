@@ -52,6 +52,53 @@ class RemainingReview(_NativeProductModel):
         return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions}))
 
 
+def test_actual_preview_workbench_shares_context_and_keeps_every_original_field(engine):
+    loop, _ = engine
+    seed(loop)
+    main = DirectMain('preview_data', {'name':'orders', 'n':12})
+    main.expected_result_available = False
+    loop.client = loop.auxiliary_llm_client = main
+    loop.run_turn_structured('分析orders，先预览原始记录；本轮不把预览作为完整分析结论。')
+    preview, = [g for g in main.live if '源表当前顺序前行预览' in g['rendered_content']]
+    body = preview['rendered_content']
+    assert body.count('来源与口径：orders；') == 1
+    assert body.count('仅源表当前顺序前行预览；不表示全表交付、随机样本或总体推断。') == 1
+    for date in range(1,13):
+        assert '2026-09-' + str(date).zfill(2) in body
+    assert all(label.replace('_', '\\_') in body for label in ['amount','day','requested_rows','returned_rows','source_rows','preview_limit','row_order','first_rows','columns'])
+    assert '| 12 |' in body and '| 50 |' in body
+
+
+def test_normal_version_and_date_proofs_survive_one_claim_review(engine):
+    from data_agent.agent.publication.runtime import read_answer
+    loop, _ = engine
+    seed(loop)
+    class LabelMain(DirectMain):
+        def chat(self, messages, system='', **kwargs):
+            response = super().chat(messages, system=system, **kwargs)
+            for call in response.tool_calls:
+                if call.name != 'submit_answer': continue
+                view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                refs = view['answer_references']
+                version = next(k for k,r in refs.items() if r['kind']=='identifier' and r.get('text','').startswith('dv_'))
+                date = next(k for k,r in refs.items() if r['kind']=='date')
+                value = next(k for k,r in refs.items() if r['kind']=='quantity' and r.get('path')==[])
+                call.arguments = {'content':[{'purpose':'interpretation','runs':[
+                    {'text':'当前来源版本 '},{'ref':version},{'text':'；观测日期标签 '},{'ref':date},
+                    {'text':'；所引用原值 '},{'ref':value},{'text':'。这些只描述当前范围，不表示因果。'}]}]}
+            return response
+    main = LabelMain('compare_periods', {'name':'orders','date_col':'day','metrics':'amount',
+        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'})
+    reviewer = RemainingReview()
+    loop.client, loop.auxiliary_llm_client = main, reviewer
+    result = loop.run_turn_structured('请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    assert answer['audit_status']=='reviewed' and not answer['issues'], (result,answer['issues'])
+    assert len(reviewer.wire)==1 and len(reviewer.wire[0]['claims'])==1
+    text, = [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
+    assert {b['kind'] for b in text['host_bindings']} == {'identifier','date','quantity'}
+
+
 @pytest.mark.parametrize('kind', ['rows', 'sum', 'mixed'])
 def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(engine, kind):
     from data_agent.agent.publication.runtime import read_answer

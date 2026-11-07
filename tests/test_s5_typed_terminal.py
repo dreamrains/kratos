@@ -95,6 +95,12 @@ def test_current_offer_example_uses_real_quantity_slots_and_sanitizes_schema_rea
     assert ref in view['answer_references'] and not ref.startswith('product_')
     prepared = prepare_terminal_draft(loop, _submission(frame, example))
     assert not prepared.as_dict()['issues']
+    padded = deepcopy(example)
+    padded['content'][0]['runs'] += [{'text':''}]
+    with_noop = prepare_terminal_draft(loop, _submission(frame, padded))
+    assert not with_noop.as_dict()['issues']
+    assert with_noop.as_dict()['sections'] == prepared.as_dict()['sections']
+    assert json.loads(with_noop.as_dict()['submission_trace']['raw_arguments']) == padded
     marker = 'Traceback (most recent call last): private-original-payload'
     broken = {'content':[{'purpose':'interpretation','runs':{'program_arithmetic':{'runs':[{'text':marker}]}}}]}
     rejected = prepare_terminal_draft(loop, _submission(frame, broken))
