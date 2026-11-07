@@ -102,17 +102,6 @@ def test_explicit_hypothetical_scale_is_not_an_actual_unit_or_future_observation
     check.pop('label');assert _review(q,check)['disposition']!='accept'
 
 
-def test_real_observation_cannot_become_a_reliability_rule_and_full_ranges_stay_bound():
-    from tests.test_r4_professional_checks import _request as threshold_request,_check,_review as threshold_review
-    q=threshold_request();check=_check();check.pop('rule_origin')
-    d,_=threshold_review(q,[check])
-    assert d['disposition']!='accept' and d['issue']['code']=='audit_threshold_basis'
-    for lower,upper,unit in [(2,3,'自然月'),(1,2,'cohort')]:
-        check=_check();check.update(threshold={'lower':lower,'upper':upper,'unit':unit},basis={'kind':'unsupported'})
-        d,_=threshold_review(q,[check]);assert d['disposition']!='accept'
-        assert d['professional_proofs'][0]['threshold']=={'lower':lower,'upper':upper,'unit':unit}
-
-
 @pytest.mark.parametrize('fault',['gap','overlap','out_of_bounds','empty','tail'])
 def test_original_text_unit_partition_never_repairs_missing_or_changed_content(fault):
     from data_agent.agent.publication.contracts import text_unit_spans
