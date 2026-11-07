@@ -13,7 +13,7 @@ import pytest
 from tests.test_trusted_publication_semantics import engine, execute
 from tests.test_trusted_publication_runtime import request, draft
 from data_agent.agent.publication.runtime import snapshot_for_turn
-from tests.support.audit_return import HistoricalPublicationService as PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 
 
@@ -29,12 +29,14 @@ def scope(engine):
     return snapshot,result,claim
 
 
-def _publish(scope, *, text=None, disposition="accept", reverse=False, extra=None):
+def _publish(scope, *, text=None, disposition="accept", reverse=False, extra=None, runs=None):
     snapshot,_,claim=scope
     payload=json.loads(draft(snapshot))
     if extra is not None: payload["sections"][0]["parts"].append(extra)
     if text is not None:
         node={"kind":"text","purpose":"interpretation","text":text,"claim_refs":[claim["id"]]}
+        if runs is not None:
+            node.pop('text'); node['runs'] = runs
         payload["sections"][0]["parts"].insert(0 if reverse else len(payload["sections"][0]["parts"]),node)
     calls=[]
     def audit(candidate):
@@ -63,7 +65,15 @@ class TestRangeEnvelope:
         low,high=min(r["value"] for r in rows),max(r["value"] for r in rows)
         assert low<0<high and claim["unit"] is None
         text=f"三个模型在请求点的未验证参数情景范围为 {low!r} 到 {high!r}，不是未来真实值。"
-        answer,calls=_publish(scope,text=text)
+        from data_agent.agent.publication.answer_references import build_reference_catalog
+        catalog = build_reference_catalog([claim])
+        def endpoint(value):
+            index = next(i for i, row in enumerate(rows) if row['value'] == value)
+            return next(key for key, row in catalog.items()
+                        if row['kind']=='quantity' and row['path']==[index,'value'])
+        answer,calls=_publish(scope,text=text,runs=[
+            {'text':'三个模型在请求点的未验证参数情景范围为 '}, {'ref':endpoint(low)},
+            {'text':' 到 '}, {'ref':endpoint(high)}, {'text':'，不是未来真实值。'}])
         assert text in answer["body"] and len(calls)==1
         assert {k:next(c for c in calls[0]["claims"] if c["id"]==scope[2]["id"])[k] for k in ("id","label","value","unit","scope","limitations")}=={k:scope[2][k] for k in ("id","label","value","unit","scope","limitations")}
         assert calls[0]["parts"][0]["claim_refs"]==[scope[2]["id"]]

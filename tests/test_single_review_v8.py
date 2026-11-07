@@ -181,11 +181,14 @@ def test_effective_rule_layers_are_identical_to_prompt_and_override_in_order(tmp
     q['rule_context']=rule_context(('global','global.md','- 显著性阈值: 0.05'),('session','session.md','- 显著性阈值: 0.01'))
     catalog=rule_catalog(q)
     assert catalog['project_alpha']['value']==0.01 and catalog['project_alpha']['source']['scope']=='session'
-    # v6 boundary: a rule-backed prose number is judgment context, not a
-    # host-bindable product literal; accept without a product binding is
-    # rejected by the numeric-coverage guard instead of being blessed.
+    from data_agent.agent.publication.answer_references import compile_runs
+    refs = part_reference_catalog(q, q['parts'][0])
+    ref = next(key for key, value in refs.items() if value.get('rule_id') == 'project_alpha')
+    compiled = compile_runs([{'text': '项目统计约定的显著性水平为'}, {'ref': ref}, {'text': '。'}], refs)
+    assert compiled['text'] == q['parts'][0]['text']
+    q['parts'][0]['host_bindings'] = compiled['host_bindings']
     result,status=live_evaluate(q,{'p':'accept'})
-    assert result['p']['issue']['code']=='audit_numeric_coverage' and status!='reviewed'
+    assert result['p']['disposition']=='accept' and status=='reviewed', result
     q2=scoped('项目统计约定的显著性水平为0.05。',curve=False)
     q2['rule_context']=rule_context(('global','global.md','- 显著性阈值: 0.05'),('session','session.md','- 显著性阈值: 0.01'))
     assert rule_catalog(q2)['project_alpha']['value']==0.01  # order, not value match, decides

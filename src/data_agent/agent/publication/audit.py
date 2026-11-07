@@ -258,7 +258,15 @@ def review_parts(request, auditor):
         result[pid]['evidence_refs'] = [ref for ref in result[pid]['evidence_refs']
             if ref not in parts or result[ref]['disposition'] == 'accept']
         support = set(result[pid]['evidence_refs']) & set(part.get('support_refs', []))
-        if not support or any(ref in parts and result[ref]['disposition'] != 'accept' for ref in support):
+        owners = [r for r in request['requirements'] if r['id'] in part['requirement_ids']]
+        turns = {r.get('source_turn') for r in owners}
+        required = [r for r in request['requirements'] if not r.get('withdrawn')
+                    and (r['id'] in part['requirement_ids'] or part['kind']=='constraint'
+                         and r.get('source_turn') in turns)]
+        missing = any(not any(ref in parts and parts[ref].get('purpose') == purpose
+                      and r['id'] in parts[ref]['requirement_ids'] for ref in support)
+                      for r in required for purpose in r.get('open_purposes', ()))
+        if not support or missing or any(ref in parts and result[ref]['disposition'] != 'accept' for ref in support):
             result[pid] = _failed(fallback[pid], ContractError('audit_support', '整体约束缺少实际保留的正文或产品。'), ['decisions', pid])
             seen.discard(pid)
     settled = settle_reviewed_duties(request, result, parts)

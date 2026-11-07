@@ -142,9 +142,17 @@ def _duty_bindings(request):
                 roles = {candidate.get('purpose')}
                 if re.search(r'仅|只.*描述|未声明|不(?:证明|代表|支持|推断)|不足以', prose):
                     roles.add('limitation')
-                if not mechanical and candidate['part_id'] in owned and coordinates <= set(_COORDINATE.findall(prose)):
+                if not mechanical and candidate['part_id'] in owned:
                     for purpose in sorted(roles & set(purposes) if purposes else roles, key=str):
                         groups.setdefault(purpose, []).append(candidate['part_id'])
+            # A single original duty can be fulfilled by several retained
+            # segments. Coordinate coverage belongs to their union; requiring
+            # every segment to repeat every coordinate loses bounded advice.
+            covered = {coordinate for ids in groups.values() for candidate in candidates
+                       if candidate['part_id'] in ids
+                       for coordinate in _COORDINATE.findall(candidate.get('text', '').casefold())}
+            if not coordinates <= covered:
+                groups = {}
             if not groups and part.get('_duty_review'):
                 # No authored segment exists; the supported duty is judged on
                 # the original request itself within the same single review.
@@ -206,6 +214,13 @@ def review_view(request):
             retained = _retained_bindings(request, part)
             if retained:
                 row['retained_bindings'] = {key: item['literal'] for key, item in retained.items()}
+                row['binding_roles'] = {key: {'kind': item['kind'],
+                    'authority': item['proof'].get('authority'),
+                    **({'requirement_id':item['proof']['requirement_id'],
+                        'source_turn':item['proof']['source_turn'], 'source':item['proof']['source']}
+                       if item['kind']=='request_literal' else {}),
+                    **({'roles': item['proof']['roles'], 'label': item['proof']['label']}
+                       if item['kind'] == 'example' else {})} for key, item in retained.items()}
         elif part['kind'] == 'hypothesis':
             row['decision_fields'] = ['relation', 'limitations']
         parts[slot] = row
@@ -339,8 +354,7 @@ def settle_reviewed_duties(request, verdicts, parts):
         source = duty['source']
         coordinates = set(_COORDINATE.findall(part['text'][source['start']:source['end']].casefold()))
         retained = {purpose: [ref for ref in ids if verdicts[ref]['disposition'] == 'accept'
-                              and not verdicts[ref].get('coverage_excluded')
-                              and coordinates <= set(_COORDINATE.findall(parts[ref].get('text', '').casefold()))]
+                              and not verdicts[ref].get('coverage_excluded')]
                     for purpose, ids in groups.items()}
         supports = [ref for ids in retained.values() for ref in ids]
         if part.get('_duty_review'):
@@ -353,7 +367,9 @@ def settle_reviewed_duties(request, verdicts, parts):
         kind = duty.get('kind') or 'explanation'
         products = duty.get('products', [])
         supports.extend(ref for ref in products if ref in part.get('support_refs', ()))
-        satisfied = (bool(supports) and set(products) <= set(supports)
+        covered = {coordinate for ids in retained.values() for ref in ids if ref in parts
+                   for coordinate in _COORDINATE.findall(parts[ref].get('text', '').casefold())}
+        satisfied = (bool(supports) and coordinates <= covered and set(products) <= set(supports)
                      and all(retained.get(purpose) for purpose in duty.get('purposes', ())))
         row['obligation_checks'].append({'source': duty['source'], 'kind': kind,
             'outcome': 'satisfied' if satisfied else 'missing', 'support_refs': list(dict.fromkeys(supports)),

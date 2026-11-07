@@ -58,7 +58,7 @@ def test_same_archived_early_range_is_not_summarized_again(tmp_path, monkeypatch
 def test_audit_accepts_only_one_whole_json_envelope(envelope):
     from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
     from tests.support.audit_return import review_parts, admit_review
-    from data_agent.agent.publication.historical_audit import _audit_document
+    from data_agent.agent.publication.historical_documents import read_review_document
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.llm.client import Response,bind_request_frame,bind_request_purpose
     from tests.support.audit_return import document
@@ -77,11 +77,13 @@ def test_audit_accepts_only_one_whole_json_envelope(envelope):
     # Original historical envelopes retain their reader-only contract. Wrong
     # echoed digests remain data here; they cannot authorize a current review.
     if envelope in {'bare','fence','crlf','wrong_digest'}:
-        historical=_audit_document(raw)
+        historical=read_review_document(raw)
         assert historical['decisions']==[row]
         assert historical['draft_digest']==('wrong' if envelope=='wrong_digest' else 'draft')
     else:
-        with pytest.raises(ContractError):_audit_document(raw)
+        with pytest.raises(ContractError):read_review_document(raw)
+    from data_agent.agent.publication.live_review import scoped_request
+    request = scoped_request(request)
     payload=document(request,[row])
     args=json.dumps(payload,ensure_ascii=False,indent=2)
     if envelope=='crlf':args=args.replace('\n','\r\n')
@@ -112,7 +114,7 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
     from data_agent.agent.analysis_state import AnalysisSessionState
     from data_agent.agent.publication.requirements import update_requirements, bind_requirements, project_requirements
     from data_agent.agent.publication.contracts import HostSnapshot, encode
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     content = "说明缺口；只给一个补证动作；不要编造已完成结果"
     state = AnalysisSessionState("offline")
     ids = update_requirements(state, history(content), source_ref(content), [
@@ -142,10 +144,17 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
             if part.get('request_root'):
                 row['obligation_checks']=[{'source':{'start':0,'end':len(part['text'])},'kind':'explanation',
                     'outcome':'satisfied','support_refs':part.get('support_refs') or part['requirement_ids'],'reason':'The original request asks for an explained gap and an unexecuted next step.'}]
-        return bind(req,document(req,rows))
+        wire = document(req,rows)
+        if support_case == 'foreign_request':
+            from data_agent.agent.publication.audit import decision_slots
+            slot, = [key for key, p in decision_slots(req).items() if p['kind']=='constraint']
+            # Explicit current-wire fault: retired model source selection
+            # must be rejected, never silently discarded by the test author.
+            wire['decisions'][slot]['evidence_refs'] = ['s1p0']
+        return bind(req,wire)
     service = PublicationService(snap, auditor=audit)
     answer = service.publish(draft).as_dict(); service.publish(draft)
-    assert len(calls) == 1 and calls[0]["shared_user_requests"][0]["text"] == content
+    assert len(calls) == 1 and content in [r['source_request'] for r in calls[0]['requirements']]
     assert ("请上传该原始文件后再计算" in answer["body"])==(support_case!='rejected_action')
     assert not any(line.startswith("不要编造已完成结果：") for line in answer["body"].splitlines())
     outcomes = {r["requirement_id"]:r for r in answer["requirement_outcomes"]}

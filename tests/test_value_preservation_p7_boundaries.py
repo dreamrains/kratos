@@ -18,7 +18,7 @@ from data_agent.agent.hypotheses import (
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request
 from data_agent.agent.publication.runtime import snapshot_for_turn
-from tests.support.audit_return import HistoricalPublicationService as PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 import pandas as pd
 
@@ -58,6 +58,26 @@ def _p7_source_answer(snapshot,text,reject):
     # these fixed review decisions test localization, not classifier quality.
     owner=next(i for i,r in enumerate(requirements) if bpoint and bpoint["id"] in r["claim_ids"]) if bpoint and not reject else 0
     section[owner]["parts"].append({"kind":"text","purpose":"interpretation","text":text,"claim_refs":[bpoint["id"]] if bpoint and not reject else []})
+    if not reject:
+        node = section[owner]['parts'][-1]
+        node.pop('text')
+        if bpoint:
+            from data_agent.agent.publication.answer_references import build_reference_catalog
+            series, = [c for c in host['claims'] if c['scope']['dataset']=='channel_B'
+                       and c['target'].get('business_product',{}).get('kind')=='series']
+            catalog = build_reference_catalog([bpoint, series])
+            value, = [key for key, row in catalog.items() if row['kind']=='quantity' and row['claim_id']==bpoint['id']]
+            coordinate, = [key for key, row in catalog.items() if row['kind']=='coordinate'
+                            and row['coordinate']['x']==30]
+            node['claim_refs'].append(series['id'])
+            # The coordinate is the actual D30 observation identity. The
+            # confirmed scale belongs only to B, never the adjacent A duty.
+            node['runs'] = [{'text':'渠道 B 的 D'}, {'ref':coordinate,'display':{'style':'raw','decimals':0}},
+                {'text':' 留存为 '}, {'ref':value,'display':{'style':'percent','decimals':0}}, {'text':'。'}]
+        else:
+            node['runs'] = [{'example':{'label':'建议', 'constants':{'day':30}, 'runs':[
+                {'text':'渠道 A 不能预测 D'}, {'constant':'day'}, {'text':'，建议继续收集至第'},
+                {'constant':'day'}, {'text':'天。'}]}}]
     def audit(q):
         calls.append(q)
         from tests.support.audit_return import bind,document

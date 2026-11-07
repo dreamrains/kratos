@@ -938,11 +938,14 @@ def parse_draft(raw, snapshot_digest):
                     fields(part,{"kind","ref"})
                     text(part["ref"],limit=128)
                 elif kind == "text":
-                    fields(part,{"kind","purpose","text"},{"claim_refs","text_units"})
+                    fields(part,{"kind","purpose"},{"text","runs","claim_refs","text_units"})
+                    if ('text' in part) == ('runs' in part):
+                        raise ContractError('invalid_fields', '开放段须择一提交原文或有类型片段。')
                     if not isinstance(part["purpose"], str) or part["purpose"] not in PURPOSES:
                         raise ContractError("invalid_purpose", "未知开放片段用途。")
-                    text(part["text"])
-                    if "text_units" in part:text_unit_spans(part["text"],part["text_units"])
+                    if 'text' in part:
+                        text(part["text"])
+                        if "text_units" in part:text_unit_spans(part["text"],part["text_units"])
                     part["claim_refs"] = refs(part.get("claim_refs",[]))
                 else:
                     raise ContractError("invalid_kind", "未知终局节点类型。")

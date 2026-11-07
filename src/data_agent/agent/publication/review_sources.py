@@ -160,7 +160,7 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
         if not isinstance(binding, dict):
             _fail('宿主引用来源证明无效。')
         kind = binding.get('kind')
-        if kind in {'identifier', 'date'}:
+        if kind in {'identifier', 'date', 'version', 'example'}:
             continue  # Literal identity is not a data fact.
         if not isinstance(binding.get('literal'), str) or not isinstance(binding.get('proof'), dict):
             _fail('宿主引用来源缺少规范字面或证明。')
@@ -170,7 +170,19 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
             _fail('宿主引用不是本片段的有序精确绑定。')
         cursor = binding['source']['end']
         proof = binding.get('proof', {})
-        if kind in {'quantity', 'coordinate'} and proof.get('kind') == kind:
+        if kind == 'request_literal' and proof.get('kind') == 'request_literal':
+            ref = proof.get('requirement_id')
+            requirement = requirements.get(ref)
+            if (not requirement or ref not in part['requirement_ids']
+                    or requirement.get('source_turn') != proof.get('source_turn')
+                    or requirement.get('source_request', '') != proof.get('source_text')
+                    or digest(proof['source_text']) != proof.get('source_sha256')):
+                _fail('原用户数量不属于本次准确原请求。')
+            _span({'text': proof['source_text']}, proof.get('source'), digest(literal))
+            add('requirements', ref)
+        elif kind == 'rule' and proof.get('kind') == 'rule':
+            rule_source(proof.get('rule_id'), proof.get('rule'))
+        elif kind in {'quantity', 'coordinate'} and proof.get('kind') == kind:
             claim_source(proof, canonical_host=True, coordinate=kind == 'coordinate')
         elif kind in {'quantity', 'expression'} and proof.get('status') in {'arithmetic_supported', 'illustrative'}:
             bindings = proof.get('bindings')
@@ -190,7 +202,7 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
                 _span(part, proof.get('source'), proof.get('source_text_sha256'))
                 rule_source(proof.get('rule_id'), proof.get('binding'))
             continue  # Canonical numerical references were read above once.
-        if kind in {'quantity', 'coordinate', 'expression', 'identifier', 'date',
+        if kind in {'quantity', 'coordinate', 'expression', 'identifier', 'date', 'version', 'rule', 'example', 'request_literal',
                     'coordinate_label', 'list_marker', 'other_content'}:
             continue
         if kind not in {'window_arithmetic', 'action_threshold'}:

@@ -1325,13 +1325,17 @@ def publication_prompt(loop, *, base_prompt=""):
     owner = answer_owner(original_snapshot['requirements'], source['request_id'])
     reference_claim_ids = set(context['answer_request']['claim_refs'])
     reference_catalog = build_reference_catalog([p for cid,p in available['claim'].items() if cid in reference_claim_ids],
-        product_slots=context['product_slots'], requirements=[owner])
+        product_slots=context['product_slots'], requirements=[owner],
+        rule_context=getattr(loop, '_effective_rule_context', {}))
     operands = terminal_reference_catalog(reference_catalog)
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
     context['model_view_instruction'] += (
         ' content优先用runs把自然文字与answer_references中的ref或有界expression交错；'
         '用本次实际提供的短槽键作为ref，宿主负责显示。不要使用claim_id或其他轮次的槽。日期或标识用默认显示；只有确需转换且目录允许时才填写display。'
+        'rule引用仅表示有效规范，不授予数据事实或单位。明确局部示例可用example声明label、constants和runs；'
+        '示例内数量用constant或calculation(op为sum/difference/product/ratio、inputs为两个本地常量键)、display；'
+        '日期/版本用label及kind=date/version，错误引文用denied_quote及同段denial。示例不能满足实际结果或操作。'
         '不回填值/SHA/路径。完整标量引用实际接受后才算该结果的显式选择；'
         '按同一claim的业务含义、path和单位选择已提供的引用。开放段中引用确有必要的已核数值时用本轮 runs 绑定；审核判断文字含义，不会替作者补造数字证明。'
         '可独立交付的背景解释与建议分段，建议保留完整AND、触发和停止条件。'

@@ -56,7 +56,7 @@ def accept_all(request):
 
 
 def publish(snap, raw, auditor=None):
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     return PublicationService(snap, auditor=auditor).publish(raw).as_dict()
 
 
@@ -76,7 +76,9 @@ def test_pure_consultation_delivers_examples_without_receipts_or_extra_audit(dat
     def audit(request):
         calls.append(request)
         return accept_all(request)
-    answer = publish(snap, draft(snap, [text_part("示例：100 人中 10 人转化，比例为 10%。", "knowledge")]), audit)
+    from tests.test_p4_illustrations import conversion_example
+    answer = publish(snap, draft(snap, [{'kind': 'text', 'purpose': 'knowledge',
+        'runs': [{'example': conversion_example()}], 'claim_refs': []}]), audit)
     assert "10%" in answer["body"]
     assert outcomes(answer)["r1"]["status"] == "answered"
     assert answer["audit_status"] == "reviewed" and len(calls)==1
@@ -136,7 +138,7 @@ def test_conditional_action_and_explanation_share_one_evidence_bound_review():
 def test_rejected_open_segment_does_not_remove_neighbor_or_fact():
     def auditor(request):
         result = decision_document(request)
-        result["decisions"]["part_0"].update(disposition="reject", reason="没有因果证据")
+        result["decisions"]["part_0"].update(disposition="gap", reason="没有因果证据")
         return bind(request,result)
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["conditional_action", "interpretation"])])
     answer = publish(snap, draft(snap, [
@@ -175,7 +177,7 @@ def test_model_knowledge_label_cannot_bypass_review_when_result_context_exists()
 
 
 def test_review_is_once_per_turn_and_repeat_publication_is_idempotent():
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     calls = []
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["interpretation"])])
     service = PublicationService(snap, auditor=lambda req: calls.append(req) or accept_all(req))
@@ -437,14 +439,17 @@ def test_local_protocol_fault_preserves_independent_explanation(bad):
 
 @pytest.mark.parametrize("mode", ["accept", "capacity", "oversized_response"])
 def test_audit_large_required_input_uses_client_capacity_and_keeps_parse_bound(mode):
-    from data_agent.agent.publication.audit import MAX_AUDIT_BYTES
+    from data_agent.agent.publication.audit import MAX_AUDIT_BYTES, AUDIT_REQUEST_SCHEMA
     from tests.support.audit_return import review_parts
     from data_agent.agent.publication.contracts import encode
     from data_agent.llm.request_policy import RequestCapacityError
-    request={"snapshot_digest":"sha256:source", "draft_digest":"sha256:draft",
-        "claims":[{"id":"c1","value":"required value "*10000}],
+    request={"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":"sha256:source", "draft_digest":"sha256:draft",
+        "claims":[{"id":"c1","label":"required value", "value":"required value "*10000}],
         "requirements":[requirement(claims=['c1'])],
-        "parts":[{"part_id":"p1","requirement_ids":["r1"],"claim_refs":["c1"]}]}
+        "parts":[{"part_id":"p1","kind":"text","purpose":"interpretation",
+                  "text":"required value 的解释。", "requirement_ids":["r1"],"claim_refs":["c1"]}]}
+    from data_agent.agent.publication.live_review import scoped_request
+    request = scoped_request(request)
     original=deepcopy(request);calls=[]
     assert len(encode(request).encode("utf-8"))>MAX_AUDIT_BYTES
     def auditor(payload):
@@ -474,7 +479,7 @@ def test_s4_reviewed_gap_guidance_keeps_host_status_and_one_existing_audit(gap_s
         {"requirement_ids":["r1"],"parts":[text_part("当前同范围分母尚未核定。", "limitation"),
             text_part("补充同范围分母并确认口径后再重算。", "conditional_action")]},
         {"requirement_ids":["r2"],"parts":[{"kind":"claim","ref":"total"}]}]}, ensure_ascii=False)
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     service = PublicationService(snap, auditor=reviewer)
     answer = service.publish(raw).as_dict()
     assert service.publish(raw).as_dict() == answer and len(calls) == 1
@@ -505,7 +510,7 @@ def test_s4_unaccepted_gap_guidance_is_not_published_as_a_reviewed_action(decisi
 def test_gap_body_does_not_republish_rejected_numbers_or_internal_diagnostics():
     def reviewer(request):
         result = decision_document(request)
-        result["decisions"]["part_0"].update(disposition="reject", reason="internal-selector: unsupported 99999 threshold")
+        result["decisions"]["part_0"].update(disposition="gap", reason="internal-selector: unsupported 99999 threshold")
         return bind(request,result)
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["conditional_action"],
         gap={"status":"not_computed", "reason":"host internal-key: not computed 88888"})])
@@ -525,7 +530,11 @@ def test_one_audit_shares_exact_full_original_request_for_related_parts():
         return accept_all(request)
     snap = snapshot(claims=[claim()], requirements=[req])
     answer = publish(snap, draft(snap, [text_part("两项同时达标后再评估。", "conditional_action", ["total"])]), reviewer)
-    assert len(calls) == 1 and calls[0]["shared_user_requests"] == [{"source_turn":req["source_turn"], "text":original}]
+    assert len(calls) == 1
+    sources = {(r['source_turn'], r['source_request']) for r in calls[0]['requirements']}
+    assert sources == {(req['source_turn'], original)}
+    from data_agent.agent.publication.live_review import review_view
+    assert ''.join(review_view(calls[0])['duties'].values()) == original
     assert "两项同时达标" in answer["body"]
 
 

@@ -5,12 +5,12 @@ import pytest
 
 from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
 from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, reference_slots
-from data_agent.agent.publication.historical_audit import require_professional_checks
 from data_agent.agent.publication.contracts import ContractError, digest
-from tests.support.review_contract_author import selected_reference
-from data_agent.agent.publication.historical_review_contract import require_quantity_bindings
 from data_agent.agent.publication.review_sources import mechanical_source_refs
-from data_agent.agent.publication.historical_audit import semantic_source_catalog, semantic_source_schema, select_semantic_sources
+from data_agent.agent.publication.answer_references import part_reference_catalog, validate_host_bindings
+from data_agent.agent.publication.live_review import scoped_request, review_view
+from tests.support.audit_return import bind
+from data_agent.agent.publication.audit import review_parts
 
 
 def request(text='原值与边界。'):
@@ -24,9 +24,10 @@ def request(text='原值与边界。'):
         {'id': 'r', 'text': '当前请求', 'source_request': '至少7条才能继续。', 'source_turn': 'msg_r', 'claim_ids': ['owned']},
         {'id': 'elsewhere', 'text': '其他请求', 'source_request': '另一请求。', 'source_turn': 'msg_other', 'claim_ids': ['other']},
     ]
-    part = {'part_id': 'p', 'kind': 'text', 'text': text, 'requirement_ids': ['r'],
+    part = {'part_id': 'p', 'kind': 'text', 'purpose': 'interpretation', 'text': text, 'requirement_ids': ['r'],
             'claim_refs': ['owned'], 'support_refs': ['p', 'other_text', 'artifact', 'effect']}
-    return {'schema': AUDIT_REQUEST_SCHEMA, 'claims': claims, 'requirements': requirements,
+    return {'schema': AUDIT_REQUEST_SCHEMA, 'snapshot_digest':digest('source'), 'draft_digest':digest(text),
+            'claims': claims, 'requirements': requirements,
             'parts': [part], 'answer_context': {'artifacts': [{'id': 'artifact'}], 'effects': [{'id': 'effect'}]}}
 
 
@@ -44,43 +45,48 @@ def compiled(q, claim_id='owned'):
 
 def test_semantic_catalog_is_part_scoped_stable_and_excludes_deliveries():
     q = request()
-    catalog = semantic_source_catalog(q, q['parts'][0])
-    assert {row['ref'] for row in catalog.values()} == {'r', 'owned'}
-    assert all(reference_slots(q)[key] == item['ref'] for key, item in catalog.items())
+    q['parts'][0]['host_bindings'] = compiled(q)
+    active = scoped_request(q)
+    assert active['parts'][0]['review_claim_refs'] == ['owned']
+    catalog = part_reference_catalog(active, active['parts'][0])
+    assert {row['claim_id'] for row in catalog.values() if row['kind']=='quantity'} == {'owned'}
     changed = deepcopy(q)
     changed['claims'].reverse()
     changed['requirements'].reverse()
-    assert semantic_source_catalog(changed, changed['parts'][0]) == catalog
+    assert part_reference_catalog(scoped_request(changed), changed['parts'][0]) == catalog
     changed['claims'] = [claim for claim in changed['claims'] if claim['id'] == 'owned']
-    assert semantic_source_catalog(changed, changed['parts'][0]) == catalog
-    schema = semantic_source_schema(q, q['parts'][0])
-    assert schema['uniqueItems'] is True and set(schema['items']['enum']) == set(catalog)
+    assert part_reference_catalog(scoped_request(changed), changed['parts'][0]) == catalog
+    view = review_view(active)
+    assert len(view['claims']) == 1 and view['parts']['part_0']['sources'] == ['c0']
+    assert not {'semantic_sources','response_contract','reference_catalog'} & view.keys()
 
 
 def test_explicit_empty_semantic_selection_never_selects_scope_or_reason_defaults():
     q = request()
-    assert select_semantic_sources(q, q['parts'][0], []) == []
-    key = next(k for k, v in semantic_source_catalog(q, q['parts'][0]).items() if v['ref'] == 'owned')
-    assert select_semantic_sources(q, q['parts'][0], [key]) == ['owned']
+    assert scoped_request(q)['parts'][0]['review_claim_refs'] == []
+    q['parts'][0]['host_bindings'] = compiled(q)
+    assert scoped_request(q)['parts'][0]['review_claim_refs'] == ['owned']
 
 
 @pytest.mark.parametrize('selection', [['p'], ['artifact'], ['effect'], ['e999'], [True], {'s_0': True}, None])
 def test_semantic_selection_rejects_other_namespaces_and_wrong_shapes(selection):
-    q = request()
-    with pytest.raises(ContractError, match='来源'):
-        select_semantic_sources(q, q['parts'][0], selection)
+    q = scoped_request(request())
+    # The reviewer can no longer select sources, in any former namespace or
+    # shape. A forged field fails at the actual current verdict boundary.
+    result, status = review_parts(q, lambda actual: bind(actual, {'command':'submit_review',
+        'decisions':{'part_0':{'disposition':'accept','semantic_sources':selection}}}))
+    assert status != 'reviewed' and result['p']['disposition']=='unassessed'
 
 
 def test_duplicate_or_other_part_semantic_handle_is_not_silently_filtered():
     q = request()
-    key = next(iter(semantic_source_catalog(q, q['parts'][0])))
-    with pytest.raises(ContractError):
-        select_semantic_sources(q, q['parts'][0], [key, key])
+    bindings = compiled(q)
+    q['parts'][0]['host_bindings'] = bindings + deepcopy(bindings)
+    with pytest.raises(ContractError): validate_host_bindings(q, q['parts'][0])
     other = dict(q['parts'][0], part_id='other_text', requirement_ids=['elsewhere'], claim_refs=['other'])
     q['parts'].append(other)
-    foreign = next(k for k, v in semantic_source_catalog(q, other).items() if v['ref'] == 'other')
-    with pytest.raises(ContractError):
-        select_semantic_sources(q, q['parts'][0], [foreign])
+    q['parts'][0]['host_bindings'] = compiled(q, 'other')
+    with pytest.raises(ContractError): validate_host_bindings(q, q['parts'][0])
 
 
 def test_mechanical_projection_uses_validated_binding_without_reexecuting_compiler(monkeypatch):
@@ -135,53 +141,47 @@ def test_hypothetical_expression_has_real_input_sources_but_no_delivery_grant():
 def test_original_threshold_proof_exposes_value_and_rule_origins_separately():
     q = request('至少7条才能继续。')
     part = q['parts'][0]
-    check = {'source': {'start': 0, 'end': len(part['text'])}, 'kind': 'action_threshold',
-        'quantity': {'token': 'n0'},
-        'basis': {'kind': 'current_product', 'quantity_ref': selected_reference(q, part, 'owned', [])},
-        'asserted_as': 'applicable_rule',
-        'rule_origin': {'kind': 'user_rule', 'requirement_ref': alias(q, 'r'), 'quantity': {'token': 'n0'}, 'source': {'start': 0, 'end': len(part['text'])}}}
-    proofs = require_professional_checks(q, part, [check], 'accept')
-    assert mechanical_source_refs(q, part, proofs, []) == {'claims': ['owned'], 'requirements': ['r'], 'rules': []}
-    broken = deepcopy(proofs)
-    broken[0].pop('rule_origin')
-    with pytest.raises(ContractError):
-        mechanical_source_refs(q, part, broken, [])
+    catalog = part_reference_catalog(q, part)
+    rule, = [key for key, row in catalog.items() if row['kind']=='request_literal']
+    value, = [key for key, row in catalog.items() if row['kind']=='quantity']
+    result = compile_runs([{'text':'至少'},{'ref':rule},{'text':'条才能继续。原值'},
+                           {'ref':value},{'text':'条。'}], catalog)
+    part.update(text=result['text'], host_bindings=result['host_bindings'])
+    bindings = validate_host_bindings(q, part)
+    assert mechanical_source_refs(q, part, [], bindings) == {'claims':['owned'], 'requirements':['r'], 'rules':[]}
+    assert bindings[0]['proof']['authority']=='original_user_literal_only_not_result_or_data_unit'
+    broken = deepcopy(bindings)
+    broken[0]['proof'].pop('source_sha256')
+    with pytest.raises(ContractError): mechanical_source_refs(q, part, [], broken)
 
 
 def test_rules_keep_the_actual_selected_key_instead_of_matching_same_numbers():
     q = request('方法要求2组。')
     q['claims'][0]['target']['tool'] = 'curve_fitting'
-    proofs = require_quantity_bindings(q, q['parts'][0], [{'token': 'n0', 'rule': 'comparison_multiple_groups'}])
-    assert mechanical_source_refs(q, q['parts'][0], proofs, []) == {
+    part = q['parts'][0]; catalog = part_reference_catalog(q, part)
+    ref = next(key for key, row in catalog.items() if row.get('rule_id')=='comparison_multiple_groups')
+    result = compile_runs([{'text':'方法要求'}, {'ref':ref}, {'text':'组。'}], catalog)
+    part.update(text=result['text'], host_bindings=result['host_bindings'])
+    proofs = validate_host_bindings(q, part)
+    assert mechanical_source_refs(q, part, [], proofs) == {
         'claims': [], 'requirements': [], 'rules': ['comparison_multiple_groups']}
-    proofs[0].pop('rule_id')
+    proofs[0]['proof'].pop('rule_id')
     with pytest.raises(ContractError):
-        mechanical_source_refs(q, q['parts'][0], proofs, [])
+        mechanical_source_refs(q, q['parts'][0], [], proofs)
 
 
 def test_examples_labels_and_failed_checks_never_become_fact_sources():
     q = request('例如7条，仅为示例。')
     part = q['parts'][0]
-    check = {'source': {'start': 0, 'end': len(part['text'])}, 'kind': 'action_threshold',
-        'quantity': {'token': 'n0'},
-        'basis': {'kind': 'explicit_example', 'label': {'start': 0, 'end': len(part['text'])}},
-        'asserted_as': 'illustration'}
-    proofs = require_professional_checks(q, part, [check], 'accept')
-    missing_rule = deepcopy(check)
-    missing_rule.update(asserted_as='applicable_rule', basis={
-        'kind': 'current_product',
-        'quantity_ref': selected_reference(q, part, 'owned', [])})
-    unassessed = require_professional_checks(q, part, [missing_rule], 'reject')
-    assert unassessed[0]['status'] == 'unassessed'
-    assert unassessed[0]['binding']['claim_id'] == 'owned'
-    invalid_example = dict(deepcopy(check), asserted_as='applicable_rule')
-    invalid = require_professional_checks(q, part, [invalid_example], 'reject')
-    assert invalid[0]['status'] == 'invalid'
-    proofs += unassessed + invalid
-    proofs += [{'kind': 'action_threshold', 'status': 'unassessed',
+    result = compile_runs([{'example':{'label':'例如', 'constants':{'count':7}, 'runs':[
+        {'text':'例如'},{'constant':'count'},{'text':'条，仅为示例。'}]}}], {})
+    assert result['text']==part['text'] and result['claim_refs']==result['selected_claim_refs']==[]
+    part['host_bindings']=result['host_bindings']
+    bindings = validate_host_bindings(q, part)
+    proofs = [{'kind': 'action_threshold', 'status': 'unassessed',
                 'binding': {'claim_id': 'owned'}},
                {'kind': 'coordinate_label', 'status': 'literal_bound', 'proof': {'claim_id': 'owned'}}]
-    assert mechanical_source_refs(q, part, proofs, []) == {'claims': [], 'requirements': [], 'rules': []}
+    assert mechanical_source_refs(q, part, proofs, bindings) == {'claims': [], 'requirements': [], 'rules': []}
     # The current owner ignores unassessed evidence; it does not revive a
     # model-authored verdict when the old duplicate field is supplied.
     retired = deepcopy(proofs)

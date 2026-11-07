@@ -10,7 +10,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import HostSnapshot, encode
 from data_agent.agent.publication.renderer import Renderer, claim_text
-from tests.support.audit_return import HistoricalPublicationService as PublicationService
+from data_agent.agent.publication.service import PublicationService
 from tests.test_s5_retained_publication import fixed_review
 from tests.test_trusted_publication_semantics import engine
 
@@ -33,11 +33,31 @@ def original16(turn=1):
     return answer, raw
 
 
-def pair():
-    answer, _ = original16()
-    claims = {c['id']: c for c in answer['source_snapshot']['claims']}
-    rows = [t for t in answer['render_trace'] if t['kind'] == 'claim']
-    return [deepcopy(claims[t['ref']]) for t in rows]
+def pair(engine):
+    """Current renderer inputs from real receipts; never counterfeit diag16.
+
+    The historical replay/read tests above/below still require original16.
+    These independent presentation oracles require 12/120 and their exact
+    shared source identity, which the current producer can prove directly.
+    """
+    import pandas as pd
+    from tests.test_trusted_publication_runtime import request
+    from tests.test_trusted_publication_semantics import execute
+    from data_agent.agent.publication.runtime import snapshot_for_turn
+    loop, _ = engine
+    loop.context.workspace.add('M01-sales', pd.DataFrame({
+        'date':pd.date_range('2026-09-01', periods=12), 'amount':[10]*12}))
+    request(loop, '报告 M01-sales 的记录数与amount合计', [
+        {'kind':'measurement','scope':{'datasets':['M01-sales'],'quantity':'rows'}},
+        {'kind':'measurement','scope':{'datasets':['M01-sales'],'metrics':['amount'],'quantity':'sum'}}])
+    receipt, result = execute(loop, 'describe_dataset', {'name':'M01-sales',
+        'record_count':True, 'sum_columns':['amount']})
+    claims = snapshot_for_turn(loop).as_dict()['claims']
+    pair = [next(c for c in claims if c['target'].get('statistic') == kind
+                 and (kind=='rows' or c['target'].get('metric')=='amount')) for kind in ('rows','sum')]
+    assert [c['value'] for c in pair] == [12,120]
+    assert all(c['basis_refs'][0]['receipt_id']==receipt for c in pair)
+    return pair
 
 
 @pytest.mark.parametrize('turn', [1, 2])
@@ -78,8 +98,8 @@ def test_diag16_complete_original_publish_shares_scope_and_keeps_every_fact_and_
     'same', 'session', 'receipt', 'result', 'version', 'dataset', 'window',
     'grain', 'limits', 'owner', 'unit_proof', 'intervening',
 ])
-def test_shared_presentation_requires_full_identity_and_preserves_body_ownership(difference):
-    a, b = pair()
+def test_shared_presentation_requires_full_identity_and_preserves_body_ownership(difference, engine):
+    a, b = pair(engine)
     if difference == 'session': b['basis_refs'][0]['session_id'] = 'other_session'
     if difference == 'receipt': b['basis_refs'][0]['receipt_id'] = 'other_receipt'
     if difference == 'result': b['basis_refs'][0]['result_sha256'] = 'sha256:' + 'f' * 64
@@ -106,8 +126,8 @@ def test_shared_presentation_requires_full_identity_and_preserves_body_ownership
 
 
 @pytest.mark.parametrize('values,units', [((0, None), ('条', None)), ((12, 120), ('EUR', 'USD'))])
-def test_shared_scope_never_combines_values_converts_units_or_turns_unknown_into_zero(values, units):
-    facts = pair()
+def test_shared_scope_never_combines_values_converts_units_or_turns_unknown_into_zero(values, units, engine):
+    facts = pair(engine)
     view = Renderer()
     for i, (c, value, unit) in enumerate(zip(facts, values, units)):
         c.update(value=value, unit=unit)
@@ -121,8 +141,8 @@ def test_shared_scope_never_combines_values_converts_units_or_turns_unknown_into
 
 
 @pytest.mark.parametrize('variant', ['known', 'null', 'empty', 'extra', 'extra_column_field', 'unknown_kind'])
-def test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields(variant):
-    fact = pair()[0]
+def test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields(variant, engine):
+    fact = pair(engine)[0]
     scope = json.loads(fact['scope']['time_scope'])
     if variant == 'null': scope['columns']['date'].update(min=None, max=None, non_null_rows=None, distinct_values=None)
     if variant == 'empty': scope['columns'] = {}
@@ -158,8 +178,8 @@ def test_historical_answer_read_is_exact_and_does_not_call_the_new_renderer(engi
     assert path.read_bytes() == raw
 
 
-def test_observed_date_labels_escape_source_text_without_changing_source():
-    fact = pair()[0]
+def test_observed_date_labels_escape_source_text_without_changing_source(engine):
+    fact = pair(engine)[0]
     scope = json.loads(fact['scope']['time_scope'])
     scope['columns']['date|<img src=x>'] = scope['columns'].pop('date')
     fact['scope']['time_scope'] = encode(scope)

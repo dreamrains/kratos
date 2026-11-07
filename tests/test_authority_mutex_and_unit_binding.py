@@ -114,11 +114,14 @@ class TestUnitPollutionIsReceiptBound:
         assert claim["value"]==120 and claim["unit"] is None
         return snapshot,claim
 
-    def _answer(self,snapshot,claim,text,disposition,extra=None):
-        from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    def _answer(self,snapshot,claim,text,disposition,extra=None,*,runs=None):
+        from data_agent.agent.publication.service import PublicationService
         from data_agent.agent.publication.contracts import encode
         row=snapshot.as_dict()["requirements"][0]
         parts=[{"kind":"claim","ref":claim["id"]},{"kind":"text","purpose":"interpretation","text":text,"claim_refs":[claim["id"]]}]
+        if runs is not None:
+            parts[1].pop('text')
+            parts[1]['runs'] = runs
         if extra:parts[0].update(extra)
         calls=[]
         def audit(q):
@@ -155,13 +158,17 @@ class TestUnitPollutionIsReceiptBound:
     def test_plain_number_without_currency_token_passes(self,engine):
         snapshot,claim=self._snapshot(engine)
         text="合计 120（单位未声明）。"
-        answer,calls=self._answer(snapshot,claim,text,"accept")
+        from data_agent.agent.publication.answer_references import build_reference_catalog
+        catalog = build_reference_catalog([claim])
+        ref, = [key for key, row in catalog.items() if row['kind']=='quantity' and row['path']==[]]
+        answer,calls=self._answer(snapshot,claim,text,"accept",runs=[
+            {'text':'合计 '},{'ref':ref},{'text':'（单位未声明）。'}])
         assert len(calls)==1 and text in answer["body"] and not answer["issues"]
 
     def test_non_currency_word_elements_do_not_trigger(self,engine):
         from tests.test_trusted_publication_runtime import request
         from data_agent.agent.publication.runtime import snapshot_for_turn
-        from tests.support.audit_return import HistoricalPublicationService as PublicationService
+        from data_agent.agent.publication.service import PublicationService
         from data_agent.agent.publication.contracts import encode
         loop,_=engine
         request(loop,"说明数据列与数组元素的区别",kind="knowledge")
@@ -172,8 +179,11 @@ class TestUnitPollutionIsReceiptBound:
         def audit(request):
             calls.append(request)
             return accept_all(request)
+        example={'label':'示例', 'constants':{'elements':3}, 'runs':[
+            {'text':'示例数组包含 '}, {'constant':'elements'}, {'text':' 元素，与业务币种无关。'}]}
         answer=PublicationService(snapshot,auditor=audit).publish(encode({"schema":CURRENT_ANSWER_SCHEMA,
-            "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"text","purpose":"knowledge","text":text,"claim_refs":[]}]}]})).as_dict()
+            "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"text","purpose":"knowledge",
+                "runs":[{'example':example}],"claim_refs":[]}]}]})).as_dict()
         assert text in answer["body"] and answer["source_snapshot"]["claims"]==[]
         assert answer["audit_status"]=="reviewed" and not answer["issues"]
         assert len(calls)==1

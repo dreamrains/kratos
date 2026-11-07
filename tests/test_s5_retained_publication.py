@@ -10,7 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from data_agent.agent.publication.contracts import digest, encode
-from tests.support.audit_return import HistoricalPublicationService as PublicationService
+from data_agent.agent.publication.service import PublicationService
 from tests.support.audit_return import bind
 from tests.test_trusted_publication_pipeline import claim, requirement, snapshot, draft, text_part, outcomes
 from tests.test_trusted_publication_semantics import engine
@@ -69,12 +69,28 @@ def test_coverage_cannot_depend_on_rejected_missing_background_or_cyclic_support
     req = dict(requirement(claims=['total'], purposes=['interpretation']), source_request='解释当前总额')
     host = snapshot(requirements=[req], claims=[claim(),claim('context_only',999)])
     seen = []
-    answer = PublicationService(host, auditor=fixed_review(seen, ['accept','reject'], fault=fault)).publish(
+    answer = PublicationService(host, auditor=fixed_review(seen, ['accept','reject'], coverage='reject')).publish(
         draft(host,[text_part('已核解释。', refs=['total']), text_part('拒绝的可选内容。',refs=['total'])])).as_dict()
     assert outcomes(answer)['r1']['status'] == 'partial'
     assert 'context_only' not in seen[0]['parts'][-1]['support_refs']
-    expected = 'audit_return_schema' if fault in {'self', 'foreign', 'background'} else 'audit_support'
-    assert any(i['code'] == expected for i in answer['issues'])
+    # Source selection is now host-owned. Challenge that owner's unchanged
+    # result-support guard directly; no fixture may silently drop an obsolete
+    # model field and call the original source fault exercised.
+    from data_agent.agent.publication.audit import require_obligation_checks
+    from data_agent.agent.publication.contracts import ContractError
+    q = seen[0]; root = deepcopy(next(p for p in q['parts'] if p['kind']=='request'))
+    root.pop('unsettled_ranges', None)
+    parts = {p['part_id']:p for p in q['parts']}
+    good, bad = [p for p in q['parts'] if p['kind']=='text']
+    decisions = {good['part_id']:{'disposition':'accept'}, bad['part_id']:{'disposition':'reject'}}
+    chosen = {'rejected':bad['part_id'], 'self':root['part_id'], 'foreign':'other_session_part',
+              'background':'context_only', 'requirement_only':'r1'}[fault]
+    check = {'source':{'start':0,'end':len(root['text'])}, 'kind':'result',
+             'outcome':'satisfied', 'support_refs':['total']}
+    require_obligation_checks(q, root, {'disposition':'accept','obligation_checks':[check]}, parts, decisions)
+    with pytest.raises(ContractError):
+        require_obligation_checks(q, root, {'disposition':'accept',
+            'obligation_checks':[{**check,'support_refs':[chosen]}]}, parts, decisions)
     assert '已核解释。' in answer['body'] and '拒绝的可选内容。' not in answer['body']
 
 
@@ -99,10 +115,9 @@ def test_optional_bad_reference_does_not_poison_independent_completed_coverage()
 def test_actual_audit_sdk_limits_support_to_this_body_and_retains_quality_reason():
     from tests.support.audit_return import admit_review, review_parts
     from data_agent.agent.publication.audit import review_frame
-    from data_agent.agent.publication.historical_audit import json_review_schema, review_view
+    from data_agent.agent.publication.live_review import review_view, INSTRUCTIONS
     from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
-    from jsonschema import Draft7Validator
     req = dict(requirement(claims=['total'], purposes=['interpretation']), source_request='解释总额')
     host = snapshot(requirements=[req], claims=[claim()])
     captured=[]
@@ -116,23 +131,21 @@ def test_actual_audit_sdk_limits_support_to_this_body_and_retains_quality_reason
             dict(part_id=coverage['part_id'],disposition='accept',reason='保留正文覆盖原需求。',evidence_refs=[content['part_id']])])
         def transport(**kw):
             assert kw['response_format']=={'type':'json_object'} and 'tools' not in kw
-            schema=json.loads(kw['messages'][-1]['content'])['response_contract'];Draft7Validator.check_schema(schema)
-            Draft7Validator(schema).validate(wire)
-            wrong=deepcopy(wire);wrong['coverage']['request']['evidence_refs']={'other_session_part':True}
-            assert list(Draft7Validator(schema).iter_errors(wrong))
+            view=json.loads(kw['messages'][-1]['content'])
+            assert 'response_contract' not in view and view['parts']['part_0']['text']==content['text']
+            wrong=deepcopy(wire);wrong['decisions']['part_0']['evidence_refs']={'other_session_part':True}
+            refused,status=review_parts(request,lambda actual:bind(actual,wrong))
+            assert status!='reviewed' and refused[content['part_id']]['issue']['code']=='invalid_fields'
             return NS(choices=[NS(message=NS(content=encode(wire),tool_calls=[]),finish_reason='stop')])
         client=LLMClient(model_id='private/retained-offline',max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
         frame=review_frame(request)
         with bind_request_purpose('publication_review'),bind_request_frame(frame):
-            response=client.chat_once([{'role':'user','content':encode(review_view(request))}],system='审核数据相关开放片段',response_format={'type':'json_object'})
+            response=client.chat_once([{'role':'user','content':encode(review_view(request))}],system=INSTRUCTIONS,response_format={'type':'json_object'})
         bound=admit_review(request,response,expected_frame=frame)
         decisions,status=review_parts(request,lambda _:bound)
         assert status=='reviewed'
-        units = decisions[content['part_id']]['units']
-        assert ''.join(unit['text'] for unit in units) == content['text']
-        assert all(unit['decision']['disposition'] == 'accept'
-                   and unit['text_origin']['parent_part_id'] == content['part_id'] for unit in units)
-        accepted_units.extend(unit['part_id'] for unit in units)
+        assert decisions[content['part_id']]['disposition']=='accept'
+        accepted_units.append(content['part_id'])
         assert decisions[coverage['part_id']]['evidence_refs'] == accepted_units
         return bound
     answer=PublicationService(host,auditor=reviewer).publish(draft(host,[text_part('当前总额的解释。',refs=['total'])])).as_dict()

@@ -12,7 +12,7 @@ from tests.test_trusted_publication_runtime import request,draft
 from tests.test_scenario_envelope_and_disclosure import scope,_publish
 from tests.test_r2_measurement_confirmation import setup_actual
 from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
-from tests.support.audit_return import HistoricalPublicationService as PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 
 
@@ -191,11 +191,17 @@ def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(en
         assert row['parameters'] == fits[row['family']]['parameters']
     assert next((r['value'] for r in result['scenarios'] if r['family'] == 'logarithmic')) < 0
     host = snapshot_for_turn(loop)
+    from tests.support.publication_runtime import _NativeProductModel
+    reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=True)
+    loop.auxiliary_llm_client = reviewer
     body, error = publish(loop, draft(host))
     assert error is None
     assert '未验证参数情景' in body and 'exponential' in body and ('logarithmic' in body) and ('power' in body)
     assert '单位未知' in body and '30' in body and ('%' not in body)
-    assert loop._accepted_answer['requirement_outcomes'][0]['status'] == 'answered'
+    assert loop._accepted_answer['requirement_outcomes'][0]['status'] == 'answered', {
+        'outcomes':loop._accepted_answer['requirement_outcomes'], 'issues':loop._accepted_answer['issues'],
+        'requests':[t for t in loop._accepted_answer['render_trace'] if t['kind']=='request'],
+        'review':reviewer.audit_requests}
     owned = host.as_dict()['requirements'][0]['claim_ids']
     assert len(owned) == 1 and next((c for c in host.as_dict()['claims'] if c['id'] == owned[0]))['value'] == result['scenarios']
     assert commit(loop, {'role': 'assistant'}, body) is None

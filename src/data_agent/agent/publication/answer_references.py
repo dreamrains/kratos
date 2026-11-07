@@ -17,6 +17,7 @@ from .numeric_literals import literal_spec
 
 _FILE = re.compile(r'(?<![\w.\-])[\w\-]+(?:\.[\w\-]+)*\.(?:csv|tsv|xlsx?|json|parquet)(?![A-Za-z0-9_.])', re.I)
 _DATE = re.compile(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)')
+_VERSION = re.compile(r'(?<![A-Za-z0-9_])v\d+(?:\.\d+){0,3}(?![A-Za-z0-9_.])')
 _DAY = re.compile(r'(?<![A-Za-z0-9_])D\d+(?![A-Za-z0-9_])')
 _MARKER = re.compile(r'(?m)(?:^|(?<=[。；;：:]))[ \t]*(?:(\d+)(?=[、)）]|\. )|[（(](\d+)[）)])')
 
@@ -83,7 +84,7 @@ def source_version_labels(claim):
             if isinstance(identity.get('version_id'), str) and identity['version_id']}
 
 
-def build_reference_catalog(claims, product_slots=None, requirements=(), source_labels=()):
+def build_reference_catalog(claims, product_slots=None, requirements=(), source_labels=(), rule_context=None):
     """Build stable handles; never infer a measurement from labels or prose.
 
     Product slots annotate existing ownership only.  Selection remains explicit,
@@ -179,7 +180,20 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
         original = requirement if isinstance(requirement, str) else requirement.get('source_request', requirement.get('original_text', ''))
         if not isinstance(original, str):
             _fail('catalog', '原请求标签来源不是文本。')
+        if isinstance(requirement, dict):
+            from .numeric_literals import numeric_atoms
+            for atom in numeric_atoms(original):
+                if atom.get('parse_error'):
+                    continue
+                identity = [requirement['id'], digest(original), atom['source']]
+                catalog[_handle('request_literal', identity)] = {
+                    'kind': 'request_literal', 'requirement_id': requirement['id'],
+                    'source_turn': requirement.get('source_turn'), 'source': atom['source'],
+                    'text': atom['literal'], 'source_text': original,
+                    'source_sha256': digest(original),
+                    'authority': 'original_user_literal_only_not_result_or_data_unit'}
         labels.update(('identifier', m.group()) for m in _FILE.finditer(original))
+        labels.update(('version', m.group()) for m in _VERSION.finditer(original))
         add_dates(original)
         if isinstance(requirement, dict) and isinstance(requirement.get('necessary_scope'), dict):
             necessary = requirement['necessary_scope']
@@ -205,17 +219,23 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
     for kind, label in sorted(labels):
         catalog[_handle(kind, [kind, label])] = {'kind': kind, 'text': label,
             'authority': 'label_only', 'text_sha256': digest(label)}
+    from .review_rules import rule_catalog
+    for key, rule in rule_catalog({'rule_context': rule_context or {}}).items():
+        identity = {'rule_id': key, 'rule': rule}
+        catalog[_handle('rule', identity)] = {'kind': 'rule', 'rule_id': key,
+            'value': rule['value'], 'unit': rule['unit'], 'rule': deepcopy(rule),
+            'rule_sha256': digest(encode(rule)), 'authority': rule['authority']}
     return catalog
 
 
 def public_reference_catalog(catalog):
     """Do not repeat complete claims, basis or source proofs in model input."""
     keys = {'kind', 'claim_id', 'path', 'value', 'unit', 'coordinate', 'text', 'product_slots',
-            'producer_role', 'requirement_id', 'source_turn', 'scope_sha256'}
+            'producer_role', 'requirement_id', 'source_turn', 'scope_sha256', 'rule_id', 'authority', 'source'}
     result = {key: {k: deepcopy(v) for k, v in row.items() if k in keys}
               for key, row in catalog.items()}
     for key, row in catalog.items():
-        if row['kind'] in {'identifier', 'date', 'coordinate'}:
+        if row['kind'] in {'identifier', 'date', 'version', 'coordinate'}:
             result[key]['display_styles'] = ['coordinate' if row['kind'] == 'coordinate' else 'label']
         if row['kind'] != 'quantity':
             continue
@@ -247,7 +267,8 @@ def reference_slots(catalog):
     the catalog changes. Extend the digest when two offered slots collide.
     """
     prefixes = {'quantity': 'q', 'coordinate': 'x', 'date': 'd',
-                'identifier': 'i', 'window_record': 'w', 'confirmed_scope': 's'}
+                'identifier': 'i', 'window_record': 'w', 'confirmed_scope': 's', 'rule': 'r',
+                'request_literal': 'u', 'version': 'v'}
     slots = {}
     for ref, row in sorted(catalog.items()):
         prefix = prefixes[row['kind']]
@@ -285,17 +306,20 @@ def compact_terminal_reference_view(view):
               and (field != 'display_styles' or value != ['raw'])
               and (field != 'expression_operations' or value != ['raw', 'negate', 'abs'])}
         for key, row in view.items()
-        if row['kind'] in {'quantity', 'coordinate', 'date', 'identifier'}
+        if row['kind'] in {'quantity', 'coordinate', 'date', 'identifier', 'version', 'rule', 'request_literal'}
     }
 
 
 def run_schema():
+    from .illustrations import schema as example_schema
     ref = {'type': 'string', 'minLength': 1, 'maxLength': 128}
     display = {'oneOf': [{'enum': ['raw', 'label', 'coordinate']},
         {'type': 'object', 'additionalProperties': False, 'required': ['style', 'decimals'],
          'properties': {'style': {'enum': ['raw', 'percent', 'percentage_points']},
                         'decimals': {'type': 'integer', 'minimum': 0, 'maximum': 8}}}]}
     return {'type': 'array', 'minItems': 1, 'maxItems': 256, 'items': {'oneOf': [
+        {'type': 'object', 'additionalProperties': False, 'required': ['example'],
+         'properties': {'example': example_schema()}},
         {'type': 'object', 'additionalProperties': False, 'required': ['text'],
          'properties': {'text': {'type': 'string', 'minLength': 1, 'maxLength': 128000}}},
         {'type': 'object', 'additionalProperties': False, 'required': ['ref'],
@@ -393,6 +417,10 @@ def _render_evaluated(evaluated, style, decimals):
 
 
 def _compile_run(run, catalog):
+    if 'example' in run:
+        from .illustrations import compile_example
+        literal, proof = compile_example(run['example'])
+        return literal, 'example', proof, [], []
     if 'expression' in run:
         style, decimals = _display(run.get('display'))
         if decimals is None or style not in {'raw', 'percent', 'percentage_points'}:
@@ -401,15 +429,33 @@ def _compile_run(run, catalog):
         literal, assertion = _render_evaluated(evaluated, style, decimals)
         return literal, 'expression', _expression_proof(run, evaluated, assertion), [r['claim_id'] for r in evaluated['bindings']], []
     row = _lookup(catalog, run['ref'])
-    style, decimals = _display(run.get('display'), 'label' if row['kind'] in {'identifier', 'date'} else 'raw')
-    if row['kind'] in {'identifier', 'date'}:
+    style, decimals = _display(run.get('display'), 'label' if row['kind'] in {'identifier', 'date', 'version'} else 'raw')
+    if row['kind'] == 'request_literal':
+        if style != 'raw' or decimals is not None:
+            _fail('kind', '原用户数量只能保原字面；不能授予数据尺度或改写为新规则。')
+        return row['text'], 'request_literal', deepcopy(row), [], []
+    if row['kind'] == 'rule':
+        from .review_rules import verify_rule_literal
+        from .numeric_literals import numeric_atoms
+        if style not in {'raw', 'percent'}:
+            _fail('kind', '规范不能充当来源标签、数据尺度或坐标。')
+        value = _number(row['value'])
+        if style == 'percent' and row['unit'] in {'alpha', 'probability', 'proportion', 'fraction', 'ratio'}:
+            value *= 100
+        literal, _ = _format(value, decimals, style)
+        verify_rule_literal(row['rule'], numeric_atoms(literal)[0])
+        return literal, 'rule', deepcopy(row), [], []
+    if row['kind'] in {'identifier', 'date', 'version'}:
         if style != 'label' or decimals is not None:
             _fail('kind', '来源标签不能作为数量或单位使用。')
         return row['text'], row['kind'], deepcopy(row), [], []
     if row['kind'] == 'coordinate':
-        if style not in {'raw', 'coordinate'} or decimals is not None:
+        if style not in {'raw', 'coordinate'}:
             _fail('kind', '坐标引用不能作为测量值或变换单位。')
-        literal, _ = _format(_number(row['value']), None, 'raw')
+        value = _number(row['value'])
+        literal, rounded = _format(value, decimals, 'raw')
+        if rounded != value:
+            _fail('precision', '坐标显示不能改变原坐标。')
         return literal, 'coordinate', {k: deepcopy(v) for k, v in row.items() if k != '_claim'}, [row['claim_id']], []
     if row['kind'] != 'quantity' or style not in {'raw', 'percent'}:
         _fail('kind', '数量显示类型不符。')
@@ -479,7 +525,8 @@ def part_reference_catalog(request, part):
     requirements = [r for r in request['requirements'] if r['id'] in part['requirement_ids'] and not r.get('withdrawn')]
     versions = {value for claim in claims
                 for value in request.get('claim_source_labels', {}).get(claim['id'], [])}
-    return build_reference_catalog(claims, requirements=requirements, source_labels=versions)
+    return build_reference_catalog(claims, requirements=requirements, source_labels=versions,
+                                   rule_context=request.get('rule_context', {}))
 
 
 def validate_host_bindings(request, part):
@@ -615,7 +662,7 @@ def literal_roles(request, part):
     text, catalog = part['text'], part_reference_catalog(request, part)
     candidates = []
     for ref, row in catalog.items():
-        if row['kind'] not in {'identifier', 'date'}:
+        if row['kind'] not in {'identifier', 'date', 'version'}:
             continue
         label = row['text']
         for match in re.finditer(re.escape(label), text):

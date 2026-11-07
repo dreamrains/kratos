@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_publication_audit_view import host_reviews
 from tests.test_single_review_v8 import request, operands
 from data_agent.agent.publication.answer_references import part_reference_catalog, verify_literal
 
@@ -103,7 +104,7 @@ def _saved(cfg, sid):
     return saved, answer
 
 
-def test_normal_http_native_short_continuation_preserves_real_products_cold_and_export(engine, monkeypatch, tmp_path):
+def test_normal_http_native_short_continuation_preserves_real_products_cold_and_export(engine, monkeypatch, tmp_path, host_reviews):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_export
     from data_agent.agent.publication import runtime
@@ -211,10 +212,10 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         inherited_trace = next(t for t in answer['render_trace'] if t['kind'] == 'inherited_requirement' and t['ref'] == owner)
         assert inherited_trace['disposition'] == 'accepted' and inherited_trace['inherited_answer'] == inherited
         assert inherited_trace['start'] is None and inherited_trace['end'] is None and inherited_trace['rendered_text'] is None
-        public_owner = next(r for r in reviewer.audit_requests[-1]['requirements'] if r['id'] == owner)
-        assert public_owner['inherited_answer']['answer_id'] == first_answer['answer_id']
+        public_owner = next(r for r in host_reviews[-1]['requirements'] if r['id'] == owner)
+        assert public_owner['inherited_answer']['answer_ref']['answer_id'] == first_answer['answer_id']
         assert public_owner['inherited_answer']['outcome'] == first_outcome
-        assert all(owner not in p['requirement_ids'] for p in reviewer.audit_requests[-1]['parts'] if p.get('request_root'))
+        assert all(owner not in p['requirement_ids'] for p in host_reviews[-1]['parts'] if p.get('request_root'))
         assert first_path.read_bytes() == first_bytes
         assert runtime.read_answer(sid, first_ref) == first_answer
         assert follow.calls == ['continue_analysis']
@@ -229,6 +230,36 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
 
 
 from data_agent.agent.publication.contracts import digest
+
+
+def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
+    from tests.support.publication_runtime import _NativeProductModel
+    from data_agent.agent.publication.runtime import read_answer
+    loop, _ = engine
+    from tests.test_native_business_contracts import seed
+    seed(loop)
+    first = _NativeProductModel('', 'orders', 'describe_dataset',
+        {'name':'orders','record_count':True,'sum_columns':['amount']}, [],
+        expected_result_available=True)
+    loop.client = first
+    loop.auxiliary_llm_client = first
+    loop.run_turn_structured('报告orders记录数与amount合计，保留单位未知与观察限制。')
+    owner = loop.context.analysis_state.active_business_requirement_id
+    old_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    old = read_answer(loop.session_id, old_ref)
+    assert owner and all(row['status']=='answered' for row in old['requirement_outcomes'])
+    follow = _NativeProductModel('', None, None, {}, [], expected_result_available=True,
+        preparatory_calls=[('continue_analysis', {'task_id':owner})])
+    loop.client = follow
+    loop.auxiliary_llm_client = follow
+    loop.run_turn_structured('好的，继续；还要交付尚未观察的未来月份结果。')
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    current = next(r for r in answer['source_snapshot']['requirements'] if r['id']!=owner and r.get('request_root'))
+    outcome = next(r for r in answer['requirement_outcomes'] if r['requirement_id']==current['id'])
+    assert outcome['status']!='answered'
+    assert not any(t['kind']=='continuation' and t['ref']==current['id'] for t in answer['render_trace'])
+    assert follow.calls==['continue_analysis']
+    assert read_answer(loop.session_id, old_ref)==old
 
 
 def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_reset(engine, tmp_path):

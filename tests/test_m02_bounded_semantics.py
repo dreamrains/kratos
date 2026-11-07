@@ -189,7 +189,9 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_expor
                                and isinstance(c['value'],list) and c['value']
                                and isinstance(c['value'][0],dict) and 'y' in c['value'][0]]
                     assert [point['y'] for point in series['value']] == VALUES
-                decisions[slot]={'disposition':'accept' if keep else 'gap',
+                # Deliberately challenge the numeric guard with the unknown
+                # scale claim; a semantic gap alone cannot witness that guard.
+                decisions[slot]={'disposition':'accept' if keep or prose == BAD_SCALE else 'gap',
                     'reason':'保留真实无量纲比率、已确认尺度的下降与条件验证；不授予未知尺度或虚构成熟门槛。'}
             return Response(text=encode({'command':'submit_review','decisions':decisions}))
     reviewer=Reviewer('',name,'curve_fitting',args,[])

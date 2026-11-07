@@ -103,6 +103,19 @@ class PublicationService:
         for si,section in enumerate(draft['sections']):
             parts=[]
             for pi,part in enumerate(section['parts']):
+                if part.get('kind') == 'text' and 'runs' in part:
+                    try:
+                        from .answer_references import build_reference_catalog, compile_runs
+                        compiled = compile_runs(part['runs'], build_reference_catalog(
+                            [claims[ref] for ref in part.get('claim_refs', []) if ref in claims],
+                            requirements=[requirements[rid] for rid in section['requirement_ids'] if rid in requirements],
+                            rule_context=self.rule_context))
+                        part = {key: value for key, value in part.items() if key != 'runs'}
+                        part.update(text=compiled['text'], host_bindings=compiled['host_bindings'],
+                                    inline_claim_refs=compiled['selected_claim_refs'])
+                    except ContractError as exc:
+                        parts.append({'kind': 'invalid', 'code': exc.code, 'reason': str(exc)})
+                        continue
                 if part.get('kind')=='text' and 'text_units' in part:
                     try:spans=text_unit_spans(part['text'],part['text_units'])
                     except ContractError as exc:
@@ -209,6 +222,18 @@ class PublicationService:
         prior_products = {rid: req.get('prior_delivery', {}).get('products', {}) for rid, req in active.items()}
         prior_refs = {rid: {ref for ids in products.values() for ref in ids}
                       for rid, products in prior_products.items()}
+        inherited_continuations = {}
+        from .continuation_view import bare_continuation
+        for rid, req in active.items():
+            action = req.get('business_request', {})
+            prior = active.get(action.get('owner_id'), {})
+            inherited = prior.get('inherited_answer')
+            if (action.get('action') == 'continue_analysis' and inherited
+                    and bare_continuation(req.get('source_request', ''))
+                    and action.get('arguments', {}).get('task_id') == prior.get('id')
+                    and inherited['requirement_id'] == prior['id']
+                    and inherited['outcome']['status'] == 'answered'):
+                inherited_continuations[rid] = inherited
         deferred = {cid for rid, req in active.items() if prior_refs[rid]
                     for cid in req.get('context_claim_ids', req['claim_ids'])}
         needed_now = {cid for part in open_parts for cid in part['claim_refs']}
@@ -310,9 +335,16 @@ class PublicationService:
                     continue
                 remainder = part.get('unsettled_ranges') or []
                 available = set().union(*(set(products_by_owner.get(rid, ())) | prior_refs[rid] for rid in owners)) if owners else set()
-                available.update(ref for rid in owners for baseline in active[rid].get('business_answer_baselines', ())
-                                 for entry in baseline.get('published_products', ()) for ref in (entry.get('ref'),)
-                                 if entry.get('kind') in ('claim', 'artifact', 'effect'))
+                for rid in owners:
+                    inherited = inherited_continuations.get(rid)
+                    if inherited:
+                        # This exact AA has already passed the current runtime
+                        # identity/source/method/product fences. Historical
+                        # business summaries never enter this authority path.
+                        available.update(entry['ref'] for entry in inherited['products']
+                            if entry['kind'] in ('claim', 'artifact', 'effect'))
+                        part['claim_refs'] = list(dict.fromkeys(part['claim_refs'] +
+                            [entry['ref'] for entry in inherited['products'] if entry['kind'] == 'claim']))
                 expected = [ref for rid in owners for ref in active[rid].get('display_product_refs', ())]
                 if (available
                         and all(duty.get('kind') not in ('result', 'operation') for duty in remainder)
@@ -386,7 +418,7 @@ class PublicationService:
                 from .answer_references import validate_host_bindings
                 part['host_bindings'] = deepcopy(decision['host_bindings'])
                 validated = validate_host_bindings({'claims': list(claims.values()),
-                    'requirements': list(active.values())}, part)
+                    'requirements': list(active.values()), 'rule_context': self.rule_context}, part)
                 part['inline_claim_refs'] = inline_products(validated, part['requirement_ids'])
         render_context_ids = {cid for r in active.values() for cid in r["claim_ids"] + r.get("context_claim_ids", [])}
         render_context = [c for cid, c in claims.items() if cid in render_context_ids]
@@ -592,7 +624,8 @@ class PublicationService:
                 fulfilled = (any(claims[cid]["value"] is not None for cid in set(req["claim_ids"]) & published_claims)
                              or bool(set(req["artifact_ids"]) & published_artifacts)
                              or bool(set(req.get("effect_ids",[])) & published_effects)
-                             or bool(delivered_purposes[rid]) or own_context or own_hypothesis or bool(prior_refs[rid]))
+                             or bool(delivered_purposes[rid]) or own_context or own_hypothesis or bool(prior_refs[rid])
+                             or bool(inherited_continuations.get(rid, {}).get('products')))
                 gap = req["gap"]
                 if gap is None and reviewed_source_gaps[rid]:
                     gap={'status':'evidence_insufficient',
@@ -601,6 +634,15 @@ class PublicationService:
                 complete = bool(fulfilled) and not (gap or missing_claims or missing_artifacts or missing_effects or missing_purposes or coverage_gaps[rid] or unbound_issue)
                 if complete:
                     status,reason = "answered",""
+                    if rid in inherited_continuations and not renderer.body:
+                        # A verified readback still needs a visible, immutable
+                        # reply to persist/export. Do not republish old detail
+                        # or imply any new calculation or product was made.
+                        inherited = inherited_continuations[rid]
+                        renderer.add('已保留上一答复的已核结果，本轮没有新增结果。',
+                            part_id='continuation:'+rid, kind='continuation', ref=rid,
+                            requirement_ids=[rid], reason='准确原接受对象已通过当前继承核验。')
+                        renderer.trace[-1]['answer_ref'] = deepcopy(inherited['answer_ref'])
                 else:
                     reasons = [gap["reason"]] if gap else []
                     if unbound_issue: reasons.extend(i['reason'] for i in issues if not i.get('requirement_ids'))

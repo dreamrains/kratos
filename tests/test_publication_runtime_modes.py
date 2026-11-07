@@ -23,7 +23,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
     from data_agent.agent.publication.requirements import record_execution_targets
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     monkeypatch.setattr(go.Figure, "to_image", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("offline static unavailable")))
     loop, _ = engine
     material = json.loads(Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m03_delivery_collection"]
@@ -87,7 +87,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
 @pytest.mark.parametrize("scope", ["current", "other_dataset", "wrong_window"])
 def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, scope):
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     import pandas as pd
     loop, _ = engine
     bounds={"datasets":["orders"],"metrics":["amount"]}
@@ -104,7 +104,7 @@ def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, s
     calls = []
     def audit(payload):
         calls.append(payload)
-        assert [r['text'] for r in payload['shared_user_requests']]==['请评估预测缺口并解释当前观察']
+        assert {r['source_request'] for r in payload['requirements']}=={'请评估预测缺口并解释当前观察'}
         decisions=[{'part_id':p['part_id'],
             'disposition':'accept' if p['kind']=='text' else 'reject',
             'reason':'当前观察可解释缺口，不能授权预测',
@@ -120,16 +120,18 @@ def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, s
         assert answer["requirement_outcomes"][0]["status"] == "partial"
         assert calls[0]["claims"][0]["value"] == 12
     else:
-        # C12 still reviews the original unfulfilled request once. The old
-        # zero-call assertion is retained as zero eligible explanatory parts.
-        assert len(calls)==1 and not any(p['kind']=='text' for p in calls[0]['parts'])
-        assert not calls[0]['claims'] and "当前观察只描述样本" not in answer["body"]
+        # No source-eligible open segment remains. The live host refuses it
+        # before dispatch; a model can no longer manufacture coverage for an
+        # unavailable forecast using another dataset/window's observation.
+        assert calls == [] and answer['audit_status']=='incomplete'
+        assert not any(t['kind']=='text' and t['disposition']=='accepted' for t in answer['render_trace'])
+        assert "当前观察只描述样本" not in answer["body"]
 
 
 @pytest.mark.parametrize("purpose", ["knowledge", "interpretation", "limitation", "conditional_action"])
 def test_pure_consultation_can_deliver_professional_roles_without_data_execution(engine, purpose):
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop, _ = engine
     request(loop, "请说明如何设计促销分析方案及其限制", kind="knowledge")
     snap = snapshot_for_turn(loop); req = snap.as_dict()["requirements"][0]
@@ -137,7 +139,7 @@ def test_pure_consultation_can_deliver_professional_roles_without_data_execution
     calls=[]
     def audit(payload):
         calls.append(payload)
-        assert [r['text'] for r in payload['shared_user_requests']]==['请说明如何设计促销分析方案及其限制']
+        assert {r['source_request'] for r in payload['requirements']}=={'请说明如何设计促销分析方案及其限制'}
         assert not payload['claims'] and not payload['answer_context']['effects']
         assert any(p.get('purpose')==purpose and '观察关联不证明因果' in p['text'] for p in payload['parts'])
         return _bind_review(payload,_review_document(payload,[{
@@ -157,7 +159,7 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
     from data_agent.agent.confirmation.runtime import build_action_registry, build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from data_agent.session.history import load_canonical_history
     from tests.test_scoped_workspace import _stage3c0b_task
     from data_agent.session.task_manager import task_manager
@@ -199,7 +201,7 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
     calls=[]
     def audit(payload):
         calls.append(payload)
-        assert material['user_input'] in [r['text'] for r in payload['shared_user_requests']]
+        assert material['user_input'] in [r['source_request'] for r in payload['requirements']]
         assert [c['value'] for c in payload['claims'] if c.get('target',{}).get('statistic')=='accounting_net']==[c['value'] for c in facts]
         net_ids={c['id'] for c in payload['claims'] if c.get('target',{}).get('statistic')=='accounting_net'}
         decisions=[]
@@ -212,10 +214,12 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
                 'evidence_refs':list(supported) or part.get('support_refs') or part['requirement_ids']+part.get('claim_refs',[])})
         return _bind_review(payload,_review_document(payload,decisions))
     answer = PublicationService(snap,auditor=audit).publish(draft(snap)).as_dict()
-    assert len(calls)==1 and answer['audit_status']=='reviewed'
     if fault and fault != "stale_prior_derive":
+        assert calls == [] and answer['audit_status']=='incomplete'
         assert not facts and answer["requirement_outcomes"][0]["status"] != "answered"
+        assert not any(t['kind']=='request' and t['disposition']=='accepted' for t in answer['render_trace'])
     else:
+        assert len(calls)==1 and answer['audit_status']=='reviewed'
         assert len(facts) == 1 and facts[0]["value"] == "86"
         assert facts[0]["unit"] is None and "因果" in " ".join(facts[0]["limitations"])
         assert {p["tool_name"] for p in facts[0]["basis_refs"]} == {"derive_field", "transform_data"}
