@@ -1,4 +1,11 @@
-"""Single-review boundaries for host references and unchanged free prose."""
+"""Single-review boundaries for host references and unchanged free prose.
+
+v6 migration (P4): verdicts are authored per segment on the scoped
+request; the model-side unit partition and quantity-choice channels are
+retired. Binding boundaries are witnessed on their live owners
+(bind_free_literals/quantity_atoms/literal_roles/compile_runs); sliced
+span rebinding keeps its coverage in test_answer_references.
+"""
 from copy import deepcopy
 
 import pytest
@@ -6,13 +13,10 @@ import pytest
 from data_agent.agent.publication.answer_references import (
     compile_runs, part_reference_catalog,
 )
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, reference_slots
-from tests.support.audit_return import admit_review, review_parts
-from data_agent.agent.publication.historical_audit import audit_tool_definition, review_view
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+from tests.support.audit_return import review_parts
 from data_agent.agent.publication.contracts import ContractError, digest, encode
-from data_agent.agent.publication.historical_review_contract import RETURN_SCHEMA
 from data_agent.agent.publication.review_contract import quantity_atoms
-from data_agent.llm.client import Response
 from tests.support.audit_return import bind as bind_review
 
 
@@ -44,56 +48,43 @@ def handle(q, path, *, kind='quantity'):
                 if row['kind'] == kind and row.get('path') == path)
 
 
-def bind(q, runs):
-    compiled = compile_runs(runs, part_reference_catalog(q, q['parts'][0]))
-    q['parts'][0].update(text=compiled['text'], host_bindings=compiled['host_bindings'])
+def bind(q, runs, *, index=0):
+    compiled = compile_runs(runs, part_reference_catalog(q, q['parts'][index]))
+    q['parts'][index].update(text=compiled['text'], host_bindings=compiled['host_bindings'])
     return q
 
 
-def refs(q, *ids):
-    return {slot: True for slot, identity in reference_slots(q).items() if identity in ids}
+def scoped(q, *, nodes=()):
+    from data_agent.agent.publication.live_review import scoped_request
+    return scoped_request(dict(q, answer_context={'nodes': list(nodes)}))
 
 
-def row(q, **extra):
-    return {'disposition': 'accept', 'reason': 'Independent original-contract witness.',
-            'evidence_refs': refs(q, 'r'), 'professional_checks': [], **extra}
-
-
-def evaluate(q, decision, *, result=False, support_unit=None):
+def evaluate(q, verdicts):
+    """Author v6 verdicts per segment slot; the host owns evidence/settlement."""
+    from tests.support.audit_return import document
     calls = []
-    coverage = ({'request': {'disposition': 'accept', 'reason': 'Complete required scalar is actually retained.',
-                  'obligation_checks': [{'source': {'quote': q['parts'][-1]['text']}, 'kind': 'result',
-                      'outcome': 'satisfied', 'support_refs': refs(q, 'p'), 'reason': 'Actual published result.'}]}}
-                if result else {})
-    if support_unit is not None:
-        check = coverage['request']['obligation_checks'][0]
-        check['support_refs'] = {}
-        check['support_units'] = [{'part': 'part_0', 'unit': support_unit}]
-
     def reviewer(actual):
-        from tests.support.review_contract_author import current_text_wire, current_coverage_wire
         calls.append(deepcopy(actual))
-        authored=current_text_wire(actual,actual['parts'][0],decision)
-        return bind_review(actual, {'command': 'submit_review', 'decisions': {'part_0': authored},
-            'coverage': {key:current_coverage_wire(actual['parts'][-1],value) for key,value in coverage.items()}})
+        rows = [dict(part_id=pid, disposition=value) if isinstance(value, str)
+                else dict(part_id=pid, **value)
+                for pid, value in verdicts.items()]
+        return bind_review(actual, document(actual, rows))
+    result, status = review_parts(q, reviewer)
+    assert len(calls) == 1
+    return result, status
 
-    decisions, status = review_parts(q, reviewer)
-    assert len(calls) == 1 and calls[0] == q
-    return decisions, status
 
-
-def test_exact_host_reference_remains_in_single_semantic_review_without_second_numeric_return():
+def test_exact_host_reference_survives_verdicts_without_a_second_numeric_return():
     q = request()
     bind(q, [{'text': '原值为'}, {'ref': handle(q, [0, 'y'])}, {'text': '，尺度仍未知。'}])
-    view = review_view(q)
-    assert view['parts'][0]['quantity_atoms'] == []
-    schema = audit_tool_definition(q)['parameters']['properties']['decisions']['properties']['part_0']['oneOf'][0]
-    assert 'quantity_bindings' not in schema['properties'] and 'numeric_bindings' not in schema['properties']
-    decisions, status = evaluate(q, row(q))
-    assert status == 'reviewed' and decisions['p']['disposition'] == 'accept'
-    assert decisions['p']['professional_proofs'][0]['status'] == 'host_bound'
-    decisions, _ = evaluate(q, row(q, disposition='reject', reason='Meaning contradicts the source limitation.'))
-    assert decisions['p']['disposition'] == 'reject'
+    before = deepcopy(q['parts'][0]['host_bindings'])
+    q = scoped(q)
+    result, status = evaluate(q, {'p': 'accept'})
+    assert status == 'reviewed' and result['p']['disposition'] == 'accept'
+    assert [b['source'] for b in result['p']['host_bindings']] == [b['source'] for b in before]
+    assert result['p']['professional_proofs'][0]['status'] == 'host_bound'
+    result, _ = evaluate(q, {'p': {'disposition': 'gap', 'reason': 'Meaning contradicts the source limitation.'}})
+    assert result['p']['disposition'] == 'reject'
 
 
 def test_bound_value_does_not_exempt_an_unbound_quantity_in_the_same_text():
@@ -101,19 +92,22 @@ def test_bound_value_does_not_exempt_an_unbound_quantity_in_the_same_text():
     bind(q, [{'ref': handle(q, [0, 'y'])}, {'text': '=55%。'}])
     atoms = quantity_atoms(q, q['parts'][0])
     assert [a['literal'] for a in atoms] == ['55%']
-    decisions, status = evaluate(q, row(q, quantity_bindings=[]))
-    assert status != 'reviewed' and decisions['p']['issue']['code'] == 'audit_numeric_coverage'
+    result, status = evaluate(scoped(q), {'p': 'accept'})
+    assert status != 'reviewed' and result['p']['issue']['code'] == 'audit_numeric_coverage'
     assert q['parts'][0]['text'] == '0.55=55%。'
 
 
 def test_current_review_does_not_accept_the_retired_numeric_return_field():
-    q = request('无需新增数值。')
-    decisions, status = evaluate(q, row(q, numeric_bindings=[]))
-    assert status != 'reviewed' and decisions['p']['issue']['code'] == 'audit_return_schema'
+    q = scoped(request('无需新增数值。'))
+    raw = {'command': 'submit_review', 'decisions': {'part_0': {
+        'disposition': 'accept', 'reason': 'Fixed.', 'numeric_bindings': []}}}
+    result, status = review_parts(q, lambda actual: bind_review(actual, raw))
+    assert status != 'reviewed' and result['p']['disposition'] != 'accept'
 
 
 @pytest.mark.parametrize('fault', ['span', 'text', 'proof', 'foreign'])
 def test_model_or_stale_host_metadata_cannot_grant_numeric_exemption(fault):
+    from data_agent.agent.publication.live_review import review_view
     q = request()
     bind(q, [{'text': '值'}, {'ref': handle(q, [0, 'y'])}])
     bound = q['parts'][0]['host_bindings'][0]
@@ -127,40 +121,18 @@ def test_model_or_stale_host_metadata_cannot_grant_numeric_exemption(fault):
         q['requirements'][0]['claim_ids'] = []
         q['parts'][0]['claim_refs'] = []
     with pytest.raises(ContractError):
-        review_view(q)
+        review_view(scoped(q))
 
 
-def test_full_repeated_filename_date_and_list_syntax_leave_actual_quantity_unbound():
+def test_repeated_filename_date_and_list_syntax_leave_actual_quantity_unbound():
+    from data_agent.agent.publication.answer_references import literal_roles
+    from data_agent.agent.publication.review_contract import quantity_atoms as pending_atoms
     q = request('M02-retention.csv与M02-retention.csv，日期2026-01-02。\n1. 提升20%。')
-    view = review_view(q)['parts'][0]
-    assert [a['literal'] for a in view['quantity_atoms']] == ['20%']
-    labels = [r for r in view['literal_roles'] if r['literal'] == 'M02-retention.csv']
+    assert [a['literal'] for a in pending_atoms(q, q['parts'][0])] == ['20%']
+    labels = [r for r in literal_roles(q, q['parts'][0]) if r['literal'] == 'M02-retention.csv']
     assert len(labels) == 2 and labels[0]['source'] != labels[1]['source']
-    assert any(r['kind'] == 'date' and r['literal'] == '2026-01-02' for r in view['literal_roles'])
-    assert any(r['kind'] == 'list_marker' and r['literal'] == '1' for r in view['literal_roles'])
-
-
-def test_units_rebind_exact_host_spans_instead_of_copying_parent_proofs():
-    q = request()
-    bind(q, [{'text': '独立解释。原值'}, {'ref': handle(q, [0, 'y'])}, {'text': '。'}])
-    parent = deepcopy(q['parts'][0]['host_bindings'][0])
-    decisions, status = evaluate(q, {'units': [
-        dict(row(q), end_after='独立解释。', group=0), dict(row(q), end_after=None, group=1)]})
-    assert status == 'reviewed' and decisions['p']['disposition'] == 'accept'
-    first, second = decisions['p']['units']
-    assert first['host_bindings'] == []
-    bound = second['host_bindings'][0]
-    assert bound['source'] == {'start': 2, 'end': 6}
-    assert bound['text_sha256'] == digest(second['text']) != parent['text_sha256']
-    assert bound['proof'] == parent['proof'] and second['text'] == '原值0.55。'
-
-
-def test_split_cannot_create_a_list_marker_from_an_inline_unproved_quantity():
-    q = request('先说明，1. 项目。')
-    decisions, status = evaluate(q, {'units': [
-        dict(row(q), end_after='先说明，', group=0), dict(row(q), end_after=None, group=1)]})
-    assert status != 'reviewed'
-    assert decisions['p']['units'][1]['decision']['issue']['code'] == 'audit_numeric_coverage'
+    assert any(r['kind'] == 'date' and r['literal'] == '2026-01-02' for r in literal_roles(q, q['parts'][0]))
+    assert any(r['kind'] == 'list_marker' and r['literal'] == '1' for r in literal_roles(q, q['parts'][0]))
 
 
 def authored_slice(q, original, start, end):
@@ -171,126 +143,55 @@ def authored_slice(q, original, start, end):
 
 
 def test_author_partition_keeps_original_inline_quantity_role():
+    from data_agent.agent.publication.review_contract import quantity_atoms as pending_atoms
     original = '前文说明，1. 项目。'
     q = authored_slice(request(), original, original.index('1'), len(original))
-    view = review_view(q)['parts'][0]
-    assert view['literal_roles'] == []
-    assert [atom['literal'] for atom in view['quantity_atoms']] == ['1']
-    decisions, status = evaluate(q, row(q, quantity_bindings=[]))
-    assert status != 'reviewed' and decisions['p']['issue']['code'] == 'audit_numeric_coverage'
+    # The sliced child's leading enumeration stays a pending quantity, not an
+    # exempt role; accept without a binding is rejected.
+    assert [atom['literal'] for atom in pending_atoms(q, q['parts'][0])] == ['1']
+    result, status = evaluate(scoped(q), {'p': 'accept'})
+    assert status != 'reviewed' and result['p']['issue']['code'] == 'audit_numeric_coverage'
 
 
 @pytest.mark.parametrize('original,substring', [('原值0.55', '55'), ('M02-retention.csv', 'retention.csv')])
 def test_author_partition_cannot_cut_a_numeric_atom_or_full_source_label(original, substring):
+    from data_agent.agent.publication.review_contract import part_numeric_atoms
     q = authored_slice(request(), original, original.index(substring), len(original))
     with pytest.raises(ContractError) as exc:
-        review_view(q)
+        part_numeric_atoms(q, q['parts'][0])  # shared atom walker guards every cut
     assert exc.value.code == 'audit_literal_units'
 
 
-def test_review_partition_after_author_partition_preserves_original_syntax():
-    original = '父前缀。合法说明，1. 项目。'
-    q = authored_slice(request(), original, original.index('合法'), len(original))
-    decisions, status = evaluate(q, {'units': [
-        dict(row(q), end_after='合法说明，', group=0), dict(row(q), end_after=None, group=1)]})
-    assert status != 'reviewed'
-    assert decisions['p']['units'][0]['decision']['disposition'] == 'accept'
-    assert decisions['p']['units'][1]['decision']['issue']['code'] == 'audit_numeric_coverage'
-
-
-@pytest.mark.parametrize('scalar', [True, False])
-def test_only_retained_complete_scalar_reference_can_satisfy_result_obligation(scalar):
-    q = request(scalar=scalar, root=True)
-    bind(q, [{'text': '当前结果'}, {'ref': handle(q, [] if scalar else [0, 'y'])}, {'text': '。'}])
-    decisions, status = evaluate(q, row(q), result=True)
-    assert decisions['p']['disposition'] == 'accept'
-    if scalar:
-        assert status == 'reviewed' and decisions['root']['disposition'] == 'accept'
-    else:
-        assert status != 'reviewed' and decisions['root']['issue']['code'] == 'audit_obligation_result'
-
-
-def test_free_prose_reference_joins_the_same_host_binding_and_result_path():
-    q = request('实际标量7。', root=True)
-    q['claims'].append(request(scalar=True)['claims'][0])
-    q['requirements'][0]['claim_ids'].append('value')
-    q['parts'][0]['claim_refs'].append('value')
-    binding = {'token': 'n0', 'run': {'ref': handle(q, [])}}
-    decisions, status = evaluate(q, row(q, quantity_bindings=[binding]), result=True)
-    assert status == 'reviewed' and decisions['root']['disposition'] == 'accept'
-    bound, = decisions['p']['host_bindings']
-    assert bound['literal'] == '7' and bound['source'] == {'start': 4, 'end': 5}
-    assert bound['text_sha256'] == digest(q['parts'][0]['text'])
-    assert bound['proof']['claim_id'] == 'value' and bound['proof']['path'] == []
-
-
-def test_rejected_scalar_unit_cannot_support_the_retained_explanation_result():
-    q = request(scalar=True, root=True)
-    bind(q, [{'text': '合法解释。数值'}, {'ref': handle(q, [])}, {'text': '。'}])
-    decision = {'units': [dict(row(q), end_after='合法解释。', group=0),
-        dict(row(q, disposition='reject', reason='The numeric sentence has an invalid interpretation.'),
-             end_after=None, group=1)]}
-    decisions, status = evaluate(q, decision, result=True, support_unit=0)
-    assert decisions['p']['units'][0]['decision']['disposition'] == 'accept'
-    assert decisions['p']['units'][0]['host_bindings'] == []
-    assert decisions['p']['units'][1]['decision']['disposition'] == 'reject'
-    assert status != 'reviewed' and decisions['root']['issue']['code'] == 'audit_obligation_result'
-
-
-def test_ordinary_noncurve_prose_does_not_acquire_a_new_per_number_gate():
+def test_ordinary_prose_number_requires_binding_or_an_authored_fix():
+    # v6 boundary: an unbound number can no longer ride an accept as ordinary
+    # prose; the author fixes the wording or the segment stays a named gap.
     q = request('建议按3个步骤说明。', scalar=True)
-    atoms = quantity_atoms(q, q['parts'][0])
-    assert [(a['id'], a['literal'], a['number'], a['unit']) for a in atoms] == [('n0', '3', '3', 'raw')]
-    part = review_view(q)['parts'][0]
-    assert part['quantity_atoms'] == atoms and part['quantity_coverage'] == 'explicit_only'
-    # Optional numeric references do not impose a new proof of ordinary prose.
-    decisions, status = evaluate(q, row(q))
-    assert status == 'reviewed' and decisions['p']['disposition'] == 'accept'
-    assert decisions['p']['host_bindings'] == []
+    result, status = evaluate(scoped(q), {'p': 'accept'})
+    assert status != 'reviewed' and result['p']['issue']['code'] == 'audit_numeric_coverage'
+    result, status = evaluate(scoped(q), {'p': {'disposition': 'gap', 'reason': '建议数量未绑定。'}})
+    assert result['p']['disposition'] == 'reject'
 
 
-def test_free_percentage_point_expression_keeps_its_own_display_constraints():
-    from jsonschema import Draft7Validator
-    from data_agent.agent.publication.historical_review_contract import quantity_binding_schema
+def test_percentage_point_expression_keeps_its_constraints_at_the_expression_owner():
     q = request('变化45个百分点。')
     q['claims'][0]['target']['curve_scale_binding'] = {'unit': 'proportion'}
-    binding = {'token': 'n0', 'run': {
-        'expression': {'op': 'percentage_point_change',
-                       'inputs': [{'ref': handle(q, [6, 'y'])}, {'ref': handle(q, [0, 'y'])}]}}}
-    Draft7Validator(quantity_binding_schema(q, q['parts'][0])).validate([binding])
-    decisions, status = evaluate(q, row(q, quantity_bindings=[binding]))
-    assert status == 'reviewed' and decisions['p']['disposition'] == 'accept'
-    assert decisions['p']['host_bindings'][0]['literal'] == '45个百分点'
-    # A quantity cannot borrow the expression-only display, and removing the
-    # actual source scale still fails at the shared expression arithmetic owner.
-    invalid = deepcopy(binding)
-    invalid['run'] = {'ref': handle(q, [0, 'y']), 'display': {'style': 'percentage_points', 'decimals': 0}}
-    assert list(Draft7Validator(quantity_binding_schema(q, q['parts'][0])).iter_errors([invalid]))
+    compiled = compile_runs([{'text': '变化'}, {'expression': {'op': 'percentage_point_change',
+        'inputs': [{'ref': handle(q, [6, 'y'])}, {'ref': handle(q, [0, 'y'])}]},
+        'display': {'style': 'percentage_points', 'decimals': 0}}, {'text': '。'}],
+        part_reference_catalog(q, q['parts'][0]))
+    assert compiled['text'] == q['parts'][0]['text'] == compiled['text']
+    binding = compiled['host_bindings'][0]
+    assert binding['literal'] == '45个百分点' and binding['proof']['operation'] == 'percentage_point_change'
+    # A bare quantity cannot borrow the expression-only display style.
+    with pytest.raises(ContractError):
+        compile_runs([{'text': '变化'}, {'ref': handle(q, [0, 'y']),
+            'display': {'style': 'percentage_points', 'decimals': 0}}, {'text': '。'}],
+            part_reference_catalog(q, q['parts'][0]))
+    # Removing the actual source scale still fails at the shared arithmetic owner.
     q['claims'][0]['target'].pop('curve_scale_binding')
-    binding['run']['expression']['inputs'] = [{'ref': handle(q, [6, 'y'])}, {'ref': handle(q, [0, 'y'])}]
-    decisions, status = evaluate(q, row(q, quantity_bindings=[binding]))
-    assert status != 'reviewed' and decisions['p']['issue']['code'] == 'answer_reference_unit'
-    assert '百分点变化须有同一已核或完整明示假设尺度' in decisions['p']['issue']['reason']
-
-
-def test_host_unit_ranges_merge_without_rewriting_the_original_or_granting_candidates():
-    from data_agent.agent.publication.historical_review_contract import proposed_units
-    q = request('合法解释。原值0.55，尺度未知。')
-    before = deepcopy(q)
-    offered = proposed_units(q,q['parts'][0])
-    assert ''.join(u['text'] for u in offered) == q['parts'][0]['text']
-    source = {'first': offered[0]['id'], 'last': offered[-1]['id']}
-    selected = {'n0': {'run': {'ref': handle(q,[0,'y'])}}}
-    unit = {'source': source, 'group': 0, 'disposition': 'accept', 'reason': 'Original raw quantity and limitation.',
-            'semantic_sources': [], 'professional_checks': [], 'quantity_choices': selected}
-    def submit(actual, row):
-        return bind_review(actual,{'command':'submit_review','decisions':{'part_0':{'units':[row]}},'coverage':{}})
-    result,status=review_parts(q,lambda actual:submit(actual,unit))
-    assert status=='reviewed' and result['p']['disposition']=='accept'
-    assert ''.join(u['text'] for u in result['p']['units'])==q['parts'][0]['text']
-    assert result['p']['mechanical_sources']['claims']==['curve'] and result['p']['semantic_sources']==[]
-    unselected=deepcopy(unit)
-    unselected['quantity_choices']={}
-    result,status=review_parts(q,lambda actual:submit(actual,unselected))
-    assert status!='reviewed' and result['p']['issue']['code']=='audit_numeric_coverage'
-    assert q==before
+    with pytest.raises(ContractError) as exc:
+        compile_runs([{'text': '变化'}, {'expression': {'op': 'percentage_point_change',
+            'inputs': [{'ref': handle(q, [6, 'y'])}, {'ref': handle(q, [0, 'y'])}]},
+            'display': {'style': 'percentage_points', 'decimals': 0}}, {'text': '。'}],
+            part_reference_catalog(q, q['parts'][0]))
+    assert '百分点' in str(exc.value)
