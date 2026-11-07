@@ -322,7 +322,14 @@ class PublicationService:
         host_checks, review_requests = {}, []
         for part in request_parts:
             owners = [active[rid] for rid in part['requirement_ids']]
-            settled, remainder = (mechanical_settlements(owners[0], list(claims.values()),
+            inherited = [inherited_continuations.get(req['id']) for req in owners]
+            readback = (bool(owners) and all(inherited) and not part.get('retained_obligations')
+                and all(not req.get('open_purposes') and not req.get('gap')
+                        and not req.get('gap_context') and not req.get('pending_deliveries') for req in owners))
+            settled, remainder = ([{'source':{'start':0,'end':len(part['text'])},
+                'kind':'presentation','outcome':'satisfied',
+                'support_refs':list(dict.fromkeys(entry['ref'] for old in inherited for entry in old['products'])),
+                'reason':'同范围续问沿用已通过当前身份、来源及方法复核的准确正式答复，无新增交付义务。'}], []) if readback else (mechanical_settlements(owners[0], list(claims.values()),
                 set(products_by_owner[owners[0]['id']]) | prior_refs[owners[0]['id']], artifacts=artifacts.values(), effects=effects.values())
                 if len(owners) == 1 and not part.get('retained_obligations')
                 else ([], []))
@@ -446,7 +453,7 @@ class PublicationService:
         render_context_ids = {cid for r in active.values() for cid in r["claim_ids"] + r.get("context_claim_ids", [])}
         render_context = [c for cid, c in claims.items() if cid in render_context_ids]
         renderer = Renderer()
-        renderer.bind_curve_products([c for cid,c in claims.items() if ('claim',cid) in product_owners])
+        renderer.bind_products([c for cid,c in claims.items() if ('claim',cid) in product_owners])
         published_claims, published_artifacts, published_effects = set(), set(), set()
         delivered_purposes = {rid:set() for rid in active}
         coverage_gaps = {rid:[] for rid in active}
@@ -595,7 +602,9 @@ class PublicationService:
         retained_body = renderer.body
         for part in request_parts:
             for check in host_checks.get(part['part_id'], []):
-                if any(not any(ref in prior_refs[rid] for rid in part['requirement_ids'])
+                if any(not any(ref in prior_refs[rid] or any(entry['ref'] == ref
+                           for entry in inherited_continuations.get(rid, {}).get('products', []))
+                           for rid in part['requirement_ids'])
                     and not any(trace['disposition'] == 'accepted' and trace.get('ref') == ref
                     and set(trace['requirement_ids']).intersection(part['requirement_ids'])
                     and trace.get('rendered_text') for trace in renderer.trace)

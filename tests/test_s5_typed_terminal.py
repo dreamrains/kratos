@@ -82,6 +82,28 @@ def test_actual_sdk_offers_typed_terminal_and_host_binds_required_products(engin
     assert loop.context.analysis_state.tool_receipts==receipt_before
 
 
+def test_current_offer_example_uses_real_quantity_slots_and_sanitizes_schema_reason(engine):
+    from data_agent.agent.publication.turns import prepare_terminal_draft
+    from jsonschema import Draft7Validator
+    loop, _ = engine
+    frame = _computed(loop)
+    view = json.loads(frame.view_json)
+    example = view['content_example']
+    schema = next(d for d in json.loads(frame.tools_json) if d['name']=='submit_answer')['parameters']
+    Draft7Validator(schema).validate(example)
+    ref = example['content'][0]['runs'][1]['ref']
+    assert ref in view['answer_references'] and not ref.startswith('product_')
+    prepared = prepare_terminal_draft(loop, _submission(frame, example))
+    assert not prepared.as_dict()['issues']
+    marker = 'Traceback (most recent call last): private-original-payload'
+    broken = {'content':[{'purpose':'interpretation','runs':{'program_arithmetic':{'runs':[{'text':marker}]}}}]}
+    rejected = prepare_terminal_draft(loop, _submission(frame, broken))
+    issue, = [i for i in rejected.as_dict()['issues'] if i['code']=='typed_terminal_schema']
+    assert issue['path'][:2] == ['content',0]
+    assert 'array' in issue['reason'] and marker not in issue['reason']
+    assert issue['submitted_part'] == broken['content'][0]  # Original diagnostic evidence remains exact.
+
+
 def test_terminal_ref_must_be_in_actual_offer_even_when_claim_is_visible(engine, monkeypatch):
     from dataclasses import replace
     from data_agent.agent.publication.contracts import encode

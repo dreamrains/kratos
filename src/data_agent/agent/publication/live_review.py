@@ -19,6 +19,9 @@ INSTRUCTIONS = (
     '只返回一次 JSON，形如 {"command":"submit_review","decisions":{"part_0":{"disposition":"accept","reason":"依据与边界完整。"}}}。'
     '用实际段槽。duties 是宿主交给该段的原义务。accept 表示文字有依据且满足这些要求；无法满足则用 gap 说明缺口。'
     'fix 附 fixed_text 给可交付的修订文字；保留已绑定数值时用本段 {{b0}} 等原标记。'
+    'host_issues是宿主已确定的准入缺口，accept不能消除它。unbound_quantities中的数字没有本段数量证明；'
+    '用fix删除不必要的编号、重复数值或无据门槛，保留有用解释及完整条件；需要保留的已绑定数量只用{{b0}}等本段标记。'
+    '纠偏不要新增裸数字、其它段标记或来源选择；本次没有某项证据不等于该项从未产出。'
     'gap 可附一段可独立保留的真实缺口说明 fixed_text，该说明不满足所缺义务。'
     '无需返回来源、原文坐标、数量证明或覆盖结果。没有实际结果或操作时不能用解释冒充交付。'
     '假设关系段按其所列语义字段说明关系和限制。'
@@ -238,6 +241,11 @@ def review_view(request):
                                          'limitations', 'measurement_scope') if key in part}
         row['sources'] = part.get('review_claim_refs', part['claim_refs'])
         if part['kind'] == 'text':
+            from .review_contract import quantity_atoms
+            pending = quantity_atoms(request, part)
+            if pending:
+                row['host_issues'] = {'code':'unbound_quantities',
+                    'literals':list(dict.fromkeys(atom['literal'] for atom in pending))}
             retained = _retained_bindings(request, part)
             if retained:
                 row['retained_bindings'] = {key: item['literal'] for key, item in retained.items()}

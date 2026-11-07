@@ -69,6 +69,13 @@ def row_allowed(scope, row, *, selected=False):
                 or row['kind'] == 'chart' and scope['charts'])
     if selected:
         return True  # Existing explicit optional choices still require review.
+    # A comparison table is the structured view of its measured quantities.
+    # Broad comparison requests can name several quantities (amounts, changes,
+    # counts); that must not hide the table merely because its container's
+    # catalogue quantity is "value". Explicit limits/exclusions still win.
+    if (scope['broad'] and not scope['excluded'] and row['kind'] == 'table'
+            and row.get('parameters', {}).get('comparison_output') == 'comparison'):
+        return True
     return (row['kind'] == 'chart' and scope['charts']
             or row['kind'] != 'chart' and (quantity in scope['quantities']
                 or scope['broad'] and (not scope['quantities'] or scope.get('all_results'))))

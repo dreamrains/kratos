@@ -17,6 +17,30 @@ def original_m03():
         return json.loads(archive.read(member))
 
 
+def test_original_selected_comparisons_share_context_without_losing_source_or_trace():
+    from data_agent.agent.publication.renderer import Renderer
+    answer = original_m03()
+    selected = {row['ref'] for row in answer['render_trace']
+                if row['kind']=='claim' and row['disposition']=='accepted'}
+    claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in selected]
+    renderer = Renderer()
+    renderer.bind_products(claims)
+    for claim in claims:
+        renderer.add_claim(claim, context=claims, part_id=claim['id'], ref=claim['id'], requirement_ids=['original'])
+    body = renderer.body
+    assert {t['ref'] for t in renderer.trace} == selected
+    for number in range(1,7):
+        source = f'M03-source-{number}'
+        assert body.count('来源与口径：'+source+'；') == 1
+        own = [t for t in renderer.trace if next(c for c in claims if c['id']==t['ref'])['scope']['dataset']==source]
+        assert own and len({(t['start'],t['end']) for t in own}) == 1
+        assert source in own[0]['rendered_text']
+        assert str(number*10)+'.0' in own[0]['rendered_text']
+        assert str(number*11)+'.0' in own[0]['rendered_text']
+        assert '10.0%' in own[0]['rendered_text']
+        assert all(body[t['start']:t['end']]==t['rendered_text'] for t in own)
+
+
 @pytest.mark.parametrize('fault', ['none', 'missing_table', 'wrong_chart_source', 'added_explanation'])
 def test_original_m03_body_settles_real_comparison_presentation(fault):
     answer = original_m03()

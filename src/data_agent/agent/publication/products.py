@@ -155,7 +155,7 @@ def current_results(state, *, current_request=None):
         return []
     from .deliveries import catalogue
     from .presentation_scope import presentation_products
-    from .renderer import artifact_text, claim_text
+    from .renderer import artifact_text
     groups = []
     business = None
     if current_request:
@@ -197,16 +197,22 @@ def current_results(state, *, current_request=None):
                 continue
             from .renderer import verified_limit_text
             limits = [verified_limit_text(g['public_context']) for g in gaps if g.get('public_context')]
+            def render_selected(selected):
+                from .renderer import Renderer
+                renderer = Renderer()
+                renderer.bind_products(selected)
+                for claim in selected:
+                    renderer.add_claim(claim, context=claims, part_id=claim['id'], ref=claim['id'])
+                return '\n\n'.join([renderer.body, *limits]).strip()
             result = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
                 'label': ('已核计算与范围缺口；原请求完成另行裁决' if gaps
                                             else '已核计算产品；原请求完成另行裁决'),
-                'rendered_content': '\n\n'.join([*(claim_text(c, context=claims) for c in visible), *limits]),
+                'rendered_content': render_selected(visible),
                 'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))}
             if current_request and receipt.get('request_requirement_id') == current_request['id']:
                 direct = set(presentation_products(current_request, catalogue(visible, state=state), [receipt], business=business)[1])
                 if direct:
-                    result['reply_content'] = '\n\n'.join([
-                        *(claim_text(c, context=claims) for c in visible if c['id'] in direct), *limits])
+                    result['reply_content'] = render_selected([c for c in visible if c['id'] in direct])
             groups.append(result)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             groups.append({'id': receipt['id'], 'status': 'stale' if getattr(exc, 'code', '') == 'product_source_stale' else 'unavailable',
@@ -226,7 +232,7 @@ def current_results(state, *, current_request=None):
             rid = artifact['target']['receipt_id']
             body = artifact_text(artifact)
             chart = {**artifact, 'path': f"sessions/{state.session_id}/{artifact['path']}"}
-            groups.append({'id': rid, 'status': 'ready', 'receipt_id': rid, 'delivery_ids': [],
+            groups.append({'id': rid, 'status': 'ready', 'receipt_id': rid,
                            'label': '已核图表', 'rendered_content': body, 'reply_content': body,
                            'reply_artifacts': [{k: chart[k] for k in ('id', 'path', 'type', 'description', 'sha256')}],
                            'view_digest': digest(encode(artifact))})

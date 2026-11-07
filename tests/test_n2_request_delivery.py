@@ -89,9 +89,12 @@ def test_original_closed_clause_is_host_settled_and_only_remainder_is_reviewed(e
     extra, = [c for c in answer['source_snapshot']['claims']
               if c['target'].get('statistic') == ('rows' if kind == 'sum' else 'sum')]
     assert extra['value'] == (12 if kind == 'sum' else 180)
-    extra_text = claim_text(extra, context=answer['source_snapshot']['claims'])
-    assert main.live and all(extra_text not in group.get('reply_content', '') for group in main.live)
-    assert any(extra_text in group['rendered_content'] for group in main.live)
+    # Workbench may group scalars in a table; scope/limitations need not be
+    # repeated after every cell. The unrequested fact remains inspectable there.
+    from data_agent.agent.publication.renderer import _shown_claim_value
+    extra_cell = '| ' + extra['label'] + ' | ' + _shown_claim_value(extra, for_table=True) + ' |'
+    assert main.live and all(extra_cell not in group.get('reply_content', '') for group in main.live)
+    assert any(extra_cell in group['rendered_content'] for group in main.live)
     assert {r['ref'] for r in main.offered.values() if r['included_by_default']} == set(refs)
     saved = load_session(loop.session_id)
     message = next(m for m in saved['messages'] if m.get('answer_id') == answer['answer_id'])
@@ -181,10 +184,10 @@ def test_original_m01_windows_and_difference_only_share_live_and_saved_selection
             assert len(traces) == 1 and traces[0]['rendered_text']
             assert answer['body'][traces[0]['start']:traces[0]['end']] == traces[0]['rendered_text']
             if not isinstance(claim['value'], (dict, list)):
-                assert rendered in live
+                assert str(claim['value']) in live
         if limited and quantities[claim['id']] != 'difference' and not isinstance(claim['value'], (dict, list)):
             assert rendered not in live and rendered not in answer['body']
-            assert rendered in workbench
+            assert str(claim['value']) in workbench
     if limited:
         assert len(selected) == 1 and {quantities[c] for c in selected} == {'difference'}
         assert next(c['value'] for c in claims if c['id'] in selected) == 70
@@ -195,8 +198,8 @@ def test_original_m01_windows_and_difference_only_share_live_and_saved_selection
         for metric, a, b in [('amount',700,770),('campaign_cost',140,175),
                              ('net_contribution',560,595),('orders',70,77)]:
             escaped = metric.replace('_', '\\_')
-            assert f'| {escaped}：前期 | {a}.0（单位未知） |' in answer['body']
-            assert f'| {escaped}：后期 | {b}.0（单位未知） |' in answer['body']
+            section = answer['body'].split(escaped + '（求和）', 1)[1].split('来源与口径', 1)[0]
+            assert f'| {a}.0 | {b}.0 | {float(b-a)} |' in section
         # No authored advice is supplied: products cannot prove the user's AND rule.
         assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
     saved = load_session(loop.session_id)

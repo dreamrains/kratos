@@ -275,7 +275,9 @@ def review_parts(request, auditor):
     seen.update(pid for pid, row in settled.items() if 'issue' not in row)
     if malformed and result:
         result[next(iter(result))]['issues'] = malformed
-    return result, ('reviewed' if len(seen) == len(parts) and not malformed else 'incomplete' if seen else 'unavailable')
+    # The typed response arrived; local proof/compilation rejection is an
+    # incomplete review, not an unavailable transport. It never grants accept.
+    return result, ('reviewed' if len(seen) == len(parts) and not malformed else 'incomplete')
 
 
 def _admit_segment(request, part, row):

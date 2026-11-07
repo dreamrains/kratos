@@ -407,8 +407,8 @@ def _scalar_group_key(claim, requirement_ids):
                    {k: target.get(k) for k in ("curve_display", "source_unit_proof", "source_unit_proofs")}])
 
 
-def claim_text(claim, *, context=()):
-    curve_table = _curve_product_table(claim, context)
+def claim_text(claim, *, context=(), include_context=True):
+    curve_table = _curve_product_table(claim, context, include_context=include_context)
     if curve_table is not None:
         return curve_table
     target=claim.get("target",{})
@@ -427,12 +427,15 @@ def claim_text(claim, *, context=()):
     table = _business_table(claim, context)
     if table is not None:
         details = [claim["scope"]["dataset"], claim["scope"]["population"], "单位未知" if claim["unit"] is None else claim["unit"]] + claim["limitations"]
+        common_count = len(details)
         if source_unit:details.append("核定源单位："+source_unit["units"][0])
         multiple=target.get("source_unit_proofs")
         if multiple:
             metrics=target["business_product"]["metrics"]
             details.append("逐指标源单位："+"；".join(metric+"→"+multiple[metric]["units"][0] if metric in multiple else metric+"→未知（未声明）" for metric in metrics))
-        return table + "\n\n" + "；".join(_cell(v) for v in details if v)
+        if not include_context:
+            details = details[common_count:]
+        return table + ("\n\n" + "；".join(_cell(v) for v in details if v) if details else "")
     if (target.get("tool") == "list_data" and claim["scope"]["dataset"] is None
             and isinstance(claim["value"], (dict,list)) and claim["value"]):
         return "\n\n".join([_cell(claim["label"]),_structured_tables(claim["value"]),
@@ -440,10 +443,14 @@ def claim_text(claim, *, context=()):
     if claim["scope"]["dataset"] is not None and isinstance(claim["value"], (dict, list)):
         proof = target.get("source_unit_proof", {})
         unit = ("核定源单位：" + _cell(proof["units"][0]) if proof else "单位未知" if claim["unit"] is None else _cell(claim["unit"]))
+        if not include_context:
+            return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"])])
         return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"]),
                                 _scope_caption(claim, context), unit,
                                 "；".join(_cell(v) for v in dict.fromkeys(claim["limitations"]))])
     shown = _shown_claim_value(claim)
+    if not include_context:
+        return _cell(claim["label"]) + "：" + shown
     file = target.get("tool") in {"read_file", "list_files"} and claim["scope"]["dataset"] is None
     scope = claim["scope"]
     time_scope = scope["time_scope"]
@@ -536,6 +543,8 @@ class Renderer:
         self._reviewed_text_spans = {}
         self._curve_bundles = {}
         self._curve_spans = {}
+        self._comparison_bundles = {}
+        self._comparison_spans = {}
         self._last_text_origin = None
 
     @staticmethod
@@ -562,8 +571,20 @@ class Renderer:
             matches=[]
             for key,products in groups.items():
                 first=products[0]
-                if self._curve_identity(claim)!=self._curve_identity(first) or claim["scope"]["time_scope"] not in ("",first["scope"]["time_scope"]):continue
+                identity = self._curve_identity(claim)
+                expected = self._curve_identity(first)
+                # Receipt-wide metadata, such as effective_n, has no metric.
+                # It can share context only with one unambiguous current bundle.
+                if identity != expected:
+                    local = dict(claim, target={**claim.get('target', {}),
+                        'metric':first.get('target', {}).get('metric')})
+                    if claim.get('target', {}).get('metric') is not None or self._curve_identity(local) != expected:
+                        continue
+                if claim["scope"]["time_scope"] not in ("",first["scope"]["time_scope"]):continue
                 path=claim["basis_refs"][0]["result_path"]
+                if path and path[0] not in ('points','fits','scenarios'):
+                    matches.append(key)
+                    continue
                 for product in products:
                     prefix=product["basis_refs"][0]["result_path"]
                     if len(path)<=len(prefix) or path[:len(prefix)]!=prefix:continue
@@ -576,6 +597,79 @@ class Renderer:
         for key,group in groups.items():
             for claim in group:self._curve_bundles[claim["id"]]=(key,group)
 
+    def bind_products(self, claims):
+        """Share presentation only; each selected product keeps its own trace."""
+        self.bind_curve_products(claims)
+        groups = {}
+        for claim in claims:
+            if claim.get('target', {}).get('tool') != 'compare_periods':
+                continue
+            proofs = [{k:v for k,v in proof.items() if k != 'result_path'}
+                      for proof in claim.get('basis_refs', [])]
+            if len(proofs) != 1:
+                continue
+            key = encode([proofs, claim['scope']])
+            groups.setdefault(key, []).append(claim)
+        for key, group in groups.items():
+            if len(group) > 1:
+                for claim in group:
+                    self._comparison_bundles[claim['id']] = (key, group)
+
+    @staticmethod
+    def _comparison_cell_covered(claim, group):
+        path = claim['basis_refs'][0]['result_path']
+        if type(claim['value']) not in (int, float, type(None)):
+            return False
+        # These are the original fields rendered by _business_table. Do not
+        # suppress arbitrary descendant metadata merely because values match.
+        if not (len(path) == 4 and path[0] == 'metrics' and path[2] == 'exact_aggregates'
+                and path[3] in ('period_a','period_b','diff')
+                or len(path) == 3 and path[0] == 'metrics' and path[2] in (
+                    'change_pct','daily_avg_a','daily_avg_b','daily_avg_diff','daily_avg_change_pct')):
+            return False
+        for table in group:
+            product = table.get('target', {}).get('business_product', {})
+            if (table['basis_refs'][0]['result_path'] != ['metrics']
+                    or product.get('parameters', {}).get('comparison_output') != 'comparison'
+                    or path[1] not in product.get('metrics', [])):
+                continue
+            try:
+                value = table['value']
+                for key in path[1:]: value = value[key]
+            except (KeyError, TypeError):
+                continue
+            if encode(value) == encode(claim['value']):
+                return True
+        return False
+
+    def _add_comparison_product(self, claim, context, part_id, ref, requirement_ids):
+        key, group = self._comparison_bundles[claim['id']]
+        self._flush_claims()
+        if key not in self._comparison_spans:
+            pieces, scalars = [], []
+            for item in group:
+                if self._comparison_cell_covered(item, group):
+                    continue
+                if type(item['value']) in (int, float, type(None)):
+                    scalars.append([item['label'], _shown_claim_value(item, for_table=True)])
+                else:
+                    pieces.append(claim_text(item, context=context, include_context=False))
+            if scalars:
+                pieces.append(_table(['指标','已核值与单位'], scalars))
+            first = group[0]
+            limits = list(dict.fromkeys(note for item in group for note in item['limitations']))
+            pieces += [_scope_caption(first, context), '未声明的单位保持未知。',
+                       '；'.join(_cell(note) for note in limits)]
+            value = '\n\n'.join(piece for piece in pieces if piece)
+            start = self._length + (2 if self._pieces else 0)
+            end = start + len(value)
+            self._pieces.append(value)
+            self._length = end
+            self._comparison_spans[key] = (start,end,value)
+        start,end,value = self._comparison_spans[key]
+        self.trace.append(dict(part_id=part_id,kind='claim',ref=ref,requirement_ids=list(requirement_ids),
+            disposition='accepted',reason='',start=start,end=end,rendered_text=value))
+
     def _add_curve_product(self,claim,context,part_id,ref,requirement_ids):
         key,group=self._curve_bundles[claim["id"]]
         self._flush_claims()
@@ -583,6 +677,12 @@ class Renderer:
             products=[c for c in group if _curve_product_table(c,()) is not None]
             first=products[0]
             pieces=[_curve_product_table(c,context,include_context=False) for c in products]
+            for item in group:
+                if item in products: continue
+                path = item['basis_refs'][0]['result_path']
+                if not any(path[:len(p['basis_refs'][0]['result_path'])] == p['basis_refs'][0]['result_path']
+                           for p in products):
+                    pieces.append(claim_text(item, context=context, include_context=False))
             limits=list(dict.fromkeys(note for c in group for note in c["limitations"]))
             pieces += [_scope_caption(first,context),"单位未知" if first["unit"] is None else _cell(first["unit"]),
                        "；".join(_cell(note) for note in limits)]
@@ -651,6 +751,9 @@ class Renderer:
             self.trace[-1].update(purpose=purpose, claim_refs=list(claim_refs), semantic_reviewed=semantic_reviewed)
 
     def add_claim(self, claim, *, context=(), part_id, ref, requirement_ids=()):
+        if claim['id'] in self._comparison_bundles:
+            self._add_comparison_product(claim,context,part_id,ref,requirement_ids)
+            return
         if claim["id"] in self._curve_bundles:
             self._add_curve_product(claim,context,part_id,ref,requirement_ids)
             return

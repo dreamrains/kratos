@@ -349,7 +349,11 @@ def run_schema():
         {'type': 'object', 'additionalProperties': False, 'required': ['style', 'decimals'],
          'properties': {'style': {'enum': ['raw', 'percent', 'percentage_points']},
                         'decimals': {'type': 'integer', 'minimum': 0, 'maximum': 8}}}]}
-    return {'type': 'array', 'minItems': 1, 'maxItems': 256, 'items': {'oneOf': [
+    return {'type': 'array', 'minItems': 1, 'maxItems': 256,
+        'description': 'runs始终是数组，例如[{"text":"原值为"},{"ref":"本次answer_references中的q槽"}]。'
+            '产品选择使用content的product字段，product_N不能写入runs.ref。'
+            'program_arithmetic是数组中的单个节点，仅引用同一run_python产品，不能包装曲线/比较结果或整段普通解释。',
+        'items': {'oneOf': [
         {'type':'object','additionalProperties':False,'required':['program_arithmetic'],
          'properties':{'program_arithmetic':program_schema()}},
         {'type': 'object', 'additionalProperties': False, 'required': ['coordinate_label'],

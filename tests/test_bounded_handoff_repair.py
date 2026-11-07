@@ -175,16 +175,19 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         follow = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
             expected_result_available=True, preparatory_calls=[('continue_analysis', {'task_id': owner})])
         active.client = follow
+        review_count = len(reviewer.audit_requests)
+        host_review_count = len(host_reviews)
         second = _events(http.post('/api/chat', json={'session_id': sid, 'message': '好的，继续。'}))
         assert [v['status'] for k, v in second if k == 'turn_end'] == ['completed']
         saved, answer = _saved(cfg, sid)
-        assert answer['audit_status'] == 'reviewed'
+        assert answer['audit_status'] == 'not_applicable'
+        assert len(reviewer.audit_requests) == review_count
+        assert len(host_reviews) == host_review_count
         assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
         values = [c['value'] for c in answer['source_snapshot']['claims']]
         assert 12 in values and 120 in values
-        current = next(p for p in reviewer.audit_requests[-1]['parts'].values() if p['text'] == '好的，继续。')
         current_requirement = next(r for r in answer['source_snapshot']['requirements']
-                                   if r['source_request'] == current['text'])
+                                   if r['source_request'] == '好的，继续。')
         assert current_requirement['id'] != owner
         assert current_requirement['business_context']['owner_id'] == owner
         assert current_requirement['business_request'] == {
@@ -212,14 +215,14 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         inherited_trace = next(t for t in answer['render_trace'] if t['kind'] == 'inherited_requirement' and t['ref'] == owner)
         assert inherited_trace['disposition'] == 'accepted' and inherited_trace['inherited_answer'] == inherited
         assert inherited_trace['start'] is None and inherited_trace['end'] is None and inherited_trace['rendered_text'] is None
-        public_owner = next(r for r in host_reviews[-1]['requirements'] if r['id'] == owner)
+        public_owner = next(r for r in answer['source_snapshot']['requirements'] if r['id'] == owner)
         assert public_owner['inherited_answer']['answer_ref']['answer_id'] == first_answer['answer_id']
         assert public_owner['inherited_answer']['outcome'] == first_outcome
-        assert all(owner not in p['requirement_ids'] for p in host_reviews[-1]['parts'] if p.get('request_root'))
         assert first_path.read_bytes() == first_bytes
         assert runtime.read_answer(sid, first_ref) == first_answer
         assert follow.calls == ['continue_analysis']
-        assert len(reviewer.authorization_requests) == len(reviewer.audit_requests) == 2
+        assert len(reviewer.authorization_requests) == 2
+        assert len(reviewer.audit_requests) == 1
     result = _cold_refresh_export(cfg, sid, saved, answer)
     assert result['export']['status'] == 'exported'
     first_refreshed = [m for m in result['refresh']['messages'] if m.get('answer_ref') == first_ref]

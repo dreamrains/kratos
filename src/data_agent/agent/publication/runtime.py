@@ -1333,6 +1333,9 @@ def publication_prompt(loop, *, base_prompt=""):
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
     context['model_view_instruction'] += (
         ' content优先用runs把自然文字与answer_references中的ref或有界expression交错；'
+        'content[].runs必须是数组，普通解释不要用program_arithmetic包装。'
+        'product_N只用于选择产品，runs.ref只用answer_references的实际槽键，两种目录不可互换。'
+        'text中避免重抄数值、日期和编号；需要准确数量时拆成ref节点，普通列举可用无序Markdown列表。'
         '用本次实际提供的短槽键作为ref，宿主负责显示。不要使用claim_id或其他轮次的槽。日期或标识用默认显示；只有确需转换且目录允许时才填写display。'
         'rule引用仅表示有效规范，不授予数据事实或单位。明确局部示例可用example声明label、constants和runs；'
         '仅解释坐标名称时可用coordinate_label声明D7等D加六位以内数字的标签；标签不证明观测、尺度或实际结果。'
@@ -1353,6 +1356,13 @@ def publication_prompt(loop, *, base_prompt=""):
         '自然text用于解释、限制和完整条件，不重复抄录已交付事实。审核只判断新增解释、建议和原问剩余义务。'
         '若给出remaining_answer_obligations，宿主已根据实际产品结算其它原文范围；只写所列未决解释，'
         '同一义务只交付一次。保留完整条件和反例边界，无需另写事实摘要。')
+    quantity_example = next((key for key,row in context['answer_references'].items()
+        if row['kind'] == 'quantity' and row.get('path') == []), None)
+    if quantity_example is not None:
+        context['content_example'] = {'content':[{'purpose':'interpretation','runs':[
+            {'text':'结合已核结果 '},{'ref':quantity_example},
+            {'text':' 解读其适用范围，实际业务含义仍须结合原口径。'}]}]}
+        context['model_view_instruction'] += 'content_example演示本轮真实槽的合法结构，只作格式参考，不是新增结果或建议。'
     full_product_slots = context['product_slots']
     context['product_slots'] = _share_slot_claim_metadata(context)
     if context['product_slots'] != full_product_slots:

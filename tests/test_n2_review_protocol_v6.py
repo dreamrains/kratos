@@ -84,3 +84,20 @@ def test_scope_keeps_relevant_evidence_independently_of_the_reference_count():
     q['parts'][0]['claim_refs'] = [c['id'] for c in q['claims']]
     view = live_review.review_view(live_review.scoped_request(q))
     assert [claim['value'] for claim in view['claims']] == list(range(21))
+
+
+def test_host_numeric_gap_reaches_reviewer_and_one_fix_keeps_useful_prose():
+    q = _scoped('建议1：先核对字段和适用限制；至少收集8周才可分析。')
+    row = live_review.review_view(q)['parts']['part_0']
+    assert row['host_issues'] == {'code':'unbound_quantities','literals':['1','8']}
+    invalid = {'command':'submit_review','decisions':{'part_0':{'disposition':'accept','reason':'内容清楚。'}}}
+    result, status = review_parts(q, lambda actual:bind(actual, invalid))
+    assert status == 'incomplete'  # A returned semantic vote is not a transport outage.
+    assert result['p']['disposition'] != 'accept'
+    fixed = {'command':'submit_review','decisions':{'part_0':{'disposition':'fix',
+        'fixed_text':'建议：先核对所需字段、粒度与适用限制；口径不一致时停止直接比较。',
+        'reason':'保留字段和限制说明，去除无据的硬时长门槛。'}}}
+    result, status = review_parts(q, lambda actual:bind(actual, fixed))
+    assert status == 'reviewed' and result['p']['disposition'] == 'accept'
+    assert '先核对所需字段' in result['p']['correction']['text']
+    assert '8周' not in result['p']['correction']['text']

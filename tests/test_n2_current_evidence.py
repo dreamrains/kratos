@@ -318,8 +318,22 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
         claims = [c for c in old['source_snapshot']['claims'] if c['id'] in published
                   and c['target'].get('dataset') == f'M03-source-{number}'
                   and c['target']['business_product']['kind']=='measurement']
-        assert len(claims)==10
-        assert sorted(c['value'] for c in claims)==sorted([number*10.,number*11.,number*1.,10.,1,1,1,1,2,2])
+        # The original asks for both amounts, changes and counts. The shared
+        # comparison table carries those cells; calendar-day metadata need not
+        # be independently selected as ten additional scalar blocks.
+        all_measurements = [c for c in old['source_snapshot']['claims']
+            if c['target'].get('dataset') == f'M03-source-{number}'
+            and c['target'].get('business_product', {}).get('kind') == 'measurement']
+        assert sorted(c['value'] for c in all_measurements)==sorted([number*10.,number*11.,number*1.,10.,1,1,1,1,2,2])
+        assert all(c['id'] in published for c in claims)
+        table, = [c for c in old['source_snapshot']['claims'] if c['id'] in published
+            and c['target'].get('dataset') == f'M03-source-{number}'
+            and c['target'].get('business_product', {}).get('parameters', {}).get('comparison_output') == 'comparison']
+        from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
+        metric = complete_comparison_metrics(table, old['source_snapshot']['claims'])['amount']
+        assert [metric[k] for k in ('period_a','period_b','diff','change_pct')] == [number*10.,number*11.,number*1.,10.]
+        assert [metric['observation'][k]['source_rows'] for k in ('period_a','period_b')] == [1,1]
+        assert old['body'].count('来源与口径：M03-source-' + str(number) + '；') == 1
     session = cfg.sessions_resolved/loop.session_id
     originals = {p.relative_to(session).as_posix():p.read_bytes() for p in session.joinpath('charts').iterdir() if p.is_file()}
     assert len([n for n in originals if n.endswith('.html')])==6

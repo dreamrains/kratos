@@ -901,7 +901,12 @@ def prepare_terminal_draft(loop, response):
     for error in errors:
         path = list(error.absolute_path)
         if len(path) >= 2 and path[0] == 'content' and isinstance(path[1], int):
-            local_errors.setdefault(path[1], ContractError('typed_terminal_schema', error.message, path=path))
+            # jsonschema.message embeds repr(instance), including arbitrary
+            # model text and tool tracebacks. Keep originals in submitted_part,
+            # not in the bounded, actionable diagnostic channel.
+            expected = ('，需要'+str(error.validator_value) if error.validator == 'type' else '')
+            local_errors.setdefault(path[1], ContractError('typed_terminal_schema',
+                '终稿字段不符合'+str(error.validator)+'结构合同'+expected+'。', path=path))
         else:
             raise ContractError('typed_terminal_schema', '终稿参数不符合本次提供的结构合同。', path=path)
     if encode(raw) != encode(call.arguments):
