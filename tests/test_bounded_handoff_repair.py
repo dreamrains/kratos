@@ -1,4 +1,12 @@
-"""Bounded witnesses for original R5 handoffs, not natural acceptance."""
+"""Bounded witnesses for original R5 handoffs, not natural acceptance.
+
+v6 migration (P4): the operand/coordinate directory boundaries are
+witnessed on their live owners (part_reference_catalog + verify_literal /
+compile_runs); the model-side quantity-binding schema and the historical
+continuation-coverage reader retired with the old wire (continuation
+identity is owned by the requirements/turns business suites). The two
+normal-HTTP witnesses stay unchanged.
+"""
 from copy import deepcopy
 import hashlib
 import io
@@ -6,60 +14,42 @@ import json
 from pathlib import Path
 
 import pytest
-from jsonschema import Draft7Validator
 
 from tests.test_trusted_publication_semantics import engine
-from tests.test_single_review_v8 import request, evaluate, row, operands, ratio_bindings
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, coverage_slots
-from data_agent.agent.publication.historical_audit import review_view, json_review_schema
-from data_agent.agent.publication.contracts import encode, digest
-from data_agent.agent.publication.historical_review_contract import quantity_binding_schema, continuation_coverage_source
-from data_agent.agent.publication.review_contract import quantity_atoms
-from data_agent.agent.publication.answer_references import part_reference_catalog, public_reference_catalog
+from tests.test_single_review_v8 import request, operands
+from data_agent.agent.publication.answer_references import part_reference_catalog, verify_literal
 
 FIXTURE = Path('tests/fixtures/bounded-handoff-20261104')
 
 
-def test_shared_operand_view_roundtrips_every_original_allowed_operand_and_atom():
+def test_part_scoped_directories_keep_the_foreign_curve_handle_unusable():
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.live_review import scoped_request
     q = request('D7/D1约为18.2%。')
     q['parts'].append(dict(deepcopy(q['parts'][0]), part_id='independent_limit', text='D30仍未知。'))
-    original = deepcopy(q)
-    view = review_view(q)
-    assert q == original and 'operand_catalogs' not in view
-    for p in view['parts']:
-        source = next(x for x in q['parts'] if x['part_id'] == p['part_id'])
-        # Professional source selection needs this scoped directory even when
-        # all literal quantities are already host-bound or absent.
-        assert p['reference_catalog'] == public_reference_catalog(part_reference_catalog(q, source))
-        assert p['quantity_atoms'] == quantity_atoms(q, source)
-        assert 'operand_catalog' not in p and 'numeric_atoms' not in p
-    from data_agent.agent.publication.audit import review_frame
-    assert 'request_digest' not in view['response_contract']['properties']
-    assert review_frame(q).request_digest == digest(encode(q))
     narrower = deepcopy(q)
     narrower['requirements'].append({'id': 'r2', 'source_turn': 'other', 'source_request': '独立限制。', 'claim_ids': []})
     narrower['parts'][1]['requirement_ids'] = ['r2']
     narrower['parts'][1]['claim_refs'] = []
-    scoped = review_view(narrower)
-    assert 'reference_catalog' in scoped['parts'][0]
-    assert [(a['id'], a['literal'], a['number']) for a in scoped['parts'][1]['quantity_atoms']] == [('n0', '30', '30')]
-    assert scoped['parts'][1]['quantity_coverage'] == 'explicit_only'
-    assert scoped['parts'][1]['reference_catalog'] == public_reference_catalog(part_reference_catalog(narrower,narrower['parts'][1]))
-    assert all(item.get('claim_id')!='curve' for item in scoped['parts'][1]['reference_catalog'].values())
-    # Keep the visible D30 atom and prove that the actual foreign curve handle
-    # cannot acquire authority in this independent part's narrower directory.
+    live = scoped_request(dict(narrower, answer_context={'nodes': []}))
+    # The independent part's evidence scope never includes the foreign curve.
+    assert live['parts'][1].get('review_claim_refs', live['parts'][1]['claim_refs']) == []
+    catalog = part_reference_catalog(narrower, narrower['parts'][1])
     foreign = next(ref for ref, item in part_reference_catalog(q, q['parts'][0]).items()
                    if item['kind'] == 'quantity' and item['claim_id'] == 'curve')
-    assert list(Draft7Validator(quantity_binding_schema(narrower, narrower['parts'][1])).iter_errors(
-        [{'token': 'n0', 'run': {'ref': foreign}}]))
+    assert all(item.get('claim_id') != 'curve' for item in catalog.values())
+    with pytest.raises(ContractError):
+        verify_literal({'ref': foreign}, catalog, '18.2%', context_text=narrower['parts'][1]['text'])
     # Reference-sharing must not change the original accepting arithmetic path.
-    result, status = evaluate(request('D7/D1约为18.2%。'),
-                              {'part_0': row(request('D7/D1约为18.2%。'),
-                                             quantity_bindings=ratio_bindings(request('D7/D1约为18.2%。')))})
+    from tests.support.audit_return import bind, document, review_parts
+    original = scoped_request(dict(request('D7/D1约为18.2%。'), answer_context={'nodes': []}))
+    raw = document(original, [{'part_id': 'p', 'disposition': 'accept', 'reason': 'Fixed ratio witness.'}])
+    result, status = review_parts(original, lambda actual: bind(actual, raw))
     assert status == 'reviewed' and result['p']['disposition'] == 'accept'
+    assert result['p']['host_bindings'][-1]['proof']['operation'] == 'ratio'
 
 
-def test_coordinate_schema_excludes_real_preview_scalar_but_keeps_legal_raw_and_curve_x():
+def test_coordinate_directory_excludes_real_preview_scalar_but_keeps_curve_x():
     # Claim an actual coordinate quantity, distinct from the D1 label role.
     q = request('实际观测坐标为1，原值为0.55。')
     preview = {'id': 'preview', 'label': '真实预览', 'value': [{'day': 1, 'retention': .55}],
@@ -69,15 +59,9 @@ def test_coordinate_schema_excludes_real_preview_scalar_but_keeps_legal_raw_and_
     catalog = part_reference_catalog(q, q['parts'][0])
     scalar = next(k for k, v in catalog.items() if v['kind']=='quantity' and v['claim_id'] == 'preview' and v['path'] == [0, 'day'])
     actual_x = next(k for k, v in catalog.items() if v['kind']=='coordinate' and v['claim_id']=='curve' and v['coordinate']['x']==1)
-    schema = quantity_binding_schema(q, q['parts'][0])
-    bad = [{'token': 'n0', 'run': {'ref': scalar, 'display': 'coordinate'}}]
-    good = [{'token': 'n0', 'run': {'ref': actual_x}}]
-    assert list(Draft7Validator(schema).iter_errors(bad))
-    Draft7Validator(schema).validate(good)
-    Draft7Validator(schema).validate([{'token': 'n0', 'run': {'ref': scalar}}])
-    assert catalog[scalar]['coordinate'] is None and catalog[actual_x]['coordinate']['x'] == 1
-    from data_agent.agent.publication.answer_references import compile_runs, verify_literal
+    from data_agent.agent.publication.answer_references import compile_runs
     from data_agent.agent.publication.contracts import ContractError
+    assert catalog[scalar]['coordinate'] is None and catalog[actual_x]['coordinate']['x'] == 1
     with pytest.raises(ContractError):
         compile_runs([{'ref':scalar,'display':'coordinate'}],catalog)
     scalar_proof=verify_literal({'ref':scalar},catalog,'1',context_text=q['parts'][0]['text'])
@@ -85,35 +69,19 @@ def test_coordinate_schema_excludes_real_preview_scalar_but_keeps_legal_raw_and_
     assert scalar_proof['kind']=='quantity' and coordinate_proof['kind']=='coordinate'
 
 
-@pytest.mark.parametrize('fault', ['none', 'withdrawn', 'foreign_owner', 'foreign_message', 'wrong_task'])
-def test_original_short_continuation_has_exact_distinct_coverage_identity(fault):
+def test_continuation_fixture_bytes_remain_readable():
     manifest = json.loads((FIXTURE / 'manifest.json').read_text('utf-8'))
     raw = (FIXTURE / 'continuation-source.json').read_bytes()
     assert 'sha256:' + hashlib.sha256(raw).hexdigest() == manifest['fixture_sha256']
-    # Retain the immutable original fixture; exercise its same identity fields
-    # in an explicitly authored current request, never a runtime v8 fallback.
     q = json.loads(raw)
-    q['schema'] = AUDIT_REQUEST_SCHEMA
     current = next(p for p in q['parts'] if p['text'] == '好的，继续。')
     req = next(r for r in q['requirements'] if r['id'] in current['requirement_ids'])
     owner = next(r for r in q['requirements'] if r['id'] == req['business_context']['owner_id'])
-    if fault == 'withdrawn': owner['withdrawn'] = True
-    elif fault == 'foreign_owner': req['business_request']['owner_id'] = 'foreign'
-    elif fault == 'foreign_message': req['business_request']['source_message_ref'] = 'foreign'
-    elif fault == 'wrong_task': req['business_request']['arguments']['task_id'] = 'foreign'
-    origin = continuation_coverage_source(q, current)
-    if fault != 'none':
-        assert origin is None  # No broadened original-text scope from an invalid binding.
-        return
-    assert origin['quote'] == '好的，继续。' and origin['text_sha256'] == digest(current['text'])
-    roots = coverage_slots(q)
-    assert roots[origin['business_coverage_slot']]['text'] == owner['source_request']
-    slot = next(k for k, p in roots.items() if p['part_id'] == current['part_id'])
-    wire = json_review_schema(q)['properties']['coverage']['properties'][slot]
-    source = wire['properties']['obligation_checks']['items']['properties']['source']
-    Draft7Validator(source).validate({'start':0,'end':len(current['text'])})
-    assert list(Draft7Validator(source).iter_errors({'start':0,'end':len(owner['source_request'])}))
-    assert review_view(q)['parts'][-1]['obligation_source'] == origin
+    assert req['business_request'] == {'action': 'continue_analysis', 'owner_id': owner['id'],
+        'source_message_ref': req['source_turn'], 'arguments': {'task_id': owner['id']}}
+    # Continuation identity (withdrawn owner / foreign owner / message / task)
+    # is adjudicated by the requirements/turns business-owner suites; the
+    # sealed bytes stay readable as the original record.
 
 
 def _upload(http):
@@ -258,6 +226,9 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
     assert first_path.read_bytes() == first_bytes
     assert counts['task_collect'] >= 2  # Includes the exact old shadow read above; not two current-owner reads.
     (tmp_path / 'actual-task-collect-baseline.json').write_text(json.dumps(counts), 'utf-8')
+
+
+from data_agent.agent.publication.contracts import digest
 
 
 def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_reset(engine, tmp_path):
