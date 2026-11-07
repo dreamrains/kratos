@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine,execute
-from tests.support.publication_runtime import _NativeProductModel,request,draft
+from tests.support.publication_runtime import _NativeProductModel,request,draft,is_publication_review
 from tests.test_slice3_method_integrity import _joint_http_answer,_n_audit_response,_n_retention_input
 from data_agent.agent.publication.contracts import encode
 
@@ -73,7 +73,7 @@ class _TextModel(_NativeProductModel):
         super().__init__(*a,terminal_content=[dict(purpose=p,text=t) for p,t,d in texts],**kw)
         self.texts=texts;self.coverage_outcome=coverage_outcome;self.audits=[]
     def chat(self,messages,system='',**kw):
-        if system.startswith('审核数据相关开放片段'):
+        if is_publication_review(system):
             q=json.loads(messages[0]['content']);self.audits.append(q)
             return _n_audit_response(q,{text:decision for purpose,text,decision in self.texts},
                 coverage_outcome=self.coverage_outcome)

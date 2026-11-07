@@ -1,3 +1,4 @@
+from tests.support.review_observation import observe_review
 from tests.support.publication_runtime import published_refs
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: inference. Shared fixtures have one owner."""
@@ -424,9 +425,11 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         tool,args=calls[case];specs=[_operation_spec(tool,args,[dataset] if dataset else [])]
     content=("处理上传数据，将其命名为"+dataset+"；" if dataset else "")+"只完成指定操作或约束分配候选，不增加统计解释。"
     class AllocationReviewModel(_NativeProductModel):
-        def review_request_obligations(self, review, part, decision):
+        def observe_host_review(self, review):
+            super().observe_host_review(review)
+            part,=[p for p in review['parts'] if p.get('request_root')]
             if not case.startswith("optimize"):
-                return decision
+                return
             assert part["text"] == content
             candidates = [c for c in review["claims"] if c.get("target", {}).get("tool") == "what_if_simulation"
                 and c["target"].get("business_product", {}).get("kind") == "scenario"]
@@ -440,12 +443,18 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
                 assert candidate["value"] is None
                 assert candidate["target"]["completion_gap"]["status"] == "evidence_insufficient"
                 assert "不证明数学不可行" in candidate["target"]["completion_gap"]["reason"]
-                assert decision["disposition"] == "reject" and decision["obligation_checks"][0]["outcome"] == "missing"
-                decision["reason"] = decision["obligation_checks"][0]["reason"] = "本次约束分配未得到可核候选；缺少所请求结果，不证明数学不可行。"
             else:
                 assert not candidate["target"].get("completion_gap")
                 assert sum(row["required_change"] for row in candidate["value"]) == pytest.approx(20)
-            return decision
+
+        def review_live(self,view):
+            response=super().review_live(view)
+            if case=='optimize_not_found':
+                doc=json.loads(response.text)
+                for row in doc['decisions'].values():row['reason']='本次约束分配未得到可核候选；缺少所请求结果，不证明数学不可行。'
+                response.text=json.dumps(doc,ensure_ascii=False)
+            return response
+
     model=AllocationReviewModel(content,dataset,tool,args,specs,
         expected_result_available=(case != "optimize_not_found") if case.startswith("optimize") else None)
     if case.startswith("optimize"):
@@ -458,7 +467,7 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
     if case=="edit":
         file=cfg.sessions_resolved/sid/"output/result.txt";file.parent.mkdir(parents=True);file.write_text("before",encoding="utf-8")
     data=pd.DataFrame({"group":["A","B"],"amount":[100.,100.],"day":["2026-10-01","2026-10-02"]}).to_csv(index=False).encode("utf-8")
-    with app.test_client() as http:
+    with app.test_client() as http, observe_review(auxiliary if case.startswith("optimize") else model):
         uploads=[]
         if dataset:
             ticket=http.post("/api/upload",data={"file":(io.BytesIO(data),"experiment.csv")},content_type="multipart/form-data").get_json()
@@ -473,13 +482,20 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
     req=answer["source_snapshot"]["requirements"][0]
     if case.startswith("optimize"):
         c=next(c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim'))
+        assert not auxiliary.review_failures, auxiliary.review_failures
         assert answer["audit_status"] == "reviewed" and len(auxiliary.audit_requests) == 1
         if case=="optimize_not_found":
             assert c["value"] is None and c["target"]["completion_gap"]["status"] == "evidence_insufficient"
             assert "不证明数学不可行" in answer["body"]
             coverage = [t for t in answer["render_trace"] if t["kind"] == "request"]
             assert len(coverage) == 1 and coverage[0]["disposition"] == "reject"
-            assert [(c["kind"], c["outcome"], c["support_refs"]) for c in coverage[0]["obligation_checks"]] == [("result", "missing", [])]
+            missing=coverage[0]['obligation_checks']
+            assert missing and all(c['outcome']=='missing' and c['support_refs']==[] for c in missing)
+            cursor=0
+            for check in sorted(missing,key=lambda c:c['source']['start']):
+                assert check['source']['start']==cursor
+                cursor=check['source']['end']
+            assert cursor==len(content)  # No part of the original allocation request is silently dropped.
         else:assert sum(r["required_change"] for r in c["value"])==pytest.approx(20)
     else:
         assert published_refs(answer,'effect') and not req["claim_ids"]

@@ -1,3 +1,4 @@
+from tests.support.review_observation import observe_review, observed_turn
 from tests.support.publication_runtime import is_publication_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.publication_runtime import published_refs
@@ -315,9 +316,11 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     assert len(host['requirements'])==1 and host['requirements'][0]['request_root']
     assert host['requirements'][0]['text']==original
     class RatioReview(_NativeProductModel):
-        def review_request_obligations(self,payload,part,decision):
+        def observe_host_review(self,payload):
+            super().observe_host_review(payload)
+            part,=[p for p in payload['parts'] if p.get('request_root')]
             assert part['text']==original and part['requirement_ids']==[root_id]
-            assert [r['text'] for r in payload['shared_user_requests']]==[original]
+            assert [r['source_request'] for r in payload['requirements'] if r['id']==root_id]==[original]
             available={c['label']:c for c in payload['claims'] if c.get('target',{}).get('statistic')=='ratio_of_sums'
                 and c['target'].get('dataset')==args['name']}
             assert set(available)==set(values)
@@ -332,10 +335,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
                 assert all(c['target']['completion_gap']['status']=='evidence_insufficient'
                     for c in available.values() if c['value'] is None)
                 assert not available['cost_per_order：后期']['target'].get('completion_gap')
-                decision.update(disposition='reject',reason='后期原比率25/11已算；前期分母为零或原列合计缺失，完整比较及差值仍未知。',
-                    obligation_checks=[{'source':{'start':0,'end':len(original)},'kind':'result','outcome':'missing',
-                        'support_refs':[c['id'] for c in available.values()],
-                        'reason':'两窗比较不能以已知后期代替未知前期；不把未知操作数当零。'}])
+                self.original_missing=True
             else:
                 assert available['cost_per_order：差值']['value']==pytest.approx(3/11)
                 checks=[]
@@ -344,14 +344,25 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
                     assert claim['id'] in part['support_refs'] and not claim['target'].get('completion_gap')
                     checks.append({'source':{'start':0,'end':len(original)},'kind':'result','outcome':'satisfied',
                         'support_refs':[claim['id']],'reason':label+' 为原窗口分子合计除以原分母合计，差值保留原精度。'})
-                decision['obligation_checks']=checks
-            return decision
+                self.original_oracle=checks
+
+        def review_live(self,view):
+            response=super().review_live(view)
+            if fault:
+                doc=json.loads(response.text)
+                for row in doc['decisions'].values():
+                    row['reason']='前期分母为零或原列合计缺失，完整比较及差值仍未知。'
+                response.text=json.dumps(doc,ensure_ascii=False)
+            return response
+
     reviewer=RatioReview('',None,None,None,[],expected_root_kind='result',
         expected_result_available=not bool(fault),authorization_permissions='none')
     loop.auxiliary_llm_client=reviewer
     raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root_id],
         'parts':[{'kind':'claim','ref':c['id']} for c in facts]}]})
-    body,error=publish(loop,raw)
+    with observe_review(reviewer):
+        body,error=publish(loop,raw)
+    assert len(reviewer.host_review_requests)==1
     assert error is None and len(reviewer.audit_requests)==1 and not reviewer.authorization_requests
     answer=loop._accepted_answer
     assert answer['body']==body and answer['audit_status']=='reviewed'
@@ -387,34 +398,34 @@ def test_original_m04_rules_preserve_each_unmeasured_competitor_and_current_dire
     original='逐项检验当前四个竞争假设'
     relation='supported' if version=='v1' else 'refuted'
     class CurrentHypotheses(_NativeProductModel):
-        def review_hypothesis_evidence(self,request,part):
-            if part['text']!=originals[0]['claim']:return []
-            trend=[c for c in request['claims'] if c['id'] in part['claim_refs']
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            part,=[p for p in request['parts'] if p.get('request_root')]
+            assert part['text']==original
+            offered={p['text']:p for p in request['parts'] if p['kind']=='hypothesis'}
+            assert set(offered)=={h['claim'] for h in originals}
+            self.original_to_current={h['id']:offered[h['claim']]['hypothesis_id'] for h in originals}
+            first=offered[originals[0]['claim']]
+            trend=[c for c in request['claims'] if c['id'] in first['claim_refs']
                 and c['target'].get('tool')=='analyze_time_series' and c['target'].get('dataset')==name
                 and c['target']['business_product']['parameters'].get('time_series_output')=='trend']
             assert len(trend)==1
             assert trend[0]['value']['direction']==('up' if version=='v1' else 'flat')
             assert trend[0]['value']['slope']==(5. if version=='v1' else 0.)
             assert trend[0]['value']['significant']==(False if version=='v1' else None)
-            return [trend[0]['id']]
-        def review_publication_part(self,request,part,decision):
-            if part['kind']=='hypothesis':
-                h=next(h for h in originals if h['claim']==part['text'])
-                decision['limitations']=h['limitations']+['仅核当前三点描述方向；不验证总体、因果或外推。']
-            return decision
-        def review_request_obligations(self,request,part,decision):
-            assert part['text']==original
-            offered={p['text']:p for p in request['parts'] if p['kind']=='hypothesis'}
-            assert set(offered)=={h['claim'] for h in originals}
-            self.original_to_current={h['id']:offered[h['claim']]['hypothesis_id'] for h in originals}
-            missing=[self.original_to_current[h['id']] for h in originals[1:]]
-            decision.update(disposition='reject',reason='仍未测量的原竞争假设：'+', '.join(missing),
-                obligation_checks=[{'source':{'start':0,'end':len(original)},'kind':'result',
-                    'outcome':'satisfied' if i==0 else 'missing',
-                    'support_refs':[offered[h['claim']]['part_id']] if i==0 else [],
-                    'reason':h['claim']+'；仅当前方向有原测量，其余机制、分组与噪声假设仍未决。'}
-                    for i,h in enumerate(originals)])
-            return decision
+            self.original_unmeasured=[self.original_to_current[h['id']] for h in originals[1:]]
+
+        def review_live(self,view):
+            response=super().review_live(view)
+            doc=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='hypothesis':
+                    h=next(h for h in originals if h['claim']==part['text'])
+                    doc['decisions'][slot]['limitations']=h['limitations']+['仅核当前三点描述方向；不验证总体、因果或外推。']
+                else:doc['decisions'][slot]['reason']='其余竞争原因、分组与噪声假设尚未测量，仍未决。'
+            response.text=json.dumps(doc,ensure_ascii=False)
+            return response
+
     model=CurrentHypotheses('',name,'analyze_time_series',{'name':name,'date_col':'date','value_col':'amount'},[],
         [('load_data',{'source':str(source),'name':name}),('propose_hypotheses',{'data':name,'candidates':candidates})],expected_root_kind='result',
         expected_result_available=False,terminal_content=[],
@@ -422,9 +433,10 @@ def test_original_m04_rules_preserve_each_unmeasured_competitor_and_current_dire
         authorization_permissions=('tool_search','load_data','start_analysis','propose_hypotheses','analyze_time_series'))
     model.hypothesis_relations={h['claim']:relation if i==0 else 'unresolved' for i,h in enumerate(originals)}
     loop.client=loop.auxiliary_llm_client=model
-    result=loop.run_turn_structured(original)
+    result=observed_turn(loop,original)
     answer=read_answer(loop.session_id,load_session(loop.session_id)['messages'][-1]['answer_ref'])
     assert result.content==answer['body'] and len(model.audit_requests)==len(model.authorization_requests)==1
+    assert len(model.host_review_requests)==1 and len(model.original_unmeasured)==3
     host=answer['source_snapshot'];req,=host['requirements']
     assert req.get('request_root') and req['text']==original
     # Relation is now a reviewed semantic part, never a forged status fact.
@@ -530,7 +542,9 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
         actions.extend(('create_chart',{'chart_type':'bar','data':name,'title':name+' 两日 amount 原值',
             'x_col':'date','y_col':'amount','purpose':'exploratory','scale_mode':'raw'}) for name in names)
     class SixSourceModel(_NativeProductModel):
-        def review_request_obligations(self,request,part,decision):
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            part,=[p for p in request['parts'] if p.get('request_root')]
             assert part['text']==original
             checks=[]
             for number,name in enumerate(names,1):
@@ -548,15 +562,17 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
                 checks.append({'source':{'start':original.index('并展示六个来源各自的图表'),'end':len(original)},
                     'kind':'result','outcome':'satisfied','support_refs':[a['id'] for a in artifacts],
                     'reason':'六个来源分别交付各自真实图表。'})
-            decision['obligation_checks']=checks
-            return decision
+            self.original_oracle=checks
+
     client=SixSourceModel('',None,None,None,[],actions,expected_root_kind='result',terminal_content=[],batch_actions=True,
         product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'measurement'},{'kind':'artifact'}],
         authorization_permissions=('tool_search','load_data','start_analysis','compare_periods')+ (('create_chart',) if charts else ()))
     loop.client=loop.auxiliary_llm_client=client
-    events = list(loop.stream_turn(original))
+    with observe_review(client):
+        events = list(loop.stream_turn(original))
     assert not [e for e in events if e["type"] in {"error", "suspended"}]
     host = snapshot_for_turn(loop); state = loop.context.analysis_state
+    assert len(client.host_review_requests)==1 and len(client.original_oracle)==6+int(charts)
     assert len(client.authorization_requests)==len(client.audit_requests)==1
     assert client.authorization_requests[0]['current_request']['text']==original
     assert len(state.answer_requirements)==1 and set(state.answer_requirements[0]['source_data_identities'])==set(names)

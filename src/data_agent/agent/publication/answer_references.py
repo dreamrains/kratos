@@ -160,6 +160,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
 
     labels = {('identifier', value) for value in source_labels}
     date_sources = {}
+    identifier_sources = {}
     def add_dates(value, claim_id=None):
         for match in _DATE.finditer(value):
             try:
@@ -178,7 +179,10 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
         dataset = claim.get('scope', {}).get('dataset')
         if isinstance(dataset, str) and dataset:
             labels.add(('identifier', dataset))
-        labels.update(('identifier', value) for value in source_version_labels(original_claim))
+            identifier_sources.setdefault(dataset,set()).add(claim['id'])
+        for value in source_version_labels(original_claim):
+            labels.add(('identifier', value))
+            identifier_sources.setdefault(value,set()).add(claim['id'])
         add_dates(claim.get('scope', {}).get('time_scope', ''), claim['id'])
         kind = target.get('business_product', {}).get('kind')
         if target.get('tool') == 'curve_fitting' and kind in {'series', 'scenario'}:
@@ -235,8 +239,9 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
     for kind, label in sorted(labels):
         catalog[_handle(kind, [kind, label])] = {'kind': kind, 'text': label,
             'authority': 'label_only', 'text_sha256': digest(label)}
-        if kind == 'date' and label in date_sources:
-            catalog[_handle(kind, [kind, label])]['source_claim_refs'] = sorted(date_sources[label])
+        origins = date_sources if kind=='date' else identifier_sources if kind=='identifier' else {}
+        if label in origins:
+            catalog[_handle(kind, [kind, label])]['source_claim_refs'] = sorted(origins[label])
     from .review_rules import rule_catalog
     for key, rule in rule_catalog({'rule_context': rule_context or {}}).items():
         identity = {'rule_id': key, 'rule': rule}
@@ -303,6 +308,13 @@ def reference_slots(catalog):
 
 def resolve_run_slots(run, slots):
     """Decode only an actual wire reference; persisted runs use stable refs."""
+    if 'program_arithmetic' in run:
+        return {**run,'program_arithmetic':{'runs':[
+            resolve_run_slots(item,slots) for item in run['program_arithmetic']['runs']]}}
+    if 'calculation' in run:
+        node=run['calculation']
+        return {**run,'calculation':{**node,'inputs':[resolve_run_slots(item,slots) for item in node['inputs']],
+            'result':resolve_run_slots(node['result'],slots)}}
     if 'ref' in run:
         key = run['ref']
         if not isinstance(key, str) or key not in slots:
@@ -331,12 +343,17 @@ def compact_terminal_reference_view(view):
 
 def run_schema():
     from .illustrations import schema as example_schema
+    from .program_arithmetic import schema as program_schema
     ref = {'type': 'string', 'minLength': 1, 'maxLength': 128}
     display = {'oneOf': [{'enum': ['raw', 'label', 'coordinate']},
         {'type': 'object', 'additionalProperties': False, 'required': ['style', 'decimals'],
          'properties': {'style': {'enum': ['raw', 'percent', 'percentage_points']},
                         'decimals': {'type': 'integer', 'minimum': 0, 'maximum': 8}}}]}
     return {'type': 'array', 'minItems': 1, 'maxItems': 256, 'items': {'oneOf': [
+        {'type':'object','additionalProperties':False,'required':['program_arithmetic'],
+         'properties':{'program_arithmetic':program_schema()}},
+        {'type': 'object', 'additionalProperties': False, 'required': ['coordinate_label'],
+         'properties': {'coordinate_label': {'type':'string','pattern':'^D[0-9]{1,6}$'}}},
         {'type': 'object', 'additionalProperties': False, 'required': ['example'],
          'properties': {'example': example_schema()}},
         {'type': 'object', 'additionalProperties': False, 'required': ['text'],
@@ -436,6 +453,16 @@ def _render_evaluated(evaluated, style, decimals):
 
 
 def _compile_run(run, catalog):
+    if 'program_arithmetic' in run:
+        from .program_arithmetic import compile_program_arithmetic
+        literal,proof,claims=compile_program_arithmetic(run['program_arithmetic'],catalog)
+        return literal,'program_arithmetic',proof,claims,[]
+    if 'coordinate_label' in run:
+        literal=run['coordinate_label']
+        if re.fullmatch(r'D[0-9]{1,6}',literal) is None:
+            _fail('label','坐标标签只能声明有界 D 标签，不表示存在观测。')
+        return literal,'coordinate_label',{'text_sha256':digest(literal),
+            'authority':'coordinate_label_only_not_observed'},[],[]
     if 'example' in run:
         from .illustrations import compile_example
         literal, proof = compile_example(run['example'])

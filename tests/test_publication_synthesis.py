@@ -231,28 +231,47 @@ def test_all_group_request_uses_natural_order_and_retains_twelve_complete_groups
 
 
 def test_explicit_arithmetic_mismatch_is_rejected_but_correct_rounding_passes(engine):
+    from decimal import Decimal
     loop,_=_python_result(engine,{'users':22400,'rate':.051},code="df=get_dataset('original'); result={'users':int(df['users'].iloc[0]),'rate':float(df['rate'].iloc[0]),'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}")
-    host=snapshot_for_turn(loop)
-    assert host.as_dict()['claims'][0]['value']['product']==pytest.approx(1142.4)
-    bad=_claim_override(host,value=11400)
-    assert bad['issues'][0]['code']=='invalid_fields' and bad['source_snapshot']==host.as_dict()
-    for text,disposition in [('日新增22400人，D7留存5.1%，约为1.14万人。','reject'),('日新增22400人，D7留存5.1%，约为1142人。','accept')]:
-        answer,calls=_open_answer(host,text,disposition)
-        assert calls[0]['claims'][0]['value']['product']==pytest.approx(1142.4)
-        assert (text in answer['body'])==(disposition=='accept')
+    actual=snapshot_for_turn(loop)
+    assert actual.as_dict()['claims'][0]['value']['product']==pytest.approx(1142.4)
+    bad=_claim_override(actual,value=11400)
+    assert bad['issues'][0]['code']=='invalid_fields' and bad['source_snapshot']==actual.as_dict()
+    assert Decimal(22400)*Decimal('.051')==Decimal('1142.4')
+    # Git fc9ae7a used publication_scope=[]: this was a pure arithmetic
+    # validator, not authority for observed people or an unverified data scale.
+    host=_arithmetic_consultation()
+    wrong='日新增22400人，D7留存5.1%，约为1.14万人。'
+    answer,_=_open_answer(host,wrong,'reject');assert wrong not in answer['body']
+    original,text,runs=_original_arithmetic_example()
+    answer,calls=_open_answer(host,text,'accept',runs=runs)
+    assert original in answer['body'] and calls[0]['claims']==[]
+    assert answer['source_snapshot']['claims']==[] and answer['requirement_outcomes'][0]['status']=='answered'
 
 
-def test_nonzero_mean_cannot_be_described_as_zero_cv_denominator(engine):
-    for mean in (10.,0.):
-        loop,_=_python_result(engine,{'amount':mean},code="df=get_dataset('original'); mean=float(df['amount'].mean()); std=float(df['amount'].std(ddof=0)); result={'mean':mean,'std':std,'cv':None if mean==0 else std/mean}")
-        host=snapshot_for_turn(loop);value=next(c['value'] for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['result_data','published'])
-        assert value=={'mean':mean,'std':0.,'cv':None if mean==0 else 0.}
-        wrong='amount 描述统计：mean=10.0、std=0.0、min=10，变差系数 CV 无定义（分母为 0）。'
-        correct='amount 描述统计：mean=0.0、std=0.0，变差系数 CV 无定义（分母为 0）。' if mean==0 else 'amount 描述统计：mean=10.0、std=0.0，变差系数 CV=0。'
-        answer,calls=_open_answer(host,correct,'accept');assert correct in answer['body']
-        if mean:
-            answer,calls=_open_answer(host,wrong,'reject');assert wrong not in answer['body']
-        assert next(c['value'] for c in calls[0]['claims'] if isinstance(c['value'],dict))==value
+@pytest.mark.parametrize('mean',[10.,0.])
+def test_nonzero_mean_cannot_be_described_as_zero_cv_denominator(engine,mean):
+    loop,_=_python_result(engine,{'amount':mean},code="df=get_dataset('original'); mean=float(df['amount'].mean()); std=float(df['amount'].std(ddof=0)); result={'mean':mean,'std':std,'cv':None if mean==0 else std/mean}")
+    host=snapshot_for_turn(loop);value=next(c['value'] for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['result_data','published'])
+    assert value=={'mean':mean,'std':0.,'cv':None if mean==0 else 0.}
+    wrong='amount 描述统计：mean=10.0、std=0.0、min=10，变差系数 CV 无定义（分母为 0）。'
+    correct='amount 描述统计：mean=0.0、std=0.0，变差系数 CV 无定义（分母为 0）。' if mean==0 else 'amount 描述统计：mean=10.0、std=0.0，变差系数 CV=0。'
+    # Select the denominator/CV position directly, avoiding the digits
+    # inside an earlier decimal or the same-valued neighboring field.
+    from tests.support.primary_text import exact_ref,replace_spans
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    cid=host.as_dict()['claims'][0]['id'];catalog=build_reference_catalog(host.as_dict()['claims'])
+    replacements=[]
+    for label,field in [('mean=','mean'),('std=','std')]:
+        start=correct.index(label)+len(label);end=correct.index('、' if field=='mean' else '，',start)
+        replacements.append((start,end,{'ref':exact_ref(catalog,cid,[field]),'display':{'style':'raw','decimals':1}}))
+    start=correct.rindex('0')
+    replacements.append((start,start+1,{'ref':exact_ref(catalog,cid,['mean' if mean==0 else 'cv']),
+        'display':{'style':'raw','decimals':0}}))
+    answer,calls=_open_answer(host,correct,'accept',runs=replace_spans(correct,replacements));assert correct in answer['body']
+    if mean:
+        answer,calls=_open_answer(host,wrong,'reject');assert wrong not in answer['body']
+    assert next(c['value'] for c in calls[0]['claims'] if isinstance(c['value'],dict))==value
 
 
 def test_constant_sample_does_not_license_data_origin_or_population_claims(engine):
@@ -298,10 +317,11 @@ def test_plain_language_non_ledger_inference_is_rejected(engine):
 
 
 def test_unqualified_human_rule_and_constructed_sample_claims_are_rejected(engine):
-    loop,_=_python_result(engine,{'amount':10,'rows':12})
+    loop,_=_calendar_comparison(engine,('2026-01-01','2026-01-06','2026-01-07','2026-01-12'))
     host=snapshot_for_turn(loop)
     for text,disposition in [('样本极小（12 行）且为人为规则数据。', 'reject'), ('各来源均上涨 10%，呈现出构造样例特征，更可能是数据本身为样例。', 'reject'), ('各来源均上涨 10%；需确认该文件是否为构造样例。', 'accept')]:
-        answer,calls=_open_answer(host,text,disposition)
+        runs=_period_percent_run(host,text) if '10%' in text else None
+        answer,calls=_open_answer(host,text,disposition,runs=runs)
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -330,8 +350,15 @@ def test_unqualified_provenance_assertions_require_evidence(text,engine):
     "分析文件: M01-sales.csv",
 ])
 def test_bounded_provenance_language_and_source_labels_publish(text,engine):
-    loop,_=_python_result(engine,{'amount':10,'rows':7})
-    host=snapshot_for_turn(loop);answer,calls=_open_answer(host,text,'accept')
+    loop,_=_python_result(engine,{'amount':10,'rows':7},dataset='M01-sales.csv' if text=='分析文件: M01-sales.csv' else 'original')
+    host=snapshot_for_turn(loop)
+    runs=None
+    if text=='分析文件: M01-sales.csv':
+        from data_agent.agent.publication.answer_references import build_reference_catalog
+        catalog=build_reference_catalog(host.as_dict()['claims'])
+        ref,=[key for key,row in catalog.items() if row['kind']=='identifier' and row['text']=='M01-sales.csv']
+        runs=[{'text':'分析文件: '},{'ref':ref}]
+    answer,calls=_open_answer(host,text,'accept',runs=runs)
     assert len(calls)==1 and calls[0]['parts'][0]['text']==text
     assert (text in answer['body'])==('accept'=='accept')
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -396,10 +423,15 @@ def test_adjacent_requirement_number_does_not_cover_the_next_requirement(engine)
 
 def test_arithmetic_ignores_date_prefix_and_an_explicitly_corrected_quote(engine):
     loop,_=_python_result(engine,{'users':22400,'rate':.051},code="df=get_dataset('original'); result={'users':22400,'rate':.051,'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}")
-    host=snapshot_for_turn(loop)
-    for text in ['2026年新增22400人，D7留存5.1%，约为1142人。','“22400人乘5.1%约为1.14万人”这个说法错误，正确约为1142人。']:
-        answer,calls=_open_answer(host,text,'accept')
-        assert text in answer['body'] and calls[0]['claims'][0]['value']['product']==pytest.approx(1142.4)
+    assert snapshot_for_turn(loop).as_dict()['claims'][0]['value']['product']==pytest.approx(1142.4)
+    # Preserve both original pure-arithmetic strings; actual mixed-data CP26
+    # separately retains its real code/source/table/normal HTTP obligations.
+    host=_arithmetic_consultation()
+    for options in [dict(dated=True),dict(correction=True)]:
+        original,text,runs=_original_arithmetic_example(**options)
+        answer,calls=_open_answer(host,text,'accept',runs=runs)
+        assert original in answer['body'] and calls[0]['claims']==[]
+        assert answer['source_snapshot']['claims']==[] and answer['requirement_outcomes'][0]['status']=='answered'
 
 
 def test_packet_is_incomplete_without_a_successful_substantive_receipt(engine):
@@ -696,8 +728,10 @@ class TestNSeriesPublication:
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
         host=snapshot_for_turn(loop)
 
-        candidate=AUDITABLE_D30_SCENARIO
-        answer,calls=_open_answer(host,candidate,'accept')
+        legacy,_=_open_answer(host,AUDITABLE_D30_SCENARIO,'accept',expect_error='audit_numeric_coverage')
+        assert AUDITABLE_D30_SCENARIO not in legacy['body']
+        candidate,runs=_current_scenario_text(host,AUDITABLE_D30_SCENARIO.replace('R²=0.97','R²={power_r2}').replace('12.83%','{power_d30}'))
+        answer,calls=_open_answer(host,candidate,'accept',runs=runs)
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -710,9 +744,11 @@ class TestNSeriesPublication:
         host=snapshot_for_turn(loop)
 
         candidate=AUDITABLE_D30_SCENARIO.replace('12.83%', '5%')
-        answer,calls=_open_answer(host,candidate,'accept')
+        answer,calls=_open_answer(host,candidate,'reject')
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
-        assert (candidate in answer['body'])==('accept'=='accept')
+        assert candidate not in answer['body']
+        guarded,_=_open_answer(host,candidate,'accept',expect_error='audit_numeric_coverage')
+        assert candidate not in guarded['body']
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
@@ -722,8 +758,8 @@ class TestNSeriesPublication:
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
         host=snapshot_for_turn(loop)
         text = '假设 D1-D7 的幂律关系延续，幂律模型 R²=0.97。幂律情景下 D30 留存约为 12.83%。'
-        candidate=text
-        answer,calls=_open_answer(host,candidate,'accept')
+        candidate,runs=_current_scenario_text(host,text.replace('R²=0.97','R²={power_r2}').replace('12.83%','{power_d30}'))
+        answer,calls=_open_answer(host,candidate,'accept',runs=runs)
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -737,8 +773,8 @@ class TestNSeriesPublication:
         disclosure = '以下仅为拟合外推情景，不是经过验证的预测；幂律 R²=0.97，指数 R²=0.91，未做留出、回测或 D30 验证；不同模型结果仅作敏感性分析。'
         correct = disclosure + '延伸至 D30：指数约 2.49%，幂律约 12.83%。'
         wrong_second = disclosure + '延伸至 D30：指数约 2.49%，幂律约 3.27%。'
-        candidate=correct
-        answer,calls=_open_answer(host,candidate,'accept')
+        candidate,runs=_current_scenario_text(host,correct.replace('幂律 R²=0.97','幂律 R²={power_r2}').replace('指数 R²=0.91','指数 R²={exponential_r2}').replace('2.49%','{exponential_d30}').replace('12.83%','{power_d30}'))
+        answer,calls=_open_answer(host,candidate,'accept',runs=runs)
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -757,8 +793,8 @@ class TestNSeriesPublication:
         prefix = '以下仅为拟合外推情景，不是经过验证的预测；幂律模型 R²=0.97，未做留出、回测或 D30 验证；不同模型结果仅作敏感性分析。\n'
         correct = prefix + '| 模型 | D30 |\n| --- | --- |\n| 幂律 | 12.83% |'
         wrong = prefix + '| 模型 | D30 |\n| --- | --- |\n| 幂律 | 5.00% |'
-        candidate=correct
-        answer,calls=_open_answer(host,candidate,'accept')
+        candidate,runs=_current_scenario_text(host,correct.replace('R²=0.97','R²={power_r2}').replace('12.83%','{power_d30}'))
+        answer,calls=_open_answer(host,candidate,'accept',runs=runs)
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -775,8 +811,8 @@ class TestNSeriesPublication:
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
         host=snapshot_for_turn(loop)
         text = '以下仅为拟合外推情景，不是经过验证的预测；幂律模型 R²=0.97，未做留出、回测或 D30 验证；不同模型结果仅作敏感性分析。\n| 模型 | R² | D30 |\n| --- | --- | --- |\n| 幂律 | 97% | 12.83% |'
-        candidate=text
-        answer,calls=_open_answer(host,candidate,'accept')
+        candidate,runs=_current_scenario_text(host,text.replace('R²=0.97','R²={power_r2}').replace('97%','{power_r2_percent}').replace('12.83%','{power_d30}'))
+        answer,calls=_open_answer(host,candidate,'accept',runs=runs)
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -785,11 +821,11 @@ class TestNSeriesPublication:
         assert _claim_override(host,value=5.)['issues'][0]['code']=='invalid_fields'
 
     def test_n01_boundary_statement_with_d30_publishes(self,engine):
-        loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        from tests.test_m02_bounded_semantics import VALUES
+        host,owner=_confirmed_observations(engine,'observed_A',VALUES)
 
         candidate='D7 留存为 10%。当前不能预测 D30，需补充数据。'
-        answer,calls=_open_answer(host,candidate,'accept')
+        answer,calls=_open_answer(host,candidate,'accept',requirement_id=owner,runs=_observed_sentence_runs(host,owner,candidate,'observed_A',7))
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -865,11 +901,11 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
     def test_n02_collection_plan_with_day30_publishes(self,engine):
-        loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=snapshot_for_turn(loop)
+        from tests.test_m02_bounded_semantics import VALUES
+        host,owner=_confirmed_observations(engine,'observed_A',VALUES)
 
         candidate='D7 留存为 10%。建议继续收集至第30天再验证。'
-        answer,calls=_open_answer(host,candidate,'accept')
+        answer,calls=_open_answer(host,candidate,'accept',requirement_id=owner,runs=_observed_sentence_runs(host,owner,candidate,'observed_A',7))
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -879,7 +915,7 @@ class TestNSeriesPublication:
         host=snapshot_for_turn(loop)
 
         candidate='金额同比增长 10%。'
-        answer,calls=_open_answer(host,candidate,'accept')
+        answer,calls=_open_answer(host,candidate,'accept',runs=_period_percent_run(host,candidate))
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -909,7 +945,7 @@ class TestNSeriesPublication:
         host=snapshot_for_turn(loop)
 
         candidate='2026-09-01 至 2026-09-02，各来源均同比例上升 10%。'
-        answer,calls=_open_answer(host,candidate,'accept')
+        answer,calls=_open_answer(host,candidate,'accept',runs=_period_percent_run(host,candidate))
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -955,13 +991,12 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
     def test_n06_other_source_with_valid_d30_not_blocked(self,engine):
-        loop,_,a,ra=_curve_actual(engine)
-        _,_,b,rb=_curve_actual(engine,name='渠道 B',days=30)
-        host=snapshot_for_turn(loop)
+        _curve_actual(engine)
+        host,owner=_confirmed_observations(engine,'渠道 B',[.08]*30)
         assert any(c['scope']['dataset']=='渠道 B' and c['basis_refs'][0]['result_path']==['points',29,'y'] for c in host.as_dict()['claims'])
 
         candidate='渠道 B 的 D30 留存为 8%。'
-        answer,calls=_open_answer(host,candidate,'accept')
+        answer,calls=_open_answer(host,candidate,'accept',requirement_id=owner,runs=_observed_sentence_runs(host,owner,candidate,'渠道 B',30))
         assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -1053,7 +1088,8 @@ def test_unconfirmed_amount_unit_rejects_currency_rewrite_but_allows_explicit_un
     host=snapshot_for_turn(loop)
     assert all(c['unit'] is None for c in host.as_dict()['claims'])
     for text,decision in [('每单都是10块钱，12单合计120块。','reject'),('amount 合计为120，金额单位未知，不能写成120元。','accept'),('金额单位未知，但每单10元。','reject'),('合计120元（金额单位未知）。','reject')]:
-        answer,calls=_open_answer(host,text,decision)
+        runs=_table_fields(host,text,[('120',['amount'],0,0),('120',['amount'],0,1)]) if decision=='accept' else None
+        answer,calls=_open_answer(host,text,decision,runs=runs)
         assert (text in answer['body'])==(decision=='accept')
     assert _claim_override(host,unit='CNY')['issues'][0]['code']=='invalid_fields'
 
@@ -1450,7 +1486,7 @@ def _claim_override(host,**fields):
     raw=json.loads(_v2_draft(host));raw['sections'][0]['parts'][0].update(fields)
     return _host_answer(host,raw)
 
-def _python_result(engine,data,*,content='解释原计算范围',code=None):
+def _python_result(engine,data,*,content='解释原计算范围',code=None,dataset='original'):
     import pandas as pd
     loop,cfg=engine
     nested=any(isinstance(value,(dict,list)) for value in data.values())
@@ -1462,23 +1498,23 @@ def _python_result(engine,data,*,content='解释原计算范围',code=None):
         return 'df['+repr(key)+'].iloc[0]'
     expression=source_expression(data) if nested else None
     frame=pd.DataFrame(cells) if nested else pd.DataFrame({key:[value] for key,value in data.items()})
-    loop.context.workspace.add('original',frame)
+    loop.context.workspace.add(dataset,frame)
     purpose='original business output'
-    _v2_request(loop,content,{'kind': 'table', 'scope': {'datasets': ['original']}})
-    original_code=code or ("df=get_dataset('original'); result="+expression if nested else "df=get_dataset('original'); result=df.to_dict('records')[0]")
+    _v2_request(loop,content,{'kind': 'table', 'scope': {'datasets': [dataset]}})
+    original_code=code or (f"df=get_dataset({dataset!r}); result="+expression if nested else f"df=get_dataset({dataset!r}); result=df.to_dict('records')[0]")
     # One explicitly typed whole table retains the original values, including
     # strings/unknown cells. It grants execution proof, not method completion.
     _v2_execute(loop,'run_python',{'code':original_code+"\nresult={'published':result}",
-        'inputs':['original'],'outputs':[{'key':'published','kind':'table'}],'purpose':purpose})
+        'inputs':[dataset],'outputs':[{'key':'published','kind':'table'}],'purpose':purpose})
 
     return loop,cfg
 
-def _open_answer(host,text,disposition,*,claim_refs=None,runs=None):
+def _open_answer(host,text,disposition,*,claim_refs=None,runs=None,expect_error=None,requirement_id=None):
     # A fixed located response tests one-call dispatch and partial publication;
     # it makes no assertion that a natural auditor chooses this disposition.
     calls=[]
-    request=host.as_dict()['requirements'][0]
     requirements=host.as_dict()['requirements']
+    request=next(r for r in requirements if r['id']==requirement_id) if requirement_id else requirements[0]
     for item in requirements:item['open_purposes']=['interpretation']
     from data_agent.agent.publication.contracts import HostSnapshot
     source=host.as_dict();source['requirements']=requirements
@@ -1507,7 +1543,10 @@ def _open_answer(host,text,disposition,*,claim_refs=None,runs=None):
     assert len(calls)==1 and calls[0]['parts'][0]['claim_refs']==refs
     expected=[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims'] if c['id'] in set(refs) | {cid for req in requirements if not req['withdrawn'] for cid in req['claim_ids']+req.get('context_claim_ids',[])}]
     assert [{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in calls[0]['claims']]==expected
-    assert answer['audit_status']=='reviewed'
+    if expect_error is None:
+        assert answer['audit_status']=='reviewed', answer['issues']
+    else:
+        assert answer['audit_status']!='reviewed' and any(issue['code']==expect_error for issue in answer['issues'])
     return answer,calls
 
 
@@ -1521,6 +1560,21 @@ def _table_number(host,text,literal,path):
     assert text.count(literal)==1
     start=text.index(literal)
     return replace_spans(text,[(start,start+len(literal),{'ref':ref})])
+
+
+def _table_fields(host,text,declarations):
+    """Bind explicitly named original fields at explicit authored occurrences."""
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    from tests.support.primary_text import exact_ref,replace_spans
+    claim,=[c for c in host.as_dict()['claims'] if any(b['result_path']==['result_data','published'] for b in c['basis_refs'])]
+    catalog=build_reference_catalog(host.as_dict()['claims']);replacements=[]
+    for literal,path,decimals,occurrence in declarations:
+        starts=[];cursor=0
+        while (start:=text.find(literal,cursor))>=0:starts.append(start);cursor=start+len(literal)
+        start=starts[occurrence]
+        replacements.append((start,start+len(literal),{'ref':exact_ref(catalog,claim['id'],path),
+            'display':{'style':'raw','decimals':decimals}}))
+    return replace_spans(text,replacements)
 
 def _curve_actual(engine,*,name='渠道 A',days=7,scenarios=True):
     import pandas as pd
@@ -1627,3 +1681,175 @@ def _six_computed(engine):
         else:
             assert result['pairwise_counts']['x']['y']==3 and result['correlation_matrix']['x']['y']==0
     return loop,receipts
+
+
+def _current_scenario_text(host,template):
+    """Author each named actual fit/scenario operand; never match a number."""
+    import math
+    from decimal import Decimal
+    from string import Formatter
+    from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs
+    from tests.support.primary_text import exact_ref
+    claims=host.as_dict()['claims'];catalog=build_reference_catalog(claims)
+    fit,=[c for c in claims if c['target'].get('tool')=='curve_fitting'
+        and c['target'].get('business_product',{}).get('kind')=='fit']
+    scenario,=[c for c in claims if c['target'].get('tool')=='curve_fitting'
+        and c['target'].get('business_product',{}).get('kind')=='scenario']
+    series,=[c for c in claims if c['target'].get('tool')=='curve_fitting'
+        and c['target'].get('business_product',{}).get('kind')=='series']
+    values=[point['y'] for point in series['value']]
+    mean=math.fsum(values)/len(values);sst=math.fsum((value-mean)**2 for value in values)
+    assumption='假设原值按小数比例解释，以下只作未验证的参数情景。'
+    offered={}
+    for family in ('power','exponential','logarithmic'):
+        index,row=next((i,row) for i,row in enumerate(fit['value']) if row['family']==family)
+        r2=round(1-math.fsum((a-b)**2 for a,b in zip(values,row['predicted']))/sst,8)
+        assert row['r_squared']==pytest.approx(r2,abs=1e-8)
+        ref=exact_ref(catalog,fit['id'],[index,'r_squared'])
+        offered[family+'_r2']=({'ref':ref,'display':{'style':'raw','decimals':8}},f"{Decimal(str(r2)):.8f}")
+        offered[family+'_r2_percent']=({'ref':ref,'display':{'style':'percent','decimals':2}},f"{Decimal(str(r2))*100:.2f}%")
+        point_index,point=next((i,p) for i,p in enumerate(scenario['value']) if p['family']==family and p['x']==30)
+        params=row['parameters'];a,b=params['a'],params['b']
+        independent=(a*30**b if family=='power' else a*math.exp(b*30) if family=='exponential' else a+b*math.log(30))
+        assert point['value']==pytest.approx(independent,abs=1e-9,rel=1e-7)
+        ref=exact_ref(catalog,scenario['id'],[point_index,'value'])
+        offered[family+'_d30']=({'expression':{'op':'percentage_display','inputs':[{'ref':ref}]},
+            'display':{'style':'percent','decimals':2},'asserted_as':'hypothetical',
+            'scale_binding':'assume_fraction','assumption':assumption},f"{Decimal(str(point['value']))*100:.2f}%")
+    runs=[{'text':assumption}];expected=assumption
+    for literal,field,spec,conversion in Formatter().parse(template):
+        assert not spec and not conversion
+        if literal:runs.append({'text':literal});expected+=literal
+        if field:
+            run,shown=offered[field];runs.append(run);expected+=shown
+    assert compile_runs(runs,catalog)['text']==expected
+    return expected,runs
+
+
+
+def _arithmetic_consultation():
+    from tests.test_trusted_publication_pipeline import snapshot,requirement
+    req=requirement(purposes=['interpretation'])
+    req.update(text='解释给定数字的乘法与舍入。',source_request='解释给定数字的乘法与舍入；这里只做数学说明，不核定实际人群或来源。')
+    return snapshot(requirements=[req],mode='consultation',data_identities={})
+
+
+def _original_arithmetic_example(*,dated=False,correction=False):
+    from data_agent.agent.publication.answer_references import compile_runs
+    prefix='演算示例：'
+    constants={'population':22400,'rate':.051,'day':7,'year':2026}
+    if correction:
+        body=[{'text':'“'},{'denied_quote':'22400人乘5.1%约为1.14万人','denial':'这个说法错误'},
+            {'text':'”这个说法错误，正确约为'}]
+        old='“22400人乘5.1%约为1.14万人”这个说法错误，正确约为1142人。'
+    else:
+        body=([{'constant':'year'},{'text':'年新增'}] if dated else [{'text':'日新增'}])+[
+            {'constant':'population'},{'text':'人，D'},{'constant':'day'},{'text':'留存'},
+            {'constant':'rate','display':{'style':'percent','decimals':1}},{'text':'，约为'}]
+        old=('2026年新增' if dated else '日新增')+'22400人，D7留存5.1%，约为1142人。'
+    body += [{'calculation':{'op':'product','inputs':['population','rate']},'display':{'style':'raw','decimals':0}}, {'text':'人。'}]
+    runs=[{'example':{'label':prefix,'constants':constants,'runs':[{'text':prefix}]+body}}]
+    text=compile_runs(runs,{})['text']
+    assert text==prefix+old
+    return old,text,runs
+
+def _confirmed_observations(engine,name,values):
+    import pandas as pd
+    from data_agent.agent.confirmation.runtime import build_action_registry,build_measurement_mapping_candidate
+    from data_agent.agent.confirmation.service import ConfirmationService
+    from data_agent.session.history import load_canonical_history
+    from data_agent.config import get_config
+    loop,_=engine;loop.context.workspace.add(name,pd.DataFrame({'day':range(1,len(values)+1),'retention':values}))
+    content=f'解释{name}的留存D{len(values)}及D30边界。'
+    _v2_request(loop,content,[{'kind':kind,'scope':{'datasets':[name],**({'quantity':'value'} if kind=='measurement' else {})}}
+        for kind in ('series','measurement')],purposes=['interpretation'])
+    history=load_canonical_history(loop.session_id)
+    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id='runtime_turn',
+        workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]['request_id'],
+        exact_span=name+'的留存',dataset=name,column='retention',x_column='day',x_start=1,x_end=len(values))
+    service=ConfirmationService(get_config().sessions_resolved,action_registry=build_action_registry())
+    service.request(candidate)
+    service.respond(loop.session_id,candidate.confirmation_id,'fraction',service.checkpoint(loop.session_id).version,'original-observed-scale')
+    _,raw=_v2_execute(loop,'curve_fitting',{'name':name,'x_col':'day','y_col':'retention'})
+    assert [point['y'] for point in raw['points']]==list(values)
+    host=snapshot_for_turn(loop)
+    point,=[c for c in host.as_dict()['claims'] if c['scope']['dataset']==name
+        and c['basis_refs'][0]['result_path']==['points',len(values)-1,'y']]
+    assert point['unit']=='proportion' and point['value']==values[-1]
+    owner=next(r['id'] for r in host.as_dict()['requirements'] if point['id'] in r['claim_ids'])
+    return host,owner
+
+
+def _observed_sentence_runs(host,owner,text,name,day):
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    from tests.support.primary_text import exact_ref,replace_spans
+    claims=host.as_dict()['claims'];requirements=host.as_dict()['requirements']
+    point,=[c for c in claims if c['scope']['dataset']==name and c['basis_refs'][0]['result_path']==['points',day-1,'y']]
+    series,=[c for c in claims if c['scope']['dataset']==name and c['target'].get('business_product',{}).get('kind')=='series']
+    catalog=build_reference_catalog(claims,requirements=requirements)
+    coordinate,=[key for key,row in catalog.items() if row['kind']=='coordinate' and row['claim_id']==series['id'] and row['coordinate']['x']==day]
+    label='D'+str(day);assert text.count(label)>=1
+    start=text.index(label)+1
+    replacements=[(start,start+len(str(day)),{'ref':coordinate,'display':{'style':'raw','decimals':0}})]
+    literal='10%' if day==7 else '8%';assert text.count(literal)==1
+    start=text.index(literal)
+    replacements.append((start,start+len(literal),{'ref':exact_ref(catalog,point['id'],[]),'display':{'style':'percent','decimals':0}}))
+    if '第30天' in text:
+        original=next(r['source_request'] for r in requirements if r['id']==owner)
+        anchor=original.index('D30')+1
+        ref,=[key for key,row in catalog.items() if row['kind']=='request_literal' and row['requirement_id']==owner
+            and row['source']=={'start':anchor,'end':anchor+2}]
+        start=text.index('第30天')+1;replacements.append((start,start+2,{'ref':ref}))
+    return replace_spans(text,replacements)
+
+
+def _period_percent_run(host,text):
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    from tests.support.primary_text import exact_ref,replace_spans
+    claim,=[c for c in host.as_dict()['claims'] if c['target']['tool']=='compare_periods'
+        and c['basis_refs'][0]['result_path']==['metrics','revenue','change_pct']]
+    assert claim['value']==10 and claim['unit']=='percent'
+    ref=exact_ref(build_reference_catalog(host.as_dict()['claims']),claim['id'],[])
+    assert text.count('10%')==1;start=text.index('10%')
+    return replace_spans(text,[(start,start+3,{'ref':ref,'display':{'style':'percent','decimals':0}})])
+
+
+@pytest.mark.parametrize('days,wrong',[(7,'10%'),(30,'8%')])
+def test_original_power_observations_cannot_borrow_fixed_example_percentages(engine,days,wrong):
+    from data_agent.agent.publication.answer_references import build_reference_catalog,verify_literal,compile_runs
+    from data_agent.agent.publication.contracts import ContractError
+    from tests.support.primary_text import exact_ref
+    values=[round(.5*day**(-.4),4) for day in range(1,days+1)]
+    host,owner=_confirmed_observations(engine,'original_power',values)
+    claim,=[c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['points',days-1,'y']]
+    assert values[-1]==(.2296 if days==7 else .1283)
+    catalog=build_reference_catalog(host.as_dict()['claims']);ref=exact_ref(catalog,claim['id'],[])
+    run={'ref':ref,'display':{'style':'percent','decimals':0}}
+    actual=compile_runs([run],catalog)['text']
+    assert actual==('23%' if days==7 else '13%') and actual!=wrong
+    with pytest.raises(ContractError) as failure:verify_literal(run,catalog,wrong)
+    assert failure.value.code=='answer_reference_literal'
+    assert claim['value']==values[-1] and claim['unit']=='proportion'
+
+
+def test_native_fit_ratio_does_not_grant_observation_or_parameter_scale(engine):
+    import math
+    from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs
+    from data_agent.agent.publication.contracts import ContractError
+    from tests.support.primary_text import exact_ref
+    loop,_,_,raw=_curve_actual(engine)
+    host=snapshot_for_turn(loop);claims=host.as_dict()['claims']
+    fit,=[c for c in claims if c['target'].get('business_product',{}).get('kind')=='fit']
+    series,=[c for c in claims if c['target'].get('business_product',{}).get('kind')=='series']
+    catalog=build_reference_catalog(claims);row=fit['value'][0]
+    ys=[p['y'] for p in series['value']];average=math.fsum(ys)/len(ys)
+    expected=round(1-math.fsum((y-p)**2 for y,p in zip(ys,row['predicted']))/math.fsum((y-average)**2 for y in ys),8)
+    assert row['r_squared']==pytest.approx(expected,abs=1e-8)
+    r2=exact_ref(catalog,fit['id'],[0,'r_squared'])
+    assert compile_runs([{'ref':r2,'display':{'style':'percent','decimals':2}}],catalog)['text']==f'{expected*100:.2f}%'
+    for cid,path in [(series['id'],[0,'y']),(fit['id'],[0,'parameters','a'])]:
+        ref=exact_ref(catalog,cid,path)
+        with pytest.raises(ContractError) as failure:
+            compile_runs([{'ref':ref,'display':{'style':'percent','decimals':2}}],catalog)
+        assert failure.value.code=='answer_reference_unit'
+    assert series['unit'] is None and fit['unit'] is None

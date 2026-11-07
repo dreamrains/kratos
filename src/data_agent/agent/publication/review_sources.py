@@ -161,7 +161,7 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
         if not isinstance(binding, dict):
             _fail('宿主引用来源证明无效。')
         kind = binding.get('kind')
-        if kind in {'identifier', 'date', 'version', 'example'}:
+        if kind in {'identifier', 'date', 'version', 'coordinate_label', 'example'}:
             continue  # Literal identity is not a data fact.
         if not isinstance(binding.get('literal'), str) or not isinstance(binding.get('proof'), dict):
             _fail('宿主引用来源缺少规范字面或证明。')
@@ -171,7 +171,13 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
             _fail('宿主引用不是本片段的有序精确绑定。')
         cursor = binding['source']['end']
         proof = binding.get('proof', {})
-        if kind == 'request_literal' and proof.get('kind') == 'request_literal':
+        if kind=='program_arithmetic':
+            from .program_arithmetic import AUTHORITY
+            if proof.get('authority')!=AUTHORITY or not proof.get('origins'):
+                _fail('程序算术引用缺少受限原始来源。')
+            for origin in proof['origins']:
+                claim_source(origin,canonical_host=True)
+        elif kind == 'request_literal' and proof.get('kind') == 'request_literal':
             ref = proof.get('requirement_id')
             requirement = requirements.get(ref)
             if (not requirement or ref not in part['requirement_ids']
@@ -203,7 +209,7 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
                 _span(part, proof.get('source'), proof.get('source_text_sha256'))
                 rule_source(proof.get('rule_id'), proof.get('binding'))
             continue  # Canonical numerical references were read above once.
-        if kind in {'quantity', 'coordinate', 'expression', 'identifier', 'date', 'version', 'rule', 'example', 'request_literal',
+        if kind in {'quantity', 'coordinate', 'expression', 'identifier', 'date', 'version', 'rule', 'example', 'request_literal', 'program_arithmetic',
                     'coordinate_label', 'list_marker', 'other_content'}:
             continue
         if kind not in {'window_arithmetic', 'action_threshold'}:

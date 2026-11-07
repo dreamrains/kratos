@@ -1,3 +1,4 @@
+from tests.support.review_observation import observe_review, observed_turn, read_selected_answer
 """R4 owner handoffs; fixed authors do not qualify natural model semantics."""
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
@@ -9,7 +10,7 @@ from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import _NativeProductModel
 
 
-def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_export(engine):
+def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_export(engine,tmp_path):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     from tests.test_web_upload_binding import _upload
     _, cfg = engine
@@ -38,35 +39,45 @@ def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_exp
                          {'kind':'effect','action':'load_data'}],
         authorization_permissions=permissions)
     class Reviewer(_NativeProductModel):
-        def review_request_obligations(self, request, part, decision):
+        def observe_host_review(self, request):
+            super().observe_host_review(request)
+            part,=[p for p in request['parts'] if p.get('request_root')]
             effect, = [e for e in request['answer_context']['effects']
                        if e['action']=='load_data' and e['object']['name']=='m06_promo']
             facts = [c for c in request['claims'] if c['target'].get('dataset')=='m06_promo'
                      and c['target'].get('statistic') in {'rows','sum'}]
             assert {c['target']['statistic']:c['value'] for c in facts}=={'rows':12,'sum':120}
-            decision['obligation_checks'] = []
+            self.original_oracle = []
             for span, kind, support in [('加载为 m06_promo','operation',[effect['id']]),
                                         ('实际记录数和amount合计','result',[c['id'] for c in facts])]:
                 start = part['text'].index(span)
-                decision['obligation_checks'].append({'source':{'start':start,'end':start+len(span)},
+                self.original_oracle.append({'source':{'start':start,'end':start+len(span)},
                     'kind':kind,'outcome':'satisfied','support_refs':support,
                     'reason':'Independent fixture checks exact public alias effect and full original 12/120.'})
-            return decision
+
     reviewer = Reviewer('', 'm06_promo', 'describe_dataset', args, [])
     app, manager = _app(main, reviewer)
     sid = 'r4_product_alias'
-    with app.test_client() as http:
+    with app.test_client() as http, observe_review(reviewer):
         ticket = _upload(http, 'M06-promo.csv', b'amount\n'+b'10\n'*12)
         main.ticket = ticket
         events = _events(http.post('/api/chat', json={'session_id':sid,
             'message':'请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。', 'uploads':[ticket]}))
-        loop, saved, answer = _answer(http, manager, sid, events)
+        try:loop, saved, answer = _answer(http, manager, sid, events)
+        except AssertionError:
+            from data_agent.session.history import load_session
+            from data_agent.agent.publication.runtime import read_answer
+            stored=load_session(sid);ref=next(m['answer_ref'] for m in reversed(stored['messages']) if m.get('answer_ref'))
+            original=read_answer(sid,ref)
+            (tmp_path/'r4-alias-original.json').write_text(json.dumps({'answer':original,'host_requests':getattr(reviewer,'host_review_requests',[]),'wire_requests':reviewer.audit_requests,'failures':getattr(reviewer,'review_failures',[])},ensure_ascii=False,indent=2),encoding='utf-8')
+            raise AssertionError(original['issues'])
         claims = {c['id']:c for c in answer['source_snapshot']['claims']}
         delivered = [claims[t['ref']] for t in answer['render_trace']
                      if t['kind']=='claim' and t['disposition']=='accepted']
         assert {c['target']['statistic']:c['value'] for c in delivered} == {'rows':12,'sum':120}
         assert all(c['target']['dataset']=='m06_promo' for c in delivered)
         assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
+        assert len(reviewer.host_review_requests)==1 and len(reviewer.original_oracle)==2
         assert len(reviewer.authorization_requests) == len(reviewer.audit_requests) == 1
         assert not main.authorization_requests
         loaded, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']

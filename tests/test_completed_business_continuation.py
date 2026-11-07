@@ -11,6 +11,7 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 from tests.test_native_business_contracts import run, seed
 from tests.support.publication_runtime import _NativeProductModel
+from tests.support.review_observation import observed_turn, read_selected_answer
 
 
 class ContentOnlyContinuation(_NativeProductModel):
@@ -20,7 +21,7 @@ class ContentOnlyContinuation(_NativeProductModel):
             expected_root_kind='result' if missing_result else 'explanation',
             expected_root_outcome='missing' if missing_result else 'satisfied',
             expected_result_available=False if missing_result else None,
-            authorization_permissions=('continue_analysis',))
+            authorization_permissions=('continue_analysis','read_file','tool_search'))
         self.submissions = []
         self.main_views = []
         self.reject_text = reject_text
@@ -29,20 +30,50 @@ class ContentOnlyContinuation(_NativeProductModel):
         system = kwargs.get('system', args[1] if len(args)>1 else '')
         if '</accepted_answer_contract>\n' in system:
             self.main_views.append(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
+        if '</accepted_answer_contract>\n' in system and not self.actions and any(value in self.terminal_content[0]['text'] for value in ('180','999')):
+            view=self.main_views[-1]
+            slot,=view['answer_slots']
+            messages=kwargs.get('messages',args[0] if args else None)
+            response,original=read_selected_answer(self,messages,view,slot,kwargs.get('tools'))
+            if response:return response
+            assert any(c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount' and c['value']==180
+                       for c in original['source_snapshot']['claims'])
+            self.read_original=original
         response = super().chat(*args, **kwargs)
         for call in response.tool_calls:
             if call.name == 'submit_answer':
                 # The real failed journey submitted ONLY content. Do not let
                 # the shared fixture's product selection hide this seam.
-                call.arguments = {'content': deepcopy(self.terminal_content)}
+                content=deepcopy(self.terminal_content)
+                prose=content[0]['text']
+                if '180' in prose:
+                    view=self.main_views[-1]
+                    ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+                        and row.get('target',{}).get('statistic')=='sum' and row['target'].get('metric')=='amount'}
+                    ref,=[ref for ref,row in view['answer_references'].items() if row.get('claim_id') in ids and row.get('path')==[]]
+                    assert view['answer_references'][ref]['value']==180
+                    before,after=prose.split('180')
+                    content=[{'purpose':'interpretation','runs':[{'text':before},{'ref':ref},{'text':after}]}]
+                call.arguments = {'content': content}
                 call.raw_arguments = json.dumps(call.arguments, ensure_ascii=False)
                 self.submissions.append(deepcopy(call.arguments))
         return response
 
-    def review_publication_part(self, request, part, decision):
-        if self.reject_text and part['kind'] == 'text':
-            decision.update(disposition='reject', reason='Authored false-current-prose rejection witness.')
-        return decision
+    def review_live(self, view):
+        response=super().review_live(view)
+        doc=json.loads(response.text)
+        for slot,part in view['parts'].items():
+            if self.reject_text and part['kind']=='text':
+                doc['decisions'][slot]={'disposition':'gap','reason':'Authored false-current-prose rejection witness.'}
+        response.text=json.dumps(doc,ensure_ascii=False)
+        return response
+
+
+def latest_prose(submission,view):
+    part,=submission['content']
+    if 'text' in part:return part['text']
+    return ''.join(run['text'] if 'text' in run else str(int(view['answer_references'][run['ref']]['value']))
+                   for run in part['runs'])
 
 
 def completed_original(loop, cfg):
@@ -64,7 +95,7 @@ def completed_original(loop, cfg):
 
 
 @pytest.mark.parametrize('followup', ['same_completed', 'new_missing_result', 'rejected_prose'])
-def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_request(engine, followup):
+def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_request(engine, followup, tmp_path):
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
@@ -76,16 +107,19 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     model = ContentOnlyContinuation(prose, missing_result=followup == 'new_missing_result',
         reject_text=followup == 'rejected_prose')
     loop.client = loop.auxiliary_llm_client = model
-    result = loop.run_turn_structured(current)
+    result = observed_turn(loop,current)
     state = loop.context.analysis_state
-    assert model.submissions == [{'content':[{'purpose':'interpretation','text':prose}]}], result
-    assert model.calls == ['continue_analysis'], result
+    assert len(model.submissions)==1 and set(model.submissions[0])=={'content'}, result
+    assert latest_prose(model.submissions[0],model.main_views[-1])==prose
+    assert [c for c in model.calls if c not in {'read_file','tool_search'}] == ['continue_analysis'], result
+    assert model.calls.count('read_file')>0 and model.read_original['answer_id']==old['answer_id']
     assert len(model.audit_requests) == 1
     completion = model.main_views[-1]['business_completion']
     assert completion['business_requirement_id']==owner and completion['prior_requirements_complete'] is True
     assert completion['requires_current_review']==[] and completion['current_request']==current
     assert any(r['requirement_id']==owner and r['answer_id']==old['answer_id'] for r in completion['inherited_prior'])
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
+    (tmp_path/'continuation-original.json').write_text(json.dumps({'original':old,'current':current,'main_views':model.main_views,'host_reviews':model.host_review_requests,'model_reviews':model.audit_requests,'answer':latest},ensure_ascii=False,indent=2),encoding='utf-8')
     assert latest['answer_id'] != old['answer_id']
     old_outcome = next(o for o in old['requirement_outcomes'] if o['requirement_id'] == owner)
     assert next(o for o in latest['requirement_outcomes'] if o['requirement_id'] == owner) == old_outcome
@@ -110,11 +144,15 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
         assert support['rendered_sha256'] == (digest(trace['rendered_text']) if trace.get('rendered_text') is not None else None)
         if 'obligation_checks' in support:
             assert support['obligation_checks'] == trace['obligation_checks']
-    audit = model.audit_requests[0]
+    audit = model.host_review_requests[0]
     assert all(owner not in p['requirement_ids'] for p in audit['parts'] if p['kind'] == 'request')
     assert any(p['kind'] == 'request' and p['text'] == current for p in audit['parts'])
-    assert not any(t['kind'] in {'claim','artifact','effect'} and t['disposition'] == 'accepted'
-                   for t in latest['render_trace'])
+    selected={t['ref'] for t in latest['render_trace'] if t['kind'] in {'claim','artifact','effect'} and t['disposition']=='accepted'}
+    sum_ids={c['id'] for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount'}
+    assert len(sum_ids)==1
+    assert selected <= (sum_ids if '180' in prose else set())  # Only an explicit inline original may be reselected.
+    assert len(old['source_snapshot']['claims'])>len(selected)  # Other old products remain omitted.
+    if followup=='same_completed':assert selected==sum_ids
     assert latest['artifact_refs'] == []  # inheritance never silently reselects products
     new_outcomes = [o for o in latest['requirement_outcomes'] if o['requirement_id'] != owner]
     assert new_outcomes and all((o['status'] == 'answered') == (followup == 'same_completed') for o in new_outcomes)
@@ -152,7 +190,7 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
     _, owner, reference, old, old_bytes = completed_original(loop, cfg)
     model = ContentOnlyContinuation('原合计为180；原请求已完成。')
     loop.client = loop.auxiliary_llm_client = model
-    loop.run_turn_structured('好的，继续。')
+    observed_turn(loop,'好的，继续。')
     before = snapshot_for_turn(loop)
     assert next(r for r in before.as_dict()['requirements'] if r['id'] == owner).get('inherited_answer')
     session = cfg.sessions_resolved / loop.session_id
@@ -208,17 +246,17 @@ def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
         {'name':'orders','record_count':True,'sum_columns':[]}, [],
         expected_result_available=False, expected_root_kind='result', expected_root_outcome='missing')
     loop.client = loop.auxiliary_llm_client = first
-    loop.run_turn_structured('同时报告记录数和 amount 合计，两项缺一不可。')
+    observed_turn(loop,'同时报告记录数和 amount 合计，两项缺一不可。')
     state = loop.context.analysis_state
     old = read_answer(loop.session_id,state.accepted_answers[-1])
     owner = state.active_business_requirement_id
     assert next(o for o in old['requirement_outcomes'] if o['requirement_id']==owner)['status'] != 'answered'
     follow = ContentOnlyContinuation('本轮没有补算原缺少的合计。')
     loop.client = loop.auxiliary_llm_client = follow
-    loop.run_turn_structured('好的，继续。')
+    observed_turn(loop,'好的，继续。')
     answer = read_answer(loop.session_id,state.accepted_answers[-1])
     assert answer['answer_id'] != old['answer_id'] and len(follow.audit_requests)==1
-    assert any(owner in p['requirement_ids'] for p in follow.audit_requests[0]['parts'] if p['kind']=='request')
+    assert any(owner in p['requirement_ids'] for p in follow.host_review_requests[0]['parts'] if p['kind']=='request')
     assert 'inherited_answer' not in next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
     assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status'] != 'answered'
 
@@ -253,13 +291,13 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
     for prompt in ('好的，继续。','继续查看原结果。'):
         model = ContentOnlyContinuation('原合计为180；本轮只复述原结果，不新增计算。')
         loop.client = loop.auxiliary_llm_client = model
-        loop.run_turn_structured(prompt)
+        observed_turn(loop,prompt)
         answer = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
         anchors.append(next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)['inherited_answer'])
         assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
     model = ExactContinuationRewrite(answer)
     loop.client = loop.auxiliary_llm_client = model
-    loop.run_turn_structured('仅将刚才的复述按原口径重新表述，不新增计算。')
+    observed_turn(loop,'仅将刚才的复述按原口径重新表述，不新增计算。')
     rewritten = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert rewritten['answer_id'] != answer['answer_id'] and len(model.audit_requests)==1
     anchors.append(next(r for r in rewritten['source_snapshot']['requirements'] if r['id']==owner)['inherited_answer'])
@@ -355,7 +393,7 @@ def completed_confirmed_original(engine, monkeypatch):
         'meaning':'orders 全表 amount 合计','scope':deepcopy(scope)}],
         'explicit_limit_refs':['$original_message']}
     loop.client = loop.auxiliary_llm_client = model
-    suspended = loop.run_turn_structured(original)
+    suspended = observed_turn(loop,original)
     assert isinstance(suspended, SuspendedForConfirmation), suspended
     assert 'describe_dataset' not in model.calls
     record = loop._confirmation_runtime().checkpoint(loop.session_id)
@@ -391,7 +429,7 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
     prior = next(r for r in old['source_snapshot']['requirements'] if r['id']==owner)
     model = ContentOnlyContinuationWithProducer()
     loop.client = loop.auxiliary_llm_client = model
-    result = loop.run_turn_structured('好的，继续。')
+    result = observed_turn(loop,'好的，继续。')
     latest = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     current = next(r for r in latest['source_snapshot']['requirements'] if r['id']==owner)
     assert model.calls == ['continue_analysis','describe_dataset'], result
@@ -410,7 +448,7 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
     assert current['inherited_answer']['answer_ref']==reference
     assert current['inherited_answer']['outcome']==next(o for o in old['requirement_outcomes'] if o['requirement_id']==owner)
     assert next(o for o in latest['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
-    assert all(owner not in p['requirement_ids'] for p in model.audit_requests[0]['parts'] if p['kind']=='request')
+    assert all(owner not in p['requirement_ids'] for p in model.host_review_requests[0]['parts'] if p['kind']=='request')
     assert not any(t['kind'] in {'claim','artifact','effect'} and t['disposition']=='accepted' for t in latest['render_trace'])
     assert read_answer(loop.session_id,reference)==old
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_bytes

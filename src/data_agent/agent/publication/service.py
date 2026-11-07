@@ -339,7 +339,7 @@ class PublicationService:
         for part in review_requests:
             owners = [rid for rid in part['requirement_ids'] if rid in active]
             if any(set(candidate['requirement_ids']).intersection(owners)
-                   for candidate in open_parts + hypothesis_parts):
+                   for candidate in open_parts):
                 continue
             remainder = part.get('unsettled_ranges') or []
             available = set().union(*(set(products_by_owner.get(rid, ())) | prior_refs[rid] for rid in owners)) if owners else set()
@@ -353,7 +353,13 @@ class PublicationService:
                         if entry['kind'] in ('claim', 'artifact', 'effect'))
                     part['claim_refs'] = list(dict.fromkeys(part['claim_refs'] +
                         [entry['ref'] for entry in inherited['products'] if entry['kind'] == 'claim']))
-            expected = [ref for rid in owners for ref in active[rid].get('display_product_refs', ())]
+            # Required owners and direct original-request products determine
+            # readiness. The display directory also contains optional native
+            # statistics, which are not extra requirements. Registered
+            # hypotheses do not replace the original unresolved duty vote.
+            expected = [ref for rid in owners for key in
+                        ('claim_ids','artifact_ids','effect_ids','direct_product_refs')
+                        for ref in active[rid].get(key, ())]
             if (available
                     and all(duty.get('kind') not in ('result', 'operation') for duty in remainder)
                     and all(ref in available for ref in expected)):

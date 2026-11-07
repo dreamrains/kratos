@@ -1,3 +1,4 @@
+from tests.support.review_observation import observe_review
 from tests.support.publication_runtime import is_publication_review
 from tests.support.publication_runtime import published_refs
 from tests.support.publication_runtime import audit_reasons
@@ -1859,13 +1860,13 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
     args = {"name": "experiment"}
     if case != "default": args["n"] = n
     class PreviewReviewModel(_NativeProductModel):
-        def review_request_obligations(self, review, part, decision):
+        def observe_host_review(self, review):
+            super().observe_host_review(review)
+            part,=[p for p in review['parts'] if p.get('request_root')]
             assert part["text"] == content
             previews = [c for c in review["claims"] if c.get("target", {}).get("tool") == "preview_data"]
             if case == "rejected":
                 assert n == 100 and not previews
-                assert decision["disposition"] == "reject" and decision["obligation_checks"][0]["outcome"] == "missing"
-                decision["reason"] = decision["obligation_checks"][0]["reason"] = "本次前100行预览未计算；数据载入不代替所请求的预览结果。"
             else:
                 products = [c for c in previews if c["target"].get("business_product", {}).get("kind") == "table"]
                 assert len(products) == 2
@@ -1875,12 +1876,20 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
                 assert values["data"] == [{"row_id": i, "amount": i} for i in range(expected)]
                 assert values["observation"] == {"preview_limit": 50, "requested_rows": n, "returned_rows": expected,
                     "row_order": "current_dataset_order", "scope": "first_rows", "source_rows": total}
-            return decision
+
+        def review_live(self,view):
+            response=super().review_live(view)
+            if case=='rejected':
+                doc=json.loads(response.text)
+                for row in doc['decisions'].values():row['reason']='本次前100行预览未计算；数据载入不代替所请求的预览结果。'
+                response.text=json.dumps(doc,ensure_ascii=False)
+            return response
+
     model = PreviewReviewModel(content, "experiment", "preview_data", args, specs, expected_result_available=case != "rejected")
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app(); app.config["agent_manager"] = manager
     sid = "s3_preview_" + case; raw = frame.to_csv(index=False).encode("utf-8")
-    with app.test_client() as http:
+    with app.test_client() as http, observe_review(model):
         ticket = http.post("/api/upload", data={"file": (io.BytesIO(raw), "preview.csv")}, content_type="multipart/form-data").get_json()
         assert ticket["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest(); model.ticket = ticket
         response = http.post("/api/chat", json={"session_id": sid, "message": content, "uploads": [ticket]})
@@ -1895,7 +1904,14 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
     if case == "rejected":
         coverage = [t for t in answer["render_trace"] if t["kind"] == "request"]
         assert len(coverage) == 1 and coverage[0]["disposition"] == "reject"
-        assert [(c["kind"], c["outcome"], c["support_refs"]) for c in coverage[0]["obligation_checks"]] == [("result", "missing", [])]
+        missing=coverage[0]['obligation_checks']
+        assert missing and all(c['outcome']=='missing' and c['support_refs']==[] for c in missing)
+        # Host-owned segments must still cover the entire unfulfilled original.
+        cursor=0
+        for check in sorted(missing,key=lambda c:c['source']['start']):
+            assert check['source']['start']==cursor
+            cursor=check['source']['end']
+        assert cursor==len(content)
         rejected = [m for m in load_session(sid)["messages"] if m.get("role") == "tool" and m.get("name") == "preview_data"]
         assert len(rejected) == 1
         issue, _ = json.JSONDecoder().raw_decode(rejected[0]["content"])

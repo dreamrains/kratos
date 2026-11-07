@@ -63,6 +63,13 @@ def _decimal(value):
 def verified_scale(row):
     claim = row['_claim']
     target = claim.get('target', {})
+    if (target.get('tool')=='curve_fitting'
+            and target.get('business_product',{}).get('kind')=='fit'
+            and len(row.get('path',[]))==2 and row['path'][1]=='r_squared'
+            and row.get('producer_role',{}).get('kind')=='fit_statistic'):
+        # Native R² is defined as 1-SSE/SST: a mathematical ratio, independent
+        # of the observed y scale. This grants no scale to y or fit parameters.
+        return 'proportion'
     scale = target.get('curve_scale_binding', {}).get('unit')
     if not scale and target.get('source_unit_proof', {}).get('verified') is True:
         scale = claim.get('unit')

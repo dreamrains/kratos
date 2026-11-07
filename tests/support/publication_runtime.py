@@ -360,12 +360,10 @@ class _NativeProductModel:
         assert len(rows)==1 and isinstance(rows[0].get('upload_id'),str) and rows[0]['upload_id'], 'Original upload is not uniquely offered by this actual request'
         return 'upload:'+rows[0]['upload_id']
 
-    def review_request_obligations(self, request, part, decision):
-        """Allow an original multi-turn fixture to author each request's oracle."""
-        return decision
-    def review_publication_part(self, request, part, decision):
-        """Explicit test-author decision in the same original audit, no extra call."""
-        return decision
+    def observe_host_review(self, request):
+        # Host provenance assertions are separate from the lean model view.
+        if not hasattr(self,'host_review_requests'):self.host_review_requests=[]
+        self.host_review_requests.append(deepcopy(request))
     def review_live(self, view):
         """Fixed transport verdicts. Test-specific semantics stay in the test."""
         from data_agent.llm.client import Response
@@ -375,7 +373,9 @@ class _NativeProductModel:
             row = {'disposition': 'gap' if self.expected_result_available is False else 'accept',
                    'reason': '固定作者验证开放段传输'}
             if part['kind'] == 'hypothesis':
-                row.update(relation='unresolved', limitations=[])
+                row.update(disposition='accept',
+                    relation=getattr(self,'hypothesis_relations',{}).get(part['text'],'unresolved'),
+                    limitations=deepcopy(part.get('limitations',[])))
             decisions[slot] = row
         return Response(text=encode({'command':'submit_review', 'decisions': decisions}))
 

@@ -89,6 +89,12 @@ def _describes_claim(context, claim):
     target = claim.get('target', {})
     product = target.get('business_product', {})
     value = claim.get('value')
+    if (target.get('tool')=='curve_fitting' and product.get('kind')=='series'
+            and (_COORDINATE.search(context) or any(word in context for word in ('原观测','观测区间','观测窗口')))):
+        # A boundary claim needs its explicitly cited observed series, even
+        # when it quotes no y value. Scope context is not a new observation or
+        # a source-unit grant, and never selects another part's products.
+        return True
     if product.get('kind') == 'scenario' and isinstance(value, list):
         return any(isinstance(row, dict) and type(row.get('x')) in (int, float)
                    and (re.search(rf'(?<![a-z0-9])d\s*{row["x"]:g}(?!\d)', context)
@@ -139,7 +145,13 @@ def _duty_bindings(request):
             words = part['text'][source['start']:source['end']]
             mechanical = duty.get('kind') in {'result', 'operation', 'presentation'}
             purposes = duty.get('purposes', ())
-            if not purposes and not mechanical:
+            # An explicitly selected rewrite is judged against the whole
+            # original obligation on its retained body. The accepted-answer
+            # owner supplies that scope; lexical purpose inference must not
+            # prevent its single semantic review from assessing preservation.
+            rewrite = not mechanical and any(r.get('answer_baseline') and r.get('request_root')
+                and r['id'] in part['requirement_ids'] for r in request['requirements'])
+            if not purposes and not mechanical and not rewrite:
                 purposes = [purpose for test, purpose in
                             ((_ACTION_DUTY, 'conditional_action'), (_LIMIT_DUTY, 'limitation'))
                             if test.search(words)]
@@ -147,6 +159,11 @@ def _duty_bindings(request):
             coordinates = set(_COORDINATE.findall(words.casefold()))
             groups = {}
             for candidate in candidates:
+                if part.get('_duty_review') and candidate['kind']=='hypothesis':
+                    # A relation verdict certifies that candidate's current
+                    # status; the supported original task has its own slot in
+                    # this same review. It must not self-complete that task.
+                    continue
                 prose = candidate.get('text', '')
                 roles = {candidate.get('purpose', 'interpretation')}
                 if re.search(r'仅|只.*描述|未声明|不(?:证明|代表|支持|推断)|不足以', prose):
@@ -185,7 +202,8 @@ def _compact_value(value, depth=0):
 def _lean_claim(claim, slot, source_versions):
     row = {'id': slot, 'label': claim['label'], 'unit': claim.get('unit')}
     value = claim.get('value')
-    if claim.get('target', {}).get('business_product', {}).get('kind') == 'scenario':
+    if (claim.get('target', {}).get('business_product', {}).get('kind') == 'scenario'
+            and isinstance(value,list) and value):
         shared = {name: value[0][name] for name in ('x', 'status', 'validation', 'observed_x_range')
                   if value and name in value[0] and all(item.get(name) == value[0][name] for item in value)}
         value = {**shared, 'families': [{name: item[name]
@@ -229,7 +247,9 @@ def review_view(request):
                         'source_turn':item['proof']['source_turn'], 'source':item['proof']['source']}
                        if item['kind']=='request_literal' else {}),
                     **({'roles': item['proof']['roles'], 'label': item['proof']['label']}
-                       if item['kind'] == 'example' else {})} for key, item in retained.items()}
+                       if item['kind'] == 'example' else {}),
+                    **({'operations':[row['op'] for row in item['proof']['calculations']]}
+                       if item['kind']=='program_arithmetic' else {})} for key, item in retained.items()}
         elif part['kind'] == 'hypothesis':
             row['decision_fields'] = ['relation', 'limitations']
         parts[slot] = row
@@ -408,6 +428,13 @@ def settle_reviewed_duties(request, verdicts, parts):
     for part_id, row in rows.items():
         part = parts[part_id]
         if part.get('request_root') and 'issue' not in row:
+            if part.get('_duty_review') and row['disposition']=='reject':
+                unresolved=[candidate['hypothesis_id'] for candidate in parts.values()
+                    if candidate['kind']=='hypothesis'
+                    and set(candidate['requirement_ids']) & set(part['requirement_ids'])
+                    and verdicts[candidate['part_id']]['disposition']=='accept'
+                    and verdicts[candidate['part_id']].get('relation')=='unresolved']
+                if unresolved:row['reason']+='；仍未决的原假设：'+', '.join(unresolved)
             try:
                 require_obligation_checks(request, part, row, parts, verdicts)
             except (ValueError, TypeError, KeyError) as exc:

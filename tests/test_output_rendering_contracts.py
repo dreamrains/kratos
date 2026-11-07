@@ -1,3 +1,4 @@
+from tests.support.review_observation import observe_review
 """Offline contracts for quality scope, chart rendering, and bounded export."""
 import json
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number
@@ -304,7 +305,9 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
     windows = {"period_a":["2026-09-01","2026-09-06"], "period_b":["2026-09-07","2026-09-12"]}
     AppClient(loop, authorization_permissions=())  # Qualify only the preloaded original source.
     class PeriodReview(_NativeProductModel):
-        def review_request_obligations(self, request, part, decision):
+        def observe_host_review(self, request):
+            super().observe_host_review(request)
+            part,=[p for p in request['parts'] if p.get('request_root')]
             assert part['text'] == original_request
             selected = [c for c in request['claims'] if c['id'] in part['support_refs']
                 and c['target'].get('tool') == 'compare_periods'
@@ -316,16 +319,14 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
                 assert current['target']['parameters'] == arguments and current['value'] == 60
                 assert json.loads(current['scope']['time_scope']) == windows
                 assert not current['target'].get('completion_gap')
-            decision.update(disposition='accept', reason='The original amount difference is 60 for the exact two six-day windows.',
-                obligation_checks=[{'source':{'start':0,'end':len(original_request)}, 'kind':'result',
-                    'outcome':'satisfied', 'support_refs':[c['id'] for c in selected],
-                    'reason':'Current original windows and amount difference are actually retained; no causal or predictive claim is made.'}])
-            return decision
+            self.original_measurement_ids=[c['id'] for c in selected]
+
     client = PeriodReview('', 'orders', 'compare_periods', arguments, [],
         product_filters=[{'kind':'claim','tool':'compare_periods','dataset':'orders','metric':'amount','quantity':'difference'}],
         authorization_permissions=('tool_search','start_analysis','compare_periods'))
     loop.client = loop.auxiliary_llm_client = client
-    events = list(loop.stream_turn(original_request))
+    with observe_review(client):
+        events = list(loop.stream_turn(original_request))
     assert not [e for e in events if e['type'] in {'error','suspended'}]
     snapshot = loop._publication_service.snapshot
     host = snapshot.as_dict()
@@ -334,6 +335,7 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
     rendered = claim_text(claim, context=host['claims'])
     saved = load_session(loop.session_id); owner = saved['messages'][-1]
     answer = read_answer(loop.session_id, owner['answer_ref']); body = answer['body']
+    assert len(client.host_review_requests)==1 and client.original_measurement_ids
     assert answer['audit_status'] == 'reviewed' and len(client.audit_requests) == len(client.authorization_requests) == 1
     assert client.authorization_requests[0]['current_request']['text'] == original_request
     assert len(host['requirements']) == 1 and host['requirements'][0]['request_root']
@@ -368,7 +370,8 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
     assert json.loads(claim['scope']['time_scope']) == windows
     assert body == owner['content'] and body in md
     assert next(m for m in refreshed['messages'] if m.get('answer_ref')==owner['answer_ref'])['content'] == body
-    assert conclusion['summary'] == rendered
+    actual_trace,=[t for t in answer['render_trace'] if t.get('ref')==claim['id'] and t['disposition']=='accepted']
+    assert conclusion['summary'] == actual_trace['rendered_text'] and conclusion['summary'] in body
     assert '"period_a"' not in visible and '"period_b"' not in visible
     assert '前期：2026-09-01—2026-09-06' in visible and '后期：2026-09-07—2026-09-12' in visible
 
@@ -439,7 +442,9 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
     arguments={'name':'curve_readable','x_col':'day','y_col':'retention',**params}
     original_request='保留全部观测、拟合参数和误差、未验证D30情景'
     class CurveReview(_NativeProductModel):
-        def review_request_obligations(self, request, part, decision):
+        def observe_host_review(self, request):
+            super().observe_host_review(request)
+            part,=[p for p in request['parts'] if p.get('request_root')]
             assert part['text'] == original_request
             products={kind:[] for kind in ('series','fit','scenario')}
             for claim in request['claims']:
@@ -471,9 +476,8 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
                 checks.append({'source':{'start':start,'end':start+len(span)}, 'kind':'result','outcome':outcome,
                     'support_refs':[claim['id'] for claim in products[kind]],
                     'reason':'Original current observations and descriptive fit are retained; D30 is explicitly an unvalidated parameter scenario, future truth unknown.'})
-            decision.update(disposition='accept', obligation_checks=checks,
-                reason='All three original deliverables are retained within the expressly unvalidated D30 boundary.')
-            return decision
+            self.original_oracle=checks
+
     client=CurveReview('', 'curve_readable', 'curve_fitting', arguments, [],
         product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':'curve_readable','product_kind':kind}
             for kind in ('series','fit','scenario')],
@@ -483,12 +487,14 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
             for kind in ('series','fit','scenario')],
         authorization_permissions=('tool_search','start_analysis','curve_fitting'))
     loop.client=client;loop.auxiliary_llm_client=auxiliary
-    events=list(loop.stream_turn(original_request))
+    with observe_review(auxiliary):
+        events=list(loop.stream_turn(original_request))
     assert not [e for e in events if e['type'] in {'error','suspended'}]
     snapshot=loop._publication_service.snapshot; original=snapshot.as_dict()
     saved=load_session(loop.session_id); owner=saved['messages'][-1]
     answer=read_answer(loop.session_id,owner['answer_ref'])
     assert answer['requirement_outcomes'] and all(o['status']=='answered' for o in answer['requirement_outcomes'])
+    assert len(auxiliary.host_review_requests)==1 and len(auxiliary.original_oracle)==3
     assert answer['audit_status']=='reviewed' and len(auxiliary.audit_requests)==len(auxiliary.authorization_requests)==1
     assert auxiliary.authorization_requests[0]['current_request']['text']==original_request
     assert len(original['requirements'])==1 and original['requirements'][0]['request_root']

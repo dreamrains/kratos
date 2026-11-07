@@ -1,6 +1,7 @@
 """Bounded A/B/C handoff witnesses; fixed reviews do not prove natural semantics."""
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
+from tests.support.review_observation import observed_turn, read_selected_answer
 import json
 
 import pytest
@@ -72,7 +73,17 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
     class Model(_NativeProductModel):
         def __init__(self):
             super().__init__(ORIGINAL, None, None, None, [], expected_root_kind='explanation',
-                             authorization_permissions='none')
+                             authorization_permissions=('read_file','tool_search'))
+
+        def chat_once(self,messages,system='',response_format=None,**kwargs):
+            if system.startswith('回答通用数据分析咨询或普通寒暄。'):
+                assert response_format=={'type':'json_object'}
+                question=messages[-1]['content']
+                if question=='没有数据任务，请解释回归与因果的区别。':
+                    return Response(text=json.dumps({'answer':ORIGINAL,'needs_analysis':False},ensure_ascii=False))
+                assert question in {'本轮把刚才的原答案用大白话改写，保留原结论与边界。','今后本会话都用大白话；先把刚才的原答案改写，保留原结论与边界。'}
+                return Response(text=json.dumps({'answer':'','needs_analysis':True}))
+            return super().chat_once(messages,system=system,response_format=response_format,**kwargs)
 
         def chat(self, messages, system='', tools=None, **kwargs):
             if is_authorization_request(tools) or is_publication_review(system):
@@ -80,33 +91,41 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             if view.get('reusable_answers'):
                 baseline, = view['reusable_answers']
-                assert baseline['body'] == ORIGINAL and not baseline['published_products']
+                assert 'body' not in baseline
                 slot, = [s for s, aid in view['answer_slots'].items() if aid == baseline['answer_id']]
+                response,original=read_selected_answer(self,messages,view,slot,tools)
+                if response:return response
+                assert original['body']==ORIGINAL
+                assert not any(t['kind'] in {'claim','artifact','effect'} for t in original['render_trace'])
                 return Response(tool_calls=[ToolCall('actual_rewrite', 'rewrite_answer', {
                     'source_answer': slot, 'audience': 'plain', 'scope': scope,
                     'content': [{'purpose': 'knowledge', 'text': REWRITE}]})])
             return Response(tool_calls=[ToolCall('consultation', 'submit_answer', {
                 'content': [{'purpose': 'knowledge', 'text': ORIGINAL}]})])
 
-        def review_publication_part(self, request, part, decision):
-            if part['kind'] == 'text':
-                assert part['text'] in {ORIGINAL, REWRITE}
-                if part['text'] == REWRITE and not retain:
-                    return dict(decision, disposition='reject', reason='固定拒绝正文以验证原保留支持守卫。')
-            return decision
+        def review_live(self, view):
+            response=super().review_live(view)
+            doc=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='text':
+                    assert part['text'] in {ORIGINAL,REWRITE}
+                    if part['text']==REWRITE and not retain:
+                        doc['decisions'][slot]={'disposition':'gap','reason':'固定拒绝正文以验证原保留支持守卫。'}
+            response.text=json.dumps(doc,ensure_ascii=False)
+            return response
 
     loop, cfg = engine
     model = Model()
     loop.client = loop.auxiliary_llm_client = model
-    first = loop.run_turn_structured('没有数据任务，请解释回归与因果的区别。')
+    first = observed_turn(loop,'没有数据任务，请解释回归与因果的区别。')
     assert first.content == ORIGINAL
     original_ref, = deepcopy(loop.context.analysis_state.accepted_answers)
     original_raw = (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes()
     prompt = ('本轮把刚才的原答案用大白话改写，保留原结论与边界。' if scope == 'turn' else
               '今后本会话都用大白话；先把刚才的原答案改写，保留原结论与边界。')
-    second = loop.run_turn_structured(prompt)
-    assert len(model.audit_requests) == 2
-    q = model.audit_requests[-1]
+    second = observed_turn(loop,prompt)
+    assert len(model.audit_requests) == 1, second  # Isolated original consultation has no semantic audit.
+    q = model.host_review_requests[-1]
     style, = [p for p in q['parts'] if p['kind'] == 'style']
     text, = [p for p in q['parts'] if p['kind'] == 'text' and p['text'] == REWRITE]
     assert style['style']['scope'] == scope
@@ -126,7 +145,8 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
         assert any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
     assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == original_raw
     assert read_answer(loop.session_id, original_ref)['body'] == ORIGINAL
-    assert not loop.context.analysis_state.tool_receipts
+    assert loop.context.analysis_state.tool_receipts
+    assert all(r['tool_name']=='read_file' for r in loop.context.analysis_state.tool_receipts)
 
 
 def _measured_candidate(loop, tmp_path):

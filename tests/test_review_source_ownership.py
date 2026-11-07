@@ -68,6 +68,31 @@ def test_explicit_empty_semantic_selection_never_selects_scope_or_reason_default
     assert scoped_request(q)['parts'][0]['review_claim_refs'] == ['owned']
 
 
+def test_authored_coordinate_name_never_grants_observation_or_quantity():
+    from data_agent.agent.publication.review_contract import quantity_atoms
+    from data_agent.agent.publication.answer_references import compile_runs
+    from tests.test_single_review_v8 import request as empty_request
+    q=empty_request('标签名称D7。',curve=False,root=True)
+    compiled=compile_runs([{'text':'标签名称'},{'coordinate_label':'D7'},{'text':'。'}],{})
+    q['parts'][0]['host_bindings']=compiled['host_bindings']
+    q['parts'][1]['unsettled_ranges']=[{'source':{'start':0,'end':len(q['parts'][1]['text'])},'kind':'result'}]
+    active=scoped_request(q)
+    assert quantity_atoms(active,active['parts'][0])==[]
+    assert active['parts'][0]['review_claim_refs']==[]
+    result,_=review_parts(active,lambda actual:bind(actual,{'command':'submit_review',
+        'decisions':{'part_0':{'disposition':'accept'}}}))
+    assert result['p']['disposition']=='accept' and result['root']['disposition']!='accept'
+    bad=deepcopy(q);bad['parts'][0]['text']+='实际观测为5%。'
+    # A new full text identity still cannot create a measurement from a name.
+    from data_agent.agent.publication.contracts import digest
+    for binding in bad['parts'][0]['host_bindings']:binding['text_sha256']=digest(bad['parts'][0]['text'])
+    active=scoped_request(bad)
+    assert [atom['literal'] for atom in quantity_atoms(active,active['parts'][0])]==['5%']
+    result,_=review_parts(active,lambda actual:bind(actual,{'command':'submit_review',
+        'decisions':{'part_0':{'disposition':'accept'}}}))
+    assert result['p']['issue']['code']=='audit_numeric_coverage'
+
+
 def test_source_date_context_keeps_its_owner_without_granting_equal_numbers():
     from data_agent.agent.publication.review_contract import quantity_atoms
     q=request('当前时间范围为2026-09-01至2026-09-12。')

@@ -1594,7 +1594,7 @@ def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
 
 def _joint_http_answer(*args,**kwargs):
     from tests.support.review_observation import observe_review
-    with observe_review(kwargs.get('auxiliary_client')):
+    with observe_review(kwargs.get('auxiliary_client') or kwargs.get('model') or (args[2] if len(args)>2 else None)):
         return _joint_http_answer_impl(*args,**kwargs)
 
 
@@ -2543,6 +2543,9 @@ def _n_audit_response(q,dispositions,*,coverage_outcome,coverage_kind='result'):
             disposition=dispositions[part['text']]
         row={'disposition':'gap' if disposition=='reject' else disposition,
              'reason':'Original independent clause verdict; host owns scope, values and duty settlement.'}
+        if part['kind']=='text' and disposition=='accept' and coverage_outcome=='missing' and part.get('duties'):
+            row.update(disposition='gap',fixed_text=part['text'],
+                reason='原问必要结果或专业方法仍未核定；独立算术与真实限制保留，不签所缺义务完成。')
         # Explicit malformed-response authors retain their unassessed fault;
         # they do not silently become a successful semantic gap or accept.
         decisions[slot]=row
@@ -6190,6 +6193,42 @@ def _original_cp_numeric_input():
     return frame,code,literal,texts
 
 
+def _cp_primary_runs(catalog,cid,case):
+    """Name original program fields explicitly; labels and denied quotes are not data."""
+    from tests.support.primary_text import exact_ref
+    def number(field,decimals):
+        return {'ref':exact_ref(catalog,cid,[field]),'display':{'style':'raw','decimals':decimals}}
+    if case in {'ac22','ac23'}:
+        day='D7' if case=='ac22' else 'D30'
+        stem='d7' if case=='ac22' else 'd30'
+        return [{'text':'本次观测'},{'coordinate_label':day},{'text':'约'},number(stem+'_rounded',0),
+            {'text':'人，原乘积'},number(stem+'_product',1 if case=='ac22' else 3),{'text':'。'}]
+    if case=='ac26':
+        return [{'example':{'label':'用户原文：','constants':{'ordinal':1},'runs':[
+            {'label':'2026-09-07','kind':'date'},{'text':'，版本'},{'label':'v2','kind':'version'},
+            {'text':'，编号'},{'constant':'ordinal'},{'text':'；用户原文：“'},
+            {'denied_quote':'22400人×5.1%约1.14万人','denial':'该引文不是当前计算结论'},
+            {'text':'”。该引文不是当前计算结论。'}]}},
+            {'text':' 当前正确乘积为'},number('d7_product',1),{'text':'，约'},number('d7_rounded',0),{'text':'人。'}]
+    assert case=='ac24'
+    def calculation(op,result,decimals):
+        return {'calculation':{'op':op,'inputs':[{'ref':exact_ref(catalog,cid,['baseline'])},
+            {'ref':exact_ref(catalog,cid,['comparison'])}],'result':{'ref':exact_ref(catalog,cid,[result])}},'decimals':decimals}
+    return [{'program_arithmetic':{'runs':[{'text':'比例差约'},calculation('difference','ratio_difference',5),
+        {'text':'，即'},calculation('percentage_points','percentage_points',3),{'text':'；相对变化以'},
+        {'ref':exact_ref(catalog,cid,['baseline']),'decimals':5},{'text':'为分母，约'},
+        calculation('relative_percent','relative_percent',6),{'text':'。'}]}}]
+
+
+def _cp_terminal_content(view):
+    product,=[row for row in view['product_slots'].values() if row['kind']=='claim'
+        and row.get('target',{}).get('tool')=='run_python'
+        and row['target'].get('business_product',{}).get('parameters',{}).get('python_output')=='calculation']
+    texts=_original_cp_numeric_input()[3]
+    return [dict(purpose='interpretation',runs=_cp_primary_runs(view['answer_references'],product['ref'],case))
+        for case in texts]+[dict(purpose='interpretation',text=texts[case][1]) for case in texts]
+
+
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
 @pytest.mark.parametrize('case',['ac22','ac23','ac24','ac26'])
 @pytest.mark.parametrize('audit_state',['frozen','unavailable'])
@@ -6216,13 +6255,20 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     corrupted=json.loads(draft(snapshot));corrupted['sections'][0]['parts'][0]['value']=bad
     closed=PublicationService(snapshot).publish(encode(corrupted)).as_dict();assert closed['issues'] and closed['source_snapshot']==host and bad not in closed['body']
     audits=[]
-    def assess(messages,**kw):
+    def assess(messages,system='',response_format=None,**kw):
+        from data_agent.agent.publication.live_review import INSTRUCTIONS
+        assert system==INSTRUCTIONS and response_format=={'type':'json_object'}
         q=json.loads(messages[0]['content']);audits.append(q)
         assert any(c['value']==data for c in q['claims'])
         if audit_state=='unavailable':raise OSError('fixed unavailable audit;not a Provider request')
-        return _n_audit_response(q,{good:'accept',bad:'reject'},coverage_outcome='missing')
-    loop.auxiliary_llm_client=SimpleNamespace(chat=assess)
-    raw=encode(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=[dict(kind='claim',ref=x) for x in req['claim_ids']]+[dict(kind='text',purpose='interpretation',text=t,claim_refs=req['claim_ids']) for t in [good,bad]])]))
+        return _n_audit_response(q,{rendered:'accept',bad:'reject'},coverage_outcome='missing')
+    loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
+    from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs
+    runs=_cp_primary_runs(build_reference_catalog(host['claims'],requirements=host['requirements']),cid,case)
+    rendered=compile_runs(runs,build_reference_catalog(host['claims'],requirements=host['requirements']))['text']
+    from data_agent.agent.publication.program_arithmetic import INTRO
+    assert rendered==(INTRO+'“'+good+'”' if case=='ac24' else good)
+    raw=encode(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=[dict(kind='claim',ref=x) for x in req['claim_ids']]+[dict(kind='text',purpose='interpretation',runs=runs,claim_refs=req['claim_ids']),dict(kind='text',purpose='interpretation',text=bad,claim_refs=req['claim_ids'])])]))
     body,error=publish(loop,raw);answer=loop._accepted_answer
     (tmp_path/'cp-numeric-cross.json').write_text(json.dumps(dict(route=route,case=case,audit_state=audit_state,raw_result=result,original_note=literal,snapshot=host,closed_rejection=closed,answer=answer,audits=audits,Provider=0,remote_MCP=0,natural_semantics='unassessed;frozen response does not prove numeric sentence recognition'),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and len(audits)==1 and bad not in body and (good in body)==(audit_state=='frozen')
@@ -6234,12 +6280,15 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
 @pytest.mark.parametrize('mode',['frozen','unavailable','quote_revision'])
 def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer(engine,tmp_path,mode):
     from tests.test_trusted_publication_runtime import _NativeProductModel
+    from tests.support.publication_runtime import is_publication_review
     from data_agent.llm.client import Response,ToolCall
     from decimal import Decimal
     frame,code,literal,texts=_original_cp_numeric_input()
     content='加载附件将其命名为numeric_source；计算22400人分别乘0.051和0.01417的原乘积及整数显示，区别比例差、百分点和相对变化；'+literal
     specs=[dict(kind='table',scope=dict(datasets=['numeric_source']))]
     goods=[v[0] for v in texts.values()];bads=[v[1] for v in texts.values()]
+    from data_agent.agent.publication.program_arithmetic import INTRO
+    reviewed_goods=[INTRO+'“'+value+'”' if index==2 else value for index,value in enumerate(goods)]
     class Model(_NativeProductModel):
         def __init__(self,*a,**kw):
             super().__init__(*a,**kw);self.candidates=0;self.audits=[];self.corrected_terminal=None
@@ -6251,10 +6300,10 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
-            if system.startswith('审核数据相关开放片段'):
+            if is_publication_review(system):
                 q=json.loads(messages[0]['content']);self.audits.append(q)
                 if mode=='unavailable':raise OSError('fixed unavailable audit')
-                return _n_audit_response(q,dict([(t,'accept') for t in goods]+[(t,'reject') for t in bads]),coverage_outcome='missing')
+                return _n_audit_response(q,dict([(t,'accept') for t in reviewed_goods]+[(t,'reject') for t in bads]),coverage_outcome='missing')
             if self.corrected_terminal is not None:
                 # One authored correction of the malformed terminal JSON,
                 # using the new request frame and no second semantic review.
@@ -6262,6 +6311,14 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
                 return Response(tool_calls=[ToolCall('numeric_corrected_terminal','submit_answer',arguments)])
             response=super().chat(messages,system=system,**kw)
             if response.tool_calls and response.tool_calls[0].name=='submit_answer':
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                (tmp_path/'cp-primary-main-view.json').write_text(encode(view),'utf-8')
+                try:
+                    response.tool_calls[0].arguments['content']=_cp_terminal_content(view)
+                except Exception:
+                    import traceback
+                    (tmp_path/'cp-primary-author-failure.txt').write_text(traceback.format_exc(),'utf-8')
+                    raise
                 self.candidates+=1
                 if mode=='quote_revision':
                     self.corrected_terminal=response.tool_calls[0].arguments
@@ -6270,6 +6327,7 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
             return response
     arguments=dict(code=code+"\nresult={'calculation':result}",inputs=['numeric_source'],outputs=[dict(key='calculation',kind='table')])
     model=Model(content,'numeric_source','run_python',arguments,specs,
+        product_filters=[dict(kind='claim',tool='run_python',dataset='numeric_source',parameters={'python_output':'calculation'})],
         preparatory_calls=[('describe_dataset',dict(name='numeric_source'))],
         terminal_content=[dict(purpose='interpretation',text=t) for t in goods+bads])
     loop,answer=_joint_http_answer(engine,tmp_path,model,['numeric_source'],[frame],'original_cp_numeric_'+mode)
