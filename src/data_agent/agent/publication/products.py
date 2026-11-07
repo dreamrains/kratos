@@ -198,7 +198,7 @@ def current_results(state, *, current_request=None):
             from .renderer import verified_limit_text
             limits = [verified_limit_text(g['public_context']) for g in gaps if g.get('public_context')]
             result = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
-                'delivery_ids': [], 'label': ('已核计算与范围缺口；原请求完成另行裁决' if gaps
+                'label': ('已核计算与范围缺口；原请求完成另行裁决' if gaps
                                             else '已核计算产品；原请求完成另行裁决'),
                 'rendered_content': '\n\n'.join([*(claim_text(c, context=claims) for c in visible), *limits]),
                 'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))}

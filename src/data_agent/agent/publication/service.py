@@ -353,6 +353,15 @@ class PublicationService:
                         if entry['kind'] in ('claim', 'artifact', 'effect'))
                     part['claim_refs'] = list(dict.fromkeys(part['claim_refs'] +
                         [entry['ref'] for entry in inherited['products'] if entry['kind'] == 'claim']))
+            # A published relationship carries its real measured basis even
+            # when that basis is not separately selected as a numeric result.
+            # It may support an original semantic vote, never satisfy a
+            # missing result/operation or substitute for that vote itself.
+            available.update(ref for candidate in hypothesis_parts
+                if set(candidate['requirement_ids']).intersection(owners)
+                for ref in candidate['claim_refs'] if ref in claims
+                and claims[ref].get('value') is not None
+                and not claims[ref].get('target',{}).get('completion_gap'))
             # Required owners and direct original-request products determine
             # readiness. The display directory also contains optional native
             # statistics, which are not extra requirements. Registered

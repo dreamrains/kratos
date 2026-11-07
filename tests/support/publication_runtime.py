@@ -10,8 +10,7 @@ _native_scope_guard = _NativeScopeLoop._current_task_scope_guard
 def is_publication_review(system):
     """Recognize the declared review purpose, not incidental prose in main."""
     from data_agent.agent.publication.live_review import INSTRUCTIONS
-    return isinstance(system, str) and (system == INSTRUCTIONS
-        or system.startswith('审核数据相关开放片段'))
+    return isinstance(system,str) and system==INSTRUCTIONS
 
 
 def decode_review_request(messages):
@@ -336,9 +335,6 @@ class _NativeProductModel:
         self.business_started = False
         self.terminal_requests = set()
         self.request_sources = []
-    def review_hypothesis_evidence(self, request, part):
-        """Authored fixture proof selection from the public current request."""
-        return list(part['claim_refs'])
     def observe_loaded_uploads(self, view):
         uploads = view.get('current_uploads', {}).get('uploads', [])
         def loaded(name, ticket):

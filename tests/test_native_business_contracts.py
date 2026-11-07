@@ -86,6 +86,28 @@ def seed(loop):
         df=loop.context.workspace.get('orders'), applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
 
 
+def register_current_hypotheses(loop, candidates):
+    """Establish real prior candidates for fixtures asking about current ones.
+
+    Registration uses an explicit authorized original request and the normal
+    tool path. It supplies no measurement or supported semantic relation.
+    """
+    from tests.support.review_observation import observed_turn
+    from data_agent.agent.hypotheses import hydrate_hypothesis_refs
+    model=PublicModel([('propose_hypotheses',{'data':'orders','candidates':deepcopy(candidates)})],root_kind='result')
+    model.product_filters=[]
+    model.expected_result_available=False
+    loop.client=loop.auxiliary_llm_client=model
+    result=observed_turn(loop,'登记这些竞争假设；本轮仅登记候选，不验证成立。')
+    assert 'propose_hypotheses' in model.calls,result
+    sets=hydrate_hypothesis_refs(loop.context.analysis_state.hypothesis_sets)
+    actual=[row for group in sets for row in group['hypotheses']]
+    assert [row['claim'] for row in actual]==[c['statement'] for c in candidates]
+    assert all(row['status'] not in {'supported','refuted','contested'} for row in actual)
+    assert not any(r['tool_name']=='analyze_time_series' for r in loop.context.analysis_state.tool_receipts)
+    return model
+
+
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
 @pytest.mark.parametrize('code',["open('forbidden.txt').read()",'import os'])
 def test_program_proposal_rejection_preserves_original_owner_and_correction_budget(engine,route,code):

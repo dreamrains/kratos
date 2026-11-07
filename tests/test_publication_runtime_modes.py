@@ -787,10 +787,12 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
                 None,None,None,[],authorization_permissions='none')
         @property
         def tools(self):return [n for n in self.calls if n!="tool_search"]
-        def review_request_obligations(self,request,part,decision):
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            part,=[p for p in request['parts'] if p.get('request_root')]
             if part['text']==consultation:
                 assert not request['claims']
-                return decision
+                return
             assert part['text']==content
             checks=[]
             for span,quantity,value in [('记录数','rows',12),('amount合计','sum',120),('含首尾观测日数','calendar_days',12)]:
@@ -807,8 +809,8 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
             checks.append({'source':{'start':content.index(action),'end':len(content)},'kind':'explanation',
                 'outcome':'missing' if reject_action else 'satisfied','support_refs':actions,
                 'reason':'只核原未来条件规则及未观测限制；拒绝该段不能由三项事实代完成。'})
-            decision['obligation_checks']=checks
-            return decision
+            self.original_oracle=checks
+
         def chat(self,messages,system="",tools=None,**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
@@ -833,19 +835,23 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
                 self.ticket=ticket
                 self.authorization_requests=authorization_requests
             response=super().chat(messages,system,tools,**kw)
-            if is_publication_review(system):
-                self.audit_count+=1
-                from data_agent.agent.publication.audit import decision_slots
-                from tests.support.publication_runtime import decode_review_request
-                request=decode_review_request(messages)
-                if reject_action:
-                    document=json.loads(response.text)
-                    for slot,part in decision_slots(request).items():
-                        if part.get("purpose")=="conditional_action":
-                            for row in document["decisions"][slot]['units']:
-                                row.update(disposition="reject",reason="Fixed original conditional action rejection.")
-                    from data_agent.llm.client import Response
-                    response=Response(text=json.dumps(document,ensure_ascii=False))
+            return response
+
+        def chat_once(self,messages,system='',response_format=None,**kwargs):
+            if system.startswith('回答通用数据分析咨询或普通寒暄。'):
+                assert response_format=={'type':'json_object'} and messages[-1]['content']==consultation
+                return Response(text=json.dumps({'answer':'','needs_analysis':True}))
+            return super().chat_once(messages,system=system,response_format=response_format,**kwargs)
+
+        def review_live(self,view):
+            response=super().review_live(view);self.audit_count+=1
+            doc=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if self.mode=='analysis' and part.get('purpose')=='conditional_action':
+                    assert part['text']==action_text
+                    doc['decisions'][slot]={'disposition':'gap' if reject_action else 'accept',
+                        'reason':'Fixed original future-rule decision; current file cannot prove a future trigger.'}
+            response.text=json.dumps(doc,ensure_ascii=False)
             return response
 
     script=ProposedModel()
@@ -861,7 +867,7 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
         body="".join(d["text"] for e,d in events if e=="text_delta")
         assert body==terminals[0]["reply_content"]
         return body
-    with app.test_client() as http:
+    with app.test_client() as http, observe_review(script):
         knowledge=consume(http.post("/api/chat",json={"session_id":sid,"message":consultation}))
         assert "p值" in knowledge and script.tools==[] and script.audit_count==1
         # Original M01-sales fixture bytes/values, independent of all matchers.
@@ -878,6 +884,7 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,r
     facts={c["label"]:c for c in accepted["source_snapshot"]["claims"] if c["id"] in published_refs(accepted,'claim')}
     assert {k:v["value"] for k,v in facts.items()}=={"记录数":12,"amount：sum":120,"观测日期含首尾日数":12}
     assert facts["amount：sum"]["unit"] is None
+    assert len(script.host_review_requests)==2 and len(script.original_oracle)==4
     assert script.tools==["load_data","start_analysis","describe_dataset"] and script.audit_count==2
     assert len(script.authorization_requests)==2
     assert [r['current_request']['text'] for r in script.authorization_requests]==[consultation,content]

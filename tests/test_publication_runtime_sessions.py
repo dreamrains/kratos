@@ -1406,21 +1406,8 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
         "period_a":params["period_a"], "period_b":params["period_b"]}
     filters=([{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}]
         if case=='unrelated_rows' else _comparison_products('experiment'))
-    class OriginalFieldModel(_NativeProductModel):
-        def review_request_obligations(self, request, part, decision):
-            if case != 'missing_original':
-                return decision
-            proofs=[product for requirement in request['requirements']
-                    if requirement['id'] in part['requirement_ids']
-                    for product in requirement.get('gap_context',{}).get('products',[])
-                    if product['scope'].get('metrics') == [metric]]
-            assert proofs and all(p['scope'].get('parameters',{}).get('period_a') == params['period_a'] for p in proofs)
-            support=[p['id'] for p in proofs]
-            return {**decision, 'disposition':'reject','evidence_refs':support,
-                'obligation_checks':[{'source':{'start':0,'end':len(part['text'])},
-                    'kind':'result','outcome':'missing','support_refs':support,
-                    'reason':'Authored original comparison oracle: unavailable source proof, no accepted result.'}]}
-    model = OriginalFieldModel(content, "experiment", tool, args, specs,
+
+    model = _NativeProductModel(content, "experiment", tool, args, specs,
         preparatory_calls=[('quick_profile',{'name':'experiment'})],product_filters=filters)
     manager = AgentManager(client_factory=lambda **kw:model, auxiliary_client_factory=lambda:model)
     app = create_app(); app.config["agent_manager"] = manager
@@ -1449,6 +1436,13 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
     saved = load_session(sid)
     last = next((m for m in reversed(saved["messages"]) if m.get("answer_ref")), None)
     answer = read_answer(sid, last["answer_ref"]) if last else None
+    if case=='missing_original':
+        assert answer
+        proofs=[product for requirement in answer['source_snapshot']['requirements']
+            for product in requirement.get('gap_context',{}).get('products',[]) if product['scope'].get('metrics')==[metric]]
+        assert proofs and all(p['scope'].get('parameters',{}).get('period_a')==params['period_a'] for p in proofs)
+        assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
+
     out = Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
     (out/("q12_actual_producer_"+case+".json")).write_text(json.dumps({"case":case,"raw_sha256":hashlib.sha256(raw).hexdigest(),
         "produced":produced,"first":first,"final":final,"refreshed":refreshed,"saved":saved,"answer":answer,"calls":model.calls,"provider_calls":0},

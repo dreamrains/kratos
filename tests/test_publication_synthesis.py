@@ -1154,17 +1154,22 @@ def test_ordinary_sample_size_language_is_not_a_provenance_classification(engine
         assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
 
 
-@pytest.mark.parametrize("text", [
-    "下面用一个样例说明计算过程。",
-    "附上演示数据的加载代码。",
-    "这不是占位数据，是真实流水。",
-    "请问这是不是测试数据？",
+@pytest.mark.parametrize("text,disposition", [
+    ("下面用一个样例说明计算过程。",'accept'),
+    ("附上演示数据的加载代码。",'accept'),
+    ("这不是占位数据，是真实流水。",'reject'),
+    ("请问这是不是测试数据？",'accept'),
+    ("这是否为真实流水尚未证实；文件字节与计算身份可核不等于真实业务来源已证实。",'accept'),
 ])
-def test_non_assertive_or_negated_provenance_mentions_publish(text,engine):
+def test_non_assertive_or_negated_provenance_mentions_publish(text,disposition,engine):
     loop,_=_python_result(engine,{'amount':10,'rows':7})
-    host=snapshot_for_turn(loop);answer,calls=_open_answer(host,text,'accept')
+    host=snapshot_for_turn(loop)
+    # Concrete counterevidence to the original false-positive classification:
+    # the true program returned only two numbers, with no provenance assertion.
+    assert [c['value'] for c in host.as_dict()['claims']]==[{'amount':10,'rows':7}]
+    answer,calls=_open_answer(host,text,disposition)
     assert len(calls)==1 and calls[0]['parts'][0]['text']==text
-    assert (text in answer['body'])==('accept'=='accept')
+    assert (text in answer['body'])==(disposition=='accept')
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
 

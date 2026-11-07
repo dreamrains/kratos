@@ -1,3 +1,4 @@
+from tests.support.review_observation import observed_turn, observed_events, observe_review
 from tests.support.publication_runtime import is_publication_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import has_numeric_literal
@@ -26,7 +27,9 @@ class _AccountingModel(_NativeProductModel):
             expected_root_kind='result', authorization_permissions=permitted, terminal_content=[{'purpose':'limitation',
                 'text':'仅按当前已确认原列计算账面差额；单位未知，增量收入列不能证明促销因果。'}])
 
-    def review_request_obligations(self, request, part, decision):
+    def observe_host_review(self,request):
+        super().observe_host_review(request)
+        part,=[p for p in request['parts'] if p.get('request_root') and p['text']==self.original_request]
         # Typed review exposes the canonical source of the exact original
         # public question. Its positional src_ handle is not a msg_ identity.
         sources={p['source_turn'] for p in request['parts'] if p.get('request_root') and p['text']==self.original_request}
@@ -45,13 +48,19 @@ class _AccountingModel(_NativeProductModel):
                     and derivation.get('response_id') and derivation.get('operand_paths') == [
                         ['measurement_records', 0, column+'_sum'] for column in ['incremental_revenue']+self.costs]):
                 refs.append(claim['id'])
-        start = part['text'].index('账面净收益')
-        decision.update(disposition='accept' if refs else 'reject',
-            reason='Original net oracle: actual current sums, original source and the genuine selected formula are required.',
-            obligation_checks=[{'source':{'start':start, 'end':start+len('账面净收益')},
-                'kind':'result', 'outcome':'satisfied' if refs else 'missing', 'support_refs':refs,
-                'reason':'Auxiliary totals, skipped choices and the presence of a draft do not complete the requested net.'}])
-        return decision
+        assert '账面净收益' in part['text']
+        assert bool(refs)==(self.net is not None), 'Original net/formula/source oracle does not match the actual host proof.'
+        self.original_net_refs=refs
+
+    def review_live(self,view):
+        response=super().review_live(view);doc=json.loads(response.text)
+        if self.net is None:
+            for slot,part in view['parts'].items():
+                row=doc['decisions'][slot]
+                row.update(disposition='gap',reason='No confirmed original net formula result is available.')
+                if part['kind']=='text':row['fixed_text']=part['text']
+        response.text=json.dumps(doc,ensure_ascii=False)
+        return response
 
 
 def _accounting_actions(dataset, *, source=None, reload=False, continuation=False):
@@ -231,7 +240,7 @@ def test_original_nine_card_outputs_keep_eight_measurements_one_missing_denomina
     client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent),card_replay="program",authorization_oracle={
         f'【{marker}】'+P4_REQUESTS[marker][0]:('tool_search','load_data','start_analysis','run_python')})
     loop.client=client;loop.auxiliary_llm_client=client
-    events=list(loop.stream_turn(f"【{marker}】"+P4_REQUESTS[marker][0]))
+    events=observed_events(loop,'stream_turn',f"【{marker}】"+P4_REQUESTS[marker][0])
     assert not [e for e in events if e["type"] in {"error","suspended"}],events
     accepted=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     reqs=accepted["source_snapshot"]["requirements"]
@@ -288,13 +297,13 @@ def test_rehearsal_accounting_uses_host_cost_options_actual_sums_and_skip_gap(en
     client=_AccountingModel('ic_promo',net=net,costs=costs,permitted=_ACCOUNTING_INITIAL_PERMIT,
         actions=_accounting_actions('ic_promo',source='F-PROMO.csv'))
     loop.client=client;loop.auxiliary_llm_client=client
-    events=list(loop.stream_turn("【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0]))
+    events=observed_events(loop,'stream_turn',"【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0])
     assert len([e for e in events if e["type"]=="suspended"])==1,events
     record=loop._confirmation_runtime().checkpoint(loop.session_id)
     assert [json.loads(o.value)["cost_columns"] for o in record.options if o.value!="unconfirmed"]==[["coupon_cost"],["coupon_cost","channel_cost"]]
     assert record.resolution_params["measurement_mapping"]["dataset"]=="ic_promo"
     value=record.options[choice].value if choice is not None else "skipped"
-    events=list(loop.resume_turn_streaming(record.confirmation_id,value,expected_version=record.version,idempotency_key="cost-choice"))
+    events=observed_events(loop,'resume_turn_streaming',record.confirmation_id,value,expected_version=record.version,idempotency_key="cost-choice")
     assert not [e for e in events if e["type"]=="error"],events
     accepted=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     roots=[r for r in accepted["source_snapshot"]["requirements"] if r.get("request_root")
@@ -341,15 +350,15 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     client=_AccountingModel('ic_promo',net=86,costs=costs,permitted=_ACCOUNTING_INITIAL_PERMIT,
         actions=_accounting_actions('ic_promo',source='F-PROMO.csv'))
     loop.client=client;loop.auxiliary_llm_client=client
-    list(loop.stream_turn("【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0]))
+    observed_events(loop,'stream_turn',"【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0])
     first=loop._confirmation_runtime().checkpoint(loop.session_id)
-    list(loop.resume_turn_streaming(first.confirmation_id,first.options[1].value,expected_version=first.version,idempotency_key="first"))
+    observed_events(loop,'resume_turn_streaming',first.confirmation_id,first.options[1].value,expected_version=first.version,idempotency_key="first")
     original_source=first.resolution_params['measurement_mapping']['source_message_ref']
     original_identity=deepcopy(loop.context.workspace._publication_data_identity('ic_promo'))
     client=_AccountingModel('ic_promo',net=86,costs=costs,mapping_source=original_source,permitted=_ACCOUNTING_REUSE_PERMIT,
         actions=_accounting_actions('ic_promo',continuation=True))
     loop.client=client;loop.auxiliary_llm_client=client
-    events=list(loop.stream_turn("【M06-TYPED-REUSE】"+P4_REQUESTS["M06-TYPED-REUSE"][0]))
+    events=observed_events(loop,'stream_turn',"【M06-TYPED-REUSE】"+P4_REQUESTS["M06-TYPED-REUSE"][0])
     assert not [e for e in events if e["type"] in {"error","suspended"}],events
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert any(c["target"].get("statistic")=="accounting_net" and float(c["value"])==86 for c in answer["source_snapshot"]["claims"])
@@ -361,11 +370,11 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     client=_AccountingModel('ic_promo',net=96,costs=costs,permitted=_ACCOUNTING_RELOAD_PERMIT,
         actions=_accounting_actions('ic_promo',source='F-PROMO-V2.csv',reload=True))
     loop.client=client;loop.auxiliary_llm_client=client
-    events=list(loop.stream_turn("【M06-TYPED-CHANGE】"+P4_REQUESTS["M06-TYPED-CHANGE"][0]))
+    events=observed_events(loop,'stream_turn',"【M06-TYPED-CHANGE】"+P4_REQUESTS["M06-TYPED-CHANGE"][0])
     assert len([e for e in events if e["type"]=="suspended"])==1,events
     current=loop._confirmation_runtime().checkpoint(loop.session_id)
     assert current.data_version!=first.data_version and current.confirmation_id!=first.confirmation_id
-    events=list(loop.resume_turn_streaming(current.confirmation_id,current.options[1].value,expected_version=current.version,idempotency_key="new-version"))
+    events=observed_events(loop,'resume_turn_streaming',current.confirmation_id,current.options[1].value,expected_version=current.version,idempotency_key="new-version")
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert any(c["target"].get("statistic")=="accounting_net" and float(c["value"])==96 for c in answer["source_snapshot"]["claims"]),events
     _assert_accounting_originals(loop,cfg,answer,dataset='ic_promo',net=96,costs=costs,
@@ -391,7 +400,7 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
         authorization_permissions=('tool_search','load_data','start_analysis','compare_periods'),
         terminal_content=[{'purpose':'limitation','text':'原数据不能给出所需复购率；七日原记录金额保持，缺口不补零。'}])
     loop.client=first_client;loop.auxiliary_llm_client=first_client
-    events=list(loop.stream_turn(first_text));assert not [e for e in events if e['type'] in {'error','suspended'}],events
+    events=observed_events(loop,'stream_turn',first_text);assert not [e for e in events if e['type'] in {'error','suspended'}],events
     state=loop.context.analysis_state
     reference=load_session(loop.session_id)['messages'][-1]['answer_ref'];original_answer=read_answer(loop.session_id,reference)
     owner=next(r for r in state.answer_requirements if r.get('request_root'))
@@ -402,7 +411,7 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
         [('continue_analysis',{}),('withdraw_current_analysis',{'scope':withdrawn})],
         authorization_permissions=('tool_search','continue_analysis','withdraw_current_analysis','compare_periods'))
     loop.client=second_client;loop.auxiliary_llm_client=second_client
-    events=list(loop.stream_turn(second_text));assert not [e for e in events if e['type'] in {'error','suspended'}],events
+    events=observed_events(loop,'stream_turn',second_text);assert not [e for e in events if e['type'] in {'error','suspended'}],events
     second_ref=load_session(loop.session_id)['messages'][-1]['answer_ref'];accepted=read_answer(loop.session_id,second_ref)
     changes=owner['business_changes'];assert any(c['operation']=='withdraw' and c['scope']==withdrawn for c in changes)
     current=next(r for r in accepted['source_snapshot']['requirements'] if r.get('request_root') and r['text']==second_text)
@@ -433,7 +442,7 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
             return Response(tool_calls=[ToolCall('exact_original_rewrite','rewrite_answer',
                 {'source_answer':slots[0],'audience':'analyst','scope':'turn','content':[]})])
     loop.client=ExactOriginalRewrite();loop.auxiliary_llm_client=loop.client
-    events=list(loop.stream_turn('【INTENT-05-FOLLOW】'+P4_REQUESTS['INTENT-05-FOLLOW'][0]))
+    events=observed_events(loop,'stream_turn','【INTENT-05-FOLLOW】'+P4_REQUESTS['INTENT-05-FOLLOW'][0])
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
     latest=read_answer(loop.session_id,load_session(loop.session_id)['messages'][-1]['answer_ref'])
     assert loop.client.selected==[second_ref['answer_id']]
@@ -632,7 +641,7 @@ def test_semantic_mapping_schedules_current_formula_before_any_model_computation
         authorization_permissions=('ask_user_question',))
     loop.auxiliary_llm_client=loop.client
     if streaming:
-        events=list(loop.stream_turn(content));assert len([e for e in events if e["type"]=="suspended"])==1
+        events=observed_events(loop,'stream_turn',content);assert len([e for e in events if e["type"]=="suspended"])==1
         record=loop._confirmation_runtime().checkpoint(loop.session_id)
     else:
         result=loop.run_turn_structured(content);assert isinstance(result,SuspendedForConfirmation)
@@ -717,7 +726,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 for block in response.get_data(as_text=True).split("\n\n") if block.startswith("event:")]
     app=create_app();app.config["agent_manager"]=SimpleNamespace(get_or_create=lambda **kw:loop,get=lambda sid:loop,runs=RunStates())
     previous=None;previous_answer=None;previous_reference=None
-    with app.test_client() as client:
+    with app.test_client() as client, observe_review(lambda:loop.auxiliary_llm_client or loop.client):
         for index,(amount,expected) in enumerate([(110,86),(120,96)]):
             if index and ambiguous:
                 from data_agent.web.blueprints.uploads import bind_uploads_to_session,ingest_bound_uploads
@@ -813,22 +822,29 @@ def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monk
     loop,_=engine;first="计算均值并解释限制"
     AppClient(loop,authorization_permissions=())  # Qualify the preloaded original through the shared fixture owner.
     class MissingExplanation(_NativeProductModel):
-        def review_request_obligations(self, request, part, decision):
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            part,=[p for p in request['parts'] if p.get('request_root')]
+            assert part['text']==first
             refs=[c['id'] for c in request['claims'] if c['id'] in part['support_refs']
                 and c['target'].get('tool')=='describe_dataset' and c['target'].get('dataset')=='orders'
                 and c['target'].get('statistic')=='mean' and c['target'].get('metric')=='amount' and c['value']==15]
             assert len(refs)==1
-            decision.update(disposition='reject',reason='The original mean is computed; the requested interpretation is still absent.',
-                obligation_checks=[{'source':{'start':0,'end':len('计算均值')},'kind':'result','outcome':'satisfied',
-                    'support_refs':refs,'reason':'Current amount mean is 15 in the original 12 rows.'},
-                    {'source':{'start':first.index('解释限制'),'end':len(first)},'kind':'explanation','outcome':'missing',
-                     'support_refs':[],'reason':'No interpretation was proposed or delivered.'}])
-            return decision
+            self.original_mean_ref=refs[0]
+        def review_live(self,view):
+            response=super().review_live(view);doc=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='request':doc['decisions'][slot]={'disposition':'gap',
+                    'reason':'The original mean is computed; the requested interpretation is still absent.'}
+            response.text=json.dumps(doc,ensure_ascii=False)
+            return response
+
     loop.client=MissingExplanation('', 'orders', 'describe_dataset', {'name':'orders','record_count':True}, [],
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'mean','metric':'amount'}],
         authorization_permissions=_DESCRIBE_PERMIT)
-    loop.auxiliary_llm_client=loop.client;loop.run_turn_structured(first)
+    loop.auxiliary_llm_client=loop.client;observed_turn(loop,first)
     original=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
+    assert len(loop.client.host_review_requests)==1 and loop.client.original_mean_ref
     old_req=loop.context.analysis_state.answer_requirements[0]
     assert old_req["source_data_identities"]["orders"]==loop.context.workspace._publication_data_identity("orders")
     original_binding=deepcopy(old_req['source_data_identities'])
@@ -927,7 +943,7 @@ def test_host_refresh_precedes_issued_snapshot_and_cannot_invalidate_unchanged_d
     loop.client=FrozenInputClient(loop,"describe_dataset",{"name":"orders"},authorization_permissions=_DESCRIBE_PERMIT)
     loop.auxiliary_llm_client=loop.client
     if streaming:
-        events=list(loop.stream_turn(user));assert not [e for e in events if e["type"]=="error"]
+        events=observed_events(loop,'stream_turn',user);assert not [e for e in events if e["type"]=="error"]
         body="".join(e["text"] for e in events if e["type"]=="text_delta")
     else:body=loop.run_turn_structured(user).content
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
@@ -1109,7 +1125,7 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
         '【CONTENT-B07】展示表格与公式和图表，保留当前原值与范围。':
             ('tool_search','load_data','start_analysis','create_chart','run_python','describe_dataset')})
     loop.client=client;loop.auxiliary_llm_client=client
-    events=list(loop.stream_turn("【CONTENT-B07】展示表格与公式和图表，保留当前原值与范围。"))
+    events=observed_events(loop,'stream_turn',"【CONTENT-B07】展示表格与公式和图表，保留当前原值与范围。")
     assert not [e for e in events if e["type"] in {"error","suspended"}],events
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     claims=answer["source_snapshot"]["claims"]

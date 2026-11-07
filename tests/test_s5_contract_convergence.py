@@ -94,7 +94,7 @@ def test_sdk_owns_exact_contract_while_search_returns_summary(engine):
     from data_agent.agent.publication.products import public_product_contracts
     contracts={c['method_ref']:c for c in public_product_contracts()}
     assert contracts['describe_dataset']['early_sealable'] is True
-    assert contracts['compare_periods']['early_sealable'] is False
+    assert contracts['compare_periods']['early_sealable'] is True  # P5 receipt sealing; actual current-proof guards are exercised separately.
     assert {'curve_fitting','what_if_simulation','compare_periods'}.issubset(contracts)
 
 

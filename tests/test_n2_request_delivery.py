@@ -205,3 +205,28 @@ def test_original_m01_windows_and_difference_only_share_live_and_saved_selection
     exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],
                                       title='Original window products', include_charts=False)
     assert not exported.get('error'), exported
+
+
+@pytest.mark.parametrize('scope',['named','all','negated_all'])
+def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statistics(engine,scope):
+    """A broad verb preserves the named result; only explicit all selects extras."""
+    from data_agent.agent.publication.runtime import read_answer
+    loop,_=engine;seed(loop)
+    text='请分析当前orders记录数。'
+    if scope=='all':text+='请报告全部结果。'
+    if scope=='negated_all':text+='不要全部结果。'
+    main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
+    loop.client=loop.auxiliary_llm_client=main
+    result=loop.run_turn_structured(text)
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    refs=set(published_refs(answer,'claim'))
+    claims={c['id']:c for c in answer['source_snapshot']['claims']}
+    rows,=[c for c in claims.values() if c['target'].get('statistic')=='rows']
+    total,=[c for c in claims.values() if c['target'].get('metric')=='amount' and c['target'].get('statistic')=='sum']
+    mean,=[c for c in claims.values() if c['target'].get('metric')=='amount' and c['target'].get('statistic')=='mean']
+    assert (rows['value'],total['value'],mean['value'])==(12,180,15)
+    assert rows['id'] in refs
+    assert (total['id'] in refs)==(scope=='all'),result
+    assert (mean['id'] in refs)==(scope=='all'),result
+    if scope!='all':assert refs=={rows['id']}
+    assert {row['ref'] for row in main.offered.values() if row['included_by_default']}==refs

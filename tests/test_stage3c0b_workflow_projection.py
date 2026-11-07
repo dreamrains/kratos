@@ -1,3 +1,4 @@
+from tests.support.review_observation import observe_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from data_agent.tools.analysis_flow import commit_analysis_plan
 import json
@@ -242,11 +243,13 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
     selected={statistic:next(c for c in final['claims'] if c['target'].get('statistic')==statistic
         and (statistic=='rows' or c['target'].get('metric')=='amount')) for statistic in ('rows','mean')}
     class CompleteWorkflowReview(_NativeProductModel):
-        def review_request_obligations(self,request,part,decision):
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            part,=[p for p in request['parts'] if p.get('request_root')]
             # This fixed author checks wiring against the original test oracle;
             # it does not establish natural semantic quality or new method truth.
             assert part['text']==original_request
-            assert [row['text'] for row in request['shared_user_requests']]==[original_request]
+            assert [row['source_request'] for row in request['requirements'] if row['id']==original_requirement_id]==[original_request]
             assert part['requirement_ids']==[original_requirement_id]
             checks=[]
             for phrase,statistic,value in (('记录数','rows',12),('均值','mean',15.0)):
@@ -258,14 +261,16 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
                     'kind':'result','outcome':'satisfied','support_refs':[claim['id']],
                     'reason':'Frozen original question oracle; actual same-source native measurement is retained.'})
             self.coverage_checks=deepcopy(checks)
-            decision['obligation_checks']=checks
-            return decision
+
+
     reviewer=CompleteWorkflowReview('',None,None,{},[],expected_root_kind='result',
         expected_result_available=True,authorization_permissions='none')
     loop.auxiliary_llm_client=reviewer
     raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[original_requirement_id],
         'parts':[{'kind':'claim','ref':selected[statistic]['id']} for statistic in ('rows','mean')]}]})
-    body,error=publish(loop,raw)
+    with observe_review(reviewer):
+        body,error=publish(loop,raw)
+    assert len(reviewer.host_review_requests)==1
     assert error is None and len(reviewer.audit_requests)==1
     assert not reviewer.authorization_requests
     assert has_numeric_literal(body,12) and has_numeric_literal(body,15.0)
@@ -277,7 +282,12 @@ def test_evidence_completion_atomically_advances_to_next_ready_step(engine, monk
     assert answer['requirement_outcomes'][0]['requirement_id']==original_requirement_id
     assert answer['requirement_outcomes'][0]['status']=='answered'
     retained_checks=[check for trace in answer['render_trace'] for check in trace.get('obligation_checks',[])]
-    assert retained_checks==reviewer.coverage_checks and len(retained_checks)==2
+    assert len(reviewer.coverage_checks)==2  # Two independent original numerical witnesses remain.
+    assert retained_checks and all(c['outcome']=='satisfied' for c in retained_checks)
+    for expected in reviewer.coverage_checks:
+        assert any(actual['source']['start']<=expected['source']['start']<expected['source']['end']<=actual['source']['end']
+            and set(expected['support_refs'])<=set(actual['support_refs']) for actual in retained_checks)
+    assert {ref for check in retained_checks for ref in check['support_refs']}=={c['id'] for c in selected.values()}
     assert {trace['ref'] for trace in answer['render_trace']
         if trace['kind']=='claim' and trace['disposition']=='accepted'}=={c['id'] for c in selected.values()}
     assert len(state.answer_requirements)==1 and state.answer_requirements[0]['id']==original_requirement_id

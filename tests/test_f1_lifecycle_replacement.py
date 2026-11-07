@@ -13,7 +13,16 @@ from tests.test_slice3_method_integrity import (
     _f1_card_case, _native_accounting_actions, _native_payment_profile_actions,
 )
 
-def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(engine, tmp_path, monkeypatch):
+def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(engine,tmp_path,monkeypatch):
+    return _f1_native_lifecycle(engine,tmp_path,monkeypatch)
+
+
+def test_p4_f1_first_answer_preserves_seven_original_tables_and_proof_challenges(engine,tmp_path,monkeypatch):
+    """Bound the changed author bridge; the full original lifecycle stays above."""
+    return _f1_native_lifecycle(engine,tmp_path,monkeypatch,first_answer_only=True)
+
+
+def _f1_native_lifecycle(engine,tmp_path,monkeypatch,*,first_answer_only=False):
     """One original-scenario chain per family; fixed proposals do not sign natural semantics."""
     import io, hashlib, math
     from copy import deepcopy
@@ -96,48 +105,47 @@ def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(eng
             assert before and all((c['value'] == 3 and type(c['value']) is not bool and (c['scope']['dataset'] == names[2]) and (c['target']['parameters'] == {'name': names[2], 'record_count': True, 'sum_columns': []}) for c in before)), 'p6_card_proof_before'
             return (found, [c['id'] for c in before])
 
-        def _review_card_publication_part(self, request, part, decision):
+        def observe_host_review(self, request):
+            self.audits.append(deepcopy(request))
             from data_agent.agent.publication.audit import review_evidence_refs
             core, before = self._card_public_proofs(request)
             original_parts = [('knowledge', method_text), ('limitation', '付费ARPU缺少全体有效用户分母，保持未知；连续付费前后次数不证明刺激效果，对照及因果仍未完成。')]
             texts = [p for p in request['parts'] if p.get('kind') == 'text']
             assert [(p['purpose'], p['text']) for p in texts] == original_parts, 'p6_card_proof_original_open_parts'
-            allowed = set(review_evidence_refs(request, part))
             proofs = list(core.values()) + before
-            selected = [ref for ref in proofs if ref in allowed]
-            if part['kind'] == 'text':
-                assert set(core.values()) <= allowed and set(before) <= allowed, 'p6_card_proof_text_complete'
-            else:
-                selected += [p['part_id'] for p in texts if p['part_id'] in part.get('support_refs', []) and p['part_id'] in allowed]
-            selected = list(dict.fromkeys(selected))
-            assert selected and len(selected) <= 128, 'p6_card_proof_selected_bound'
-            assert all((len(check['support_refs']) <= 128 for check in decision.get('obligation_checks', []))), 'p6_card_proof_original_check_bound'
-            decision['evidence_refs'] = selected
-            self.proof_selections.append(dict(phase=self.phase, part_id=part['part_id'], kind=part['kind'], seven_complete_tables=core, before_record_proofs=before, selected_refs=selected, original_check_support_refs=[deepcopy(c['support_refs']) for c in decision.get('obligation_checks', [])]))
-            if part['part_id'] == request['parts'][0]['part_id']:
-                original = next((c for c in request['claims'] if c['id'] == core['money']))
-                for fault, guard in [('missing', 'unique'), ('duplicate', 'unique'), ('value', 'value'), ('parameters', 'parameters'), ('scope', 'scope')]:
-                    altered = deepcopy(request)
-                    row = next((c for c in altered['claims'] if c['id'] == original['id']))
-                    if fault == 'missing':
-                        altered['claims'].remove(row)
-                    elif fault == 'duplicate':
-                        altered['claims'].append(dict(deepcopy(row), id=row['id'] + '_duplicate'))
-                    elif fault == 'value':
-                        row['value'][0]['最终收益'] += 1
-                    elif fault == 'parameters':
-                        row['target']['parameters']['n'] = 50
-                    else:
-                        row['scope']['dataset'] = 'foreign_scope'
-                    try:
-                        self._card_public_proofs(altered)
-                    except AssertionError as error:
-                        actual_guard = str(error).splitlines()[0]
-                        assert actual_guard == 'p6_card_proof_' + guard + ':money', (fault, str(error))
-                        self.proof_challenges.append(dict(phase=self.phase, fault=fault, guard=actual_guard, assertion_detail=str(error)))
-                    else:
-                        raise AssertionError('Invalid public proof was accepted: ' + fault)
-            return decision
+            # Assertions observe actual host bindings; no proof selection is
+            # delegated to, or added to the response of, the semantic author.
+            for part in request['parts']:
+                allowed=set(review_evidence_refs(request,part))
+                selected=[ref for ref in proofs if ref in allowed]
+                if part['kind']=='text':
+                    assert set(core.values())<=allowed and set(before)<=allowed,'p6_card_proof_text_complete'
+                if selected:
+                    assert len(selected)<=128,'p6_card_proof_selected_bound'
+                    self.proof_selections.append(dict(phase=self.phase,part_id=part['part_id'],kind=part['kind'],
+                        seven_complete_tables=core,before_record_proofs=before,selected_refs=selected))
+            original = next((c for c in request['claims'] if c['id'] == core['money']))
+            for fault, guard in [('missing', 'unique'), ('duplicate', 'unique'), ('value', 'value'), ('parameters', 'parameters'), ('scope', 'scope')]:
+                altered = deepcopy(request)
+                row = next((c for c in altered['claims'] if c['id'] == original['id']))
+                if fault == 'missing':
+                    altered['claims'].remove(row)
+                elif fault == 'duplicate':
+                    altered['claims'].append(dict(deepcopy(row), id=row['id'] + '_duplicate'))
+                elif fault == 'value':
+                    row['value'][0]['最终收益'] += 1
+                elif fault == 'parameters':
+                    row['target']['parameters']['n'] = 50
+                else:
+                    row['scope']['dataset'] = 'foreign_scope'
+                try:
+                    self._card_public_proofs(altered)
+                except AssertionError as error:
+                    actual_guard = str(error).splitlines()[0]
+                    assert actual_guard == 'p6_card_proof_' + guard + ':money', (fault, str(error))
+                    self.proof_challenges.append(dict(phase=self.phase, fault=fault, guard=actual_guard, assertion_detail=str(error)))
+                else:
+                    raise AssertionError('Invalid public proof was accepted: ' + fault)
 
         def chat(self, messages, system='', **kw):
             from tests.support.fixed_compaction import fixed_compaction_response
@@ -155,12 +163,13 @@ def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(eng
                     self.delegate.expected_root_kind = 'presentation'
                     before = len(self.delegate.audit_requests)
                     response = self.delegate.chat(messages, system=system, **kw)
-                    self.audits.extend(self.delegate.audit_requests[before:])
                     return response
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 slot = next((k for k, v in view['answer_slots'].items() if v == self.original_id))
                 content = []
-                baseline, = [a for a in view['reusable_answers'] if a['answer_id'] == self.original_id]
+                from tests.support.review_observation import read_selected_answer
+                response,baseline=read_selected_answer(self.delegate,messages,view,slot,kw.get('tools'))
+                if response:return response
                 content = [{'purpose': 'knowledge', 'text': method_text}, {'purpose': 'limitation', 'text': '付费ARPU缺少全体有效用户分母，保持未知；连续付费前后次数不证明刺激效果，对照及因果仍未完成。'}]
                 assert all((part['text'] in baseline['body'] for part in content))
                 self.followup_content_witness = dict(source_answer=slot, answer_id=baseline['answer_id'], public_content_sha256=baseline['content_sha256'], selected_content=deepcopy(content))
@@ -185,7 +194,6 @@ def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(eng
                 if self.phase == 'changed':
                     actions = [('replace_current_analysis_source', {'data': replace_name, 'replacement': replace_name})] + copies + actions
                 self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1], business_datasets=names, expected_result_available=False, terminal_content=terminal, batch_actions=True, reload_targets=[replace_name] if self.phase == 'changed' else [])
-                self.delegate.review_publication_part = self._review_card_publication_part
                 self.delegate.tickets = dict(self.tickets)
                 self.delegate_phase = self.phase
                 self.proposals.append({'phase': self.phase, 'actions': deepcopy(actions), 'original_request': self.content})
@@ -196,7 +204,6 @@ def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(eng
             proposed = [dict(id=call.id, name=call.name, arguments=deepcopy(call.arguments)) for call in response.tool_calls or []]
             assert all((call['name'] in offered for call in proposed if call['name'] != 'submit_answer'))
             self.offers.append(dict(phase=self.phase, offered=sorted(offered), proposed=proposed))
-            self.audits.extend(self.delegate.audit_requests[audit_before:])
             self.calls.extend(({'phase': self.phase, 'name': name} for name in self.delegate.calls[calls_before:]))
             return response
 
@@ -290,6 +297,7 @@ def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(eng
         assert len(capture['publication_audits']) == 1, 'Original one-review contract, including empty-text rewrites.'
         assert len(capture['proof_selector_challenges']) == 5
         assert {r['fault'] for r in capture['proof_selector_challenges']} == {'missing', 'duplicate', 'value', 'parameters', 'scope'}
+        assert capture['public_proof_selections']
         assert all((len(r['seven_complete_tables']) == (1 if phase == 'changed' else 7) and r['before_record_proofs'] and (len(r['selected_refs']) <= 128) for r in capture['public_proof_selections']))
         assert all((len(r['selected_refs']) < 128 for r in capture['public_proof_selections']))
         if phase == 'followup' and True:
@@ -319,7 +327,8 @@ def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(eng
         return (answer, owner)
     app.config['agent_manager'] = factory()
     input_sha = {}
-    with app.test_client() as http:
+    from tests.support.review_observation import observe_review
+    with observe_review(model),app.test_client() as http:
         for n, f in zip(names, frames):
             raw = f.to_csv(index=False).encode()
             ticket = http.post('/api/upload', data=dict(file=(io.BytesIO(raw), n + '.csv')), content_type='multipart/form-data').get_json()
@@ -327,6 +336,7 @@ def test_f1_native_full_answer_cold_rewrite_and_short_accounting_replacement(eng
             model.tickets[n] = ticket
             input_sha[n] = ticket['sha256']
         first, owner = verify(http, events(http.post('/api/chat', json=dict(session_id=sid, message=content, uploads=list(model.tickets.values())))), 'initial')
+        if first_answer_only:return
     model.original_id = first['answer_id']
     before_calls = deepcopy(model.calls)
     model.phase = 'followup'

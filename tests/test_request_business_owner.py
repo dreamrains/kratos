@@ -805,7 +805,8 @@ def test_withdraw_exact_prior_request_keeps_business_and_accepted_originals(engi
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
                 return super().chat(messages,system,tools,**kw)
-            if not ('审核同一冻结答案' in system or '审核数据相关开放片段' in system) and self.selected is None:
+            from tests.support.publication_runtime import is_publication_review
+            if not is_publication_review(system) and self.selected is None:
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 offered=view['request_slots']
                 matches=[(slot,row) for slot,row in offered.items() if row['id']==target['id']]

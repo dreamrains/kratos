@@ -1393,6 +1393,18 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             display, direct = presentation_products(req, products, [r for r in state.tool_receipts if r['id'] in owned], business=original)
             binding['display_product_refs'] = [ref for ref in display if ref in visible]
             binding['direct_product_refs'] = [ref for ref in direct if ref in visible]
+            if unavailable and not (binding['context_claim_ids'] or binding['product_artifact_ids']):
+                # A real attempted original product failed its current source
+                # proof. Reuse the request-owned selector, never infer a need
+                # from a producer or a public missing-proof descriptor. The
+                # private rows come only from this collect's trust failure and
+                # are never published as usable claims or durable proof grants.
+                failed_rows=[g['_source_product'] for g in unavailable if '_source_product' in g]
+                _,requested_failed=presentation_products(req,failed_rows,
+                    [r for r in state.tool_receipts if r['id'] in owned],business=original)
+                if requested_failed:
+                    binding['gap']={'status':'evidence_insufficient',
+                        'reason':'原请求所需实际产物的当前来源证明不可核，不能把未核原件当作可用结果。'}
             gaps = [p['gap'] for p in explicit if p['gap']]
             if gaps:
                 binding['gap'] = {'status': 'evidence_insufficient', 'reason': '；'.join(g['reason'] for g in gaps)}

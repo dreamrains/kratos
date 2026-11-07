@@ -119,39 +119,58 @@ def test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_
     from data_agent.agent.publication.runtime import read_answer
 
     class Model(_NativeProductModel):
+        def chat_once(self,messages,system='',response_format=None,**kwargs):
+            if system.startswith('回答通用数据分析咨询或普通寒暄。'):
+                assert response_format=={'type':'json_object'}
+                return Response(text=json.dumps({'answer':'','needs_analysis':True}))
+            return super().chat_once(messages,system=system,response_format=response_format,**kwargs)
+
         def chat(self, messages, system='', tools=None, **kwargs):
             if is_authorization_request(tools) or is_publication_review(system):
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             if view.get('reusable_answers'):
                 baseline, = view['reusable_answers']
-                assert baseline['obligation_origins']
+                slot,=view['answer_slots']
+                response,old=read_selected_answer(self,messages,view,slot,tools)
+                if response:return response
+                assert old['body']==ORIGINAL
+                checks=[c for t in old['render_trace'] for c in t.get('obligation_checks',[])]
+                assert checks and all(c['kind']=='explanation' for c in checks)
                 return Response(tool_calls=[ToolCall('rewrite','rewrite_answer', {
                     'source_answer':next(iter(view['answer_slots'])), 'audience':'plain', 'scope':'turn',
                     'content':[{'purpose':'knowledge','text':REWRITE}]})])
             return Response(tool_calls=[ToolCall('original','submit_answer', {
                 'content':[{'purpose':'knowledge','text':ORIGINAL}]})])
 
-        def review_request_obligations(self, request, part, decision):
-            if part.get('retained_obligations'):
-                assert part['retained_obligations'][0]['kind']=='explanation'
-                check = decision['obligation_checks'][0]
-                if fault=='reclassify': check['kind']='operation'
-                elif fault=='omit': decision['obligation_checks']=[]
-                else: check['source']['start'] += 1
-            return decision
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            self.retained_origins=[p['retained_obligations'] for p in request['parts'] if p.get('retained_obligations')]
+            for origins in self.retained_origins:assert all(o['kind']=='explanation' for o in origins)
+
+        def review_live(self,view):
+            response=super().review_live(view);doc=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='text' and part['text']==REWRITE:
+                    check={'kind':'operation' if fault=='reclassify' else 'explanation',
+                        'source':{'start':1 if fault=='span' else 0,'end':len(ORIGINAL)},
+                        'outcome':'satisfied','support_refs':[],'reason':'Explicit malformed retired coverage attack.'}
+                    doc['decisions'][slot]['obligation_checks']=[] if fault=='omit' else [check]
+            response.text=json.dumps(doc,ensure_ascii=False)
+            return response
 
     loop, cfg = engine
     model = Model(ORIGINAL, None, None, None, [], expected_root_kind='explanation',
-                  authorization_permissions='none')
+                  authorization_permissions=('tool_search','read_file'))
     loop.client = loop.auxiliary_llm_client = model
-    assert loop.run_turn_structured('没有数据任务，请解释回归与因果的区别。').content == ORIGINAL
+    assert observed_turn(loop,'没有数据任务，请解释回归与因果的区别。').content == ORIGINAL
     original = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     old_bytes = (cfg.sessions_resolved/loop.session_id/original['path']).read_bytes()
-    loop.run_turn_structured('把刚才的原答案用大白话改写，保留原结论与边界。')
+    observed_turn(loop,'把刚才的原答案用大白话改写，保留原结论与边界。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert len(model.audit_requests)==2
-    assert any(i['code']=='audit_obligation_origin' for i in answer['issues'])
+    assert model.retained_origins
+    assert any(i['code']=='invalid_fields' for i in answer['issues'])
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
     assert (cfg.sessions_resolved/loop.session_id/original['path']).read_bytes()==old_bytes
 

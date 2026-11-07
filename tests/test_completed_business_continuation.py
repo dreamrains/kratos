@@ -15,7 +15,7 @@ from tests.support.review_observation import observed_turn, read_selected_answer
 
 
 class ContentOnlyContinuation(_NativeProductModel):
-    def __init__(self, content, *, missing_result=False, reject_text=False):
+    def __init__(self, content, *, missing_result=False, reject_text=False, deliver_median=False):
         super().__init__('', None, None, None, [], [('continue_analysis', {})],
             terminal_content=[{'purpose':'interpretation', 'text':content}], product_filters=[],
             expected_root_kind='result' if missing_result else 'explanation',
@@ -25,6 +25,7 @@ class ContentOnlyContinuation(_NativeProductModel):
         self.submissions = []
         self.main_views = []
         self.reject_text = reject_text
+        self.deliver_median = deliver_median
 
     def chat(self, *args, **kwargs):
         system = kwargs.get('system', args[1] if len(args)>1 else '')
@@ -53,7 +54,17 @@ class ContentOnlyContinuation(_NativeProductModel):
                     ref,=[ref for ref,row in view['answer_references'].items() if row.get('claim_id') in ids and row.get('path')==[]]
                     assert view['answer_references'][ref]['value']==180
                     before,after=prose.split('180')
-                    content=[{'purpose':'interpretation','runs':[{'text':before},{'ref':ref},{'text':after}]}]
+                    runs=[{'text':before},{'ref':ref},{'text':after}]
+                    if self.deliver_median:
+                        # Select the actual original median field, separately
+                        # from same-valued mean and every optional statistic.
+                        median_ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+                            and row.get('target',{}).get('statistic')=='50%' and row['target'].get('metric')=='amount'}
+                        median_ref,=[key for key,row in view['answer_references'].items() if row.get('claim_id') in median_ids and row.get('path')==[]]
+                        assert view['answer_references'][median_ref]['value']==15
+                        prefix,suffix=after.split('15')
+                        runs=[{'text':before},{'ref':ref},{'text':prefix},{'ref':median_ref,'display':{'style':'raw','decimals':0}},{'text':suffix}]
+                    content=[{'purpose':'interpretation','runs':runs}]
                 call.arguments = {'content': content}
                 call.raw_arguments = json.dumps(call.arguments, ensure_ascii=False)
                 self.submissions.append(deepcopy(call.arguments))
@@ -62,6 +73,9 @@ class ContentOnlyContinuation(_NativeProductModel):
     def review_live(self, view):
         response=super().review_live(view)
         doc=json.loads(response.text)
+        if self.deliver_median:
+            assert any(c['label']=='amount：50%' and c['value']==15 for c in view['claims'])
+            assert any(c['label']=='amount：sum' and c['value']==180 for c in view['claims'])
         for slot,part in view['parts'].items():
             if self.reject_text and part['kind']=='text':
                 doc['decisions'][slot]={'disposition':'gap','reason':'Authored false-current-prose rejection witness.'}
@@ -153,6 +167,10 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     assert selected <= (sum_ids if '180' in prose else set())  # Only an explicit inline original may be reselected.
     assert len(old['source_snapshot']['claims'])>len(selected)  # Other old products remain omitted.
     if followup=='same_completed':assert selected==sum_ids
+    if followup=='new_missing_result':
+        median,=[c for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='50%' and c['target'].get('metric')=='amount']
+        assert median['value']==15  # It was already computed, but this primary deliberately withheld its delivery.
+        assert median['id'] not in selected and '新增中位数尚未计算' not in latest['body']
     assert latest['artifact_refs'] == []  # inheritance never silently reselects products
     new_outcomes = [o for o in latest['requirement_outcomes'] if o['requirement_id'] != owner]
     assert new_outcomes and all((o['status'] == 'answered') == (followup == 'same_completed') for o in new_outcomes)
@@ -499,3 +517,39 @@ def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(en
     assert 'inherited_answer' not in current
     assert read_answer(loop.session_id,reference)==old
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_bytes
+
+
+
+def test_original_median_followup_explicitly_delivers_existing_field_without_recalculation(engine,tmp_path):
+    from statistics import median
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+    loop,cfg=engine
+    original,owner,reference,old,old_bytes=completed_original(loop,cfg)
+    request='继续，并报告尚未计算的 amount 中位数。'
+    prose='原合计为180；原回执也已计算amount中位数为15，本轮复述该原值，不新增计算。'
+    measured,=[c for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='50%' and c['target'].get('metric')=='amount']
+    assert measured['value']==median([10]*6+[20]*6)==15
+    computations=[r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
+    assert len(computations)==1
+    model=ContentOnlyContinuation(prose,deliver_median=True)
+    loop.client=loop.auxiliary_llm_client=model
+    result=observed_turn(loop,request)
+    state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    (tmp_path/'original-median-positive.json').write_text(json.dumps({'original':old,'request':request,'main_views':model.main_views,
+        'host_reviews':model.host_review_requests,'wire_reviews':model.audit_requests,'answer':answer},ensure_ascii=False,indent=2),encoding='utf-8')
+    assert [r['id'] for r in state.tool_receipts if r['tool_name']=='describe_dataset']==computations
+    assert [call for call in model.calls if call not in {'read_file','tool_search'}]==['continue_analysis']
+    assert len(model.submissions)==len(model.audit_requests)==1
+    assert latest_prose(model.submissions[0],model.main_views[-1])==prose
+    assert prose in answer['body']==result.content and '尚未计算' not in answer['body']
+    assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
+    accepted={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+    sum_ids={c['id'] for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount'}
+    assert accepted==sum_ids|{measured['id']} and len(accepted)==2
+    assert len(old['source_snapshot']['claims'])>len(accepted)
+    assert read_answer(loop.session_id,reference)==old and (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==old_bytes
+    saved=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_id')==answer['answer_id'])
+    cold=_cold_refresh_export(cfg,loop.session_id,saved,answer)
+    (tmp_path/'original-median-cold.json').write_text(json.dumps(cold,ensure_ascii=False,indent=2),encoding='utf-8')

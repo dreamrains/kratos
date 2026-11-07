@@ -511,27 +511,31 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     from pathlib import Path
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.agent.workbench_view import build_workbench_view
-    from tests.test_native_business_contracts import PublicModel,seed
+    from tests.test_native_business_contracts import PublicModel,seed,register_current_hypotheses
+    from tests.support.review_observation import observed_turn
     loop,_=engine;seed(loop)
     positive=status in {'supported','precommit_artifact','postcommit_artifact'}
     candidate={'statement':'amount changes','claim_type':'causal' if status=='causal' else 'descriptive',
         'target_metrics':['amount'],'decision_rule':{'predicate':'changed'}}
+    register_current_hypotheses(loop,[candidate])
+    previous_count=len(loop.context.analysis_state.accepted_answers)
     class Model(PublicModel):
         def __init__(self):
-            super().__init__([('propose_hypotheses',{'data':'orders','candidates':[candidate]}),
+            super().__init__([('continue_analysis',{}),
                 ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})],root_kind='result')
             self.hypothesis_relations={'amount changes':'supported' if positive else 'unresolved'}
             self.expected_result_available=positive;self.product_filters=[];self.fired=False
             from data_agent.tools.registry import registry
             for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
-        def review_hypothesis_evidence(self,request,part):
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            part,=[p for p in request['parts'] if p['kind']=='hypothesis']
             # The original measured trend is the explicit fixture proof, not
             # every optional auxiliary result emitted by the same producer.
             refs=[c['id'] for c in request['claims'] if c['id'] in part['claim_refs']
                 and c.get('target',{}).get('tool')=='analyze_time_series'
                 and c['target'].get('business_product',{}).get('parameters',{}).get('time_series_output')=='trend']
             assert refs
-            return refs
         def chat(self,messages,system='',tools=None,**kw):
             response=super().chat(messages,system,tools,**kw)
             # Fault injection never supplies semantic decisions from host state.
@@ -544,7 +548,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
                 Path(loop.context.analysis_state.hypothesis_sets[0]['artifact_path']).write_text('{}',encoding='utf-8');self.fired=True
             return response
     model=Model();loop.client=loop.auxiliary_llm_client=model
-    result=loop.run_turn_structured('检验当前假设 h1')
+    result=observed_turn(loop,'检验当前假设 h1')
     state=loop.context.analysis_state
     receipt=next(r for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
     from data_agent.agent.publication.facts import load_receipt_result
@@ -554,11 +558,11 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
         assert loop.context.workspace.get('orders')['amount'].tolist()==[10]*6+[20]*6
     artifact=Path(state.hypothesis_sets[0]['artifact_path'])
     if status in {'old_version','precommit_artifact'}:
-        assert model.fired and not state.accepted_answers,result
-        assert not any(m.get('answer_ref') for m in loop.messages)
+        assert model.fired and len(state.accepted_answers)==previous_count,result
+        assert len([m for m in loop.messages if m.get('answer_ref')])==previous_count
         return
-    assert len(model.audit_requests)==1 and len(state.accepted_answers)==1,result
-    ref=state.accepted_answers[0]
+    assert len(model.audit_requests)==1 and len(state.accepted_answers)==previous_count+1,result
+    ref=state.accepted_answers[-1]
     original_path=engine[1].sessions_resolved/loop.session_id/ref['path'];original_bytes=original_path.read_bytes()
     answer=read_answer(loop.session_id,ref)
     part,=answer['source_snapshot']['hypotheses'];hid=part['hypothesis_id']
@@ -567,7 +571,8 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     trace=next(t for t in answer['render_trace'] if t.get('kind')=='hypothesis' and t['ref']==hid)
     assert trace['semantic_reviewed'] is True and trace['relation']==('supported' if positive else 'unresolved')
     assert ('支持' if positive else '未决') in trace['rendered_text']
-    assert (answer['requirement_outcomes'][0]['status']=='answered')==positive
+    current=next(r for r in answer['source_snapshot']['requirements'] if r['text']=='检验当前假设 h1')
+    assert (next(o for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])['status']=='answered')==positive
     if status=='postcommit_artifact':artifact.write_text('{}',encoding='utf-8')
     view=build_workbench_view(state);verified={c['id']:c for c in view['verified_conclusions']}
     if status=='supported':assert verified[hid]['relation']=='supported'

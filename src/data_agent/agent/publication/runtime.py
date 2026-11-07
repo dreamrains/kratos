@@ -170,7 +170,8 @@ def collect_products(state, session_id, *, receipt_ids=None, _read_attempt=0, _t
                 excluded_artifacts.update(row['artifact_ids'])
                 for rid in row['receipt_ids']:
                     missing={'receipt_id':rid,'code':'source_trust','reason':gap['reason'],
-                             'datasets':sorted(row['data_identities']),'scope':deepcopy(scope)}
+                             'datasets':sorted(row['data_identities']),'scope':deepcopy(scope),
+                             '_source_product':deepcopy(row)}
                     if missing not in gaps:gaps.append(missing)
         claims=[c for c in claims if c['id'] not in excluded_claims]
         artifacts=[a for a in artifacts if a['id'] not in excluded_artifacts]
@@ -1809,6 +1810,17 @@ def _commit(loop,assistant_msg,final_text):
             raise ContractError("publication_revision","终局生成后规范历史或需求已变化。")
         if (loop.context.analysis_state.analysis_plan or {}).get("id", "")!=snapshot.as_dict()["plan_id"]:
             raise ContractError("publication_plan","终局生成后原计划身份已变化。")
+        # An admitted relationship pins the exact original candidate too.
+        # Check it before snapshot rebase can turn a changed candidate into
+        # an unrelated gap-only answer and hide the failed commit fence.
+        for part in snapshot.as_dict().get('hypotheses',[]):
+            source=part['source_artifact']
+            refs=[ref for ref in loop.context.analysis_state.hypothesis_sets
+                  if ref.get('id')==source['id'] and ref.get('sha256')==source['sha256']]
+            if len(refs)!=1:
+                raise ContractError('publication_hypothesis','终局生成后注册假设来源已变化。')
+            resolve_artifact(session_id=loop.session_id,artifact_id=source['id'],path=source['path'],
+                kind=source['type'],description=source['description'],expected_sha256=source['sha256'])
         fresh = snapshot_for_turn(loop, consultation_only=service.consultation_only)
         if fresh.digest != snapshot.digest:
             if service.consultation_only:

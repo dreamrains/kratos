@@ -8,6 +8,7 @@ from tests.support.publication_runtime import audit_reasons
 from tests.support.rendered_text import has_numeric_literal
 
 import json
+from copy import deepcopy
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
 from pathlib import Path
 
@@ -25,7 +26,8 @@ import data_agent.tools.statistics  # register existing advanced capability
 
 
 from tests.support.publication_runtime import _NativeProductModel as _NativeOriginalModel
-from tests.support.publication_runtime import public_request_original
+from tests.support.publication_runtime import public_request_original, is_publication_review
+from tests.support.review_observation import observe_review
 
 
 class _OriginalCurveCoverageModel(_NativeOriginalModel):
@@ -35,28 +37,19 @@ class _OriginalCurveCoverageModel(_NativeOriginalModel):
         self.unknown_span=unknown_span
     @property
     def audit_calls(self):return len(self.audit_requests)
-    def chat(self,messages,system='',**kwargs):
-        if '审核数据相关开放片段' not in system:
-            return super().chat(messages,system=system,**kwargs)
-        from tests.support.audit_return import document,response
-        q=json.loads(messages[-1]['content']);self.audit_requests.append(q);decisions=[]
-        for part in q['parts']:
-            refs=list(part.get('support_refs') or part['claim_refs'])
-            row=dict(part_id=part['part_id'],disposition='accept',
-                reason='Fixed original curve clauses; actual original values and boundary are independently checked.',
-                evidence_refs=refs)
-            if part.get('request_root'):
-                end=len(part['text'])
-                if self.unknown_span:
-                    boundary=part['text'].index(self.unknown_span)
-                    assert part['text'][boundary:]==self.unknown_span
-                    spans=[(0,boundary,'result','satisfied'),(boundary,end,'explanation','legitimate_unknown')]
-                else:spans=[(0,end,'result','satisfied')]
-                row['obligation_checks']=[dict(source=dict(start=a,end=b),kind=kind,outcome=outcome,
-                    support_refs=refs,reason='Original fixture requirement and observed range; no D30 value is authorized.')
-                    for a,b,kind,outcome in spans]
-            decisions.append(row)
-        return response(document(q,decisions))
+    def observe_host_review(self,request):
+        super().observe_host_review(request)
+        originals=[p for p in request['parts'] if p['kind']=='request']
+        assert originals
+        if self.unknown_span:
+            original,=[p for p in originals if self.unknown_span in p['text']]
+            boundary=original['text'].index(self.unknown_span)
+            assert original['text'][boundary:]==self.unknown_span and boundary>0
+            assert any(p['kind']=='text' and p['purpose']=='limitation' for p in request['parts'])
+        self.original_oracles=getattr(self,'original_oracles',[])+[dict(
+            original_requests=[p['text'] for p in originals],unknown_span=self.unknown_span,
+            claim_ids=[c['id'] for c in request['claims']])]
+
 
 def _load(name: str, frame: pd.DataFrame) -> None:
     workspace.remove(name)
@@ -410,7 +403,8 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
     with app.test_client() as http:
         ticket=http.post('/api/upload',data={"file":(io.BytesIO(raw),'f2.csv')},content_type='multipart/form-data').get_json()
         assert ticket["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest();model.ticket=ticket
-        response=http.post('/api/chat',json={"session_id":sid,"message":content,"uploads":[ticket]})
+        with observe_review(auxiliary):
+            response=http.post('/api/chat',json={"session_id":sid,"message":content,"uploads":[ticket]})
         events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
         refreshed=http.get('/api/sessions/'+sid).get_json()
     ends=[d for e,d in events if e=='turn_end']
@@ -819,7 +813,12 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
                         if scale in {'fraction','percentage_points'}:
                             percent=format(Decimal(str(point['y']))*(100 if scale=='fraction' else 1),'f')
                             if '.' in percent:percent=percent.rstrip('0').rstrip('.')
-                            row['观测值（原值）']=percent+'%（原值 '+str(point['y'])+'）'
+                            displayed=percent+'%（原值 '+str(point['y'])+'）'
+                            if claim['target']['curve_display']['source_unit_verified']:
+                                row['观测值（原值）']=displayed
+                            else:
+                                assert displayed in shown
+                                assert '按参数假设的呈现示例（非观测源单位，原值和单位未知保持）' in shown
                         assert has_record(shown,row)
                 elif path==['fits']:
                     for ordinal,fit in enumerate(value,1):
@@ -865,7 +864,8 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
     app=create_app();app.config['agent_manager']=manager;sid='f2_bound_'+case;raw=frame.to_csv(index=False).encode('utf-8')
     with app.test_client() as http:
         ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'f2.csv')},content_type='multipart/form-data').get_json();assert ticket['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest();model.ticket=ticket
-        response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]})
+        with observe_review(auxiliary):
+            response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]})
         events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
         refreshed=http.get('/api/sessions/'+sid).get_json()
     (tmp_path/'f2-normal-before-answer.json').write_text(json.dumps({'case':case,'events':events,'saved':load_session(sid),'refreshed':refreshed},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -1183,7 +1183,7 @@ class _F1NativeRateModel:
         if is_authorization_request(kw.get('tools')):
             return self.delegate.chat(messages,system=system,**kw)
         from data_agent.llm.client import Response,ToolCall
-        if '审核数据相关开放片段' in system:return self.delegate.chat(messages,system=system,**kw)
+        if is_publication_review(system):return self.delegate.chat(messages,system=system,**kw)
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
         source=view['request_source']
         marker=public_request_original(view)
@@ -1925,10 +1925,11 @@ def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,
     frame,args,spec=_p1_comparison();content="加载附件将其命名为sales；请分析收入下降原因并给出分析建议；比较2026-09-01至2026-09-06与2026-09-07至2026-09-12的amount，仅作描述观察，缺少对照不确证原因。"
     texts=[{'purpose':'interpretation','text':'当前下降是同口径描述观察；缺少对照不能确证下降原因。'},
            {'purpose':'conditional_action','text':'分析建议：先逐渠道复核订单和退款构成；若记录缺漏先修复，再做对照验证，不能直接增加预算。'}]
+    args=dict(args,metrics=[args['metrics']])  # Actual bounded upload SDK uses an array of the same original metric.
     class Advice(_NativeProductModel):
         audit_calls=0
         def chat(self,messages,system='',**kw):
-            if system.startswith('审核数据相关开放片段'):
+            if is_publication_review(system):
                 self.audit_calls+=1;q=json.loads(messages[-1]['content'])
                 return _n_audit_response(q,{p['text']:audit for p in texts},
                     coverage_outcome='satisfied' if audit=='accept' else 'missing')
@@ -2413,7 +2414,7 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
-            if '审核数据相关开放片段' in system:return super().chat(messages,system=system,**kw)
+            if is_publication_review(system):return super().chat(messages,system=system,**kw)
             if self.phase=='question' and not self.asked:
                 self.asked=True;self.calls.append('ask_user_question')
                 return Response(tool_calls=[ToolCall('original_source_choice','ask_user_question',{
@@ -2675,14 +2676,27 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
         tickets={}
         def __init__(self,*a,**kw):
             super().__init__(*a,**kw);self.audits=[]
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            assert {c['scope']['dataset'] for c in request['claims']}==set(names)
+            for purpose,text,decision,name,value in texts:
+                assert any(c['scope']['dataset']==name and isinstance(c['value'],(int,float)) and c['value']==pytest.approx(value,abs=1e-5) for c in request['claims'])
         def chat(self,messages,system='',**kw):
-            if system.startswith('审核数据相关开放片段'):
-                q=json.loads(messages[-1]['content']);self.audits.append(q)
-                assert {c['scope']['dataset'] for c in q['claims']}==set(names)
-                for purpose,text,decision,name,value in texts:
-                    assert any(c['scope']['dataset']==name and isinstance(c['value'],(int,float)) and c['value']==pytest.approx(value,abs=1e-5) for c in q['claims'])
-                return _n_audit_response(q,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied')
-            return super().chat(messages,system=system,**kw)
+            response=super().chat(messages,system=system,**kw)
+            for call in response.tool_calls:
+                if call.name!='submit_answer' or case!='retention_mixed':continue
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                refs=[key for key,row in view['answer_references'].items()
+                    if row['kind']=='request_literal' and row['text']=='30' and row['source_text']==content]
+                assert refs
+                part,=[p for p in call.arguments['content'] if p.get('text')==_N_PARTS['collection'][1]]
+                before,after=part.pop('text').split('30')
+                part['runs']=[{'text':before},{'ref':refs[0]},{'text':after}]
+                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
+            return response
+        def review_live(self,view):
+            self.audits.append(deepcopy(view))
+            return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied')
     model=Model(content,names[0],tool,args,specs,prep,business_datasets=names,
         terminal_content=[{'purpose':purpose,'text':text} for purpose,text,decision,name,value in texts])
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,'original_n_'+case)
@@ -2763,7 +2777,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
-            if not system.startswith('审核数据相关开放片段') and self.candidates_seen:
+            if not is_publication_review(system) and self.candidates_seen:
                 assert len(self.candidates_seen)<2,'Original terminal correction permits at most two candidates.'
                 self.terminal_requests.clear()
             response=super().chat(messages,system=system,**kw)
@@ -3187,7 +3201,9 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         from data_agent.agent.publication.runtime import read_answer
         from tests.support.publication_runtime import published_refs
         class YearSeriesReview(_NativeProductModel):
-            def review_request_obligations(self,request,part,decision):
+            def observe_host_review(self,request):
+                super().observe_host_review(request)
+                part,=[p for p in request['parts'] if p.get('request_root')]
                 # The existing once-review selects the complete current series,
                 # not every optional curve product or each scalar alias.
                 assert part['text']==content and part.get('request_root')
@@ -3207,15 +3223,12 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
                 assert any('成熟度未知' in note for note in current['limitations'])
                 assert any('不能解释为总体人数加权留存' in note for note in current['limitations'])
                 selected_refs=[current['id']]
-                decision.update(disposition='accept',evidence_refs=selected_refs,
-                    reason='All original365 daily observations and exact keep-zero scope are present in this one complete current series; no future prediction is claimed.',
-                    obligation_checks=[dict(source=dict(start=0,end=len(part['text'])),kind='result',
-                        outcome='satisfied',support_refs=selected_refs,
-                        reason='The original full365 observation task is completely delivered by the actual published series, with unknown population weighting and maturity retained.')])
+                oracle={'selected_series_id':current['id'],'scope':current['scope'],'parameters':target['parameters']}
                 (tmp_path/'curve365-review-selection.json').write_text(json.dumps(dict(
-                    review_request=request,selected_series_id=current['id'],decision=decision,
+                    review_request=request,selected_series_id=current['id'],original_oracle=oracle,
                     original_source=content,expected_points=expected_points),ensure_ascii=False,indent=2),encoding='utf-8')
-                return decision
+
+        model.product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':'sales','product_kind':'series'}]
         auxiliary=YearSeriesReview(content,'sales',tool,deepcopy(args),deepcopy(specs))
         precalls=[];original_execute=registry.execute
         def observe_execute(name,params):
@@ -3727,7 +3740,7 @@ def test_original_cp01_normal_round8_preview_real_late_evidence_same_saved_answe
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
                 return super().chat(messages,system=system,tools=tools,**kw)
-            if '审核数据相关开放片段' not in system and self.round8 is None and self.actions:
+            if not is_publication_review(system) and self.round8 is None and self.actions:
                 name,args=self.actions[0]
                 if name=='describe_dataset' and args.get('sum_columns')==['amount']:
                     self.round8=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -3805,7 +3818,7 @@ def test_original_cp02_normal_limit_only_change_rejects_issued_snapshot(engine,t
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
-            if '审核数据相关开放片段' in system or self.actions or self.ticket and not self.loaded:
+            if is_publication_review(system) or self.actions or self.ticket and not self.loaded:
                 return super().chat(messages,system=system,**kw)
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             self.terminals+=1;assert self.terminals<=2
@@ -3998,7 +4011,7 @@ def test_original_s06_repeated_generic_permission_must_end_with_existing_budget(
             if is_authorization_request(tools):
                 return super().chat(messages,system=system,tools=tools,**kw)
             offered={(tool.get('function') or tool)['name'] for tool in tools or []}
-            if ('审核数据相关开放片段' in system or self.actions or tools is None
+            if (is_publication_review(system) or self.actions or tools is None
                     or offered and offered.issubset({'submit_answer','rewrite_answer'})):
                 return super().chat(messages,system=system,tools=tools,**kw)
             self.permissions+=1
@@ -4055,7 +4068,7 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
             if is_authorization_request(kw.get('tools')):
                 self.authorization_permissions='none'
                 return super().chat(messages,system=system,**kw)
-            if '审核数据相关开放片段' in system:return super().chat(messages,system=system,**kw)
+            if is_publication_review(system):return super().chat(messages,system=system,**kw)
             if not self.attempted:
                 from data_agent.llm.client import ToolCall
                 self.attempted=True
@@ -4281,7 +4294,7 @@ def test_original_compact_normal_stdout_tail_and_colliding_summary_precise_origi
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
                 return super().chat(messages,system=system,tools=tools,**kw)
-            if '审核数据相关开放片段' in system:return super().chat(messages,system=system,tools=tools,**kw)
+            if is_publication_review(system):return super().chat(messages,system=system,tools=tools,**kw)
             if not self.actions and not self.reading_done:
                 self.references=list(dict.fromkeys(ref for m in messages if m.get('role')=='tool' and m.get('tool_call_id') in self.computation_ids for ref in re.findall(r'Full summary: (tool_outputs/[^\]\s]+)',m.get('content',''))))
                 offered={(t['function'] if 'function' in t else t)['name'] for t in tools or []}
@@ -4326,14 +4339,32 @@ def test_original_s05_normal_primary_and_actual_auxiliary_client_share_existing_
     from data_agent.llm.request_policy import RequestPolicy
     from types import SimpleNamespace
     content='加载附件将其命名为sales；报告原记录数并说明仅为原文件内描述量。';specs=[{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}}];calls=[]
-    model=_NativeProductModel(content,'sales','describe_dataset',{'name':'sales'},specs,
+    class CountExplanation(_NativeProductModel):
+        def chat(self,messages,system='',**kw):
+            response=super().chat(messages,system=system,**kw)
+            for call in response.tool_calls:
+                if call.name!='submit_answer':continue
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+                    and row['target'].get('statistic')=='rows' and row['target'].get('dataset')=='sales'}
+                ref,=[key for key,row in view['answer_references'].items() if row.get('claim_id') in ids and row.get('path')==[]]
+                assert view['answer_references'][ref]['value']==2
+                call.arguments['content']=[{'purpose':'interpretation','runs':[{'text':'当前'},{'ref':ref},
+                    {'text':'条仅描述当前原文件，不代表外部总体。'}]}]
+                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
+            return response
+    model=CountExplanation(content,'sales','describe_dataset',{'name':'sales'},specs,
         terminal_content=[{'purpose':'interpretation','text':'当前2条仅描述当前原文件，不代表外部总体。'}])
     def transport(**kw):
         system=kw['messages'][0]['content'];calls.append(dict(system=system,num_retries=kw['num_retries'],max_tokens=kw.get('max_tokens'),tools=kw.get('tools')))
-        assert system.startswith('审核数据相关开放片段')
-        q=json.loads(kw['messages'][-1]['content'])
-        decision=_n_audit_response(q,{'当前2条仅描述当前原文件，不代表外部总体。':'accept'},coverage_outcome='satisfied').tool_calls[0]
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='',tool_calls=[SimpleNamespace(id='review',type='function',function=SimpleNamespace(name='submit_review',arguments=json.dumps(decision.arguments,ensure_ascii=False)))],reasoning_content=''),finish_reason='tool_calls')],usage=None)
+        assert is_publication_review(system)
+        q=json.loads(kw['messages'][-1]['content']);calls[-1]['request']=q
+        part,=[p for p in q['parts'].values() if p['kind']=='text']
+        assert part['retained_bindings']=={'b0':'2'}
+        assert any(c['value']==2 for c in q['claims'] if c['id'] in part['sources'])
+        assert [p['text'] for p in q['parts'].values() if p['kind']=='text']==['当前2条仅描述当前原文件，不代表外部总体。']
+        decision=_n_audit_response(q,{'当前2条仅描述当前原文件，不代表外部总体。':'accept'},coverage_outcome='satisfied')
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=decision.text,tool_calls=[],reasoning_content=''),finish_reason='stop')],usage=None)
     from tests.support.m05_transport import ExplicitAuthorizationTransport
     def authorization_permissions(request):
         assert request['current_request']['text']==content
@@ -4342,10 +4373,10 @@ def test_original_s05_normal_primary_and_actual_auxiliary_client_share_existing_
     auxiliary=LLMClient(model_id='private/frozen-normal-budget',transport=authorization_transport,request_policy=RequestPolicy(max_attempts=4),max_tokens=2048)
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[pd.DataFrame({'amount':[1.,2.]})],'original_s05_auxiliary',auxiliary_client=auxiliary)
     (tmp_path/'normal-s05-before-assert.json').write_text(json.dumps(dict(calls=calls,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    assert len(calls)==1 and all(c['num_retries']==0 and [t['function']['name'] for t in c['tools']]==['submit_review'] for c in calls)
+    assert len(calls)==1 and all(c['num_retries']==0 and not c['tools'] for c in calls)
     assert [c['role'] for c in authorization_transport.physical_calls]==['authorization','audit']
     assert len(authorization_transport.authorization_requests)==1 and all(c['num_retries']==0 for c in authorization_transport.physical_calls)
-    assert sum(c['system'].startswith('审核数据相关开放片段') for c in calls)==1 and '当前2条' in answer['body']
+    assert sum(is_publication_review(c['system']) for c in calls)==1 and '当前2条' in answer['body']
     assert answer['requirement_outcomes'][0]['status']=='answered'
     (tmp_path/'normal-s05-auxiliary.json').write_text(json.dumps(dict(calls=calls,answer=answer,Provider=0,scope='One injected raw-SDK call for the existing single audit; retired classifier/playbook calls are not new publication obligations;not real Provider/natural semantics'),ensure_ascii=False,indent=2),encoding='utf-8')
 
@@ -4478,7 +4509,7 @@ def test_original_p4_normal_exact_groups_and_single_review_joint_boundary(engine
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
                 return super().chat(messages,system=system,**kw)
-            if '审核数据相关开放片段' in system:
+            if is_publication_review(system):
                 q=json.loads(messages[-1]['content']);self.audits.append(q)
                 return _n_audit_response(q,{good:'unassessed' if case=='twelve_groups_protocol' else 'accept',bad:'reject'},coverage_outcome='missing')
             if self.actions or self.ticket and not self.loaded:return super().chat(messages,system=system,**kw)
@@ -4792,6 +4823,12 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
         current=None
         original_answer_id=None
         def __init__(self,*a,**kw):super().__init__(*a,**kw);self.policies=[];self.style_sources={}
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            for part in request['parts']:
+                if part['kind']=='style':
+                    assert part['text'] in self.style_sources
+                    assert part['style']['style']==self.style_sources[part['text']]
         def chat(self,messages,system='',tools=None,**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
@@ -4801,17 +4838,11 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
             if is_authorization_request(tools):
                 self.authorization_permissions='none' if self.current is not None else 'all'
                 return super().chat(messages,system,tools,**kw)
-            if system.startswith('审核数据相关开放片段'):
+            if is_publication_review(system):
                 q=json.loads(messages[-1]['content'])
                 decisions={t:'accept' for t in script_text.values()}
                 decisions.update({text:'accept' for text in self.style_sources})
-                for part in q['parts']:
-                    if part['kind']=='style':
-                        assert part['text'] in self.style_sources
-                        assert part['style']['style']==self.style_sources[part['text']]
-                kinds={part['part_id']:'result' if part['text']==content else 'presentation'
-                       for part in q['parts'] if part['kind']=='request'}
-                return _n_audit_response(q,decisions,coverage_outcome='satisfied',coverage_kind=kinds)
+                return _n_audit_response(q,decisions,coverage_outcome='satisfied')
             if self.current is None:return super().chat(messages,system,tools,**kw)
             text,style,scope,expected=self.current
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -5055,7 +5086,7 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
         tickets={}
         def __init__(self,*a,**kw):super().__init__(*a,**kw);self.audits=[];self.drafts=[]
         def chat(self,messages,system='',**kw):
-            if system.startswith('审核数据相关开放片段'):
+            if is_publication_review(system):
                 q=json.loads(messages[-1]['content']);self.audits.append(q)
                 return _n_audit_response(q,{before:'accept',after:'accept'},
                     coverage_outcome='satisfied' if case=='references' else 'missing')
@@ -5150,23 +5181,14 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
             from data_agent.llm.client import ToolCall
             if system.startswith('你是数据分析对话摘要专家'):
                 return Response(text='describe_dataset 已执行；原文件12条记录，原需求及确认仍以原记录为准。')
-            if '审核数据相关开放片段' in system:
+            if is_publication_review(system):
                 request=json.loads(messages[-1]['content'])
-                from tests.support.audit_return import document,response
-                from data_agent.agent.publication.audit import review_evidence_refs
-                rows=[]
-                for item in request['parts']:
-                    refs=review_evidence_refs(request,item)
-                    row=dict(part_id=item['part_id'],disposition='accept',evidence_refs=refs,reason='Fixed original lifecycle contract; numerical and history oracles remain independent.')
-                    if item.get('request_root'):
-                        outcome='missing' if item['text']==pending else 'satisfied'
-                        row['disposition']='reject' if outcome=='missing' else 'accept'
-                        row['obligation_checks']=[dict(source=dict(start=0,end=len(item['text'])),
-                            kind='presentation' if self.phase=='followup' else 'result',outcome=outcome,
-                            support_refs=[] if outcome=='missing' else item['support_refs'],
-                            reason='Original pending request includes uncomputed repurchase; later exact withdrawal replaces its whole original message.')]
-                    rows.append(row)
-                return response(document(request,rows))
+                decisions={}
+                for slot,item in request['parts'].items():
+                    missing=self.phase=='pending'
+                    decisions[slot]={'disposition':'gap' if missing else 'accept',
+                        'reason':'Original pending request includes uncomputed repurchase; exact withdrawal replaces that original request.'}
+                return Response(text=encode({'command':'submit_review','decisions':decisions}))
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             if self.phase=='changed' and not self.withdrawal_bound:
                 matches=[slot for slot,row in view['request_slots'].items() if row['text']==pending]
@@ -5477,7 +5499,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_export
                 return super().chat(messages,tools=tools,system=system,**kw)
             if str(system).startswith('你是数据分析对话摘要专家'):
                 return Response(text='compare_periods 已执行；摘要省略各来源细节，完整结果仍在原回执。')
-            if '审核数据相关开放片段' in system:return super().chat(messages,tools=tools,system=system,**kw)
+            if is_publication_review(system):return super().chat(messages,tools=tools,system=system,**kw)
             if self.followup:
                 self.expected_root_kind='presentation'
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -5738,13 +5760,12 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
         terminal_content=[{'purpose':'interpretation','text':audit_text}],
         product_filters=[{'kind':'claim','tool':'top_n'}])
     def transport(**kw):
-        assert kw['messages'][0]['content'].startswith('审核数据相关开放片段')
+        assert is_publication_review(kw['messages'][0]['content'])
         calls.append(dict(kind='audit',num_retries=kw['num_retries'],tools=bool(kw.get('tools')),
             prompt_chars=sum(len(str(m.get('content',''))) for m in kw['messages'])))
         q=json.loads(kw['messages'][-1]['content']);review=_n_audit_response(q,{audit_text:'accept'},coverage_outcome='satisfied')
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=None,
-            tool_calls=[SimpleNamespace(id=c.id,type='function',function=SimpleNamespace(name=c.name,arguments=json.dumps(c.arguments))) for c in review.tool_calls],
-            reasoning_content=''),finish_reason='tool_calls')],usage=None)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=review.text,tool_calls=[],
+            reasoning_content=''),finish_reason='stop')],usage=None)
     from tests.support.m05_transport import ExplicitAuthorizationTransport
     def authorization_permissions(request):
         assert request['current_request']['text']==content
@@ -5794,7 +5815,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
         assert tool['description_truncated']==(len(definition.description)>200)
         assert tool['description']==definition.description[:200]
         assert 'tool_parameters' not in tool
-    assert [q['kind'] for q in calls]==['audit'] and all(q['num_retries']==0 and q['tools'] for q in calls)
+    assert [q['kind'] for q in calls]==['audit'] and all(q['num_retries']==0 and not q['tools'] for q in calls)
     assert [q['role'] for q in authorization_transport.physical_calls]==['authorization','audit']
     assert len(authorization_transport.authorization_requests)==1 and all(q['num_retries']==0 for q in authorization_transport.physical_calls)
     # Standalone source/error-code oracles remain in the original O01/O02

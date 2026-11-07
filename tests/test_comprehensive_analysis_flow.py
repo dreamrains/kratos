@@ -399,10 +399,16 @@ def _original_profile_only_model(csv_path):
     from tests.support.publication_runtime import _NativeProductModel
     profile='The dataset has 50 rows. Suggested next analyses: trend and channel comparison.'
     class Model(_NativeProductModel):
-        def review_publication_part(self,request,part,decision):
-            if part.get('kind')=='text' and part.get('text')==profile:
-                return dict(decision,disposition='reject',reason='Original requested revenue/channel decline was not analyzed by a row profile; independent real50-row measurement remains.')
-            return decision
+        def review_live(self,view):
+            import json
+            response=super().review_live(view);doc=json.loads(response.text)
+            assert any(c['label']=='记录数' and c['value']==50 for c in view['claims'])
+            for slot,part in view['parts'].items():
+                if part['kind']=='text' and part['text']==profile:
+                    doc['decisions'][slot]={'disposition':'gap','reason':'Original requested revenue/channel decline was not analyzed by a row profile; independent real50-row measurement remains.'}
+            response.text=json.dumps(doc,ensure_ascii=False)
+            return response
+
     model=Model(profile,'sales','describe_dataset',{'name':'sales','record_count':True},[],
         [('load_data',{'source':str(csv_path),'name':'sales'})],expected_result_available=False,
         expected_root_kind='result',terminal_content=[{'purpose':'interpretation','text':profile}])

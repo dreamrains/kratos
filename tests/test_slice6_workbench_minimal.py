@@ -79,7 +79,8 @@ def _multi_verified_state(engine,count=8):
 
 def _hypothesis_state(engine):
     """Three original requests through the native business and once-review chain."""
-    from tests.test_native_business_contracts import PublicModel,seed
+    from tests.test_native_business_contracts import PublicModel,seed,register_current_hypotheses
+    from tests.support.review_observation import observed_turn
     from data_agent.agent.publication.runtime import read_answer
     loop,cfg=engine;seed(loop)
     source=cfg.sessions_resolved/loop.session_id/'data'/'orders.pkl'
@@ -93,30 +94,29 @@ def _hypothesis_state(engine):
             for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
             self.hypothesis_relations={'amount changes':'supported','orders cause amount changes':'unresolved'}
             self.product_filters=[{'kind':'claim','tool':'analyze_time_series','dataset':'orders','parameters':{'time_series_output':'trend'}}]
-        def review_hypothesis_evidence(self,request,part):
-            return [c['id'] for c in request['claims'] if c['id'] in part['claim_refs']
-                and c.get('target',{}).get('business_product',{}).get('parameters',{}).get('time_series_output')=='trend']
-        def review_request_obligations(self,request,part,decision):
-            if part['text']==originals[1]:
-                decision.update(disposition='reject',reason='候选解释：orders cause amount changes 仍未决；描述性趋势不能证明订单量因果影响。')
-                decision['obligation_checks'][0].update(outcome='missing',support_refs=[])
-            else:
-                if part['text']==originals[0]:
-                    support=[p['part_id'] for p in request['parts'] if p.get('kind')=='hypothesis' and p['text']=='amount changes']
-                else:
-                    support=[c['id'] for c in request['claims'] if c.get('target',{}).get('business_product',{}).get('parameters',{}).get('time_series_output')=='trend']
-                assert support and set(support)<=set(part['support_refs'])
-                decision['obligation_checks'][0]['support_refs']=support
-            return decision
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            for part in (p for p in request['parts'] if p['kind']=='hypothesis'):
+                refs=[c['id'] for c in request['claims'] if c['id'] in part['claim_refs']
+                    and c.get('target',{}).get('business_product',{}).get('parameters',{}).get('time_series_output')=='trend']
+                assert refs
+            assert any(r['text']==self.current_content for r in request['requirements'])
+        def review_live(self,view):
+            response=super().review_live(view)
+            document=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='request' and part['text']==originals[1]:
+                    document['decisions'][slot].update(disposition='gap',reason='候选解释：orders cause amount changes 仍未决；描述性趋势不能证明订单量因果影响。')
+            from data_agent.llm.client import Response
+            return Response(text=json.dumps(document,ensure_ascii=False))
+    register_current_hypotheses(loop,[
+        {'statement':'amount changes','claim_type':'descriptive','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}},
+        {'statement':'orders cause amount changes','claim_type':'causal','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}}])
     trend=('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})
-    for content,actions in zip(originals,[
-        [('propose_hypotheses',{'data':'orders','candidates':[{'statement':'amount changes','claim_type':'descriptive','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}}]}),trend],
-        [('continue_analysis',{}),('propose_hypotheses',{'data':'orders','candidates':[{'statement':'orders cause amount changes','claim_type':'causal','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}}]}),trend],
-        [('continue_analysis',{})],
-    ]):
-        model=Model(actions);loop.client=loop.auxiliary_llm_client=model
+    for content,actions in zip(originals,[[('continue_analysis',{}),trend],[('continue_analysis',{}),trend],[('continue_analysis',{})]]):
+        model=Model(actions);model.current_content=content;loop.client=loop.auxiliary_llm_client=model
         before=len(loop.context.analysis_state.accepted_answers)
-        loop.run_turn_structured(content)
+        observed_turn(loop,content)
         assert len(loop.context.analysis_state.accepted_answers)==before+1 and len(model.audit_requests)==1
         answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
         current=next(r for r in answer['source_snapshot']['requirements'] if r['text']==content)
@@ -202,20 +202,23 @@ def test_named_version_replacement_hides_old_verified_and_marks_hypothesis_stale
             for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
             self.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','metric':'amount','statistic':'sum'},
                 {'kind':'effect','action':'reload_data'},{'kind':'effect','action':'replace_current_analysis_source'}]
-        def review_request_obligations(self,request,part,decision):
-            current=part['text']==content
-            support=[c['id'] for c in request['claims'] if c['id'] in part['support_refs']
-                and c.get('target',{}).get('tool')=='describe_dataset'
-                and c['target'].get('metric')=='amount' and c['target'].get('statistic')=='sum'] if current else []
-            if current:
-                assert len(support)==1 and next(c['value'] for c in request['claims'] if c['id']==support[0])==99
-            decision.update(disposition='accept' if current else 'reject',
-                reason='Original new sum is computed; old hypotheses have not been reverified on the new source.')
-            decision['evidence_refs']=support if current else part['requirement_ids']
-            decision['obligation_checks'][0].update(outcome='satisfied' if current else 'missing',support_refs=support)
-            return decision
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            support=[c for c in request['claims'] if c.get('target',{}).get('tool')=='describe_dataset'
+                and c['target'].get('metric')=='amount' and c['target'].get('statistic')=='sum']
+            assert len(support)==1 and support[0]['value']==99
+        def review_live(self,view):
+            response=super().review_live(view)
+            document=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='request' and part['text']!=content:
+                    document['decisions'][slot].update(disposition='gap',
+                        reason='Original new sum is computed; old hypotheses have not been reverified on the new source.')
+            from data_agent.llm.client import Response
+            return Response(text=json.dumps(document,ensure_ascii=False))
     model=Model();loop.client=loop.auxiliary_llm_client=model
-    before=len(state.accepted_answers);loop.run_turn_structured(content)
+    from tests.support.review_observation import observed_turn
+    before=len(state.accepted_answers);observed_turn(loop,content)
     assert len(state.accepted_answers)==before+1 and len(model.audit_requests)==1
     assert all(p.read_bytes()==raw for p,raw in originals.items())
     workbench=build_trust_view(state)['workbench']

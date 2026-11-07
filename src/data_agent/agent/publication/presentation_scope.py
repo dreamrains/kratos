@@ -48,6 +48,7 @@ def request_scope(root):
     return {'text': text, 'quantities': quantities - excluded, 'excluded': excluded,
             'limited': limited,
             'broad': not limited and keyword_group_state(text.replace('描述性', ''), _BROAD) == 'affirmative',
+            'all_results': keyword_group_state(text, ('全部结果','all results')) == 'affirmative',
             'charts': keyword_group_state(text, _CHART) == 'affirmative'}
 
 
@@ -69,7 +70,8 @@ def row_allowed(scope, row, *, selected=False):
     if selected:
         return True  # Existing explicit optional choices still require review.
     return (row['kind'] == 'chart' and scope['charts']
-            or row['kind'] != 'chart' and (scope['broad'] or quantity in scope['quantities']))
+            or row['kind'] != 'chart' and (quantity in scope['quantities']
+                or scope['broad'] and (not scope['quantities'] or scope.get('all_results'))))
 
 
 def presentation_products(root, rows, receipts, *, business=None):
@@ -548,7 +550,13 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effec
     datasets = sorted(identities, key=len, reverse=True)
     metrics = sorted({m for row in rows for m in row['metrics']}, key=len, reverse=True)
     subject = '|'.join(re.escape(n) for n in datasets)
-    metric = '|'.join(re.escape(n) for n in metrics) or r'(?!)'
+    # A literal requested column can be syntactically unambiguous even
+    # when no product for it exists. Recognizing that missing obligation
+    # grants neither a column nor a value; candidates still need the exact
+    # current source/metric/quantity proof below. Do not send this omission
+    # to review merely because the available row-count product lacks metrics.
+    known_metrics = '|'.join(re.escape(n) for n in metrics)
+    metric = '(?:' + (known_metrics+'|' if known_metrics else '') + r'[A-Za-z_][A-Za-z0-9_]*)'
     quantity = {q: '|'.join(re.escape(word) for word in words)
                 for q, words in QUANTITY_WORDS.items()
                 if q in {'rows', 'sum', 'mean', 'std', 'min', 'max'}}

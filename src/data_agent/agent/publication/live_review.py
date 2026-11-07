@@ -166,7 +166,7 @@ def _duty_bindings(request):
                     continue
                 prose = candidate.get('text', '')
                 roles = {candidate.get('purpose', 'interpretation')}
-                if re.search(r'仅|只.*描述|未声明|不(?:证明|代表|支持|推断)|不足以', prose):
+                if re.search(r'仅|只.*描述|未声明|未验证|不(?:证明|代表|支持|推断|确证)|不足以', prose):
                     roles.add('limitation')
                 if not mechanical and candidate['part_id'] in owned:
                     for purpose in sorted(roles & set(purposes) if purposes else roles, key=str):

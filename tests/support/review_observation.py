@@ -5,31 +5,33 @@ from unittest.mock import patch
 
 @contextmanager
 def observe_review(client):
-    observer = getattr(client, 'observe_host_review', None)
-    if observer is None:
+    dynamic=callable(client) and not hasattr(client,'chat')
+    if not dynamic and getattr(client,'observe_host_review',None) is None:
         yield
         return
     from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication import audit
-    evaluate = PublicationService._evaluate_review
-    failed = audit._failed
-    client.review_failures = []
-
-    def observe(service, request):
-        try:
-            observer(request)
-        except Exception:
-            import traceback
-            traceback.print_exc()
-            raise
-        return evaluate(service, request)
-
-    def failure(fallback, error, path):
+    evaluate=PublicationService._evaluate_review;failed=audit._failed;seen=[]
+    def current():
+        active=client() if dynamic else client
+        if active is not None and not any(active is prior for prior in seen):
+            active.review_failures=[];seen.append(active)
+        return active
+    def observe(service,request):
+        observer=getattr(current(),'observe_host_review',None)
+        if observer is not None:
+            try:observer(request)
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                raise
+        return evaluate(service,request)
+    def failure(fallback,error,path):
         import traceback
-        client.review_failures.append(''.join(traceback.format_exception(error)))
-        return failed(fallback, error, path)
-
-    with patch.object(PublicationService, '_evaluate_review', observe), patch.object(audit, '_failed', failure):
+        active=current()
+        if active is not None:active.review_failures.append(''.join(traceback.format_exception(error)))
+        return failed(fallback,error,path)
+    with patch.object(PublicationService,'_evaluate_review',observe),patch.object(audit,'_failed',failure):
         yield
 
 
@@ -91,3 +93,11 @@ def read_selected_answer(author, messages, view, slot, tools):
         calls.append(ToolCall('read_original_'+str(offset),'read_file',
             {'path':path,'expected_sha256':sha,'offset':offset,'max_chars':2000}))
     return Response(tool_calls=calls),None
+
+
+
+def observed_events(loop,method,*args,**kwargs):
+    """Observe the selected reviewer through the normal public stream entry."""
+    assert method in {'stream_turn','resume_turn_streaming'}
+    with observe_review(loop.auxiliary_llm_client or loop.client):
+        return list(getattr(loop,method)(*args,**kwargs))

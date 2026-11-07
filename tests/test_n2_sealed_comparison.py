@@ -35,11 +35,15 @@ def test_sealed_comparison_keeps_current_original_fences(engine, monkeypatch, fa
         path = session / receipt['detail_ref' if fault=='result' else 'product_ref']['path']
         path.write_bytes(path.read_bytes() + b' ')
     elif fault == 'source':
-        path = session/'data/orders.parquet'
-        frame = pd.read_parquet(path)
-        frame.loc[0,'amount'] = 999
-        frame.to_parquet(path)
-        assert pd.read_parquet(path).loc[0,'amount'] == 999
+        # Exercise the actual durable source selected by this workspace's
+        # existing Parquet/Pickle persistence fallback, with no fake original.
+        path,=[p for p in (session/'data/orders.parquet',session/'data/orders.pkl') if p.is_file()]
+        read=pd.read_parquet if path.suffix=='.parquet' else pd.read_pickle
+        frame=read(path)
+        frame.loc[0,'amount']=999
+        if path.suffix=='.parquet':frame.to_parquet(path)
+        else:frame.to_pickle(path)
+        assert read(path).loc[0,'amount']==999
     elif fault == 'parameters':
         receipt['arguments']['period_b'] = '2026-09-08~2026-09-12'
     elif fault == 'metadata':
