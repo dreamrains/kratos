@@ -165,7 +165,7 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_expor
                 part = response.tool_calls[0].arguments['content'][0]
                 part.pop('text')
                 part['runs'] = [{'text':GOOD_RATIO + '\nD7比D1降低'},
-                    {'expression':{'op':'percentage_point_change','inputs':[{'ref':first},{'ref':last}]},
+                    {'expression':{'op':'percentage_point_change','inputs':[{'ref':last},{'ref':first}]},
                      'display':{'style':'percentage_points','decimals':0}}, {'text':'。'}]
             return response
     main=Main('',name,'curve_fitting',args,[],preparatory_calls=prep,
