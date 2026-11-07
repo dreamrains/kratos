@@ -2016,6 +2016,9 @@ class AgentLoop:
             receipt_ids = getattr(turn_state, "tool_receipt_ids", None)
             if receipt_id and isinstance(receipt_ids, list):
                 receipt_ids.append(receipt_id)
+            if receipt_id and tool_name == 'curve_fitting':
+                from data_agent.agent.confirmation.declared_measurements import bind_receipt_declaration
+                bind_receipt_declaration(self, receipt)
             if receipt_id and binding.get("required_delivery_ids"):
                 from data_agent.agent.publication.products import seal_products
                 seal_products(self, receipt)

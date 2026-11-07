@@ -2200,6 +2200,7 @@ def _confirmed_curve_scale(session_id,receipt):
     from data_agent.session.history import load_canonical_history
     from .requirements import resolve_confirmation
     ctx=get_current_context()
+    if ctx is None or ctx.session_id!=session_id:return None
     loaded=ConfirmationStore(__import__("data_agent.config",fromlist=["get_config"]).get_config().sessions_resolved,session_id).read_only()
     if loaded.integrity_status!="ok": return None
     units=[];bindings=[]
@@ -2217,6 +2218,10 @@ def _confirmed_curve_scale(session_id,receipt):
                 units.append("proportion" if selected["response"]=="fraction" else "percent")
                 bindings.append(selected)
         except (ValueError,KeyError,TypeError): pass
+    from data_agent.agent.confirmation.declared_measurements import receipt_declaration
+    declaration=receipt_declaration(ctx,receipt)
+    if declaration and units and any(unit != {'fraction':'proportion','percentage_points':'percent'}[declaration['response']] for unit in units):
+        raise ContractError('unit_scope_conflict','规范原问的源尺度声明与现有有效计量选择冲突。')
     if not units or len(set(units))!=1:return None
     return {'unit':units[0],'receipt_id':receipt['id'],
         'data_identities':deepcopy(receipt['data_identities']),

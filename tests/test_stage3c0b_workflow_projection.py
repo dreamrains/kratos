@@ -317,6 +317,7 @@ def test_python_workflow_outputs_remain_replayable_without_professional_completi
     loop._reset_turn_tracking()
     loop.messages.append({'role':'user','request_id':'workflow-python-original','content':original_request})
     loop._auto_save()
+    loop._prepare_analysis_turn(original_request)  # Actual per-turn discovery and physical budget owner.
     ensure_request_root(loop)
     permission=authorize_existing_request(loop,permitted=('start_analysis','tool_search','run_python'))
     assert permission.requests[0]['current_request']['text']==original_request

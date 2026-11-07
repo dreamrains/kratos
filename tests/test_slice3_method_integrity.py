@@ -2682,18 +2682,43 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
             for purpose,text,decision,name,value in texts:
                 assert any(c['scope']['dataset']==name and isinstance(c['value'],(int,float)) and c['value']==pytest.approx(value,abs=1e-5) for c in request['claims'])
         def chat(self,messages,system='',**kw):
-            response=super().chat(messages,system=system,**kw)
-            for call in response.tool_calls:
-                if call.name!='submit_answer' or case!='retention_mixed':continue
-                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                refs=[key for key,row in view['answer_references'].items()
-                    if row['kind']=='request_literal' and row['text']=='30' and row['source_text']==content]
-                assert refs
-                part,=[p for p in call.arguments['content'] if p.get('text')==_N_PARTS['collection'][1]]
-                before,after=part.pop('text').split('30')
-                part['runs']=[{'text':before},{'ref':refs[0]},{'text':after}]
-                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
-            return response
+            try:
+                response=super().chat(messages,system=system,**kw)
+                for call in response.tool_calls:
+                    if call.name!='submit_answer' or case=='method_mixed':continue
+                    view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                    for part in call.arguments['content']:
+                        text=part.get('text','')
+                        original=next((row for row in texts if row[1]==text),None)
+                        if original is None or original[2]!='accept':continue
+                        if '10%' in text or '8%' in text:
+                            name=original[3];day=7 if name=='ret_a' else 30;literal='10%' if day==7 else '8%'
+                            ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+                                and row['target'].get('dataset')==name and row['target'].get('tool')=='curve_fitting'
+                                and row['target'].get('business_product',{}).get('kind')=='series'}
+                            ref,=[key for key,row in view['answer_references'].items() if row.get('claim_id') in ids
+                                  and row['kind']=='quantity' and row.get('path')==[day-1,'y']
+                                  and row.get('producer_role',{}).get('kind')=='observed_curve_value']
+                            assert view['answer_references'][ref]['value']==original[4]
+                            before,after=text.split(literal)
+                            part.pop('text');part['runs']=[{'text':before},{'ref':ref,'display':{'style':'percent','decimals':0}},{'text':after}]
+                        elif text==_N_PARTS['collection'][1]:
+                            _,original=public_request_original(view)
+                            assert content in original
+                            literals=[(key,row) for key,row in view['answer_references'].items() if row['kind']=='request_literal']
+                            assert len({(row['requirement_id'],row['source_turn']) for key,row in literals})==1
+                            refs=[key for key,row in literals if row['text']=='30'
+                                and original[row['source']['start']:row['source']['end']]=='30'
+                                and original[row['source']['start']-1:row['source']['start']]=='D']
+                            assert refs
+                            before,after=part.pop('text').split('30')
+                            part['runs']=[{'text':before},{'ref':refs[0]},{'text':after}]
+                    call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
+                return response
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                raise
         def review_live(self,view):
             self.audits.append(deepcopy(view))
             return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied')

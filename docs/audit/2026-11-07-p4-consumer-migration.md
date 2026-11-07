@@ -125,3 +125,14 @@ r4 结束时仍有11个含旧钩子子类，名单与原函数在 remaining-auth
 具名开发批各自独立、不相加：`hypothesis-duty-fences`21P/56.38秒；`author-bridges`2P3F/138.70秒，其中限定F1七表/五挑战首答及A08七次风格改写通过，I03两败首偏离为旧metrics字符串不符实际有界SDK数组，AC38为旧工具信封断言；修正后`original-advice-and-provenance`16P/20.97秒。`real-method-boundaries`15P/15.80秒；`explicit-display-current`11P/20.07秒。此前source原件/守卫12P、原M01及P1/单次职责13P、accounting/origin5P、365独立1P等在对应闭合运行保留，不拼通过包。一次不存在node名的collection失败0执行及所有作者迁移中的NameError/类型/显示断言失败均原样保留。`n-source-oracles`的Parquet故障是夹具硬编码存储格式与本树已有Pickle回退不符；已改为篡改实际存在的持久原件，原999与读取拒绝守卫通过，没有安装依赖或伪造原件。
 
 当前未闭合的数值义务有具体原件：原N retention_mixed/two_scope写明retention是小数比例，但既有计量owner未承接，仍按未知尺度拒绝实际10%/8%；保原需求、原数值和生产未知尺度守卫，不降成演算示例。具体原声明绑定设计已写既有数字设计末节并向用户讨论，未批准前不实现。method_mixed原DID/12及限制已独立通过。diag16/19/20原件不可恢复、用户无备份，原读取/重放义务继续具名环境阻断，不删除、不假造、不当业务失败或豁免阶段。尚未签P4出口，未启动全量、Provider、性能包或N2原七问。
+
+
+## r6：批准的源尺度声明与原工作流准备
+
+用户已明确批准前述原问精确源尺度声明设计。生产沿成功curve回执进入既有计量owner；肯定原句、来源/字段/版本和x范围重建，source_declaration_received保存原声明依据，不伪造额外用户回复或悬停，公开checkpoint与绑定共用会话RLock。原read/commit/cold/export仍消费同一owner；单位只给原y字段，混合表的x、数量与权重不继承。否定/条件/引文/代码块/仅value_scale、错源/错列/冲突、伪造候选元数据、旧版本/改原文、同值跨源与现有反向确认保原拒绝。没有新增模型调用、公开审核字段或信任缓存。
+
+95ef6f3已封存：合同46P/47.12秒（runner48.3195914），正常20节点19P1F/106.56秒；491源测、21原输入、配置摘要、HEAD/分支/索引前后全同，26个闭合运行/95证据文件逐成员SHA封存在r5，含全部中间失败。正常唯一失败的首偏离是手动workflow kernel没有准备本轮实际turn state，虽调用tool_search但未进入下一RequestFrame；不是已执行程序的业务错误。r6调用正常_prepare_analysis_turn，原两段程序、12/15及replay/专业未完成断言已独立1P，并在后续5P（源版本/改原文/同值跨源/反向确认/工作流）再次到达；不放开tool_not_offered。
+
+源尺度开发初期的pending生命周期、宿主存储/Proxy接口、quantity与coordinate双引用，以及主作者误读已退役requirements/source_text，均保原失败原件。逐项修正为同owner直接处理既有声明、宿主回执身份等价、准确quantity/观测角色与公开request_literal原坐标；不把私有图/源正文注入SDK。原N两源已到D7=0.1→10%、B D30=0.08→8%的正常保存/冷读/导出；单源第30天补数建议绑定原问准确D30字面后独立1P。真实DID及错借另一对象检验结论的原去留保持。完整三场景当前候选仍需具名冻结，不借分批开发绿测签整包。
+
+源声明与原F2交互确认守卫独立26P/43.29秒，既有ConfirmationService/Store53项此前与原N组成55P1F批（该F是主作者读取旧requirements键）；原N单源后续独立修正。26项含所有21个新原声明正反例及5个原交互/未声明尺度见证；两类义务分列，不能把原文正确但公开主作者尚未绑定视为能力可退役。P4整包与不可恢复diag16/19/20义务仍未签；未启动全量、Provider、浏览器、性能包或N2原七问。

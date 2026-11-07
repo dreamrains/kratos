@@ -206,12 +206,14 @@ def build_measurement_mapping_candidate(
     canonical_history: Any, source_message_ref: str,
     exact_span: str, dataset: str, column: str, x_column: str = "",
     x_start: int | None = None, x_end: int | None = None, cost_scopes: list[list[str]] | None = None,
+    source_declaration: bool = False,
 ) -> QuestionCandidate | None:
     """Offer one version-scoped business mapping decision from a real user span.
 
     The caller proposes the source span and column. This host check proves
-    their identity, not their semantic equivalence; only the user's selected
-    answer can confirm the mapping. No question is automatically scheduled.
+    their identity, not their semantic equivalence. Ordinary mappings need the
+    user's selected answer. An explicit canonical scale declaration has its
+    separately rebuilt host proof; neither path schedules a question here.
     """
     from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
     from data_agent.session.workspace import Workspace, WorkspaceProxy
@@ -280,10 +282,20 @@ def build_measurement_mapping_candidate(
                 or set(integer_values) != set(range(x_start, x_end + 1))
                 or any(value != integer for value, integer in zip(values, integer_values))):
             return None
+    if type(source_declaration) is not bool:return None
+    declaration = None
+    if source_declaration:
+        from .declared_measurements import declaration_proof
+        declaration = declaration_proof(session_id=session_id, canonical_history=canonical_history,
+            source_message_ref=source_message_ref, dataset=dataset, column=column)
+        if declaration is None or declaration['text'] != exact_span or cost_scopes is not None:
+            return None
     version_id = identity["version_id"]
     seed = json.dumps([session_id, source_message_ref, exact_span, dataset,
                        column, x_column, x_start, x_end, version_id] + ([cost_scopes] if cost_scopes is not None else []),
                       ensure_ascii=False, separators=(",", ":"))
+    if declaration is not None:
+        seed += json.dumps(declaration,ensure_ascii=False,sort_keys=True,separators=(',',':'))
     decision_id = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
     occurrence_id = hashlib.sha256(f"{decision_id}|{turn_id}".encode("utf-8")).hexdigest()[:24]
     options = (
@@ -327,6 +339,14 @@ def build_measurement_mapping_candidate(
         data_version=version_id,
         spec_version="measurement_spec:" + hashlib.sha256(seed.encode("utf-8")).hexdigest(),
     )
+    if declaration is not None:
+        from copy import deepcopy
+        from dataclasses import replace
+        parameters=deepcopy(dict(candidate.resolution_params))
+        parameters['measurement_mapping']['source_declaration']=True
+        parameters['source_declaration']=declaration
+        candidate=replace(candidate,question=f"沿用规范原问已声明的源尺度：「{exact_span}」。",
+                          resolution_params=parameters)
     return _apply_stable_decision_key(candidate)
 
 

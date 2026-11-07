@@ -266,6 +266,41 @@ class ConfirmationService:
         expected_version: int,
         idempotency_key: str,
     ) -> ConfirmationRecord:
+        return self._respond(session_id,confirmation_id,answer,expected_version,idempotency_key)
+
+    def bind_source_declaration(self, candidate: QuestionCandidate) -> ConfirmationRecord | None:
+        """Resolve an existing canonical declaration without a user suspension."""
+        from data_agent.agent.context import get_current_context
+        from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate
+        from data_agent.session.history import load_canonical_history
+        context=get_current_context()
+        mapping=dict(candidate.resolution_params.get('measurement_mapping',{}))
+        if context is None or context.session_id!=candidate.session_id or mapping.get('source_declaration') is not True:
+            raise ConfirmationAnswerError('Source declaration is not host bound.')
+        fresh=build_measurement_mapping_candidate(session_id=candidate.session_id,turn_id=candidate.turn_id,
+            workspace=context.workspace,canonical_history=load_canonical_history(candidate.session_id),**mapping)
+        if fresh is None or ConfirmationRequest.from_candidate(fresh).to_dict()!=ConfirmationRequest.from_candidate(candidate).to_dict():
+            raise ConfirmationAnswerError('Canonical source declaration changed.')
+        # Public checkpoint readers share this reentrant session lock. They
+        # cannot expose the transient pending record as a new user question.
+        with _session_lock(self.sessions_root,candidate.session_id):
+            requested=self.request(fresh)
+            record=requested.record
+            if record is None:
+                return None
+            proof=fresh.resolution_params['source_declaration']
+            return self._respond(candidate.session_id,record.confirmation_id,proof['response'],record.version,
+                'canonical_declaration:'+proof['source_sha256'],declaration=True)
+
+    def _respond(
+        self,
+        session_id: str,
+        confirmation_id: str,
+        answer: Any,
+        expected_version: int,
+        idempotency_key: str,
+        *, declaration: bool = False,
+    ) -> ConfirmationRecord:
         with _session_lock(self.sessions_root, session_id):
             store = self._store(session_id)
             record = self._record(store, confirmation_id)
@@ -278,7 +313,8 @@ class ConfirmationService:
                     return record
                 raise ConfirmationVersionConflict("the confirmation was already resolved")
             self._expect_version(record, expected_version)
-            if record.status != ConfirmationStatus.SUSPENDED:
+            expected_status=ConfirmationStatus.PENDING if declaration else ConfirmationStatus.SUSPENDED
+            if record.status != expected_status:
                 raise InvalidConfirmationTransition(
                     f"cannot answer a {record.status.value} confirmation"
                 )
@@ -288,7 +324,7 @@ class ConfirmationService:
                 store,
                 record,
                 ConfirmationStatus.RESPONSE_RECEIVED,
-                "response_received",
+                "source_declaration_received" if declaration else "response_received",
                 response=normalized_answer,
                 response_id=response_id,
             )
