@@ -115,7 +115,7 @@ def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(
     # Inspect missing-content handling through an isolated no-auditor service.
     # This is not a first runtime publication: the real loop below still owns
     # exactly one review, for the rejected action proposal under this root.
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     preview=PublicationService(snap).publish(draft(snap)).as_dict()
     body=preview['body']
     (cfg.sessions_resolved/loop.session_id/'r3-action-gap-preview-observation51.json').write_text(json.dumps({'scope':'standalone_no_auditor_preview','snapshot':snap.as_dict(),'answer':preview,'body':body},ensure_ascii=False,indent=2),'utf-8')

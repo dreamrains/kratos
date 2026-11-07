@@ -272,15 +272,27 @@ def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary
     assert raw['sections'][0]['parts'][0]['text']==good+bad
 
 
-def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_once_review(engine):
+def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_once_review(engine, monkeypatch):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_export
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     _,cfg=engine
+    from data_agent.agent.publication.service import PublicationService
+    requests=[];evaluate=PublicationService._evaluate_review
+    def observe(service, request):
+        requests.append(deepcopy(request))
+        return evaluate(service, request)
+    monkeypatch.setattr(PublicationService, '_evaluate_review', observe)
     text='p值是在原假设成立时，观察到当前或更极端结果的概率；不是原假设为真的概率。'
     class Main(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kw):
+            if system.startswith('回答通用数据分析咨询或普通寒暄。'):
+                from data_agent.llm.client import Response
+                assert messages[-1]['content'] == '什么是p值，如何正确解释？'
+                # Exercise the original once-review path, rather than claiming
+                # the separate consultation-isolation proof in this witness.
+                return Response(text=encode({'answer':'', 'needs_analysis':True}))
             self.actual_system=system
             return super().chat(messages,system=system,tools=tools,**kw)
     main=Main(text,None,None,{},[],expected_root_kind='explanation',expected_result_available=True)
@@ -295,7 +307,7 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
         assert text in answer['body'] and all(o['status']=='answered' for o in answer['requirement_outcomes'])
         assert answer['source_snapshot']['claims']==[] and answer['artifact_refs']==[]
         assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
-        context=reviewer.audit_requests[0]['rule_context']
+        context=requests[0]['rule_context']
         assert context['prompt'] in main.actual_system
         assert answer['review_context']['rule_context']==context
     _cold_refresh_export(cfg,sid,saved,answer)

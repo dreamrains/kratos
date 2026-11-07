@@ -3,7 +3,7 @@ from tests.test_trusted_publication_pipeline import accept_all
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
 from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
-from tests.support.audit_return import HistoricalPublicationService as PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 from data_agent.agent.publication.requirements import update_requirements
 from data_agent.session.history import save_session,load_canonical_history
@@ -71,10 +71,15 @@ def test_ac19_host_rejects_model_binding_to_unknown_fact(engine,route):
         answer=PublicationService(snapshot,auditor=lambda q:bind(q,document(q,expected_rows(q)))).publish(raw).as_dict()
     else:
         from types import SimpleNamespace
-        from tests.support.audit_return import response
+        from data_agent.llm.client import Response
         def review(messages,**kwargs):
-            q=json.loads(messages[-1]['content']);return response(document(q,expected_rows(q)))
-        loop.auxiliary_llm_client=SimpleNamespace(chat=review)
+            q=json.loads(messages[-1]['content']);calls.append(q)
+            assert {p['text'] for p in q['parts'].values()} == {'计算收入'}
+            assert any(c['value'] == 180 for c in q['claims'])
+            return Response(text=encode({'command':'submit_review','decisions':{
+                slot:{'disposition':'accept','reason':'收入已交付；复购率没有结果，不能由收入代签。'}
+                for slot in q['parts']}}))
+        loop.auxiliary_llm_client=SimpleNamespace(chat_once=review)
         from data_agent.agent.publication.runtime import publish
         body,error=publish(loop,raw);assert error is None
         answer=loop._accepted_answer

@@ -46,7 +46,7 @@ def test_fresh_products_and_independent_valid_parts_survive_local_errors(engine,
     from tests.test_s5_typed_terminal import _computed, _submission
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.contracts import encode
     loop, _ = engine
     frame = _computed(loop)

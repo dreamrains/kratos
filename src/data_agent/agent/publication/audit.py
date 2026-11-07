@@ -99,6 +99,10 @@ def require_obligation_checks(request, part, decision, parts, decisions):
                 accepted_purposes = {parts[ref].get('purpose') for row in scoped
                                      for ref in row['support_refs'] if ref in parts
                                      and decisions[ref]['disposition'] == 'accept'}
+                if part.get('_duty_review') and decisions[part['part_id']]['disposition'] == 'accept':
+                    # This exact original duty was submitted instead of new
+                    # prose. Its vote still needs real product support below.
+                    accepted_purposes.update(span.get('purposes', ()))
                 if not set(span.get('purposes', ())) <= accepted_purposes:
                     raise ContractError('audit_obligation_support', '原解释或建议缺少实际保留的对应正文。')
     for check in checks:
@@ -251,12 +255,15 @@ def review_parts(request, auditor):
     for pid, part in parts.items():
         if part['kind'] not in {'style', 'constraint'} or result[pid]['disposition'] != 'accept':
             continue
+        result[pid]['evidence_refs'] = [ref for ref in result[pid]['evidence_refs']
+            if ref not in parts or result[ref]['disposition'] == 'accept']
         support = set(result[pid]['evidence_refs']) & set(part.get('support_refs', []))
         if not support or any(ref in parts and result[ref]['disposition'] != 'accept' for ref in support):
             result[pid] = _failed(fallback[pid], ContractError('audit_support', '整体约束缺少实际保留的正文或产品。'), ['decisions', pid])
             seen.discard(pid)
     settled = settle_reviewed_duties(request, result, parts)
     result.update(settled)
+    seen.difference_update(settled)
     seen.update(pid for pid, row in settled.items() if 'issue' not in row)
     if malformed and result:
         result[next(iter(result))]['issues'] = malformed

@@ -86,7 +86,7 @@ def test_fact_resolver_rejects_unbound_or_stale_sources(source,fault):
 
 def test_fact_resolver_to_publication_service_keeps_real_provenance(source):
     from data_agent.agent.publication.contracts import HostSnapshot
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     ctx,_,_,_ = source
     fact = resolve()
     snap = HostSnapshot.freeze(session_id="s1",turn_id="t1",history_revision=1,requirement_revision=1,
@@ -130,7 +130,7 @@ def test_artifact_resolver_checks_exact_owned_file_before_publication(source, fa
         with pytest.raises((ValueError,OSError)): resolve_artifact(**kwargs)
     else:
         from data_agent.agent.publication.contracts import HostSnapshot
-        from tests.support.audit_return import HistoricalPublicationService as PublicationService
+        from data_agent.agent.publication.service import PublicationService
         artifact = resolve_artifact(**kwargs)
         snap = HostSnapshot.freeze(session_id="s1",turn_id="t1",history_revision=1,requirement_revision=1,
             mode="analysis",uses_result_context=True,claims=[],artifacts=[artifact],data_identities={},

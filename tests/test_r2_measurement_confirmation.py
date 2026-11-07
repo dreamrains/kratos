@@ -11,7 +11,7 @@ from data_agent.session.history import load_canonical_history
 from data_agent.agent.publication.runtime import snapshot_for_turn
 from data_agent.agent.publication.native import resolve_native_products
 from data_agent.agent.publication.renderer import claim_text
-from tests.support.audit_return import HistoricalPublicationService as PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 
 VALUES=[.55,.42,.31,.24,.18,.13,.10]

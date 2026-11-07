@@ -150,34 +150,48 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_expor
     if confirmed:prep=[('ask_user_question',{'question':'请确认留存序列尺度',
         'measurement_mapping':{'exact_span':'留存序列','dataset':name,'column':'retention',
                                'x_column':'day','x_start':1,'x_end':7}})]
-    main=_NativeProductModel('',name,'curve_fitting',args,[],preparatory_calls=prep,
+    class Main(_NativeProductModel):
+        def chat(self, messages, system='', **kwargs):
+            response = super().chat(messages, system=system, **kwargs)
+            if confirmed and response.tool_calls and response.tool_calls[0].name == 'submit_answer':
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                refs = view['answer_references']
+                first, = [key for key, row in refs.items()
+                          if row.get('kind') == 'quantity' and row.get('path') == [0, 'y']]
+                last, = [key for key, row in refs.items()
+                         if row.get('kind') == 'quantity' and row.get('path') == [6, 'y']]
+                assert refs[first]['value'] == .55 and refs[last]['value'] == .10
+                assert refs[first]['claim_id'] == refs[last]['claim_id']
+                part = response.tool_calls[0].arguments['content'][0]
+                part.pop('text')
+                part['runs'] = [{'text':GOOD_RATIO + '\nD7比D1降低'},
+                    {'expression':{'op':'percentage_point_change','inputs':[{'ref':first},{'ref':last}]},
+                     'display':{'style':'percentage_points','decimals':0}}, {'text':'。'}]
+            return response
+    main=Main('',name,'curve_fitting',args,[],preparatory_calls=prep,
         terminal_content=content,product_filters=[{'kind':'claim','tool':'curve_fitting','product_kind':k}
                                                 for k in ('series','fit','scenario')])
     class Reviewer(_NativeProductModel):
-        def review_publication_part(self,q,p,d):
-            if p['kind']!='text' or p['text']==ADVICE:return d
-            if p['text']==BAD_SCALE:return dict(d,professional_checks=[])
-            series,=[c for c in q['claims'] if c['target'].get('tool')=='curve_fitting'
-                     and c['target'].get('business_product',{}).get('kind')=='series'
-                     and isinstance(c['value'],list)]
-            if p['text']==BAD_GATE:
-                check={'kind':'action_threshold','quantity':{'tokens':['n0','n1']},
-                    'basis':{'kind':'unsupported'},'asserted_as':'applicable_rule'}
-                return dict(d,professional_checks=[check])
-            from tests.support.review_contract_author import selected_reference
-            first=selected_reference(q,p,series['id'],[0,'y'])
-            last=selected_reference(q,p,series['id'],[6,'y'])
-            # The authored decline magnitude is last-to-first, not an automatic
-            # sign repair. Token n2 is explicitly the displayed ratio/decline.
-            op='ratio' if p['text']==GOOD_RATIO else 'percentage_point_change'
-            return dict(d,professional_checks=[],quantity_bindings=[{'token':'n2','run':{
-                'expression':{'op':op,'inputs':[{'ref':last},{'ref':first}]}}}])
-        def review_request_obligations(self,q,p,d):
-            bad={t['part_id'] for t in q['parts'] if t.get('text') in {BAD_GATE,BAD_SCALE}
-                 or not confirmed and t.get('text')==BAD_PP}
-            d['evidence_refs']=[r for r in d['evidence_refs'] if r not in bad]
-            for check in d['obligation_checks']:check['support_refs']=[r for r in check['support_refs'] if r not in bad]
-            return d
+        def review_live(self, view):
+            from data_agent.llm.client import Response
+            from data_agent.agent.publication.contracts import encode
+            self.audit_requests.append(deepcopy(view))
+            decisions={}
+            for slot, part in view['parts'].items():
+                assert part['kind'] == 'text'
+                prose=part['text']
+                assert prose in {GOOD_RATIO,BAD_PP,BAD_GATE,BAD_SCALE,ADVICE}
+                keep=prose in {GOOD_RATIO,ADVICE} or confirmed and prose == BAD_PP
+                if prose in {GOOD_RATIO,BAD_PP} and keep:
+                    expected='18.2%' if prose == GOOD_RATIO else '45个百分点'
+                    assert expected in part['retained_bindings'].values()
+                    series, = [c for c in view['claims'] if c['id'] in part['sources']
+                               and isinstance(c['value'],list) and c['value']
+                               and isinstance(c['value'][0],dict) and 'y' in c['value'][0]]
+                    assert [point['y'] for point in series['value']] == VALUES
+                decisions[slot]={'disposition':'accept' if keep else 'gap',
+                    'reason':'保留真实无量纲比率、已确认尺度的下降与条件验证；不授予未知尺度或虚构成熟门槛。'}
+            return Response(text=encode({'command':'submit_review','decisions':decisions}))
     reviewer=Reviewer('',name,'curve_fitting',args,[])
     app,manager=_app(main,reviewer);sid='m02_bounded_'+str(confirmed)
     fixture=json.loads(FIXTURE.read_text('utf-8'))

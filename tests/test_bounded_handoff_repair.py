@@ -181,9 +181,9 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
         values = [c['value'] for c in answer['source_snapshot']['claims']]
         assert 12 in values and 120 in values
-        current = next(p for p in reviewer.audit_requests[-1]['parts'] if p['text'] == '好的，继续。')
+        current = next(p for p in reviewer.audit_requests[-1]['parts'].values() if p['text'] == '好的，继续。')
         current_requirement = next(r for r in answer['source_snapshot']['requirements']
-                                   if r['id'] in current['requirement_ids'])
+                                   if r['source_request'] == current['text'])
         assert current_requirement['id'] != owner
         assert current_requirement['business_context']['owner_id'] == owner
         assert current_requirement['business_request'] == {

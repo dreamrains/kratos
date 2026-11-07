@@ -1,5 +1,6 @@
 """Duty bindings are computed once at dispatch and consumed post-return."""
 from copy import deepcopy
+import pytest
 
 from data_agent.agent.publication import live_review
 from data_agent.agent.publication.audit import review_parts
@@ -44,3 +45,26 @@ def test_scoped_request_freezes_the_binding_rows():
     for row in stored:
         assert isinstance(row['duty'], dict) and 'source' in row['duty']
         assert isinstance(row['groups'], dict)
+
+
+@pytest.mark.parametrize('changed_range', [False, True])
+def test_duty_only_vote_uses_actual_products_and_a_failed_settlement_is_not_reviewed(changed_range):
+    q = request('保留原观测限制。', curve=True, root=True)
+    root = q['parts'][-1]
+    root.update(text='保留原观测限制。', claim_refs=['curve'], support_refs=['curve'], _duty_review=True,
+                unsettled_ranges=[{'source':{'start':0,'end':len('保留原观测限制。')},
+                                   'kind':'explanation', 'purposes':['limitation']}])
+    q['parts'] = [root]
+    q = live_review.scoped_request(q)
+    if changed_range:
+        q['parts'][0]['unsettled_ranges'][0]['source']['end'] = 1
+    decisions, status = review_parts(q, lambda actual: bind(actual, {
+        'command':'submit_review', 'decisions':{'part_0':{
+            'disposition':'accept', 'reason':'固定作者核原观测限制；不创造数据事实。'}}}))
+    decision = decisions[root['part_id']]
+    if changed_range:
+        assert status != 'reviewed' and decision['disposition'] == 'unassessed'
+        assert decision['issue']['code'] == 'audit_obligation_missing'
+    else:
+        assert status == 'reviewed' and decision['disposition'] == 'accept'
+        assert decision['obligation_checks'][0]['support_refs'] == ['curve']

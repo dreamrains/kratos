@@ -26,6 +26,13 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     from tests.support.m05_transport import M05Transport
 
     _, cfg = engine
+    from data_agent.agent.publication.service import PublicationService
+    host_reviews = []
+    evaluate = PublicationService._evaluate_review
+    def observe_host_review(service, request):
+        host_reviews.append(deepcopy(request))
+        return evaluate(service, request)
+    monkeypatch.setattr(PublicationService, '_evaluate_review', observe_host_review)
     if actual_capacity:
         # Replay the actual prior frozen non-secret configuration; keep the
         # suite's synthetic tokenizer/capacity out of this check. Restore it at
@@ -99,8 +106,16 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         assert all(r.get('source_answer_id') == answer1['answer_id'] for r in state2['answer_requirements'] if r.get('context_sources'))
         baseline = presentation['answer_baseline']
         assert baseline['answer_id'] == answer1['answer_id'] and baseline['body'] == answer1['body']
-        assert replay.audit_requests[-1]['answer_context']['answer_baselines'] == [baseline]
-        assert replay.main_views[-1]['reusable_answers'] == [baseline]
+        assert list({r['answer_baseline']['answer_id']: r['answer_baseline']
+                for r in host_reviews[-1]['requirements'] if r.get('answer_baseline')}.values()) == [baseline]
+        offered, = replay.main_views[-1]['reusable_answers']
+        for key in ('answer_id', 'session_id', 'turn_id', 'content_sha256',
+                    'source_requirement_ids', 'requirement_outcomes', 'data_identities'):
+            assert offered[key] == baseline[key]
+        assert 'body' not in offered
+        original_ref = next(m['answer_ref'] for m in saved1['messages'] if m.get('answer_ref'))
+        assert replay.main_views[-1]['answer_details']['answer_0'] == {
+            'path': original_ref['path'], 'expected_sha256': original_ref['sha256'].removeprefix('sha256:')}
         assert '业务实体' in answer1['body'] and '原始数值求和' in answer1['body']
         assert '业务实体' in answer2['body'] and '原始数值求和' in answer2['body']
         assert not presentation['claim_ids']  # Context never adds mandatory business facts.
@@ -144,9 +159,14 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     assert [t for c in replay.calls if c['role']=='main' for t in c['tools']] == ['start_analysis'] + ['describe_dataset'] * (2 if proposal_fault else 1) + ['submit_answer', 'rewrite_answer']
     assert len([c for c in replay.calls if c['role'] == 'main']) == (4 if proposal_fault else 3)
     assert len([c for c in replay.calls if c['role'] == 'audit']) == 2
-    assert [[p['kind'] for p in r['parts']].count('request') for r in replay.audit_requests] == [1, 2]
-    assert [[p['kind'] for p in r['parts']].count('text') for r in replay.audit_requests] == [3, 3]
-    assert replay.audit_requests[-1]['parts'][-1]['kind']=='style'
+    assert [[p['text'] for p in r['parts'] if p['kind'] == 'request']
+            for r in host_reviews] == [[prompts[0]], [prompts[1]]]
+    # The answered first root is carried by its exact baseline, rather than
+    # submitting its already completed duties for a second semantic verdict.
+    assert any(r.get('source_request') == prompts[0] for r in host_reviews[-1]['requirements'])
+    assert [[p['kind'] for p in r['parts'].values()].count('text') for r in replay.audit_requests] == [3, 3]
+    assert list(replay.audit_requests[-1]['parts'].values())[-1]['kind']=='style'
+    assert all('answer_context' not in r for r in replay.audit_requests)
 
 
 @pytest.mark.parametrize('fault', ['session', 'cancel', 'source', 'extra_source', 'revision', 'owner'])

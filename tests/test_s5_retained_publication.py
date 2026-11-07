@@ -14,6 +14,7 @@ from tests.support.audit_return import HistoricalPublicationService as Publicati
 from tests.support.audit_return import bind
 from tests.test_trusted_publication_pipeline import claim, requirement, snapshot, draft, text_part, outcomes
 from tests.test_trusted_publication_semantics import engine
+from tests.test_publication_audit_view import host_reviews
 
 
 def fixed_review(seen, dispositions=(), *, coverage='accept', fault=None):
@@ -22,6 +23,23 @@ def fixed_review(seen, dispositions=(), *, coverage='accept', fault=None):
         content = [p for p in request['parts'] if p['kind'] == 'text']
         verdicts = {p['part_id']: dispositions[i] if i < len(dispositions) else 'accept'
                     for i, p in enumerate(content)}
+        from tests.support.review_contract_author import live_verdict
+        if live_verdict(request):
+            from data_agent.agent.publication.audit import decision_slots
+            if fault is not None:
+                raise ValueError('Retired support-selection faults need an explicit current-protocol witness.')
+            decisions={}
+            for slot, part in decision_slots(request).items():
+                disposition = verdicts[part['part_id']] if part['kind'] == 'text' else coverage
+                row={'disposition':'gap' if disposition in {'reject','unassessed'} else disposition,
+                     'reason':'固定原判据：局部文字可保留，不代表未决原义务已经交付。'}
+                if part['kind'] == 'text' and disposition == 'accept' and coverage != 'accept':
+                    # Current gap-with-text preserves valid adjacent prose
+                    # without silently turning the old missing-duty verdict
+                    # into an accept for every assigned original duty.
+                    row.update(disposition='gap', fixed_text=part['text'])
+                decisions[slot]=row
+            return bind(request, {'command':'submit_review','decisions':decisions})
         rows = []
         for p in request['parts']:
             aggregate = p['kind'] in {'request', 'style', 'constraint'}
@@ -125,7 +143,7 @@ def test_actual_audit_sdk_limits_support_to_this_body_and_retains_quality_reason
 
 
 @pytest.mark.parametrize('required_missing', [False, True])
-def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcomes(engine, required_missing):
+def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcomes(engine, required_missing, host_reviews):
     import pandas as pd
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
@@ -162,14 +180,16 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
         assert '下一步建议未核' not in second['body']
         assert len(replay.audit_requests)==2
         audit = replay.audit_requests[-1]
-        assert [p['text'] for p in audit['parts'] if p['kind']=='text'] == [p['text'] for p in rewritten['content']]
-        optional, = [p for p in audit['parts'] if p['kind'] == 'text' and p['text'] == OPTIONAL_REJECTED_TEXT]
+        assert [p['text'] for p in audit['parts'].values() if p['kind']=='text'] == [p['text'] for p in rewritten['content']]
+        optional, = [p for p in host_reviews[-1]['parts'] if p['kind'] == 'text' and p['text'] == OPTIONAL_REJECTED_TEXT]
         rejected, = [t for t in second['render_trace'] if t['kind'] == 'text' and t['disposition'] == 'reject'
-                     and t.get('text_origin', {}).get('parent_part_id') == optional['part_id']]
-        origin = rejected['text_origin']
-        assert (origin['start'], origin['end'], origin['unit_sha256']) == (0, len(OPTIONAL_REJECTED_TEXT), digest(OPTIONAL_REJECTED_TEXT))
+                     and t['part_id'] == optional['part_id']]
+        assert digest(optional['text']) == digest(rewritten['content'][-1]['text']) == digest(OPTIONAL_REJECTED_TEXT)
         assert rejected['start'] is rejected['end'] is rejected['rendered_text'] is None
-        baseline, = audit['answer_context']['answer_baselines']
+        style, = [t for t in second['render_trace'] if t['kind'] == 'style']
+        assert style['disposition'] == 'accepted' and optional['part_id'] not in style['evidence_refs']
+        baseline, = {r['answer_baseline']['answer_id']:r['answer_baseline']
+                      for r in host_reviews[-1]['requirements'] if r.get('answer_baseline')}.values()
         assert baseline['body'] == first['body'] and baseline['answer_id'] == first['answer_id']
         assert first_path.read_bytes() == first_bytes and read_answer(loop.session_id, first_ref) == first
     assert sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==1

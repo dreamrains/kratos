@@ -12,7 +12,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import encode,digest
 from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
-from tests.support.audit_return import HistoricalPublicationService as PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.session.history import load_canonical_history,load_session
 from tests.test_trusted_publication_runtime import request,draft
 from tests.test_trusted_publication_semantics import engine,execute
@@ -28,18 +28,33 @@ class AuditClient:
         from data_agent.llm.client import Response
         data=decode_review_request(messages);self.calls.append(deepcopy(data))
         assert is_publication_review(kwargs.get('system', '')), "Auxiliary author received an unexpected purpose."
-        from tests.support.audit_return import document
-        content=[p for p in data['parts'] if p['kind']=='text']
-        chosen={p['part_id']:self.dispositions[i] if i<len(self.dispositions) else 'reject' for i,p in enumerate(content)}
-        rows=[]
-        for p in data['parts']:
-            aggregate=p['kind'] in {'request','style','constraint'}
-            refs=[ref for ref in p.get('support_refs',[]) if chosen.get(ref,'accept')=='accept'] if aggregate else p['requirement_ids']+p['claim_refs']
-            rows.append({'part_id':p['part_id'],'disposition':('accept' if refs else 'reject') if aggregate else chosen[p['part_id']],
-                'reason':'独立固定定位决定；不签收自然审核质量。','evidence_refs':refs or p['requirement_ids']})
-        value=document(data,rows)
-        from tests.support.audit_return import response
-        return response(self.mutate(value) if self.mutate else value)
+        from data_agent.agent.publication.live_review import PROTOCOL
+        assert data.get('protocol') == PROTOCOL, 'Retired review requests cannot reach this current author.'
+        content = [(slot, p) for slot, p in data['parts'].items() if p['kind'] == 'text']
+        chosen = {slot: self.dispositions[i] if i < len(self.dispositions) else 'reject'
+                  for i, (slot, _) in enumerate(content)}
+        rows = {}
+        for slot, part in data['parts'].items():
+            disposition = chosen.get(slot)
+            if disposition is None:
+                disposition = ('accept' if part.get('segments') and
+                    all(chosen.get(ref) == 'accept' for ref in part['segments']) else 'reject')
+            rows[slot] = {'disposition': 'gap' if disposition in {'reject', 'unassessed'} else disposition,
+                         'reason': '独立固定定位决定；不签收自然审核质量。'}
+        value = {'command': 'submit_review', 'decisions': rows}
+        return Response(text=encode(self.mutate(value) if self.mutate else value))
+
+
+
+@pytest.fixture
+def host_reviews(monkeypatch):
+    """Observe the actual frozen host request, independently of the wire view."""
+    requests=[];evaluate=PublicationService._evaluate_review
+    def observe(service, request):
+        requests.append(deepcopy(request))
+        return evaluate(service, request)
+    monkeypatch.setattr(PublicationService, '_evaluate_review', observe)
+    return requests
 
 
 def _setup(engine):
@@ -106,30 +121,31 @@ def test_trial_action_release_updates_only_current_action_coverage(engine):
     assert next(o for o in refused["requirement_outcomes"] if o["requirement_id"]==action["id"])["status"]=="failed"
     assert has_number(refused["body"], 'amount：sum', 120)
 
-def test_nested_describe_summary_and_withheld_draft_enter_existing_audit_view(engine):
+def test_nested_describe_summary_and_withheld_draft_enter_existing_audit_view(engine, host_reviews):
     loop,cfg,rid,host=_setup(engine);bad="只有11天，净收益为120，应立即扩大投放。"
     loop.client=AuditClient(["reject"]);raw=_raw(host,bad)
     body,error=publish(loop,raw);assert error is None
     audit=loop.client.calls[0]
-    assert audit["parts"][0]["text"]==bad and audit["requirements"][0]["text"]=="解释当前记录和观察边界"
-    values={c["label"]:c["value"] for c in audit["claims"]}
+    host_audit=host_reviews[0]
+    assert audit['parts']['part_0']['text']==bad and host_audit["requirements"][0]["text"]=="解释当前记录和观察边界"
+    values={c["label"]:c["value"] for c in host_audit["claims"]}
     assert values["记录数"]==12 and values["观测日期含首尾日数"]==12 and values["amount：sum"]==120
     assert all(c["basis_refs"][0]["receipt_id"]==rid for c in host.as_dict()["claims"])
-    assert audit["claims"]==[{k:c[k] for k in ("id","label","value","unit","scope","limitations","target","derivation") if k in c} for c in host.as_dict()["claims"]]
+    assert host_audit["claims"]==[{k:c[k] for k in ("id","label","value","unit","scope","limitations","target","derivation") if k in c} for c in host.as_dict()["claims"]]
     assert bad not in body and has_number(body, '观测日期含首尾日数', 12)
     assert not loop.context.analysis_state.accepted_answers
     rows=_archives(loop,cfg);assert any(r["raw_draft"]==raw and r["draft_digest"]==digest(raw) for r in rows)
 
 
-def test_prepublication_view_uses_same_trace_without_persisting_candidate(engine):
+def test_prepublication_view_uses_same_trace_without_persisting_candidate(engine, host_reviews):
     loop,_,_,host=_setup(engine);before=load_canonical_history(loop.session_id)
     loop.client=AuditClient(["accept","reject"])
     raw=_raw(host,"当前正确描述已保留。","这个解释仍需核对。")
     body,error=publish(loop,raw);assert error is None
     assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
     audited=loop.client.calls[0]
-    assert audited["snapshot_digest"]==host.digest and audited["draft_digest"]==digest(raw)
-    assert [p["text"] for p in audited["parts"] if p["kind"]=="text"]==["当前正确描述已保留。","这个解释仍需核对。"]
+    assert host_reviews[0]["snapshot_digest"]==host.digest and host_reviews[0]["draft_digest"]==digest(raw)
+    assert [p["text"] for p in audited["parts"].values() if p["kind"]=="text"]==["当前正确描述已保留。","这个解释仍需核对。"]
     assert "当前正确描述已保留。" in body and "这个解释仍需核对。" not in body
     for row in loop._accepted_answer["render_trace"]:
         if row["rendered_text"] is not None:assert body[row["start"]:row["end"]]==row["rendered_text"]
@@ -137,7 +153,7 @@ def test_prepublication_view_uses_same_trace_without_persisting_candidate(engine
 
 def test_prepublication_review_limits_one_bad_sentence_and_keeps_adjacent_text(engine):
     loop,_,_,host=_setup(engine);loop.client=AuditClient(["accept","reject"])
-    raw=_raw(host,"当前正确结果已保留。","这个解释仍需核对。")
+    raw=_raw(host,"当前正确结果已保留。这里只描述当前观察边界，不证明原因。","这个解释仍需核对。")
     body,error=publish(loop,raw);assert error is None
     assert "当前正确结果已保留。" in body and "这个解释仍需核对。" not in body
     assert has_number(body, 'amount：sum', 120) and len(loop.client.calls)==1
@@ -148,7 +164,7 @@ def test_prepublication_review_limits_one_bad_sentence_and_keeps_adjacent_text(e
     assert publish(loop,raw)==(body,None) and len(loop.client.calls)==1
 
 
-def test_trial_runtime_requests_one_revision_then_locally_limits_final_sentence(engine):
+def test_trial_runtime_requests_one_revision_then_locally_limits_final_sentence(engine, host_reviews):
     """The approved replacement limits one bad part in one audit, without revision loops."""
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
@@ -164,8 +180,8 @@ def test_trial_runtime_requests_one_revision_then_locally_limits_final_sentence(
         def chat(self,messages,**kwargs):
             self.count+=1
             data=json.loads(messages[0]['content'])
-            assert data['snapshot_digest']==host.digest
-            assert len([p for p in data['parts'] if p['kind']=='text'])==2
+            assert host_reviews[0]['snapshot_digest']==host.digest
+            assert len([p for p in data['parts'].values() if p['kind']=='text'])==2
             return super().chat(messages,**kwargs)
     loop.client=Client();raw=json.dumps(proposal,ensure_ascii=False)
     body,error=publish(loop,raw)
@@ -238,9 +254,9 @@ def test_one_shot_shadow_dispatch_is_bounded_and_keeps_publication_unchanged(eng
         if fault=="invalid_json":return replace(submission,arguments="not json")
         if fault=="oversize":return replace(submission,arguments=encode(value)+" "*64000)
         if fault=="wrong_digest":return replace(submission,request_digest=digest("different"))
-        if fault=="foreign_part":value["decisions"]["part_0"]["units"][0]["part_id"]="other"
-        if fault=="foreign_evidence":value["decisions"]["part_0"]["units"][0]["semantic_sources"]=["old-version"]
-        if fault=="unknown_fields":value["decisions"]["part_0"]["units"][0]["value"]=999
+        if fault=="foreign_part":value["decisions"]["other"]=value["decisions"].pop('part_0')
+        if fault=="foreign_evidence":value["decisions"]["part_0"]["semantic_sources"]=["old-version"]
+        if fault=="unknown_fields":value["decisions"]["part_0"]["value"]=999
         return bind(payload,value)
     service=PublicationService(host,auditor=audit);answer=service.publish(raw).as_dict()
     assert len(calls)==1 and host.as_dict()==original and not loop.context.analysis_state.accepted_answers
@@ -250,16 +266,16 @@ def test_one_shot_shadow_dispatch_is_bounded_and_keeps_publication_unchanged(eng
     changed=service.publish(_raw(host,"另一段未核解释。")).as_dict()
     assert len(calls)==1 and "另一段未核解释。" not in changed["body"]
 
-def test_withheld_action_draft_is_locatable_but_has_no_publication_authority(engine):
+def test_withheld_action_draft_is_locatable_but_has_no_publication_authority(engine, host_reviews):
     from tests.test_r3_comparison_action_inputs import scenario,raw,RULE
     loop,cfg,_,_,calc_id,values=scenario(engine)
     host=snapshot_for_turn(loop);loop.client=AuditClient(["reject"])
     candidate=raw(host,"下一窗口两个条件均满足才可小试；否则暂停并复核。")
     body,error=publish(loop,candidate);assert error is None
     payload=loop.client.calls[0]
-    assert len([p for p in payload["parts"] if p["kind"]=="text"])==1 and payload["requirements"][-1]["text"].endswith(RULE)
+    assert len([p for p in payload["parts"].values() if p["kind"]=="text"])==1 and host_reviews[0]["requirements"][-1]["text"].endswith(RULE)
     source=next(c for c in host.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"]==calc_id)
-    original=next(c for c in payload["claims"] if c["id"]==source["id"])
+    original=next(c for c in host_reviews[0]["claims"] if c["id"]==source["id"])
     assert original=={k:source[k] for k in ("id","label","value","unit","scope","limitations","target","derivation") if k in source}
     assert original["value"]==values and original["value"]["periods"]["b"]["cost_per_count"]["denominator"]==77
     assert "下一窗口两个条件均满足才可小试" not in body and has_number(body, 'net_contribution：后期', 595)

@@ -302,18 +302,22 @@ class PublicationService:
         # A duty whose necessary products are all delivered and still has
         # support belongs in the one semantic review even without open prose;
         # missing necessities stay a named gap without spending the call.
-        if self.live_review and not (open_parts or hypothesis_parts):
+        if self.live_review:
             for part in review_requests:
                 owners = [rid for rid in part['requirement_ids'] if rid in active]
+                if any(set(candidate['requirement_ids']).intersection(owners)
+                       for candidate in open_parts + hypothesis_parts):
+                    continue
                 remainder = part.get('unsettled_ranges') or []
                 available = set().union(*(set(products_by_owner.get(rid, ())) | prior_refs[rid] for rid in owners)) if owners else set()
                 available.update(ref for rid in owners for baseline in active[rid].get('business_answer_baselines', ())
                                  for entry in baseline.get('published_products', ()) for ref in (entry.get('ref'),)
                                  if entry.get('kind') in ('claim', 'artifact', 'effect'))
                 expected = [ref for rid in owners for ref in active[rid].get('display_product_refs', ())]
-                if (part.get('support_refs')
+                if (available
                         and all(duty.get('kind') not in ('result', 'operation') for duty in remainder)
                         and all(ref in available for ref in expected)):
+                    part['support_refs'] = list(dict.fromkeys(part.get('support_refs', []) + sorted(available)))
                     part['_duty_review'] = True
         if (self.live_review and not (open_parts or hypothesis_parts or constraint_parts or style_parts)
                 and not any(part.get('_duty_review') for part in review_requests)):

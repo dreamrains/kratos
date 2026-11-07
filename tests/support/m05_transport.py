@@ -24,9 +24,9 @@ class ExplicitAuthorizationTransport:
         from tests.support.execution_authorization import is_authorization_request,authorization_response
         tools=kwargs.get('tools')
         front=is_authorization_request(tools)
-        from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
+        from tests.support.publication_runtime import is_publication_review
         system=kwargs['messages'][0]['content']
-        role='authorization' if front else 'audit' if system==AUDIT_INSTRUCTIONS else 'main'
+        role='authorization' if front else 'audit' if is_publication_review(system) else 'main'
         self.physical_calls.append({'role':role,'stream':bool(kwargs.get('stream')),
                                     'num_retries':kwargs['num_retries']})
         if not front:
@@ -93,6 +93,7 @@ class M05Transport:
         self.authorization_requests = []
         self.rewrite_arguments = []
         self._proposal_faulted = False
+        self.displayed_values = set()
 
     def __call__(self, **kwargs):
         messages = kwargs["messages"]
@@ -100,7 +101,7 @@ class M05Transport:
         text, calls = "", []
         product_contracts = []
         from tests.support.execution_authorization import is_authorization_request,authorization_response
-        from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
+        from tests.support.publication_runtime import is_publication_review
         if is_authorization_request(kwargs.get('tools')):
             request=json.loads(messages[-1]['content'])
             from copy import deepcopy
@@ -108,43 +109,32 @@ class M05Transport:
             response=authorization_response(request,permitted=_m05_permission_oracle(request))
             calls=[(c.id,c.name,c.arguments) for c in response.tool_calls]
             role='authorization'
-        elif system == AUDIT_INSTRUCTIONS:
+        elif is_publication_review(system):
             assert kwargs.get('response_format')=={'type':'json_object'} and not kwargs.get('tools')
             request = json.loads(messages[-1]["content"])
             self.audit_requests.append(request)
             # This is a bounded review replay with independent 12/120 inputs,
             # never a semantic judge or an unconditional all-accept fixture.
             known = {p['text'] for p in FIRST_CONTENT + BUSINESS_CONTENT}
-            values = [c['value'] for c in request['claims']]
-            emitted = {n['ref'] for n in request['answer_context']['nodes'] if n.get('kind') == 'claim'}
-            delivered = [c['value'] for c in request['claims'] if c['id'] in emitted]
-            supported = 12 in delivered and 120 in delivered and any(
-                p['kind']=='text' and p['text'] in known for p in request['parts'])
-            decisions = [
-                    {"part_id": p["part_id"], "disposition": "accept" if supported and (p['text'] in known or
-                        (p['kind']=='request' or p['kind']=='style' and p['style']['style']=='business' and p['style']['source_requirement_ids'])
-                        and all(n.get('kind')!='text' or n['text'] in known or
-                            self.fault=='retained_optional' and n['text']==OPTIONAL_REJECTED_TEXT
-                            for n in request['answer_context']['nodes'])) else "reject",
-                     "reason": "固定支持范围回放，仅验证原一次审核的接受与拒绝接线",
-                     "evidence_refs": list(dict.fromkeys(p["requirement_ids"] + p.get("claim_refs", [])))}
-                    for p in request["parts"]]
-            kept = {d['part_id'] for d in decisions if d['disposition']=='accept'}
-            content_ids = {p['part_id'] for p in request['parts'] if p['kind']=='text'}
-            for part, decision in zip(request['parts'], decisions):
-                if part['kind'] in {'request','style','constraint'} and decision['disposition']=='accept':
-                    decision['evidence_refs'] = [ref for ref in part['support_refs']
-                        if ref not in content_ids or ref in kept]
-            for part, decision in zip(request['parts'], decisions):
-                if part.get('request_root'):
-                    decision['obligation_checks'] = [{'source': {'start': 0, 'end': len(part['text'])},
-                        'kind': 'result', 'outcome': 'satisfied' if decision['disposition'] == 'accept' else 'missing',
-                        'support_refs': [ref for ref in decision['evidence_refs'] if ref in part['support_refs']],
-                        'reason': 'Fixed original 12/120 retained-content coverage; no natural semantics claim.'}]
-            from tests.support.audit_return import document
-            from jsonschema import Draft7Validator
-            wire=document(request, decisions)
-            Draft7Validator(request['response_contract']).validate(wire)
+            from data_agent.agent.publication.live_review import PROTOCOL
+            assert request['protocol'] == PROTOCOL
+            # Products are observed in the actual public main view. The live
+            # reviewer receives only segment-scoped evidence and never grants
+            # whole-request completion or chooses evidence for the host.
+            supported = self.displayed_values == {12, 120}
+            parts = request['parts']
+            decisions = {}
+            for slot, part in parts.items():
+                keep = supported and part.get('text') in known
+                if part['kind'] == 'style':
+                    keep = (supported and part['style']['style'] == 'business'
+                        and bool(part['style']['source_requirement_ids'])
+                        and all(parts[ref].get('text') in known or
+                            self.fault == 'retained_optional' and parts[ref].get('text') == OPTIONAL_REJECTED_TEXT
+                            for ref in part['segments']))
+                decisions[slot] = {'disposition': 'accept' if keep else 'gap',
+                    'reason': '固定支持范围回放，仅验证原一次审核的接受与拒绝接线'}
+            wire = {'command': 'submit_review', 'decisions': decisions}
             text=json.dumps(wire,ensure_ascii=False)
             role = "audit"
         else:
@@ -161,6 +151,11 @@ class M05Transport:
                 context["claims"] = decoded
             original = next(m['content'] for m in reversed(messages) if m['role'] == 'user' and not m.get('execution_internal'))
             role = 'main'
+            displayed = {p['ref'] for p in context.get('product_slots', {}).values()
+                if p.get('target', {}).get('statistic') in {'rows', 'sum'}}
+            if not context.get('reusable_answers'):
+                self.displayed_values = {c['value'] for c in context.get('claims', [])
+                    if c['id'] in displayed and type(c['value']) in (int, float)}
             if context.get('reusable_answers'):
                 assert len(context['reusable_answers']) == 1
                 baseline = context['reusable_answers'][0]

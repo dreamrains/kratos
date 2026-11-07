@@ -9,9 +9,8 @@ _native_scope_guard = _NativeScopeLoop._current_task_scope_guard
 
 def is_publication_review(system):
     """Recognize the declared review purpose, not incidental prose in main."""
-    from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
     from data_agent.agent.publication.live_review import INSTRUCTIONS
-    return isinstance(system, str) and (system in {AUDIT_INSTRUCTIONS, INSTRUCTIONS}
+    return isinstance(system, str) and (system == INSTRUCTIONS
         or system.startswith('审核数据相关开放片段'))
 
 

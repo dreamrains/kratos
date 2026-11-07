@@ -135,7 +135,7 @@ def execute(loop,tool,args,*,allow_error=False):
 def test_actual_describe_and_compare_are_combined_without_builder_precedence(engine):
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import HostSnapshot
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop,_=engine
     describe,_=execute(loop,"describe_dataset",{"name":"orders"})
     comparison,_=execute(loop,"compare_periods",{"name":"orders","date_col":"day","metrics":"amount",
@@ -583,7 +583,7 @@ def test_explicit_adoption_cannot_reuse_an_old_write_as_a_new_operation():
 def test_one_native_curve_receipt_across_sections_has_one_complete_visible_product(engine,withdrawn):
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import HostSnapshot
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_pipeline import accept_all
     loop,_=engine
     loop.context.workspace.add("retention",pd.DataFrame({'day':range(1,8),'value':[.55,.42,.31,.24,.18,.13,.10]}))

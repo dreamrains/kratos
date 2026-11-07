@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_publication_audit_view import host_reviews
 
 
 def test_diag14_original_parent_child_selection_is_not_repaired_into_native_input(engine):
@@ -41,7 +42,7 @@ def test_diag14_original_parent_child_selection_is_not_repaired_into_native_inpu
 
 
 @pytest.mark.parametrize('streaming',[False,True])
-def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewrite(engine, streaming, monkeypatch):
+def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewrite(engine, streaming, monkeypatch, host_reviews):
     import pandas as pd
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
@@ -76,17 +77,20 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
     assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts)==2
     assert all(o['status']=='answered' for o in first['requirement_outcomes'])
     reviewed = transport.audit_requests[0]
-    assert {p['text'] for p in reviewed['parts'] if p['kind']=='text'}=={p['text'] for p in FIRST_CONTENT}
-    assert all(p['requirement_ids']==[root['id']] for p in reviewed['parts'] if p['kind']=='text')
+    assert {p['text'] for p in reviewed['parts'].values() if p['kind']=='text'}=={p['text'] for p in FIRST_CONTENT}
+    assert all(p['requirement_ids']==[root['id']] for p in host_reviews[0]['parts'] if p['kind']=='text')
     for view in transport.main_views:
         assert not {'execution_targets','prior_goals','requirements','open_content'} & view.keys()
-        assert view['answer_request']['text']==original
-        assert 'goal_refs' not in view['answer_request'] and 'id' not in view['answer_request']
+        from tests.support.publication_runtime import public_request_original
+        assert public_request_original(view)[1] == original
+        assert 'goal_refs' not in view['request_source'] and 'id' not in view['request_source']
     assert {p['text'] for p in FIRST_CONTENT} <= {p['rendered_text'] for p in first['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
     run('面向业务负责人表达，保持数字、范围与重要限制。')
     second = read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in second['requirement_outcomes'])
-    assert transport.audit_requests[1]['answer_context']['answer_baselines'][0]['body']==first['body']
+    baseline, = {r['answer_baseline']['answer_id']: r['answer_baseline']
+                  for r in host_reviews[1]['requirements'] if r.get('answer_baseline')}.values()
+    assert baseline['body'] == first['body'] and baseline['answer_id'] == first['answer_id']
     assert {p['text'] for p in BUSINESS_CONTENT} <= {p['rendered_text'] for p in second['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
     assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts)==2
 

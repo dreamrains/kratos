@@ -16,6 +16,7 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 from tests.test_trusted_publication_pipeline import claim, requirement, snapshot, draft, text_part, outcomes
 from tests.support.audit_return import bind
+from tests.test_publication_audit_view import host_reviews
 
 ART=Path('artifacts/s5-native-diagnostic20-r1')
 
@@ -95,7 +96,7 @@ def test_review_accept_cannot_complete_missing_source_transition(engine):
     assert 'v2合计已核。' in a['body']
 
 @pytest.mark.parametrize('fault',[None,'owner','request','parameters','citation'])
-def test_business_completion_consumes_actual_owned_current_effect(engine,fault):
+def test_business_completion_consumes_actual_owned_current_effect(engine,fault,host_reviews):
     import pandas as pd
     from tests.test_native_business_contracts import run,seed
     from data_agent.agent.publication.requirements import require_business_effects
@@ -108,7 +109,9 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault):
         ('load_data',{'source':str(path),'name':'orders_v2'}),
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_v2'}),
         ('describe_dataset',{'name':'orders_v2','record_count':False,'sum_columns':['amount']})])
-    request=deepcopy(model.audit_requests[-1]);part=next(p for p in request['parts'] if p.get('text')=='同一业务换成新表重新计算。')
+    request=deepcopy(host_reviews[-1]);part=next(p for p in request['parts'] if p.get('text')=='同一业务换成新表重新计算。')
+    from data_agent.agent.publication.live_review import PROTOCOL
+    assert model.audit_requests[-1]['protocol'] == PROTOCOL
     effect=next(e for e in request['answer_context']['effects'] if e['action']=='replace_current_analysis_source')
     requirement=next(r for r in request['requirements'] if r.get('required_business_effects'))
     expected=requirement['required_business_effects'][0]

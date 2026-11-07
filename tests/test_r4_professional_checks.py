@@ -176,17 +176,15 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
                 prose = part['text']
                 duties = [view['duties'][key] for key in part.get('duties', [])]
                 if prose in {BAD_MATH, GOOD_MATH}:
-                    from data_agent.tools.eda import check_constant_window_relation
                     source, = [facts[ref] for ref in part['sources'] if
                                isinstance(facts[ref]['value'],dict) and 'amount' in facts[ref]['value']]
-                    item, periods = source['value']['amount'], json.loads(source['range'])
+                    item, periods = source['value']['amount'], source['range']
                     assert item['exact_aggregates'] == {'period_a':10,'period_b':40,'diff':30}
-                    aggregation = 'sum' if prose == BAD_MATH else 'calendar_mean'
-                    proof = check_constant_window_relation(item, periods, _premises(left=aggregation,right=aggregation))
-                    assert proof['actual_constant_verified'] is False
-                    assert proof['windows'] == {'period_a':{'effective_rows':1,'calendar_days':1},
-                                                'period_b':{'effective_rows':2,'calendar_days':2}}
-                    assert proof['status'] == ('invalid' if prose == BAD_MATH else 'supported')
+                    assert periods == {'period_a':['2026-09-01','2026-09-01'],
+                                       'period_b':['2026-09-02','2026-09-03']}
+                    # The live review consumes values and scope. Original
+                    # observation proofs stay host-side and are checked below.
+                    assert item['daily_avg_a'] == 10 and item['daily_avg_b'] == 20
                     verdict = {'disposition':'gap', 'reason':'相同正数在不同长度窗口的合计不相等。'} if prose == BAD_MATH else {
                         'disposition':'accept', 'reason':'同为正数的假设下日均相等，未声称实测恒定。'}
                 elif prose == BAD_GATE:
@@ -227,6 +225,14 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
         claims={c['id']:c for c in a['source_snapshot']['claims']}
         published=[claims[t['ref']] for t in a['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
         comparison, = [c for c in published if c['target']['business_product']['kind']=='table']
+        from data_agent.tools.eda import check_constant_window_relation
+        for prose, aggregation in ((BAD_MATH, 'sum'), (GOOD_MATH, 'calendar_mean')):
+            proof = check_constant_window_relation(comparison['value']['amount'],
+                json.loads(comparison['scope']['time_scope']), _premises(left=aggregation, right=aggregation))
+            assert proof['actual_constant_verified'] is False
+            assert proof['windows'] == {'period_a':{'effective_rows':1,'calendar_days':1},
+                                        'period_b':{'effective_rows':2,'calendar_days':2}}
+            assert proof['status'] == ('invalid' if prose == BAD_MATH else 'supported')
         owners = {b['receipt_id'] for b in comparison['basis_refs']}
         sums = [c for c in published if c['id']!=comparison['id']]
         for scalar in sums:

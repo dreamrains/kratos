@@ -148,7 +148,7 @@ def _duty_bindings(request):
             if not groups and part.get('_duty_review'):
                 # No authored segment exists; the supported duty is judged on
                 # the original request itself within the same single review.
-                groups = {'duty': [part['part_id']]}
+                groups = {purpose: [part['part_id']] for purpose in purposes or ('duty',)}
             yield part, duty, groups
 
 
@@ -326,6 +326,11 @@ def prepare_decisions(request, document):
 def settle_reviewed_duties(request, verdicts, parts):
     """Build each coverage trace from actual admitted text and host products."""
     from .audit import _failed, require_obligation_checks
+    actual_products = {row['id'] for row in request['claims']
+                if row.get('value') is not None and not row.get('target', {}).get('completion_gap')}
+    actual_products.update(row['id'] for key in ('artifacts', 'effects')
+                    for row in request.get('answer_context', {}).get(key, [])
+                    if not row.get('completion_gap') and not row.get('target', {}).get('completion_gap'))
     rows = {}
     for part, duty, groups in _request_duty_bindings(request):
         part_id = part['part_id']
@@ -338,6 +343,13 @@ def settle_reviewed_duties(request, verdicts, parts):
                               and coordinates <= set(_COORDINATE.findall(parts[ref].get('text', '').casefold()))]
                     for purpose, ids in groups.items()}
         supports = [ref for ids in retained.values() for ref in ids]
+        if part.get('_duty_review'):
+            # A request's accepted semantic vote is not its own evidence.
+            # Bind it to actual retained products, including the exact fresh
+            # baseline already admitted by the publication owner.
+            supports = [ref for ref in supports if ref != part_id] + (
+                [ref for ref in part.get('support_refs', []) if ref in actual_products]
+                if part_id in supports else [])
         kind = duty.get('kind') or 'explanation'
         products = duty.get('products', [])
         supports.extend(ref for ref in products if ref in part.get('support_refs', ()))
@@ -361,5 +373,6 @@ def settle_reviewed_duties(request, verdicts, parts):
             try:
                 require_obligation_checks(request, part, row, parts, verdicts)
             except (ValueError, TypeError, KeyError) as exc:
-                rows[part_id] = _failed(row, exc, ['obligation_checks'] + getattr(exc, 'path', []))
+                rows[part_id] = _failed(dict(row, disposition='unassessed'), exc,
+                                       ['obligation_checks'] + getattr(exc, 'path', []))
     return rows

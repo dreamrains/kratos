@@ -6,6 +6,7 @@ review when actual products support it, and must stay a named gap (no review
 call) when nothing supports it.
 """
 import json
+import pytest
 
 from tests.test_trusted_publication_semantics import engine
 from tests.test_native_business_contracts import seed
@@ -46,20 +47,28 @@ def _products_only_main():
                                [], terminal_content=[], expected_result_available=True)
 
 
-def test_supported_duty_without_prose_enters_the_single_review(engine):
+@pytest.mark.parametrize('original', ['评估当前订单规模。', '给出记录数和amount合计，保留未知单位与限制。'])
+@pytest.mark.parametrize('outcome', ['satisfied', 'missing'])
+def test_supported_duty_without_prose_enters_the_single_review(engine, original, outcome):
     from data_agent.agent.publication.runtime import read_answer
     loop, _ = engine
     seed(loop)
     loop.client = _products_only_main()
-    reviewer = DutyReview('satisfied')
+    reviewer = DutyReview(outcome)
     loop.auxiliary_llm_client = reviewer
-    result = loop.run_turn_structured('评估当前订单规模。')
+    result = loop.run_turn_structured(original)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert len(reviewer.wire) == 1, result
     slot_row, = [row for row in reviewer.wire[0]['parts'].values() if row.get('kind') == 'request']
     assert slot_row.get('duties'), reviewer.wire[0]['parts']
     assert answer['audit_status'] == 'reviewed', answer.get('issues')
-    assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']), answer['issues']
+    assert answer['issues'] == []
+    assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']) is (outcome == 'satisfied'), answer['issues']
+    if outcome == 'satisfied':
+        root, = [row for row in answer['render_trace'] if row['kind'] == 'request']
+        support = {ref for check in root['obligation_checks'] for ref in check['support_refs']}
+        assert support and root['part_id'] not in support
+        assert support <= {row['id'] for row in answer['source_snapshot']['claims']}
 
 
 def test_unsupported_duty_stays_a_named_gap_without_a_review_call(engine):
