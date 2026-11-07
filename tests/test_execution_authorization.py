@@ -686,7 +686,8 @@ def test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allow
         messages=list(kwargs['messages']);system=messages.pop(0)['content']
         answer=author.chat(messages,system=system,tools=kwargs.get('tools'))
         calls=[{'id':c.id,'type':'function','function':{'name':c.name,'arguments':c.raw_arguments or json.dumps(c.arguments,ensure_ascii=False)}} for c in answer.tool_calls]
-        return ModelResponse(choices=[{'message':{'role':'assistant','content':answer.text,'tool_calls':calls},'finish_reason':'tool_calls'}],
+        return ModelResponse(choices=[{'message':{'role':'assistant','content':answer.text,'tool_calls':calls},
+            'finish_reason':'tool_calls' if calls else answer.finish_reason}],
             usage={'prompt_tokens':10,'completion_tokens':2,'prompt_tokens_details':{'cached_tokens':0}})
     main=LLMClient(model_id=author.model_id,max_tokens=65536,transport=ledger.wrap(transport),request_policy=ONE_SHOT)
     loop.client=main;loop.auxiliary_llm_client=main.for_purpose()
