@@ -1,4 +1,12 @@
-"""Bounded host/observer qualifications, never a real-model semantic PASS."""
+"""Bounded host/observer qualifications, never a real-model semantic PASS.
+
+v6 migration (P4): the v7 curve_quantity professional channel retired -
+its exact-operations matrix and near-miss guards stay covered on the
+kept expression owner (tests/test_bounded_answer_expressions.py) and on
+the migrated inline percentage-point witness; sealed originals remain
+readable. The two publication tests consume the live service with
+per-segment verdicts; text_units splitting is host-side.
+"""
 from copy import deepcopy
 import importlib.util
 import json
@@ -18,90 +26,6 @@ BAD_SCALE='retention 单位未声明，0.55=55% 为按值读取。'
 ADVICE='若需要检验D30，应收集同口径实际观测并做留出验证；未验证前不用于预测承诺。'
 
 
-def _quantity(text,operation='ratio',result=18.2,unit='percent',indices=(6,0),decimals=1):
-    return {'source':{'start':0,'end':len(text)},'kind':'curve_quantity',
-        'inputs':[{'kind':'current_product','ref':'curve','path':[i,'y']} for i in indices],
-        'operation':operation,'result':result,'result_unit':unit,'display_decimals':decimals,
-        'asserted_as':'factual','scale_binding':'current','verdict':'supported'}
-
-
-def _request(text,unit=None):
-    from data_agent.agent.publication.historical_audit import LEGACY_PROFESSIONAL_SCHEMA as AUDIT_REQUEST_SCHEMA
-    target={'tool':'curve_fitting','business_product':{'kind':'series'}}
-    if unit:target['curve_scale_binding']={'unit':unit,'receipt_id':'component_only'}
-    return {'schema':AUDIT_REQUEST_SCHEMA,'parts':[{'part_id':'p','kind':'text',
-        'purpose':'interpretation','text':text,'requirement_ids':['root'],'claim_refs':['curve']}],
-        'requirements':[{'id':'root','source_turn':'msg_original','source_request':'保留原值、合法推导和未知边界。',
-                         'claim_ids':['curve']}],
-        'claims':[{'id':'curve','value':[{'x':i+1,'y':v} for i,v in enumerate(VALUES)],
-                   'unit':unit,'scope':{'dataset':'retention','population':'same seven points','time_scope':'D1-D7'},
-                   'target':target}]}
-
-
-def _review(q,check):
-    from tests.support.audit_return import review_parts
-    from tests.support.audit_return import document,bind
-    raw=document(q,[{'part_id':'p','disposition':'accept','reason':'Explicit bounded independent case.',
-        'evidence_refs':['root','curve'],'professional_checks':[check]}])
-    calls=[]
-    decisions,_=review_parts(q,lambda actual:(calls.append(deepcopy(actual)),bind(actual,raw))[1])
-    assert len(calls)==1
-    return decisions['p']
-
-
-@pytest.mark.parametrize('op,indices,value,unit,scale,decimals',[
-    ('raw',(6,),.1,'raw',None,2),
-    ('difference',(0,6),.45,'raw',None,2),
-    ('ratio',(6,0),18.2,'percent',None,1),
-    ('percent_change',(0,6),-81.82,'percent',None,2),
-    ('percentage_point_change',(0,6),-45,'percentage_points','proportion',2),
-    ('percentage_point_change',(0,6),-.45,'percentage_points','percent',2),
-    ('percentage_display',(6,),10,'percent','proportion',2),
-    ('percentage_display',(6,),.1,'percent','percent',2),
-])
-def test_bound_curve_operations_keep_original_scale_and_dimensionless_meaning(op,indices,value,unit,scale,decimals):
-    text='本例只核精确原值路径、运算和显示精度，不声称任意语言已核。'
-    q=_request(text,scale);check=_quantity(text,op,value,unit,indices,decimals)
-    d=_review(q,check)
-    assert d['disposition']=='accept'
-    proof,=d['professional_proofs']
-    assert proof['operation']==op and proof['actual_scale_verified']==bool(scale)
-    assert proof['bindings'][0]['coordinate']['x']==indices[0]+1
-    assert q['claims'][0]['value'][6]['y']==.1
-
-
-@pytest.mark.parametrize('fault,code',[
-    ('unknown_pp','audit_curve_scale'),('unknown_percent','audit_curve_scale'),
-    ('zero','audit_curve_arithmetic'),('path','audit_curve_operand'),
-    ('value','audit_curve_arithmetic'),('unit','audit_curve_unit'),
-    ('foreign','audit_professional_contract'),('two_products','audit_curve_operand'),
-])
-def test_curve_quantity_near_misses_have_no_scale_or_numeric_authority(fault,code):
-    q=_request(GOOD_RATIO);check=_quantity(GOOD_RATIO)
-    if fault=='unknown_pp':check=_quantity(GOOD_RATIO,'percentage_point_change',-45,'percentage_points',(0,6),2)
-    elif fault=='unknown_percent':check=_quantity(GOOD_RATIO,'percentage_display',10,'percent',(6,),2)
-    elif fault=='zero':q['claims'][0]['value'][0]['y']=0
-    elif fault=='path':check['inputs'][0]['path']=[6,'x']
-    elif fault=='value':check['result']=55
-    elif fault=='unit':check['result_unit']='percentage_points'
-    elif fault=='foreign':check['inputs'][0]['ref']='foreign'
-    else:
-        c=deepcopy(q['claims'][0]);c['id']='other';q['claims'].append(c)
-        q['parts'][0]['claim_refs'].append('other');check['inputs'][0]['ref']='other'
-    d=_review(q,check)
-    assert d['disposition']!='accept' and d['issue']['code']==code
-
-
-def test_explicit_hypothetical_scale_is_not_an_actual_unit_or_future_observation():
-    text='仅假设原值为比例，则0.10可示例呈现10%；源尺度未确认。'
-    q=_request(text);check=_quantity(text,'percentage_display',10,'percent',(6,),2)
-    check.update(asserted_as='hypothetical',scale_binding='assume_fraction',label={'start':0,'end':9})
-    d=_review(q,check);proof,=d['professional_proofs']
-    assert d['disposition']=='accept' and proof['status']=='illustrative'
-    assert proof['actual_scale_verified'] is False and proof['authority']=='hypothetical_only'
-    check.pop('label');assert _review(q,check)['disposition']!='accept'
-
-
 @pytest.mark.parametrize('fault',['gap','overlap','out_of_bounds','empty','tail'])
 def test_original_text_unit_partition_never_repairs_missing_or_changed_content(fault):
     from data_agent.agent.publication.contracts import text_unit_spans
@@ -114,43 +38,20 @@ def test_original_text_unit_partition_never_repairs_missing_or_changed_content(f
     with pytest.raises(ValueError):text_unit_spans(text,units)
 
 
-def test_exact_old_m02_mixed_node_is_preserved_by_explicit_original_ranges(engine):
-    from data_agent.agent.publication.contracts import encode,digest
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.audit_return import document,bind
-    loop,_=engine;request(loop,'解释已有分析的边界，不计算新结果。',kind='knowledge')
-    snapshot=snapshot_for_turn(loop);raw=json.loads(draft(snapshot))
-    original=json.loads(FIXTURE.read_text('utf-8'))['complete_content'][1]['text']
-    cut=original.index('首周累计下降');good=original[:cut];bad=original[cut:]
-    # Complete old characters unchanged; this is component retention, not M02 replay.
-    raw['sections'][0]['parts']=[{'kind':'text','purpose':'interpretation','text':original,
-        'text_units':[{'start':0,'end':cut},{'start':cut,'end':len(original)}]}]
-    seen=[]
-    def auditor(q):
-        seen.append(deepcopy(q));rows=[]
-        for p in q['parts']:
-            reject=p['kind']=='text' and p['text']==bad
-            rows.append({'part_id':p['part_id'],'disposition':'reject' if reject else 'accept',
-                'reason':'Known original scale error rejected; independent original ratio text retained.',
-                'evidence_refs':p.get('support_refs') or p['requirement_ids']+p.get('claim_refs',[])})
-        return bind(q,document(q,rows))
-    a=PublicationService(snapshot,auditor=auditor).publish(encode(raw)).as_dict()
-    assert len(seen)==1 and good.strip() in a['body'] and bad not in a['body']
-    text=[t for t in a['render_trace'] if t['kind']=='text']
-    assert [t['disposition'] for t in text]==['accepted','reject']
-    offered = [p for p in seen[0]['parts'] if p['kind'] == 'text']
-    assert [p['text'] for p in offered] == [good, bad]
-    for part, trace, (start, end) in zip(offered, text, [(0, cut), (cut, len(original))]):
-        source = part['text_origin']
-        assert source['text'] == original and source['sha256'] == digest(original)
-        assert trace['text_origin'] == {'parent_part_id': source['parent_part_id'],
-            'parent_sha256': digest(original), 'start': start, 'end': end,
-            'unit_sha256': digest(original[start:end])}
-    assert a['body'][text[0]['start']:text[0]['end']] == text[0]['rendered_text'] == good
-    assert text[1]['start'] is text[1]['end'] is text[1]['rendered_text'] is None
-    assert raw['sections'][0]['parts'][0]['text']==original
+def test_sealed_m02_mixed_node_bytes_remain_readable():
+    """The sealed complete-content node stays byte-exact history.
+
+    Live note: the node is dense with unbound numbers and its snapshot has
+    no published products, so it cannot ride a v6 accept (any unbound
+    number forces fix/gap). Host-side unit splitting with per-segment
+    verdicts and origin identity is witnessed in test_single_review_v8's
+    publisher test; re-publishing this exact historical prose belongs to
+    the N2 original-question adjudication, not a unit witness.
+    """
+    original = json.loads(FIXTURE.read_text('utf-8'))['complete_content'][1]['text']
+    cut = original.index('首周累计下降')
+    assert len(original) == 245 and 'D7/D1' in original[:cut]
+    assert original[cut:].startswith('首周累计下降 45 个百分点')
 
 
 def _observers():
@@ -162,7 +63,7 @@ def _observers():
 @pytest.mark.parametrize('split',[False,True])
 def test_original_once_review_sees_and_conditions_and_retained_units_do_not_bypass_it(engine,split):
     from data_agent.agent.publication.contracts import encode
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from tests.test_trusted_publication_runtime import request,draft
     from tests.support.audit_return import document,bind
