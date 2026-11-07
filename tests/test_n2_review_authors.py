@@ -1,11 +1,16 @@
-"""Current fixture-wire ownership and historical read-only qualifications."""
+"""Current fixture-wire ownership and historical read-only qualifications.
+
+v6 migration (P4): fixed authors return {command, decisions} verdicts on
+the scoped request; the retired numeric/professional/coverage echo fields
+are witnessed as rejected, never filtered. Sealed historical answers stay
+byte-readable without new permissions.
+"""
 from copy import deepcopy
 import hashlib
 from types import SimpleNamespace
 
 import pytest
 
-from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS, json_review_schema
 from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
 from tests.support.audit_return import review_parts
 from data_agent.agent.publication.contracts import ContractError, digest, encode
@@ -19,21 +24,20 @@ def _decision(q):
             'evidence_refs': ['r']}
 
 
-def test_current_fixed_author_uses_v2_quotes_and_same_public_contract():
-    from jsonschema import Draft7Validator
-    q = request('完整解释原问题并保留限制。', curve=False, root=True)
-    rows = [_decision(q), {'part_id': 'root', 'disposition': 'accept',
-        'reason': 'The frozen explanation and its limitation are retained.', 'evidence_refs': ['p'],
-        'obligation_checks': [{'source': {'start': 0, 'end': len(q['parts'][1]['text'])},
-            'kind': 'explanation', 'outcome': 'satisfied', 'support_refs': ['p'],
-            'reason': 'Original explanation obligation.'}]}]
-    raw = document(q, rows)
+def _scoped(text, **kwargs):
+    from data_agent.agent.publication.live_review import scoped_request
+    return scoped_request(request(text, **kwargs))
+
+
+def test_current_fixed_author_envelope_is_verdicts_only_and_coverage_is_host_settled():
+    q = _scoped('完整解释原问题并保留限制。', curve=False, root=True)
+    raw = document(q, [_decision(q)])
     before = deepcopy(raw)
-    Draft7Validator(json_review_schema(q)).validate(raw)
+    assert set(raw) == {'command', 'decisions'} and set(raw['decisions']) == {'part_0'}
+    assert set(raw['decisions']['part_0']) <= {'disposition', 'reason'}
     result, status = review_parts(q, lambda actual: bind(actual, raw))
-    assert set(raw) == {'command', 'decisions', 'coverage'}
-    assert raw['coverage']['request']['obligation_checks'][0]['source'] == {'start': 0, 'end': len(q['parts'][1]['text'])}
-    assert 'evidence_refs' not in raw['coverage']['request']
+    # The root's coverage is settled by the host from the retained segment,
+    # never authored or echoed on the wire.
     assert status == 'reviewed' and result['root']['disposition'] == result['p']['disposition'] == 'accept'
     assert raw == before and q['parts'][0]['text'] == '完整解释原问题并保留限制。'
 
@@ -51,21 +55,26 @@ def test_current_fixed_author_does_not_reprove_compiled_host_quantities():
     assert compiled['text'] == q['parts'][0]['text'] == 'D7/D1约为18.2%。'
     q['parts'][0]['host_bindings'] = deepcopy(compiled['host_bindings'])
     before = deepcopy(q)
+    q = _scoped(q['parts'][0]['text'])
     raw = document(q, [_decision(q)])
-    result, status = review_parts(q, lambda actual: bind(actual, raw))
     assert 'quantity_bindings' not in raw['decisions']['part_0']
     assert 'numeric_bindings' not in raw['decisions']['part_0']
+    result, status = review_parts(q, lambda actual: bind(actual, raw))
     assert status == 'reviewed' and result['p']['disposition'] == 'accept'
-    assert q == before and q['claims'][0]['value'][6]['y'] == .1
+    assert [b['run'].get('expression', b['run']) for b in result['p']['host_bindings']] == [
+        b['run'].get('expression', b['run']) for b in compiled['host_bindings']]
+    assert result['p']['host_bindings'][-1]['literal'] == '18.2%'
+    assert q['claims'][0]['value'][6]['y'] == .1 and before['claims'][0] == q['claims'][0]
 
 
 def test_current_fixed_author_never_converts_a_stale_numeric_response():
-    q = request('D7/D1约为18.2%。')
-    row = dict(_decision(q), numeric_bindings=[])
+    q = _scoped('D7/D1约为18.2%。')
+    row = {'disposition': 'accept', 'reason': 'Fixed author.', 'numeric_bindings': []}
+    raw = {'command': 'submit_review', 'decisions': {'part_0': deepcopy(row)}}
     original = deepcopy(row)
-    with pytest.raises(ValueError, match='explicitly migrate'):
-        document(q, [row])
-    assert row == original
+    result, status = review_parts(q, lambda actual: bind(actual, raw))
+    assert status != 'reviewed' and result['p']['disposition'] != 'accept'
+    assert row == original and 'numeric_bindings' not in document(q, [_decision(q)])['decisions']['part_0']
 
 
 @pytest.mark.parametrize('fault', ['none', 'source_map', 'invented_kind', 'old_proof'])
@@ -144,6 +153,8 @@ def test_live_correction_keeps_exact_proven_ratio_without_reauthoring_it(keep):
         {'text': '，可以验证未来留存。'}], part_reference_catalog(q, part))
     assert compiled['text'] == part['text']
     part['host_bindings'] = compiled['host_bindings']
+    from data_agent.agent.publication.live_review import scoped_request
+    q = scoped_request(q)
     view = review_view(q)
     row = view['parts']['part_0']
     assert row['retained_bindings']['b0'] == '18.2%'
@@ -160,6 +171,7 @@ def test_live_correction_keeps_exact_proven_ratio_without_reauthoring_it(keep):
 
 @pytest.mark.parametrize('route', ['direct_json', 'sdk_author'])
 def test_permission_author_routes_the_actual_current_review_once(route):
+    from data_agent.agent.publication.live_review import INSTRUCTIONS
     from data_agent.llm.client import Response
     from tests.test_execution_authorization import PermissionClient
     client = PermissionClient()
@@ -172,14 +184,14 @@ def test_permission_author_routes_the_actual_current_review_once(route):
         return expected
     client.review = SimpleNamespace(chat=review)
     if route == 'direct_json':
-        returned = client.chat_once(messages, system=AUDIT_INSTRUCTIONS,
+        returned = client.chat_once(messages, system=INSTRUCTIONS,
                                     response_format={'type': 'json_object'})
     else:
-        returned = client.chat(messages, system=AUDIT_INSTRUCTIONS, tools=None)
-    assert returned is expected and calls == [(messages, AUDIT_INSTRUCTIONS, None)]
+        returned = client.chat(messages, system=INSTRUCTIONS, tools=None)
+    assert returned is expected and calls == [(messages, INSTRUCTIONS, None)]
     assert not client.authorizations and not client.main_views and not client.offered_views
     with pytest.raises(AssertionError):
-        client.chat_once(messages, system=AUDIT_INSTRUCTIONS, response_format={'type': 'text'})
+        client.chat_once(messages, system=INSTRUCTIONS, response_format={'type': 'text'})
     assert len(calls) == 1
 
 
@@ -215,59 +227,57 @@ def test_current_review_frame_is_host_identity_captured_at_response_creation(fau
     from tests.support.audit_return import admit_review
     from data_agent.agent.publication.audit import review_frame
     from data_agent.llm.client import Response, bind_request_frame, bind_request_purpose
-    q=request('完整咨询。',curve=False)
-    raw=document(q,[_decision(q)])
-    frame=review_frame(q)
-    expected=frame
-    bound=frame
-    purpose='publication_review'
-    actual=deepcopy(q)
-    if fault=='same_digest_new_object':
-        bound=review_frame(q)
-        assert bound.request_digest==frame.request_digest and bound is not frame
-    elif fault=='missing_response_frame':bound=None
-    elif fault=='missing_expected_frame':expected=None
-    elif fault=='foreign_frame':bound=review_frame(request('另一咨询。',curve=False))
-    elif fault=='main_purpose':purpose='main'
-    elif fault=='authorization_purpose':purpose='execution_authorization'
-    elif fault=='changed_request':actual['parts'][0]['text']='被改写的请求。'
-    else:raw.update(schema='publication_review_return.v4',request_digest=digest(encode(q)))
+    q = _scoped('完整咨询。', curve=False)
+    raw = document(q, [_decision(q)])
+    frame = review_frame(q)
+    expected = frame
+    bound = frame
+    purpose = 'publication_review'
+    actual = deepcopy(q)
+    if fault == 'same_digest_new_object':
+        bound = review_frame(q)
+        assert bound.request_digest == frame.request_digest and bound is not frame
+    elif fault == 'missing_response_frame': bound = None
+    elif fault == 'missing_expected_frame': expected = None
+    elif fault == 'foreign_frame': bound = review_frame(_scoped('另一咨询。', curve=False))
+    elif fault == 'main_purpose': purpose = 'main'
+    elif fault == 'authorization_purpose': purpose = 'execution_authorization'
+    elif fault == 'changed_request': actual['parts'][0]['text'] = '被改写的请求。'
+    else: raw.update(schema='publication_review_return.v4', request_digest=digest(encode(q)))
     with bind_request_purpose(purpose), bind_request_frame(bound):
-        returned=Response(text=encode(raw))
-    before=returned.text
+        returned = Response(text=encode(raw))
+    before = returned.text
     with pytest.raises(ContractError) as error:
-        admit_review(actual,returned,expected_frame=expected)
-    assert error.value.code==('invalid_fields' if fault=='old_echo' else 'audit_identity')
-    assert returned.text==before and returned.request_frame is bound
+        admit_review(actual, returned, expected_frame=expected)
+    assert error.value.code == ('invalid_fields' if fault == 'old_echo' else 'audit_identity')
+    assert returned.text == before and returned.request_frame is bound
     # Independent valid construction in the same test, then context restoration.
     with bind_request_purpose('publication_review'), bind_request_frame(frame):
-        correct=Response(text=encode(document(q,[_decision(q)])))
-    assert admit_review(q,correct,expected_frame=frame).request_digest==digest(encode(q))
-    after=Response(text='outside')
-    assert after.request_frame is None and after.request_purpose=='main'
+        correct = Response(text=encode(document(q, [_decision(q)])))
+    assert admit_review(q, correct, expected_frame=frame).request_digest == digest(encode(q))
+    after = Response(text='outside')
+    assert after.request_frame is None and after.request_purpose == 'main'
 
 
 @pytest.mark.parametrize('retired', ['threshold', 'verdict', 'path', 'value', 'unit'])
 def test_retired_professional_echo_fields_are_not_silently_filtered(retired):
-    from tests.test_single_review_v8 import rule_row
-    q=request('方法至少需要2组。',curve=False)
-    row=rule_row(q,'method_condition','comparison_multiple_groups',2,'distinct_groups')
-    row['part_id']='p'
-    row['professional_checks'][0][retired]={'value':2,'unit':'distinct_groups'} if retired=='threshold' else 'old echo'
-    raw=document(q,[row])
-    assert retired in raw['decisions']['part_0']['units'][0]['professional_checks'][0]
-    result,status=review_parts(q,lambda actual:bind(actual,raw))
-    assert status!='reviewed' and result['p']['disposition']!='accept'
+    q = _scoped('方法条件仅由宿主规则目录承载。', curve=False)
+    check = {'kind': 'action_threshold', 'quantity': {'token': 'n0'}, 'asserted_as': 'applicable_rule'}
+    check[retired] = {'value': 2, 'unit': 'distinct_groups'} if retired == 'threshold' else 'old echo'
+    row = {'disposition': 'accept', 'reason': '固定作者。', 'professional_checks': [check]}
+    raw = {'command': 'submit_review', 'decisions': {'part_0': deepcopy(row)}}
+    original = deepcopy(raw)
+    result, status = review_parts(q, lambda actual: bind(actual, raw))
+    assert status != 'reviewed' and result['p']['disposition'] != 'accept'
+    assert raw == original  # The retired field rides the return untouched; the host rejects it.
 
 
 def test_same_number_method_necessity_does_not_validate_reliability_semantics():
-    from tests.test_single_review_v8 import rule_row
-    q=request('至少2个自然月才可靠。',curve=False)
-    row=rule_row(q,'method_condition','comparison_multiple_groups',2,'自然月')
-    # The model's independent semantic oracle rejects this misuse even though
-    # the method catalog also contains 2. Host arithmetic is not that oracle.
-    row.update(part_id='p',disposition='reject',reason='Groups needed for comparison do not establish months of reliability.')
-    raw=document(q,[row])
-    result,status=review_parts(q,lambda actual:bind(actual,raw))
-    assert result['p']['disposition']=='reject' and status=='reviewed'
-    assert q['parts'][0]['text']=='至少2个自然月才可靠。'
+    q = _scoped('至少2个自然月才可靠。', curve=False)
+    # The fixed author's independent semantic oracle gaps this misuse even
+    # though a method rule also contains 2; host arithmetic is not that oracle.
+    row = {'disposition': 'gap', 'reason': 'Groups needed for comparison do not establish months of reliability.'}
+    raw = {'command': 'submit_review', 'decisions': {'part_0': row}}
+    result, status = review_parts(q, lambda actual: bind(actual, raw))
+    assert result['p']['disposition'] == 'reject' and status == 'reviewed'
+    assert q['parts'][0]['text'] == '至少2个自然月才可靠。'
