@@ -2,6 +2,8 @@
 
 > **修订记录**：v1（同日早些时候）按叶帧归因，把 tiktoken 分词误归为 JSON 编码，并据此排出修复优先级。Codex 只读复核指出后，本文按**全栈归因**对 speedscope 原件重算（脚本：`.superpowers/sdd/2026-11-04-requirements-convergence-plan/reanalyze_profile.py`），关键数字与复核一致（tiktoken 12.96% / 标准库 JSON 叶帧 10.67% / jsonschema 叶帧 12.83% / execution_authorization 栈占比 25.56%）。v2 修正归因、撤销未经证实的推断、把优先级改为"具名计量先行"。v1 的结论骨架（单次开销 × 调用量的乘法问题、CPU 在算不在等〔限采样窗〕）维持。
 
+> **适用范围与执行入口**：本文是2026-11-07历史采样与归因记录，不是第二实施计划；9477及采样占比均不代表054e46f的全套基线。执行队列见[唯一计划§4.5](../superpowers/plans/2026-11-04-requirements-convergence-plan.md#45-性能与测试优化的单一队列)，当前批准边界只见§7。历史裸pytest/full命令不得恢复执行；统一使用本工作树Python及现有run_regression。完整离线只在N4。
+
 ## 一句话结论（v2）
 
 全量 `uv run pytest tests/` 慢是**乘法问题**：9477 个用例 × 每用例结构性开销。30 秒采样窗（仅覆盖 p 块集成链）内可证实的最大具名链是**授权原件重读**（栈占比 25.56%，入口 `allowed_tool_names` 15.07%）与**同一请求重复分词**（叶帧 12.96%，`count_request_tokens`）；标准库 JSON 序列化叶帧 10.67%。这些数字只代表被采样的链，**不能外推到全 9477 项，也不能当各方案的预期提速**。
@@ -29,7 +31,7 @@
 
 **与 P4 的关系（v2 修正）**：本采样 2269 个栈中，四个历史模块（historical_audit/historical_review_contract/review_quantities/review_professional）出现 **0 次**——"P4 删除会自然减少本次采样热点"**未获证实**，撤销该推断。逻辑上 r/s 块测试确实在构造这些模块的 wire schema，但其成本未进本窗，复测时另行归因。
 
-## 已落地的生产对照（新增，来自计划 §7:312）
+## 已落地的生产对照（历史证据，统一见计划§4.3）
 
 同输入 `known30` 配对：换源回执 **29.992→18.995s**、任务对账 29.230→18.355s、换源 HTTP+SSE 71.086→57.974s、runner 108.831→89.677s，最终完整核验保持 8→8。证明"消灭重复证明"有真实墙钟收益且不必牺牲终检。**新性能包应以该落地之后的源码为起点。**
 
@@ -58,18 +60,20 @@
 
 **第 2 步（测试侧，逐项核义务）**：快速集 vs 完整验收集分层（参数化矩阵逐项核独有义务与替代见证，不以数量定冗余）；入口统一（runner 或 conftest 二选一补齐环境）。
 
-## 复测协议
+## 有界计量入口
 
-```bash
-# 环境：worktree 内必须先 uv sync --extra dev（裸 uv run 会用主仓 venv 测错树）
-uv run pytest tests/ -q --tb=no --durations=50 -p no:cacheprovider   # 时长 + 最慢用例
-uv run py-spy record --pid <pytest-pid> --duration 30 --format speedscope -o perf-after.speedscope
-# 用 reanalyze_profile.py 同口径全栈归因对照本存档；多采几个不同块（p/s/slice3）的窗
+先冻结具名现有链、输入、候选、配置和独立oracle；以下占位符须替换为本批准确nodeid与全新运行身份，不是整套启动命令。是否执行及当前会话边界只见唯一计划§7。
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 scripts/testing/run_regression.py quick '<已冻结的nodeid>' --collect-only --run-dir 'tmp/<新身份>-collect'
+.\.venv\Scripts\python.exe -X utf8 scripts/testing/run_regression.py quick '<已冻结的nodeid>' --expected-collection 'tmp/<新身份>-collect/collection.json' --run-dir 'tmp/<新身份>-verify'
 ```
 
-验收原则：百分比是**排查线索不是提速承诺**；任何提速不得以跳过用例或放宽断言为代价；每项复用改动须附"变化后拒绝"的动态见证。
+沿现有证据环境与封存入口保存输入、配置摘要、collection、实际调用、结果和闭合原件；不得复用旧运行目录。若需py-spy，只对具名已启动进程采有限窗口，按现有reanalyze_profile.py全栈归因；不为采样先启动full。前后记录调用次数、体量、分段、墙钟及探针成本，完整度和环境可比。变化后拒绝须动态到达；固定作者、节点减少与净减行均不证明自然交付或整体提速。
+
+验收原则：百分比是排查线索，不是提速承诺；测试删重节省、生产墙钟收益、Provider响应和全套时长分开报告。真实全套时长只由N4完整合法collection取得；本次有界结果不能外推。
 
 ## 边界与顺序
 
-- 性能包在 **P4 冻结候选之后**独立成包，以 known30 落地后的源码为起点，避免污染 P4 的行数/行为对照。
+- 性能包承接P4冻结候选与known30既有实现，在同一计划队列内以独立检查点和可比输入计量；不重做已落地专项，阶段顺序及历史原件未验项的处理以唯一计划§7最新用户裁决为准。
 - 本诊断全部取证在本机 Windows；Linux 侧各占比会变，方法不变。

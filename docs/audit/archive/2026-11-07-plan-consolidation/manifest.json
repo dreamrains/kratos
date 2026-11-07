@@ -1,0 +1,60 @@
+{
+  "kind": "historical-plan-preimages",
+  "date": "2026-11-07",
+  "not_an_execution_plan": true,
+  "main_workspace_branch": "codex/trusted-answer-recovery-20261027-c24",
+  "main_workspace_head": "2d55f867f97f12d20fb2d9bd8994c917e160aca9",
+  "n2_branch": "claude/n2-protocol-20261106",
+  "n2_handoff_head": "93ada34b377a483d54377199b48905d7fa564523",
+  "preimages": [
+    {
+      "file": "main-before.md",
+      "source": "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md",
+      "sha256": "52b6689b3d873768add8ce01b5cc87e06a1ece75528282c016bc8124f7d2fe8e"
+    },
+    {
+      "file": "n2c-before.md",
+      "source": ".worktrees/n2c/docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md",
+      "sha256": "313480e74fc0fa0c699b7f4c5830bf77fce3eec759aededd72d6e8defafd1966"
+    }
+  ],
+  "cleanup": "Superseded run narratives, historical next commands, stale N1/N2 todo descriptions and duplicate owner tables retained in exact preimages; current requirements and exits retained in merged plan.",
+  "confirmed_decisions": [
+    "Three numeric criteria are development references, not independent gates",
+    "P4 bounded validation; full offline at N4",
+    "This session documents and handoff only; continue P4 in a new session"
+  ],
+  "unresolved": "Unbound numeric prose behavior versus original obligations; no guard or policy change approved in this consolidation",
+  "unchanged_reference_documents_synchronized": [
+    {
+      "file": "docs/audit/2026-11-04-convergence-root-cause-review.md",
+      "source": "main workspace",
+      "destination": "n2c (missing only)",
+      "sha256": "4aac46fee5bee05faed7a8e957242e72746e55198550b9f5faaebbde6f259b15"
+    },
+    {
+      "file": "docs/audit/2026-11-04-n1-answer-reference-design.md",
+      "source": "main workspace",
+      "destination": "n2c (missing only)",
+      "sha256": "f56f4b1d6f9e22c6ddce3545a5ae13322438ec0f1c6c2bbc20aa26e841cf6667"
+    },
+    {
+      "file": "docs/audit/2026-11-04-n1-proof-lifecycle-design.md",
+      "source": "main workspace",
+      "destination": "n2c (missing only)",
+      "sha256": "14afd274b90eb2fede6131cc18262a2bc4fa50953868f4a66d93e43c19297798"
+    },
+    {
+      "file": "docs/audit/2026-11-05-n2-cross-run-causes.md",
+      "source": "main workspace",
+      "destination": "n2c (missing only)",
+      "sha256": "230d956d600e1bf868ac8fb4902ca958d5bd0236b9cc1f0e7ca2695e9a70314e"
+    },
+    {
+      "file": "docs/audit/2026-11-07-test-suite-performance-diagnosis.md",
+      "source": "n2c",
+      "destination": "main workspace (missing only)",
+      "sha256": "9709d9dd4a69219c3a8b8bc12280bc4fb1e470709d82248712c76e35876ef8e5"
+    }
+  ]
+}
