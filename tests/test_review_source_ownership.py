@@ -68,6 +68,21 @@ def test_explicit_empty_semantic_selection_never_selects_scope_or_reason_default
     assert scoped_request(q)['parts'][0]['review_claim_refs'] == ['owned']
 
 
+def test_source_date_context_keeps_its_owner_without_granting_equal_numbers():
+    from data_agent.agent.publication.review_contract import quantity_atoms
+    q=request('当前时间范围为2026-09-01至2026-09-12。')
+    for claim in q['claims']:
+        claim['scope']['time_scope']='2026-09-01/2026-09-12'
+    active=scoped_request(q)
+    assert active['parts'][0]['review_claim_refs']==['owned']
+    view=review_view(active)
+    assert len(view['claims'])==1 and view['claims'][0]['dataset']=='current.csv'
+    assert view['claims'][0]['range']=='2026-09-01/2026-09-12'
+    assert quantity_atoms(active,active['parts'][0])==[]
+    part=dict(active['parts'][0],text=active['parts'][0]['text']+'裸值7。')
+    assert [atom['literal'] for atom in quantity_atoms(active,part)]==['7']
+
+
 @pytest.mark.parametrize('selection', [['p'], ['artifact'], ['effect'], ['e999'], [True], {'s_0': True}, None])
 def test_semantic_selection_rejects_other_namespaces_and_wrong_shapes(selection):
     q = scoped_request(request())

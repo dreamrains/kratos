@@ -52,6 +52,12 @@ def test_retired_coverage_envelope_cannot_change_host_completion():
     assert decisions['root']['disposition'] != 'accept'
 
 
+def test_retired_service_mode_cannot_disable_current_duty_and_identity_guards():
+    from data_agent.agent.publication.service import PublicationService
+    with pytest.raises(TypeError):
+        PublicationService(object(),live_review=False)
+
+
 def test_accepted_d7_segment_cannot_settle_separate_d30_duty():
     from data_agent.agent.publication.answer_references import compile_runs, part_reference_catalog
     q = request('D7 只描述已观察到的留存。', root=True)

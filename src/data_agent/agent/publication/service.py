@@ -39,11 +39,10 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 consultation_only=False, live_review=True):
+                 consultation_only=False):
         self.snapshot = snapshot
         self.consultation_only = consultation_only
         self.auditor = auditor
-        self.live_review = live_review
         from .review_rules import validate_rule_context
         self.rule_context = validate_rule_context(rule_context or {})
         self.model_view_issue = model_view_issue
@@ -80,10 +79,20 @@ class PublicationService:
         effects = {e["id"]:e for e in host.get("effects",[])}
         def inline_products(bindings, owners):
             from .answer_references import selected_inline_claim_refs
+            allowed = set(owners)
+            for rid in owners:
+                req = active.get(rid, {})
+                if req.get('answer_style') and req.get('answer_baseline'):
+                    # A style citation of an already required business product
+                    # keeps that original owner. It does not select a new
+                    # optional product or grant the presentation a result.
+                    allowed.update(source for source in req['answer_style']['source_requirement_ids']
+                        if source in active and not active[source]['withdrawn'])
             return [cid for cid in selected_inline_claim_refs(bindings) if cid in claims
                 and any(claim_is_result_product(claims[cid], active[rid])
+                    and (rid in owners or cid in active[rid]['claim_ids'])
                     and ('display_product_refs' not in active[rid] or cid in active[rid]['display_product_refs'])
-                    for rid in owners if rid in active)]
+                    for rid in allowed if rid in active)]
         pure_consultation = (host["mode"] == "consultation" and not host["uses_result_context"]
                              and not claims and not artifacts and not effects and not host.get('hypotheses'))
         issues, nodes, open_parts = [], [], []
@@ -176,7 +185,7 @@ class PublicationService:
                             from .answer_references import validate_host_bindings, selected_inline_claim_refs
                             try:
                                 validated = validate_host_bindings({'claims':list(claims.values()),
-                                    'requirements':list(active.values())}, node)
+                                    'requirements':list(active.values()), 'rule_context':self.rule_context}, node)
                                 selected_inline = selected_inline_claim_refs(validated)
                                 if part.get('inline_claim_refs', []) != selected_inline:
                                     raise ContractError('inline_selection', '行内结果选择与实际宿主绑定不同。')
@@ -271,7 +280,7 @@ class PublicationService:
                     if (rid in part['requirement_ids'] and origin['source_turn'] == part.get('source_turn')
                             and originals[rid].get('source_request') == part['text']):
                         anchor = {k:deepcopy(origin[k]) for k in ('source','kind')}
-                        if self.live_review and origin.get('products'):
+                        if origin.get('products'):
                             anchor['products'] = origin['products']
                         if anchor not in anchors: anchors.append(anchor)
             if anchors: part['retained_obligations'] = anchors
@@ -317,7 +326,7 @@ class PublicationService:
                 set(products_by_owner[owners[0]['id']]) | prior_refs[owners[0]['id']], artifacts=artifacts.values(), effects=effects.values())
                 if len(owners) == 1 and not part.get('retained_obligations')
                 else ([], []))
-            if len(owners) == 1 and not part.get('retained_obligations') and (settled or self.live_review):
+            if len(owners) == 1 and not part.get('retained_obligations'):
                 part['unsettled_ranges'] = remainder
             if settled:
                 host_checks[part['part_id']] = settled
@@ -327,31 +336,30 @@ class PublicationService:
         # A duty whose necessary products are all delivered and still has
         # support belongs in the one semantic review even without open prose;
         # missing necessities stay a named gap without spending the call.
-        if self.live_review:
-            for part in review_requests:
-                owners = [rid for rid in part['requirement_ids'] if rid in active]
-                if any(set(candidate['requirement_ids']).intersection(owners)
-                       for candidate in open_parts + hypothesis_parts):
-                    continue
-                remainder = part.get('unsettled_ranges') or []
-                available = set().union(*(set(products_by_owner.get(rid, ())) | prior_refs[rid] for rid in owners)) if owners else set()
-                for rid in owners:
-                    inherited = inherited_continuations.get(rid)
-                    if inherited:
-                        # This exact AA has already passed the current runtime
-                        # identity/source/method/product fences. Historical
-                        # business summaries never enter this authority path.
-                        available.update(entry['ref'] for entry in inherited['products']
-                            if entry['kind'] in ('claim', 'artifact', 'effect'))
-                        part['claim_refs'] = list(dict.fromkeys(part['claim_refs'] +
-                            [entry['ref'] for entry in inherited['products'] if entry['kind'] == 'claim']))
-                expected = [ref for rid in owners for ref in active[rid].get('display_product_refs', ())]
-                if (available
-                        and all(duty.get('kind') not in ('result', 'operation') for duty in remainder)
-                        and all(ref in available for ref in expected)):
-                    part['support_refs'] = list(dict.fromkeys(part.get('support_refs', []) + sorted(available)))
-                    part['_duty_review'] = True
-        if (self.live_review and not (open_parts or hypothesis_parts or constraint_parts or style_parts)
+        for part in review_requests:
+            owners = [rid for rid in part['requirement_ids'] if rid in active]
+            if any(set(candidate['requirement_ids']).intersection(owners)
+                   for candidate in open_parts + hypothesis_parts):
+                continue
+            remainder = part.get('unsettled_ranges') or []
+            available = set().union(*(set(products_by_owner.get(rid, ())) | prior_refs[rid] for rid in owners)) if owners else set()
+            for rid in owners:
+                inherited = inherited_continuations.get(rid)
+                if inherited:
+                    # This exact AA has already passed the current runtime
+                    # identity/source/method/product fences. Historical
+                    # business summaries never enter this authority path.
+                    available.update(entry['ref'] for entry in inherited['products']
+                        if entry['kind'] in ('claim', 'artifact', 'effect'))
+                    part['claim_refs'] = list(dict.fromkeys(part['claim_refs'] +
+                        [entry['ref'] for entry in inherited['products'] if entry['kind'] == 'claim']))
+            expected = [ref for rid in owners for ref in active[rid].get('display_product_refs', ())]
+            if (available
+                    and all(duty.get('kind') not in ('result', 'operation') for duty in remainder)
+                    and all(ref in available for ref in expected)):
+                part['support_refs'] = list(dict.fromkeys(part.get('support_refs', []) + sorted(available)))
+                part['_duty_review'] = True
+        if (not (open_parts or hypothesis_parts or constraint_parts or style_parts)
                 and not any(part.get('_duty_review') for part in review_requests)):
             decisions = {p['part_id']: {'disposition':'unassessed',
                 'reason':'原义务没有可审核的对应正文。'} for p in review_requests}
@@ -675,8 +683,11 @@ class PublicationService:
             decision=decisions['style:'+rid]
             original_ids=req['answer_style']['source_requirement_ids']
             sources_ready=bool(req.get('answer_baseline')) or all(by_id[source]['status']=='answered' for source in original_ids)
+            authored = [node for node in nodes if node['kind']=='text' and rid in node['requirement_ids']]
+            content_ready = not authored or any(trace['kind']=='text' and trace['disposition']=='accepted'
+                and rid in trace['requirement_ids'] and trace.get('rendered_text') for trace in renderer.trace)
             accepted=(decision['disposition']=='accept' and bool(renderer.body) and not req['gap']
-                and sources_ready and not (prepared and any(not i.get('requirement_ids') for i in issues)))
+                and sources_ready and content_ready and not (prepared and any(not i.get('requirement_ids') for i in issues)))
             reason='' if accepted else req['gap']['reason'] if req['gap'] else decision['reason'] if decision['disposition']!='accept' else '原答案或完整改写尚未满足，风格要求未兑现。'
             outcomes.append({'requirement_id':rid,'source_turn':req['source_turn'],
                 'status':'answered' if accepted else 'failed','reason':reason})
@@ -693,9 +704,8 @@ class PublicationService:
                    "requirement_outcomes":outcomes,"audit_status":audit_status,"issues":issues,
                    "artifact_refs":[artifacts[aid] for aid in sorted(published_artifacts)],
                    "review_context":{"schema":AUDIT_REQUEST_SCHEMA,"rule_context":deepcopy(self.rule_context)}}
-        if self.live_review:
-            from .live_review import PROTOCOL
-            payload['review_context']['wire_protocol'] = PROTOCOL
+        from .live_review import PROTOCOL
+        payload['review_context']['wire_protocol'] = PROTOCOL
         if prepared: payload['submission_trace'] = draft['submission_trace']
         answer = AcceptedAnswer.create(payload)
         self._answer_cache = (raw_digest,answer)

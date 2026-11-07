@@ -47,19 +47,9 @@ def row(q,**extra):
 
 
 def envelope(q,decisions,coverage=None):
-    from tests.support.review_contract_author import current_text_wire, current_coverage_wire
-    from data_agent.agent.publication.audit import decision_slots, coverage_slots
-    slots=decision_slots(q)
-    from tests.support.review_contract_author import live_verdict, segment_verdict
-    if live_verdict(q):
-        return {'command':'submit_review','decisions':{
-            key: segment_verdict(value) for key,value in decisions.items()}}
-    authored={key:current_text_wire(q,slots[key],value) if key in slots and slots[key]['kind']=='text'
-              else deepcopy(value) for key,value in decisions.items()}
-    roots=coverage_slots(q)
-    checked={key:current_coverage_wire(roots[key],value)
-             for key,value in (coverage or {}).items()}
-    return {'command':'submit_review','decisions':authored,'coverage':checked}
+    from tests.support.review_contract_author import live_verdict,segment_verdict
+    assert live_verdict(q), 'Historical documents never execute current fixture verdicts.'
+    return {'command':'submit_review','decisions':{key:segment_verdict(value) for key,value in decisions.items()}}
 
 
 def evaluate(q,decisions,coverage=None):
@@ -275,7 +265,8 @@ def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary
     assert raw['sections'][0]['parts'][0]['text']==good+bad
 
 
-def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_once_review(engine, monkeypatch):
+@pytest.mark.parametrize('numeric_rule', [False,True])
+def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_once_review(engine, monkeypatch, tmp_path, numeric_rule):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_export
     from data_agent.session.history import load_session
@@ -288,6 +279,18 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
         return evaluate(service, request)
     monkeypatch.setattr(PublicationService, '_evaluate_review', observe)
     text='p值是在原假设成立时，观察到当前或更极端结果的概率；不是原假设为真的概率。'
+    sid='single_review_v8_consultation'
+    if numeric_rule:
+        from data_agent.knowledge.rules import ProjectRules
+        from data_agent.tools import knowledge_tools
+        rules=ProjectRules(tmp_path/'actual-project-rules.md')
+        rules.update('- 显著性阈值: 0.05\n')
+        rules.update_session_rules(sid,'- 显著性阈值: 0.01\n')
+        original_instances=knowledge_tools.get_knowledge_instances
+        def local_instances():
+            _,library,memory=original_instances()
+            return rules,library,memory
+        monkeypatch.setattr(knowledge_tools,'get_knowledge_instances',local_instances)
     class Main(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kw):
             if system.startswith('回答通用数据分析咨询或普通寒暄。'):
@@ -297,11 +300,17 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
                 # the separate consultation-isolation proof in this witness.
                 return Response(text=encode({'answer':'', 'needs_analysis':True}))
             self.actual_system=system
-            return super().chat(messages,system=system,tools=tools,**kw)
+            response=super().chat(messages,system=system,tools=tools,**kw)
+            if numeric_rule and response.tool_calls and response.tool_calls[0].name=='submit_answer':
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                ref, = [key for key,row in view['answer_references'].items() if row.get('rule_id')=='project_alpha']
+                assert view['answer_references'][ref]['value']==.01
+                response.tool_calls[0].arguments['content'].append({'purpose':'knowledge','runs':[
+                    {'text':'项目统计约定的显著性水平为'},{'ref':ref},{'text':'。'}]})
+            return response
     main=Main(text,None,None,{},[],expected_root_kind='explanation',expected_result_available=True)
     reviewer=_NativeProductModel('',None,None,{},[],expected_root_kind='explanation',expected_result_available=True,authorization_permissions='none')
     app,_=_app(main,reviewer)
-    sid='single_review_v8_consultation'
     with app.test_client() as http:
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':'什么是p值，如何正确解释？'}))
         assert [v['status'] for k,v in events if k=='turn_end']==['completed']
@@ -313,4 +322,14 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
         context=requests[0]['rule_context']
         assert context['prompt'] in main.actual_system
         assert answer['review_context']['rule_context']==context
+        if numeric_rule:
+            assert '项目统计约定的显著性水平为0.01。' in answer['body'] and answer['issues']==[]
+            bound=[binding for trace in answer['render_trace'] for binding in trace.get('host_bindings',[])
+                   if binding['kind']=='rule']
+            assert len(bound)==1 and bound[0]['proof']['rule']['source']['scope']=='session'
+            assert bound[0]['proof']['rule']['source']['sha256']==digest('- 显著性阈值: 0.01')
     _cold_refresh_export(cfg,sid,saved,answer)
+    if numeric_rule:
+        path=cfg.sessions_resolved/sid/saved['answer_ref']['path']; before=path.read_bytes()
+        rules.update_session_rules(sid,'- 显著性阈值: 0.02\n')
+        assert read_answer(sid,saved['answer_ref'])==answer and path.read_bytes()==before

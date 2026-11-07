@@ -20,21 +20,42 @@ def original(number):
             (FIXTURE/f'audit-response-{number:02}.txt').read_text('utf-8'))
 
 
+def current_request(frozen):
+    """Retain original bytes; the current author binds the explicit row count."""
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.answer_references import part_reference_catalog, verify_literal
+    from data_agent.agent.publication.contracts import digest
+    from data_agent.agent.publication.live_review import scoped_request
+    request=deepcopy(frozen);request['schema']=AUDIT_REQUEST_SCHEMA
+    for part in request['parts']:
+        if part.get('kind')!='text' or '12 条观测' not in part['text']:
+            continue
+        catalog=part_reference_catalog(request,part)
+        ref, = [key for key,row in catalog.items() if row['kind']=='quantity'
+                and row['path']==[] and row['_claim']['label']=='记录数']
+        assert part['text'].count('12 条观测')==1
+        start=part['text'].index('12 条观测')
+        binding=verify_literal({'ref':ref},catalog,'12',context_text=part['text'])
+        binding.update(source={'start':start,'end':start+2},text_sha256=digest(part['text']))
+        part['host_bindings']=[binding]
+    return scoped_request(request)
+
+
 @pytest.mark.parametrize('number,lengths,status', [(5,[732,626],'unavailable'),(7,[541,463],'incomplete')])
 def test_diag10_exact_decisions_keep_length_rejection_and_part_location(number,lengths,status):
     from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
-    from data_agent.agent.publication.historical_audit import _audit_document
+    from data_agent.agent.publication.historical_documents import read_review_document
     from tests.support.audit_return import review_parts, admit_review
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.llm.client import Response, ToolCall
     from tests.support.audit_return import document, bind
     frozen, raw = original(number)
-    old = _audit_document(raw)  # Read-only historical envelope; never executable.
+    old = read_review_document(raw)
     assert [len(d['reason']) for d in old['decisions']] == lengths
     with pytest.raises(ContractError) as historical:
         admit_review(frozen,Response(tool_calls=[ToolCall('replay','submit_review',old)]))
     assert historical.value.code=='audit_request_version'
-    request=deepcopy(frozen);request['schema']=AUDIT_REQUEST_SCHEMA
+    request=current_request(frozen)
     wire=document(request,old['decisions'])
     decisions, actual = review_parts(request,lambda q:bind(q,wire))
     assert actual == status
@@ -42,48 +63,52 @@ def test_diag10_exact_decisions_keep_length_rejection_and_part_location(number,l
         result = decisions[row['part_id']]
         if lengths[index] > 500:
             assert result['disposition']=='unassessed'
-            assert result['issue']['code']=='audit_return_schema'
-            assert result['issue']['path'][-1]=='reason'
+            assert result['issue']['code']=='invalid_text'
+            assert result['issue']['path'][:2]==['decisions','part_'+str(index)]
             assert result['issue']['submitted_decision']['reason']==row['reason']
-            assert result['units'][0]['text']==request['parts'][index]['text']
+            assert request['parts'][index]['text']==frozen['parts'][index]['text']
         else:
             assert result['disposition']=='accept' and result['reason']==row['reason']
     # A former raw response cannot silently use the retired executable path.
     rejected, _ = review_parts(request,lambda _:raw)
     assert all(d['disposition']=='unassessed' for d in rejected.values())
     assert all(d['issue']['code']=='typed_audit_required' for d in rejected.values())
-    assert original(number)[0]==frozen and request['parts']==frozen['parts']
+    assert original(number)[0]==frozen
+    assert [p['text'] for p in request['parts']]==[p['text'] for p in frozen['parts']]
 
 
 def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
     from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
     from tests.support.audit_return import admit_review, review_parts
-    from data_agent.agent.publication.historical_audit import review_view
+    from data_agent.agent.publication.live_review import review_view, INSTRUCTIONS
     from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
-    from jsonschema import Draft7Validator
-    request,_=original(7);request['schema']=AUDIT_REQUEST_SCHEMA
+    frozen,_=original(7);request=current_request(frozen)
     from tests.support.audit_return import document
     rows=[{'part_id':part['part_id'],'disposition':'accept','reason':'已定位当前证据。',
            'evidence_refs':part['requirement_ids']} for part in request['parts']]
-    row=rows[0]
+    # This transport witness does not re-authorize the historical unbound
+    # per-order arithmetic in the first paragraph. The original row-count
+    # boundary remains a genuine positive with an explicit producer binding.
+    rows[0]['disposition']='reject'
+    row=rows[1]
     payload=document(request,rows)
     captured=[]
     def transport(**kwargs):
         captured.append(kwargs)
         assert kwargs['response_format']=={'type':'json_object'} and 'tools' not in kwargs
-        schema=json.loads(kwargs['messages'][-1]['content'])['response_contract']
-        Draft7Validator.check_schema(schema)
-        Draft7Validator(schema).validate(payload)
-        for bad in [dict(row,reason='x'*501),dict(row,evidence_refs=['foreign']),dict(row,disposition='accepted')]:
-            assert list(Draft7Validator(schema).iter_errors(document(request,[bad]+rows[1:])))
-        assert 'snapshot_digest' not in schema['properties'] and 'draft_digest' not in schema['properties']
-        assert 'request_digest' not in schema['properties'] and 'schema' not in schema['properties']
+        view=json.loads(kwargs['messages'][-1]['content'])
+        assert 'response_contract' not in view and view['parts']['part_1']['text']==frozen['parts'][1]['text']
+        for field,value in [('reason','x'*501),('evidence_refs',['foreign']),('disposition','accepted')]:
+            wrong=deepcopy(payload);wrong['decisions']['part_1'][field]=value
+            refused,status=review_parts(request,lambda actual:bind(actual,wrong))
+            assert status!='reviewed' and refused[row['part_id']]['disposition']=='unassessed'
+        assert not {'snapshot_digest','draft_digest','request_digest','schema'} & payload.keys()
         return NS(choices=[NS(message=NS(content=json.dumps(payload),tool_calls=[]),finish_reason='stop')])
     client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
     frame=review_frame(request)
     with bind_request_purpose('publication_review'),bind_request_frame(frame):
-        response=client.chat_once([{'role':'user','content':json.dumps(review_view(request))}],system='审核数据相关开放片段',response_format={'type':'json_object'})
+        response=client.chat_once([{'role':'user','content':json.dumps(review_view(request))}],system=INSTRUCTIONS,response_format={'type':'json_object'})
     submission=admit_review(request,response,expected_frame=frame)
     decisions,_=review_parts(request,lambda _:submission)
     assert decisions[row['part_id']]['disposition']=='accept' and len(captured)==1
@@ -97,7 +122,7 @@ def test_audit_channel_never_repairs_or_falls_back(fault):
     from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
     from tests.support.audit_return import admit_review, review_parts
     from data_agent.llm.client import Response,ToolCall,bind_request_frame,bind_request_purpose
-    request,_=original(7);request['schema']=AUDIT_REQUEST_SCHEMA
+    frozen,_=original(7);request=current_request(frozen)
     args='{"decisions":[],"decisions":[]}' if fault=='duplicate_json' else '{"decisions":[]}'
     call=ToolCall('a','other' if fault=='wrong_tool' else 'submit_review',{'decisions':[]},raw_arguments=args)
     frame=review_frame(request)
@@ -112,7 +137,7 @@ def test_audit_channel_never_repairs_or_falls_back(fault):
 
 def test_diag10_purpose_and_scope_rejection_are_still_explicit():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     answer=json.loads((FIXTURE/'answer-two.json').read_text('utf-8'))
     host=HostSnapshot(encode(answer['source_snapshot']))  # Historical scope replay, no fresh proof grant.
     active=host.as_dict()['requirements']

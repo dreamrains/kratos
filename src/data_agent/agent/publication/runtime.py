@@ -1662,7 +1662,7 @@ def _publish(loop,raw):
             if getattr(loop,"_publication_audit_used",False): raise ContractError("audit_budget","本轮审核额度已使用。")
             loop._publication_audit_used=True
             return auditor(request)
-        cache=PublicationService(snapshot,auditor=None if used else once,model_view_issue=getattr(loop,"_publication_model_view_issue",None), live_review=True,
+        cache=PublicationService(snapshot,auditor=None if used else once,model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             rule_context=getattr(loop,"_publication_rule_context",{}))
         loop._publication_service=cache
     with _publication_phase(loop, 'service_publish', inclusive=True):
@@ -1759,7 +1759,7 @@ def seed_prior_delivery(requirements, answer, fresh_ids):
 
 
 def _publish_verified_results(loop, snapshot, issue, submission_trace):
-    service = PublicationService(snapshot, model_view_issue=issue, live_review=True)
+    service = PublicationService(snapshot, model_view_issue=issue)
     draft = PreparedDraft(encode({'schema': SCHEMA, 'sections': [],
         'submission_trace': submission_trace}), snapshot.digest)
     retained = service.publish(draft).as_dict()

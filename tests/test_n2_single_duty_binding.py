@@ -68,3 +68,29 @@ def test_duty_only_vote_uses_actual_products_and_a_failed_settlement_is_not_revi
     else:
         assert status == 'reviewed' and decision['disposition'] == 'accept'
         assert decision['obligation_checks'][0]['support_refs'] == ['curve']
+
+
+@pytest.mark.parametrize('field', ['obligation_checks','professional_checks','evidence_refs'])
+def test_duty_only_invalid_vote_retains_its_admission_error(field):
+    q = request('保留原观测限制。', curve=True, root=True)
+    root = q['parts'][-1]
+    root.update(text='保留原观测限制。', claim_refs=['curve'], support_refs=['curve'], _duty_review=True)
+    q['parts'] = [root]
+    q = live_review.scoped_request(q)
+    value = {'disposition':'accept','reason':'不能恢复旧决定权。',field:[]}
+    decisions,status=review_parts(q,lambda actual:bind(actual,{
+        'command':'submit_review','decisions':{'part_0':value}}))
+    assert status != 'reviewed' and decisions[root['part_id']]['disposition']=='unassessed'
+    issue=decisions[root['part_id']]['issue']
+    assert issue['code']=='invalid_fields' and field in issue['submitted_decision']
+
+
+def test_duty_only_missing_vote_is_not_a_completed_review():
+    q = request('保留原观测限制。', curve=True, root=True)
+    root = q['parts'][-1]
+    root.update(text='保留原观测限制。', claim_refs=['curve'], support_refs=['curve'], _duty_review=True)
+    q['parts'] = [root]
+    q = live_review.scoped_request(q)
+    decisions,status=review_parts(q,lambda actual:bind(actual,{
+        'command':'submit_review','decisions':{}}))
+    assert status != 'reviewed' and decisions[root['part_id']]['disposition']=='unassessed'

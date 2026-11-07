@@ -110,7 +110,6 @@ def test_grouped_integer_sum_does_not_overflow_original_result(engine):
 ])
 def test_remaining_actual_families_publish_original_results_and_current_sources(engine,tool,args,keys):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     from data_agent.session.history import load_session
     loop,_=engine
@@ -210,7 +209,7 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     # requirement accidentally inherits the model's 128-reference limit.
     from tests.test_publication_synthesis import _curve_actual
     from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import draft
     loop,_,rid,result=_curve_actual(engine,days=365,scenarios=False)
     from data_agent.agent.publication.turns import ensure_request_root
@@ -324,15 +323,29 @@ def _oversized_program_review(request,original,*,professional=False):
          'reason':'The actual registered program-output effect proves execution only.'},
         {'source':source,'kind':'presentation','outcome':'satisfied','support_refs':[report['id']],
          'reason':'All frozen original groups and final value are retained as program output.'}])
-    return _bind_review(request,document(request,[{'part_id':part['part_id'],'disposition':'accept',
+    wire=document(request,[{'part_id':part['part_id'],'disposition':'accept',
         'reason':'Exact program execution and complete presentation; professional proof remains separate.',
-        'evidence_refs':[report['id'],effects[0]['id']],'obligation_checks':checks}]))
+        'evidence_refs':[report['id'],effects[0]['id']]}])
+    if professional:
+        # The current reviewer cannot classify an original duty as a result.
+        # Also challenge the independent result owner with the same raw output
+        # so this is more than a retired-field protocol test.
+        from data_agent.agent.publication.audit import require_obligation_checks, decision_slots
+        from data_agent.agent.publication.contracts import ContractError
+        root=deepcopy(part);root.pop('unsettled_ranges',None)
+        with pytest.raises(ContractError) as refused:
+            require_obligation_checks(request,root,{'disposition':'accept','obligation_checks':checks},
+                                      {part['part_id']:part},{})
+        assert refused.value.code=='audit_obligation_result'
+        slot, = decision_slots(request)
+        wire['decisions'][slot]['obligation_checks']=checks
+    return _bind_review(request,wire)
 
 
 def test_original_oversized_required_group_remains_complete_in_model_context(engine,tmp_path):
     # VP-E05 / CP-AC12 / decision50: full program output, not professional proof.
     from data_agent.agent.publication.runtime import publication_prompt
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop,original,root,rid,result,host,claim,effect=_oversized_program_output_case(engine,tmp_path)
     assert claim['value']['first']==180 and len(claim['value']['oversized_group'])==280
     assert claim['value']['last_required_group']=={'name':'final','amount':999}
@@ -372,7 +385,7 @@ def test_original_oversized_required_group_remains_complete_in_model_context(eng
 
 
 def test_original_python_output_cannot_satisfy_professional_result_review(engine,tmp_path):
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop,original,root,rid,result,host,claim,effect=_oversized_program_output_case(engine,tmp_path)
     audits=[]
     def overclaim(request):
@@ -383,7 +396,7 @@ def test_original_python_output_cannot_satisfy_professional_result_review(engine
         'parts':[{'kind':'effect','ref':effect['id']},{'kind':'claim','ref':claim['id']}]}]})
     answer=PublicationService(host,auditor=overclaim).publish(proposal).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
-    assert len(audits)==1 and any(issue['code']=='audit_obligation_result' for issue in answer['issues'])
+    assert len(audits)==1 and any(issue['code']=='invalid_fields' for issue in answer['issues'])
     assert all(row['status']!='answered' for row in answer['requirement_outcomes'])
     retained=next(c for c in answer['source_snapshot']['claims'] if c['id']==claim['id'])
     assert retained['value']==result['result_data']['report'] and retained['target']['completion_gap']['status']=='evidence_insufficient'
@@ -392,7 +405,7 @@ def test_original_python_output_cannot_satisfy_professional_result_review(engine
 
 def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unassessed(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn,model_publication_context
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine
     request(loop,'当前合计并解释',{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
@@ -1612,7 +1625,7 @@ def test_operation_prior_answer_keeps_effect_identity_and_invalidates_changed_fi
 def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import HostSnapshot
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     loop,_=engine;args={"path":"note.txt","content":"original"}
     native_operation_request(loop,"创建指定文件",["write_file"]);native_tool_receipt(loop,"registry","write_file",args)
     host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["effect_ids"]=[host["effects"][0]["id"]];req["withdrawn"]=True
@@ -2175,7 +2188,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     from data_agent.agent.publication.runtime import snapshot_for_turn,collect_products
     from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
     from data_agent.agent.publication.requirements import selected_business_owners,business_receipt_current
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_native_business_contracts import seed
     from tests.support.audit_return import document
     loop,cfg=engine
@@ -2225,39 +2238,33 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     host=snapshot_for_turn(loop)
     _save_native_case_observation(tmp_path,loop,'resample-host',host=host.as_dict())
     req=next(r for r in host.as_dict()['requirements'] if r['id']==root['id'])
-    # A genuine unconfirmed root exposes products without inventing necessary
-    # deliveries. Its actual selected result and once review determine partial.
+    # A genuine unconfirmed root exposes the actual selected partial products
+    # without allowing a semantic vote to promote their method completeness.
     assert table['id'] in req['product_claim_ids'] and effect['id'] in req['product_effect_ids']
     assert not next(r for r in state.answer_requirements if r['id']==root['id']).get('necessary_deliveries')
     audits=[]
     def review(request):
         audits.append(request)
-        _save_native_case_observation(tmp_path,loop,'resample-review-input-'+str(len(audits)),review_input=request)
-        tables=[c for c in request['claims'] if c['target'].get('tool')=='transform_data'
-            and c['target'].get('business_product',{}).get('parameters',{}).get('transform_output')=='measurement_records']
-        assert len(tables)==1 and [r['amount'] for r in tables[0]['value']]==[1.,None,None]
-        assert tables[0]['target']['completion_gap']['status']=='evidence_insufficient'
-        part,=request['parts'];assert part.get('request_root') and part['text']==original
-        assert tables[0]['id'] in part['support_refs']
-        refs=[tables[0]['id']]
-        if delivery=='operation':
-            effects=[e for e in request['answer_context']['effects'] if e['action']=='transform_data'
-                and e['arguments']=={'name':'orders','operation':'resample','save_as':'',
-                    'params':'{"agg":{"amount":"sum"},"date_col":"day","freq":"D"}'}]
-            assert len(effects)==1 and effects[0]['details']['resample_audit']['invalid_date_rows']==1
-            assert effects[0]['completion_gap']['status']=='evidence_insufficient' and effects[0]['id'] in part['support_refs']
-            refs.append(effects[0]['id'])
-        return _bind_review(request,document(request,[{'part_id':part['part_id'],'disposition':'reject',
-            'reason':'Original three-row scope excludes one invalid date; known values remain partial, never complete.',
-            'evidence_refs':refs,'obligation_checks':[{'source':{'start':0,'end':len(original)},
-                'kind':'result','outcome':'missing','support_refs':refs,
-                'reason':'The real partial table/effect reports one excluded invalid date from the original scope.'}]}]))
+        pytest.fail('The live host must refuse incomplete method support before dispatch.')
+    # The original source/method assertions now run on the actual host
+    # products, rather than living in an unreachable old coverage callback.
+    tables=[c for c in host.as_dict()['claims'] if c['target'].get('tool')=='transform_data'
+        and c['target'].get('business_product',{}).get('parameters',{}).get('transform_output')=='measurement_records']
+    assert len(tables)==1 and [r['amount'] for r in tables[0]['value']]==[1.,None,None]
+    assert tables[0]['target']['completion_gap']['status']=='evidence_insufficient'
+    assert req.get('request_root') and req['source_request']==original
+    if delivery=='operation':
+        assert effect['action']=='transform_data' and effect['arguments']=={
+            'name':'orders','operation':'resample','save_as':'',
+            'params':'{"agg":{"amount":"sum"},"date_col":"day","freq":"D"}'}
+        assert effect['details']['resample_audit']['invalid_date_rows']==1
+        assert effect['completion_gap']['status']=='evidence_insufficient'
     parts=[{'kind':'claim','ref':table['id']}]
     if delivery=='operation':parts.insert(0,{'kind':'effect','ref':effect['id']})
     proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],'parts':parts}]})
     answer=PublicationService(host,auditor=review).publish(proposal).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
-    assert len(audits)==1 and not answer['issues']
+    assert audits==[] and not answer['issues'] and answer['audit_status']=='incomplete'
     assert {o['status'] for o in answer['requirement_outcomes']}=={'partial'}
     assert next(c for c in answer['source_snapshot']['claims'] if c['id']==table['id'])['value']==table['value']
     assert any(t['kind']=='claim' and t.get('ref')==table['id'] and t['disposition']=='accepted' for t in answer['render_trace'])

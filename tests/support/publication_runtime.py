@@ -121,7 +121,7 @@ def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope
         try:
             frame.validate_admission(loop)
             from data_agent.agent.execution_authorization import require_tool_permission
-            require_tool_permission(loop,name)
+            require_tool_permission(loop,name,arguments)
             admission=admit_native_call(loop,frame,call,registry.get(name),arguments,
                 on_input_preparation=retain)
             from data_agent.agent.loop import SuspendedForConfirmation
@@ -397,76 +397,8 @@ class _NativeProductModel:
         if is_publication_review(system):
             request=json.loads(messages[-1]['content'])
             from data_agent.agent.publication.live_review import PROTOCOL
-            if request.get('protocol') == PROTOCOL:
-                return self.review_live(request)
-            request=json.loads(request) if isinstance(request, str) else request
-            self.audit_requests.append(request)
-            # Fixed transport decisions only. Numerical/method/source oracles
-            # belong to each test, never to this model or the host matcher.
-            from data_agent.agent.publication.contracts import digest
-            inline_scalar_parts=set()
-            by_claim={claim['id']:claim for claim in request['claims']}
-            for part in request['parts']:
-                for binding in part.get('host_bindings',[]) if part.get('kind')=='text' else []:
-                    proof=binding.get('proof',{})
-                    claim=by_claim.get(proof.get('claim_id'))
-                    span=binding.get('source',{})
-                    if (claim is not None and type(claim.get('value')) in (int,float)
-                            and binding.get('kind')=='quantity' and 'ref' in binding.get('run',{})
-                            and proof.get('kind')=='quantity' and proof.get('path')==[]
-                            and proof.get('authority')=='original_producer_value_only'
-                            and proof.get('value')==claim['value']
-                            and proof.get('claim_sha256')==digest(encode(claim))
-                            and binding.get('text_sha256')==digest(part['text'])
-                            and type(span.get('start')) is int and type(span.get('end')) is int
-                            and 0<=span['start']<span['end']<=len(part['text'])
-                            and part['text'][span['start']:span['end']]==binding.get('literal')):
-                        inline_scalar_parts.add(part['part_id'])
-            has_products=bool(inline_scalar_parts) or any(n.get('kind') in {'claim','artifact','effect'}
-                             for n in request['answer_context']['nodes'])
-            decisions=[dict(part_id=p['part_id'],disposition='accept' if has_products or not self.tool else 'reject',
-                            reason='Fixed publication wiring; independent business assertions remain required.',
-                            evidence_refs=p.get('support_refs') or p['requirement_ids']+p.get('claim_refs',[]))
-                       for p in request['parts']]
-            for part, decision in zip(request['parts'], decisions):
-                if part.get('request_root'):
-                    missing = self.expected_result_available is False
-                    if self.expected_result_available is not None:
-                        decision['disposition'] = 'accept' if self.expected_result_available else 'reject'
-                    support=list(part['support_refs'])
-                    # Unavailable proof references explain a missing result;
-                    # they are not part of this fixture's successful result.
-                    unavailable={product['id'] for requirement in request['requirements']
-                        if requirement['id'] in part['requirement_ids']
-                        for product in requirement.get('gap_context',{}).get('products',[])}
-                    support=[ref for ref in support if ref not in unavailable]
-                    if self.expected_root_kind=='result' and self.expected_root_outcome=='satisfied':
-                        limited={c['id'] for c in request['claims'] if c.get('target',{}).get('completion_gap') or c['value'] is None}
-                        limited.update(a['id'] for a in request.get('answer_context',{}).get('artifacts',[]) if a.get('target',{}).get('completion_gap'))
-                        support=[ref for ref in support if ref not in limited]
-                    decision['obligation_checks'] = [{'source': {'start': 0, 'end': len(part['text'])},
-                        'kind': self.expected_root_kind,
-                        'outcome': 'missing' if missing else self.expected_root_outcome,
-                        'support_refs': [] if missing else support,
-                        'reason': 'Fixed transport coverage; independent original business oracle decides correctness.'}]
-                    if part.get('retained_obligations'):
-                        # The current wire supplies the sealed identity only.
-                        # Fixture outcome/support still use the authored oracle
-                        # above and pass the unchanged current-evidence guards.
-                        decision['obligation_checks'] = [dict(decision['obligation_checks'][0],
-                            source=deepcopy(anchor['source']), kind=anchor['kind'])
-                            for anchor in part['retained_obligations']]
-                if part.get('kind') == 'hypothesis':
-                    relation = getattr(self, 'hypothesis_relations', {}).get(part['text'])
-                    decision.update(disposition='accept' if relation else 'unassessed',
-                        relation=relation or 'unresolved', limitations=['Fixed review transport; natural semantics untested.'],
-                        evidence_refs=self.review_hypothesis_evidence(request,part) or part['requirement_ids'])
-            decisions=[self.review_request_obligations(request,part,decision) if part.get('request_root') else decision
-                for part,decision in zip(request['parts'],decisions)]
-            decisions=[self.review_publication_part(request,part,decision) for part,decision in zip(request['parts'],decisions)]
-            from tests.support.audit_return import document
-            from tests.support.audit_return import response
-            return response(document(request,decisions))
+            assert request.get('protocol')==PROTOCOL, 'Retired review requests cannot reach this author.'
+            return self.review_live(request)
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
         self.original_request_source=deepcopy(view['request_source'])
         _, self.original_request=public_request_original(view)

@@ -82,8 +82,9 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
         if not isinstance(ref, str):
             _fail('已核产品来源缺少原身份。')
         claim = claims.get(ref)
-        if claim is None or claim.get('target', {}).get('completion_gap') or claim.get('value') is None:
-            _fail('机械来源不是该片段允许的当前完整产品。')
+        from .answer_references import literal_source_available
+        if claim is None or not literal_source_available(claim):
+            _fail('机械来源不是该片段允许的当前可读原值。')
         identity_key = (ref, canonical_host)
         if identity_key not in identity_hashes:
             if canonical_host:

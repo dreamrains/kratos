@@ -9,10 +9,39 @@ from tests.test_native_business_contracts import run, seed
 import pytest
 
 
+def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_path):
+    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from data_agent.agent.publication.service import PublicationService
+    from tests.test_trusted_publication_runtime import request, draft
+    from tests.test_trusted_publication_semantics import execute
+    from data_agent.agent.publication.contracts import digest, encode
+    loop,cfg=engine
+    original='交付当前orders的amount合计。'
+    request(loop,original,{'kind':'measurement','scope':{
+        'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}})
+    receipt_id,result=execute(loop,'describe_dataset',{'name':'orders','sum_columns':['amount']})
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==receipt_id)
+    path=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).resolve()
+    assert path.is_relative_to((cfg.sessions_resolved/loop.session_id).resolve())
+    raw=path.read_bytes()
+    (tmp_path/'original-source-receipt.bin').write_bytes(raw)
+    assert digest(raw.decode('utf-8'))==receipt['detail_ref']['sha256']
+    path.write_bytes(b'{}')
+    snapshot=snapshot_for_turn(loop)
+    host=snapshot.as_dict()
+    (tmp_path/'source-failure-snapshot.json').write_text(encode(host),'utf-8')
+    def forbidden(_): pytest.fail('The host must not ask review to repair a failed current source proof.')
+    answer=PublicationService(snapshot,auditor=forbidden).publish(draft(snapshot)).as_dict()
+    assert not host['claims'] and answer['source_snapshot']==host
+    assert {row['status'] for row in answer['requirement_outcomes']}=={'evidence_insufficient'}
+    assert not any(t['kind']=='claim' and t['disposition']=='accepted' for t in answer['render_trace'])
+
+
 @pytest.mark.parametrize('case', ['selected_missing','unselected','satisfied','unassessed','explanation_missing','invalid_span','foreign_reference'])
 def test_unavailable_source_product_only_explains_the_reviewed_original_result(case):
-    from data_agent.agent.publication.contracts import source_gap_id
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.contracts import source_gap_id, ContractError
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.audit import require_obligation_checks
     from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, outcomes
     from tests.support.audit_return import bind, document
     original='交付当前orders的amount合计。'
@@ -22,21 +51,25 @@ def test_unavailable_source_product_only_explains_the_reviewed_original_result(c
         gap_context={'code':'source_trust_unavailable','datasets':['orders'],'products':[proof]})
     host=snapshot(requirements=[req])
     def review(payload):
-        part=payload['parts'][0]
-        assert proof['id'] in part['support_refs']
-        selected=[] if case=='unselected' else ['foreign_gap' if case=='foreign_reference' else proof['id']]
-        return bind(payload,document(payload,[{'part_id':part['part_id'],
-            'disposition':'accept' if case=='satisfied' else 'unassessed' if case=='unassessed' else 'reject',
-            'evidence_refs':selected or part['requirement_ids'],
-            'reason':'Fixed original-result oracle, not an inference from the attempted tool.',
-            'obligation_checks':[{'source':{'start':len(original) if case=='invalid_span' else 0,'end':len(original)},
-                'kind':'explanation' if case=='explanation_missing' else 'result',
-                'outcome':'satisfied' if case=='satisfied' else 'missing','support_refs':selected,
-                'reason':'An unavailable product is not a completed original result.'}]}]))
+        pytest.fail('A legacy descriptor is not an actual failed receipt or a reviewable product.')
     answer=PublicationService(host,auditor=review).publish(draft(host,[])).as_dict()
-    assert outcomes(answer)['r1']['status']==('evidence_insufficient' if case=='selected_missing' else 'failed')
+    # The real evidence_insufficient positive lives immediately above, with
+    # actual receipt bytes/SHA. A model's selection of this synthetic descriptor
+    # cannot establish that live source failure or grant result completion.
+    assert outcomes(answer)['r1']['status']=='failed' and answer['audit_status']=='incomplete'
     assert not any(t['kind']=='claim' and t['disposition']=='accepted' for t in answer['render_trace'])
     assert answer['source_snapshot']['requirements'][0]['gap'] is None
+    selected=[] if case=='unselected' else ['foreign_gap' if case=='foreign_reference' else proof['id']]
+    source={'start':0,'end':len(original)}
+    part={'part_id':'root','kind':'request','text':original,'requirement_ids':['r1'],
+        'claim_refs':[], 'support_refs':[proof['id']], 'retained_obligations':[{'source':source,'kind':'result'}]}
+    check={'source':{'start':len(original) if case=='invalid_span' else 0,'end':len(original)},
+        'kind':'explanation' if case=='explanation_missing' else 'result',
+        'outcome':'satisfied' if case=='satisfied' else 'missing','support_refs':selected,
+        'reason':'An unavailable product is not a completed original result.'}
+    with pytest.raises(ContractError):
+        require_obligation_checks({'claims':[],'requirements':[req]},part,
+            {'disposition':'accept','obligation_checks':[check]}, {'root':part},{})
 
 
 def test_closed_count_scope_does_not_make_a_broken_amount_product_necessary():
@@ -54,7 +87,7 @@ def test_closed_count_scope_does_not_make_a_broken_amount_product_necessary():
 @pytest.mark.parametrize('missing', [False,True])
 def test_unavailable_optional_product_preserves_independent_actual_result(missing):
     from data_agent.agent.publication.contracts import source_gap_id
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, claim, outcomes
     from tests.support.audit_return import bind, document
     scope={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
@@ -306,22 +339,25 @@ def test_request_projection_does_not_invent_a_business_owner(engine):
 
 
 def test_coverage_identity_belongs_to_host_slots_not_repeated_part_ids():
-    from data_agent.agent.publication.historical_audit import audit_tool_definition
-    request = {'claims':[], 'requirements':[], 'parts':[{'part_id':'request:origin','kind':'request','request_root':True,
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, decision_slots
+    from data_agent.agent.publication.live_review import scoped_request, review_view
+    request = {'schema':AUDIT_REQUEST_SCHEMA, 'claims':[], 'requirements':[{'id':'root','claim_ids':[]}],
+        'parts':[{'part_id':'request:origin','kind':'request','request_root':True, '_duty_review':True,
         'source_turn':'origin','text':'原问题','requirement_ids':['root'],'claim_refs':[],
         'support_refs':['fact'],'business_task':{'owner_id':'root'}}]}
-    schema = audit_tool_definition(request)['parameters']
-    assert set(schema['properties']) == {'decisions','coverage'}
-    slot = schema['properties']['coverage']['properties']['request']
-    assert not {'part_id','required_operations'} & slot['properties'].keys()
-    assert schema['properties']['decisions']['properties'] == {}
+    request = scoped_request(request)
+    assert decision_slots(request)['part_0']['part_id']=='request:origin'
+    view=review_view(request)
+    assert set(view['parts'])=={'part_0'} and 'coverage' not in view
+    assert not {'part_id','required_operations'} & view['parts']['part_0'].keys()
+    assert 'response_contract' not in view
 
 
 @pytest.mark.parametrize('selected',[False,True])
 @pytest.mark.parametrize('prose_disposition',['accept','reject'])
 def test_available_internal_detail_is_not_automatically_published_or_required(prose_disposition,selected):
     from tests.test_trusted_publication_pipeline import requirement,claim,snapshot,draft,text_part,outcomes
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.support.audit_return import bind,document
     req=dict(requirement(),request_root=True,source_request='报告当前总额；说明它仅限已上传记录。',
         context_claim_ids=['total','internal_detail'],product_claim_ids=['total','internal_detail'])
@@ -338,9 +374,13 @@ def test_available_internal_detail_is_not_automatically_published_or_required(pr
                 obligation_checks=[dict(source=dict(start=0,end=len(root['text'])),kind='result',
                     outcome='satisfied' if prose_disposition=='accept' else 'missing',support_refs=['total'],reason='Fixed independent total witness.')])]
         return bind(request,document(request,rows))
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    catalog=build_reference_catalog(host.as_dict()['claims'])
+    ref, = [key for key,row in catalog.items() if row['kind']=='quantity' and row['claim_id']=='total']
     answer=PublicationService(host,auditor=review).publish(draft(host,[
         {'kind':'claim','ref':'total'},*([{'kind':'claim','ref':'internal_detail'}] if selected else []),
-        text_part('当前总额为120，仅限已上传记录。',refs=['total'])])).as_dict()
+        {'kind':'text','purpose':'interpretation','runs':[{'text':'当前总额为'},
+            {'ref':ref},{'text':'，仅限已上传记录。'}],'claim_refs':['total']}])).as_dict()
     assert len(seen)==1 and {c['id'] for c in seen[0]['claims']}=={'total','internal_detail'}
     assert '120' in answer['body'] and ('internal-json-only' in answer['body'])==selected
     assert set(c['id'] for c in answer['source_snapshot']['claims'])=={'total','internal_detail'}
@@ -350,35 +390,41 @@ def test_available_internal_detail_is_not_automatically_published_or_required(pr
 
 def test_review_slots_are_frozen_sets_and_duplicate_json_is_never_repaired():
     from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame, reference_slots
-    from data_agent.agent.publication.historical_audit import audit_tool_definition
     from tests.support.audit_return import review_parts, admit_review
     from data_agent.agent.publication.contracts import ContractError,encode
     from tests.support.audit_return import bind,document
     from data_agent.llm.client import Response,bind_request_frame,bind_request_purpose
-    from data_agent.agent.publication.historical_audit import semantic_source_catalog
-    request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[{'id':'exact-long-proof-identity','value':120}],
+    from data_agent.agent.publication.live_review import scoped_request, review_view
+    from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
+    request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[{'id':'exact-long-proof-identity','label':'原值','value':120}],
         'requirements':[{'id':'root','claim_ids':['exact-long-proof-identity']}],
         'parts':[{'part_id':'exact-long-text-identity','kind':'text','text':'原值120。',
             'requirement_ids':['root'],'claim_refs':['exact-long-proof-identity']}]}
+    catalog=build_reference_catalog(request['claims'])
+    ref, = [key for key,row in catalog.items() if row['kind']=='quantity']
+    compiled=compile_runs([{'text':'原值'},{'ref':ref},{'text':'。'}],catalog)
+    assert compiled['text']==request['parts'][0]['text']
+    request['parts'][0]['host_bindings']=compiled['host_bindings']
+    request=scoped_request(request)
     wire=document(request,[dict(part_id=request['parts'][0]['part_id'],disposition='accept',reason='Fixed identity.',
         evidence_refs=['exact-long-proof-identity'])])
-    schema=audit_tool_definition(request)['parameters']
-    assert 'part_id' not in schema['properties']['decisions']['properties']['part_0']['properties']
-    assert set(wire['decisions']['part_0']['units'][0]['semantic_sources'])<=semantic_source_catalog(request,request['parts'][0]).keys()
+    assert 'part_id' not in wire['decisions']['part_0']
+    assert 'semantic_sources' not in wire['decisions']['part_0']
+    assert review_view(request)['parts']['part_0']['sources']==['c0']
     bound=bind(request,wire)
     result,status=review_parts(request,lambda _:bound)
-    assert status=='reviewed' and result['exact-long-text-identity']['evidence_refs']==['exact-long-proof-identity']
+    assert status=='reviewed' and result['exact-long-text-identity']['mechanical_sources']['claims']==['exact-long-proof-identity']
     raw=encode(wire)
     frame=review_frame(request)
     with bind_request_purpose('publication_review'),bind_request_frame(frame):
-        bad=Response(text=raw.replace('"semantic_sources":[','"semantic_sources":[],"semantic_sources":[',1))
+        bad=Response(text=raw.replace('"decisions":','"decisions":{},"decisions":',1))
     with pytest.raises(ContractError,match='重复'):admit_review(request,bad,expected_frame=frame)
 
 
-def test_partial_original_can_be_rewritten_without_completing_missing_analysis():
+def test_partial_original_can_be_rewritten_without_completing_missing_analysis(tmp_path):
     from tests.test_trusted_publication_pipeline import requirement,claim,snapshot,draft,text_part,outcomes
     from data_agent.agent.publication.contracts import digest
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.support.audit_return import bind,document
     source=dict(requirement('source',claims=['total']),
         source_request='报告当前总额并验证未来增长。')
@@ -397,8 +443,14 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis()
                 reason='Fixed original remains incomplete; exact style and limitation are retained.',
                 evidence_refs=part.get('support_refs',['total'])))
         return bind(request,document(request,rows))
-    answer=PublicationService(host,auditor=review).publish(draft(host,[text_part(
-        '负责人可核对当前总额120；未来窗口未观测，增长验证仍未完成。',refs=['total'])],refs=['style'])).as_dict()
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    catalog=build_reference_catalog(host.as_dict()['claims'])
+    ref, = [key for key,row in catalog.items() if row['kind']=='quantity' and row['claim_id']=='total']
+    answer=PublicationService(host,auditor=review).publish(draft(host,[{'kind':'text',
+        'purpose':'interpretation','runs':[{'text':'负责人可核对当前总额'},{'ref':ref},
+            {'text':'；未来窗口未观测，增长验证仍未完成。'}],'claim_refs':['total']}],refs=['style'])).as_dict()
+    from data_agent.agent.publication.contracts import encode
+    (tmp_path/'partial-style-answer.json').write_text(encode(answer),'utf-8')
     assert outcomes(answer)['source']['status']=='partial'
     assert outcomes(answer)['style']['status']=='answered'
     assert '未来窗口未观测' in answer['body'] and '120' in answer['body']
@@ -487,7 +539,7 @@ def test_failed_source_change_retains_predispatch_necessary_effect(engine):
 
 
 def test_fixed_required_effect_cannot_be_omitted_by_audit_accept():
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_pipeline import requirement, snapshot, claim, draft, text_part, outcomes
     from tests.support.audit_return import bind, document
     req = dict(requirement(claims=['total'],purposes=['interpretation']),request_root=True,
@@ -517,10 +569,15 @@ def test_coverage_slots_preserve_locality_and_cannot_add_operation_requirements(
     from dataclasses import replace
     from tests.support.audit_return import review_parts
     from tests.support.audit_return import bind, document
-    request={'claims':[{'id':'fact','value':1}],'requirements':[{'id':'root','claim_ids':['fact']}],
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.live_review import scoped_request
+    request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[{'id':'fact','label':'原值','value':1}],
+        'requirements':[{'id':'root','claim_ids':['fact']},{'id':'neighbor','claim_ids':[]}],
         'parts':[{'part_id':'request:origin','kind':'request','request_root':True,'source_turn':'origin',
-            'text':'原问题','requirement_ids':['root'],'claim_refs':['fact'],'support_refs':['text','fact']},
-            {'part_id':'text','kind':'text','text':'实际交付','requirement_ids':['root'],'claim_refs':['fact']}]}
+            '_duty_review':True,'text':'原问题','requirement_ids':['root'],'claim_refs':['fact'],'support_refs':['fact']},
+            {'part_id':'text','kind':'text','purpose':'knowledge','text':'实际交付',
+             'requirement_ids':['neighbor'],'claim_refs':[]}]}
+    request=scoped_request(request)
     def review(actual):
         row={'disposition':'accept','reason':'Fixed wiring.','evidence_refs':['text','fact'],
             'obligation_checks':[{'source':{'start':0,'end':3},'kind':'result',
@@ -528,13 +585,12 @@ def test_coverage_slots_preserve_locality_and_cannot_add_operation_requirements(
         row['part_id']='request:origin'
         wire=document(actual,[row,{'part_id':'text','disposition':'accept',
             'reason':'Fixed retained text.','evidence_refs':['fact']}])
-        coverage=wire['coverage']
-        row=coverage['request']
-        if fault=='missing_slot':coverage={}
-        if fault=='foreign_slot':coverage={'foreign':row}
+        coverage=wire['decisions']
+        row=coverage['part_0']
+        if fault=='missing_slot':coverage.pop('part_0')
+        if fault=='foreign_slot':coverage['foreign']=coverage.pop('part_0')
         if fault=='repeated_id':row['part_id']='request:origin'
         if fault=='added_operation':row['required_operations']=[{'action':'continue_analysis','arguments':{}}]
-        wire['coverage']=coverage
         result=bind(actual,wire)
         return replace(result,request_digest='foreign') if fault=='snapshot' else result
     decisions,status=review_parts(request,review)

@@ -593,7 +593,9 @@ def _create_execution_authorization_owner():
         if name not in {'record_evidence_record', 'propose_hypotheses'}:
             return True
         from .request_language import keyword_group_state
-        terms = ('竞争假设', '竞争性假设', 'competing hypotheses')
+        terms = ('竞争假设', '竞争性假设', 'competing hypotheses',
+                 '竞争原因', '竞争性原因', '竞争解释', '竞争性解释',
+                 'competing causes', 'competing explanations')
         if name == 'record_evidence_record':
             terms += ('研究备注', '记录证据', '登记证据', 'evidence note')
         return keyword_group_state(source['text'].casefold(), terms) == 'affirmative'

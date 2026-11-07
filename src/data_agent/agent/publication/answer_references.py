@@ -84,6 +84,19 @@ def source_version_labels(claim):
             if isinstance(identity.get('version_id'), str) and identity['version_id']}
 
 
+def literal_source_available(claim):
+    """Read an executed program value without proving its business method.
+
+    Runtime validates receipt/input/result identities before this projection.
+    The native method gap still blocks completion of the requested result.
+    """
+    target=claim.get('target', {})
+    return claim.get('value') is not None and (not target.get('completion_gap') or (
+        target.get('tool')=='run_python' and
+        target['completion_gap'].get('status')=='evidence_insufficient' and
+        target.get('business_product', {}).get('kind') in {'measurement','table','series','fit','forecast','scenario'}))
+
+
 def build_reference_catalog(claims, product_slots=None, requirements=(), source_labels=(), rule_context=None):
     """Build stable handles; never infer a measurement from labels or prose.
 
@@ -146,24 +159,27 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
             add_quantity(claim, path, value)
 
     labels = {('identifier', value) for value in source_labels}
-    def add_dates(value):
+    date_sources = {}
+    def add_dates(value, claim_id=None):
         for match in _DATE.finditer(value):
             try:
                 date.fromisoformat(match.group())
             except ValueError:
                 continue
             labels.add(('date', match.group()))
+            if claim_id:
+                date_sources.setdefault(match.group(), set()).add(claim_id)
 
     for original_claim in sorted(claims, key=lambda c: c['id']):
         claim = _public_claim(original_claim)
         target = claim.get('target', {})
-        if target.get('completion_gap') or claim.get('value') is None:
+        if not literal_source_available(claim):
             continue
         dataset = claim.get('scope', {}).get('dataset')
         if isinstance(dataset, str) and dataset:
             labels.add(('identifier', dataset))
         labels.update(('identifier', value) for value in source_version_labels(original_claim))
-        add_dates(claim.get('scope', {}).get('time_scope', ''))
+        add_dates(claim.get('scope', {}).get('time_scope', ''), claim['id'])
         kind = target.get('business_product', {}).get('kind')
         if target.get('tool') == 'curve_fitting' and kind in {'series', 'scenario'}:
             field = 'y' if kind == 'series' else 'value'
@@ -219,6 +235,8 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
     for kind, label in sorted(labels):
         catalog[_handle(kind, [kind, label])] = {'kind': kind, 'text': label,
             'authority': 'label_only', 'text_sha256': digest(label)}
+        if kind == 'date' and label in date_sources:
+            catalog[_handle(kind, [kind, label])]['source_claim_refs'] = sorted(date_sources[label])
     from .review_rules import rule_catalog
     for key, rule in rule_catalog({'rule_context': rule_context or {}}).items():
         identity = {'rule_id': key, 'rule': rule}
@@ -231,7 +249,8 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
 def public_reference_catalog(catalog):
     """Do not repeat complete claims, basis or source proofs in model input."""
     keys = {'kind', 'claim_id', 'path', 'value', 'unit', 'coordinate', 'text', 'product_slots',
-            'producer_role', 'requirement_id', 'source_turn', 'scope_sha256', 'rule_id', 'authority', 'source'}
+            'producer_role', 'requirement_id', 'source_turn', 'scope_sha256', 'rule_id', 'authority', 'source',
+            'source_claim_refs'}
     result = {key: {k: deepcopy(v) for k, v in row.items() if k in keys}
               for key, row in catalog.items()}
     for key, row in catalog.items():
@@ -671,7 +690,8 @@ def literal_roles(request, part):
             if (a and boundary(text[a - 1])) or (b < len(text) and boundary(text[b])):
                 continue
             candidates.append({'source': {'start': a, 'end': b}, 'literal': label,
-                'kind': row['kind'], 'proof': {'ref': ref, 'authority': 'label_only', 'text_sha256': digest(label)}})
+                'kind': row['kind'], 'proof': {'ref': ref, 'authority': 'label_only', 'text_sha256': digest(label),
+                    **({'source_claim_refs':row['source_claim_refs']} if 'source_claim_refs' in row else {})}})
     # Overlapping distinct labels receive no automatic role.  An authored ref
     # can still select the intended complete label explicitly.
     safe = [r for r in candidates if not any(r is not s and r['source']['start'] < s['source']['end']

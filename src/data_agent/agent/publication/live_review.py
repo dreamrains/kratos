@@ -46,9 +46,18 @@ def scoped_request(request):
             continue
         refs = [ref for ref in part['claim_refs'] if ref in claims]
         if part['kind'] == 'text':
+            from .answer_references import literal_roles
+            # A complete source-date label may require its original scope
+            # context even when the prose does not quote that claim's scalar
+            # day count. Keep only explicitly cited current origins;
+            # labels still grant no quantity, result or coverage authority.
+            label_context = []
+            for role in literal_roles(active, part):
+                origins = set(role['proof'].get('source_claim_refs', ())) & set(refs)
+                label_context.extend(sorted(origins))
             bound = mechanical_source_refs(active, part, [], part.get('host_bindings', []))
             context = part['text'].casefold()
-            refs = list(dict.fromkeys(bound['claims'] + [
+            refs = list(dict.fromkeys(bound['claims'] + label_context + [
                 ref for ref in refs if _describes_claim(context, claims[ref])
             ]))
             if bound['rules']:
@@ -139,7 +148,7 @@ def _duty_bindings(request):
             groups = {}
             for candidate in candidates:
                 prose = candidate.get('text', '')
-                roles = {candidate.get('purpose')}
+                roles = {candidate.get('purpose', 'interpretation')}
                 if re.search(r'仅|只.*描述|未声明|不(?:证明|代表|支持|推断)|不足以', prose):
                     roles.add('limitation')
                 if not mechanical and candidate['part_id'] in owned:
@@ -194,8 +203,8 @@ def _lean_claim(claim, slot, source_versions):
         try:
             time_scope = json.loads(time_scope)
         except ValueError:
-            time_scope = None
-    if isinstance(time_scope, (dict, list)) and len(encode(time_scope)) <= 128:
+            pass  # A bounded original date range is still relevant context.
+    if isinstance(time_scope, (dict, list, str)) and time_scope and len(encode(time_scope)) <= 128:
         row['range'] = deepcopy(time_scope)
     if source_versions:
         row['source_versions'] = source_versions
@@ -282,7 +291,8 @@ def _rewrite(request, part, replacement):
 
 def prepare_decisions(request, document):
     """Translate segment verdicts into host-bound assembly decisions."""
-    from .audit import decision_slots
+    from .audit import decision_slots, MAX_REASON_CHARS
+    from .contracts import text
     from .review_contract import quantity_atoms
 
     request, decisions = deepcopy(request), deepcopy(document['decisions'])
@@ -305,6 +315,8 @@ def prepare_decisions(request, document):
             if disposition == 'gap' and part['kind'] == 'text':
                 optional.add('fixed_text')
             fields(row, required, optional)
+            if 'reason' in row:
+                text(row['reason'], limit=MAX_REASON_CHARS)
             if disposition not in {'accept', 'fix', 'gap'}:
                 raise ContractError('audit_disposition', '开放段须返回保留、纠偏或缺口。')
             if disposition == 'fix':
@@ -324,7 +336,9 @@ def prepare_decisions(request, document):
                     row.update(disposition='accept', coverage_excluded=True)
             elif part['kind'] == 'text' and quantity_atoms(request, part):
                 raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
-            owned = set(part.get('review_claim_refs', part['claim_refs'])) | set(part['requirement_ids'])
+            owned = set(part.get('review_claim_refs', part['claim_refs']))
+            if part['kind'] != 'hypothesis':
+                owned.update(part['requirement_ids'])
             if part['kind'] in {'style', 'constraint'}:
                 owned.update(part.get('support_refs', []))
             row['evidence_refs'] = sorted(owned)
@@ -349,6 +363,14 @@ def settle_reviewed_duties(request, verdicts, parts):
     rows = {}
     for part, duty, groups in _request_duty_bindings(request):
         part_id = part['part_id']
+        if part.get('_duty_review') and verdicts[part_id]['disposition'] == 'unassessed':
+            # The original request occupies a real verdict slot. Settlement
+            # cannot erase its failed admission and mark the review complete.
+            rows[part_id] = deepcopy(verdicts[part_id])
+            if 'issue' not in rows[part_id]:
+                rows[part_id] = _failed(rows[part_id], ContractError('audit_missing_decision',
+                    '本次原义务没有实际通过准入的审核裁决。'), ['decisions', part_id])
+            continue
         row = rows.setdefault(part_id, {'disposition': 'accept', 'reason': '原义务由已保留正文及实际交付结算。',
                                         'obligation_checks': [], 'evidence_refs': []})
         source = duty['source']
@@ -385,7 +407,7 @@ def settle_reviewed_duties(request, verdicts, parts):
                 row['reason'] = '本次仍有未交付的原义务。'
     for part_id, row in rows.items():
         part = parts[part_id]
-        if part.get('request_root'):
+        if part.get('request_root') and 'issue' not in row:
             try:
                 require_obligation_checks(request, part, row, parts, verdicts)
             except (ValueError, TypeError, KeyError) as exc:

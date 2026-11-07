@@ -11,15 +11,18 @@ from tests.test_trusted_publication_semantics import engine
 FIXTURE = Path('tests/fixtures/s5rf02-m01')
 
 
-def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_valid():
+def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_valid(tmp_path):
     import hashlib
+    import re
+    from decimal import Decimal
     from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
-    from tests.support.audit_return import admit_review, review_parts
-    from data_agent.agent.publication.historical_audit import json_review_schema
-    from data_agent.agent.publication.contracts import ContractError, encode
+    from data_agent.agent.publication.live_review import scoped_request
+    from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
+    from data_agent.agent.publication.numeric_literals import numeric_atoms
+    from tests.support.audit_return import admit_review, review_parts, document, bind
+    from data_agent.agent.publication.contracts import ContractError, encode, digest
+    from data_agent.knowledge.rules import ProjectRules
     from data_agent.llm.client import Response, ToolCall, bind_request_purpose, bind_request_frame
-    from jsonschema import Draft7Validator
-    from tests.support.audit_return import document, bind
 
     request_path, arguments_path = FIXTURE / 'q1-audit-request.json', FIXTURE / 'q1-audit-arguments.json'
     request_bytes, arguments_bytes = request_path.read_bytes(), arguments_path.read_bytes()
@@ -34,86 +37,125 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
         admit_review(frozen_request, historical)
     assert old_request.value.code == 'audit_request_version'
 
-    # Explicit current fixture author. The four original texts, question,
-    # reasons and two original explanation obligations are retained verbatim.
-    # This tests field ownership, not the semantic quality of the old verdict.
-    request = deepcopy(frozen_request)
-    request['schema'] = AUDIT_REQUEST_SCHEMA
-    before_review = deepcopy(request)
-    root = next(p for p in request['parts'] if p.get('request_root'))
-    contents = [p for p in request['parts'] if p['kind'] == 'text']
-    assert root['text'] == '什么是 p 值，如何正确解释？' and len(contents) == 4
-    assert request['parts'] == frozen_request['parts'] and request['requirements'] == frozen_request['requirements']
-    assert request['claims'] == frozen_request['claims'] == []
+    # A new, explicitly configured author input, not proof that v5 had this
+    # rule origin. Historical bytes remain unchanged and never execute.
+    rules=ProjectRules(tmp_path/'current-rules.md')
+    rules.update('- 显著性阈值: 0.05\n')
+    request=deepcopy(frozen_request);request['schema']=AUDIT_REQUEST_SCHEMA
+    request['rule_context']=rules.prompt_snapshot()
+    catalog=build_reference_catalog([],requirements=request['requirements'],rule_context=request['rule_context'])
+    alpha, = [key for key,row in catalog.items() if row.get('rule_id')=='project_alpha']
+    contents=[p for p in request['parts'] if p['kind']=='text']
+    root=next(p for p in request['parts'] if p.get('request_root'))
+    assert root['text']=='什么是 p 值，如何正确解释？' and len(contents)==4
+    assert request['claims']==frozen_request['claims']==[]
+
+    def example(text,label,constants,uses,expected):
+        # Explicit positional declarations by this fixed main author. Never
+        # choose a source by finding a matching value in a result or review.
+        atoms=numeric_atoms(text)
+        assert [a['literal'] for a in atoms]==expected
+        assert len(atoms)==len(uses)
+        runs=[];cursor=0
+        for atom,use in zip(atoms,uses):
+            start,end=atom['source']['start'],atom['source']['end']
+            if start>cursor:runs.append({'text':text[cursor:start]})
+            runs.append({'constant':use} if isinstance(use,str) else use)
+            cursor=end
+        if cursor<len(text):runs.append({'text':text[cursor:]})
+        return {'example':{'label':label,'constants':constants,'runs':runs}}
+
+    first=contents[0]['text']
+    authored=[[example(first,'例如',{'null':0,'r':.3,'p':.02,'alpha':.05},
+        ['null','r','p','null','r',{'constant':'p','display':{'style':'percent','decimals':0}},'alpha'],
+        ['0','0.3','0.02','0','0.3','2%','0.05'])]]
+    assert Decimal('.02')*100==2 and Decimal('.02')<Decimal('.05')
+
+    second=contents[1]['text']
+    start=second.index('正确写法示例：');opening=second.index('"',start);end=second.index('"',opening+1)+1
+    local=second[start:end]
+    replacements=[(m.start(),m.end(),{'ref':alpha}) for m in re.finditer(r'0\.05',second[:start])]
+    assert len(replacements)==3
+    replacements.append((start,end,example(local,'示例',{'r':.12,'p':.03,'null':0},
+        ['r','p','null'],['0.12','0.03','0'])))
+    def interleave(text,replacements):
+        runs=[];cursor=0
+        for start,end,run in sorted(replacements,key=lambda item:item[0]):
+            assert cursor<=start<end<=len(text)
+            if start>cursor:runs.append({'text':text[cursor:start]})
+            runs.append(run);cursor=end
+        if cursor<len(text):runs.append({'text':text[cursor:]})
+        return runs
+    authored.append(interleave(second,replacements))
+
+    third=contents[2]['text']
+    denied=[
+        ('"p = 0.03 表示原假设有 3% 的概率为真"','——错。p 值以 H₀ 为真为**前提条件**'),
+        ('"p = 0.03 表示结论有 97% 的概率正确"','——错。它不是结论正确率。'),
+        ('"p ≥ 0.05 证明两组无差异/无关联"','——错。只能说明当前证据不足以拒绝 H₀')]
+    pieces=[];cursor=0
+    for quote,denial in denied:
+        assert third.count(quote)==1 and third.count(denial)==1
+        start=third.index(quote);end=start+len(quote)
+        if start>cursor:pieces.append({'text':third[cursor:start]})
+        pieces.append({'denied_quote':quote,'denial':denial});cursor=end
+    if cursor<len(third):pieces.append({'text':third[cursor:]})
+    authored.append([{'example':{'label':'常见误解','constants':{'p':.03,'alpha':.05},'runs':pieces}}])
+    fourth=contents[3]['text']
+    replacements=[(m.start(),m.end(),{'ref':alpha}) for m in re.finditer(r'0\.05',fourth)]
+    assert len(replacements)==1
+    authored.append(interleave(fourth,replacements))
+    for part,runs in zip(contents,authored):
+        compiled=compile_runs(runs,catalog)
+        assert compiled['text']==part['text']
+        assert compiled['claim_refs']==compiled['selected_claim_refs']==[]
+        part['host_bindings']=compiled['host_bindings']
+
+    # Two original questions, bound by the host before dispatch. The model
+    # cannot return their coordinates, count, types or support choices.
+    split=root['text'].index('，')+1
+    root['unsettled_ranges']=[
+        {'source':{'start':0,'end':split},'kind':'explanation','purposes':['knowledge']},
+        {'source':{'start':split,'end':len(root['text'])},'kind':'explanation','purposes':['interpretation']}]
+    request['draft_digest']=digest(encode(authored))
+    request=scoped_request(request);before_review=deepcopy(request)
+    assert len(original['coverage']['obligation_checks'])==2
+    assert all(c['kind']=='explanation' and c['outcome']=='satisfied' for c in original['coverage']['obligation_checks'])
     frame=review_frame(request)
-    with bind_request_purpose('publication_review'), bind_request_frame(frame):
-        historical_current=Response(tool_calls=[ToolCall('review', 'submit_review', deepcopy(original),
-            raw_arguments=json.dumps(original, ensure_ascii=False))])
+    with bind_request_purpose('publication_review'),bind_request_frame(frame):
+        historical_current=Response(tool_calls=[ToolCall('review','submit_review',deepcopy(original))])
     with pytest.raises(ContractError) as old_channel:
-        admit_review(request, historical_current, expected_frame=frame)
-    assert old_channel.value.code == 'typed_audit_required'
-
-    def original_sources(selection):
-        assert all(flag is True for flag in selection.values())
-        return [frozen_request['reference_slots'][key] for key in selection]
-
-    authored = []
-    for part in contents:
-        decision = deepcopy(original['decisions'][part['decision_slot']])
-        decision['evidence_refs'] = original_sources(decision['evidence_refs'])
-        authored.append(dict(decision, part_id=part['part_id'], professional_checks=[]))
-    root_decision = deepcopy(original['coverage']['request'])
-    root_decision['evidence_refs'] = original_sources(root_decision['evidence_refs'])
-    checks = deepcopy(original['coverage']['obligation_checks'])
-    assert len(checks) == 2 and all(c['kind'] == 'explanation' and c['outcome'] == 'satisfied' for c in checks)
-    for check in checks:
-        check['support_refs'] = original_sources(check['support_refs'])
-    authored.append(dict(root_decision, part_id=root['part_id'], obligation_checks=checks))
-    corrected = document(request, authored)
-    schema = json_review_schema(request)
-    Draft7Validator(schema).validate(corrected)
-    assert all(check['source'] == {'start': 0, 'end': len(root['text'])}
-               for check in corrected['coverage']['request']['obligation_checks'])
-    assert [c['reason'] for c in corrected['coverage']['request']['obligation_checks']] == [
-        c['reason'] for c in original['coverage']['obligation_checks']]
-
-    # Reproduce the original wrong level on the newly authored current wire.
-    # No production admission/helper repairs a received return.
-    wrong_level = deepcopy(corrected)
-    wrong_level['coverage']['obligation_checks'] = wrong_level['coverage']['request'].pop('obligation_checks')
-    errors = list(Draft7Validator(schema).iter_errors(wrong_level))
-    assert any(error.validator == 'required' and list(error.absolute_path) == ['coverage', 'request']
-               and 'obligation_checks' in error.message for error in errors)
-    calls = []
+        admit_review(request,historical_current,expected_frame=frame)
+    assert old_channel.value.code=='typed_audit_required'
+    rows=[{'part_id':part['part_id'],'disposition':'accept',
+           'reason':original['decisions'][part['decision_slot']]['reason']}
+          for part in contents]
+    corrected=document(request,rows)
+    assert set(corrected)=={'command','decisions'} and set(corrected['decisions'])=={'part_0','part_1','part_2','part_3'}
+    wrong_level=deepcopy(corrected)
+    wrong_level['decisions']['obligation_checks']=deepcopy(original['coverage']['obligation_checks'])
+    calls=[]
     def review(value):
         def once(actual):
-            calls.append(deepcopy(actual))
-            return bind(actual, value)
-        return review_parts(request, once)
-
-    decisions, status = review(wrong_level)
-    assert status == 'incomplete'
-    root_issue = decisions[root['part_id']]['issue']
-    assert root_issue['code'] == 'audit_return_schema' and root_issue['phase'] == 'audit'
-    assert 'obligation_checks' not in root_issue['submitted_decision']
-    assert any(issue['code'] == 'audit_coverage_ref' and issue['path'] == ['coverage', 'obligation_checks']
-               and issue['submitted_decision'] == wrong_level['coverage']['obligation_checks']
-               for decision in decisions.values() for issue in decision.get('issues', []))
-    # Count the same four original contents, not their internal unit aliases.
-    assert sum(decisions[p['part_id']]['disposition'] == 'accept' for p in request['parts']) == 4
+            calls.append(deepcopy(actual));return bind(actual,value)
+        return review_parts(request,once)
+    decisions,status=review(wrong_level)
+    assert status=='incomplete'
+    assert all(decisions[p['part_id']]['disposition']=='accept' for p in contents)
+    assert any(issue['code']=='audit_part_ref' and issue['path']==['decisions','obligation_checks']
+               for row in decisions.values() for issue in row.get('issues',[]))
+    moved=deepcopy(wrong_level);moved['decisions'].pop('obligation_checks')
+    assert moved==corrected
+    decisions,status=review(moved)
+    assert status=='reviewed' and all(row['disposition']=='accept' for row in decisions.values())
+    checks=decisions[root['part_id']]['obligation_checks']
+    assert [c['source'] for c in checks]==[r['source'] for r in root['unsettled_ranges']]
+    assert len(checks)==2 and all(c['kind']=='explanation' and c['outcome']=='satisfied' for c in checks)
+    assert len(calls)==2 and all(call==before_review for call in calls) and request==before_review
+    assert [p['text'] for p in contents]==[p['text'] for p in frozen_request['parts'] if p['kind']=='text']
     for part in contents:
-        assert ''.join(u['text'] for u in decisions[part['part_id']]['units']) == part['text']
-    # Moving only the authored checks to their owner restores the sole oracle.
-    moved = deepcopy(wrong_level)
-    moved['coverage']['request']['obligation_checks'] = moved['coverage'].pop('obligation_checks')
-    assert moved == corrected
-    Draft7Validator(schema).validate(moved)
-    decisions, status = review(moved)
-    assert status == 'reviewed' and all(d['disposition'] == 'accept' for d in decisions.values())
-    assert len(calls) == 2 and all(call == before_review for call in calls) and request == before_review
-    for part in contents:
-        assert ''.join(u['text'] for u in decisions[part['part_id']]['units']) == part['text']
-    assert original == frozen_original and request_path.read_bytes() == request_bytes and arguments_path.read_bytes() == arguments_bytes
+        assert decisions[part['part_id']]['reason']==original['decisions'][part['decision_slot']]['reason']
+    assert original==frozen_original and request_path.read_bytes()==request_bytes and arguments_path.read_bytes()==arguments_bytes
 
 
 def test_synthesis_hidden_raw_view_does_not_claim_sources_are_absent(engine):

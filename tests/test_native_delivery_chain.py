@@ -10,6 +10,8 @@ import pytest
 from jsonschema import Draft7Validator
 from tests.test_trusted_publication_semantics import engine
 
+from tests.test_publication_audit_view import host_reviews
+
 ART = Path('artifacts/s5-native-diagnostic19-r1')
 
 def original(name):
@@ -62,11 +64,13 @@ def test_original_and_cross_interface_search_queries_find_actual_capability(engi
     found=next(t for t in result['tools'] if t['name']==expected)
     assert set(found)=={'name','description','description_truncated','relevance'} and len(found['description'])<=200
 
-def test_core_domain_operations_are_in_actual_first_sdk_view(engine):
+@pytest.mark.parametrize('research',[False,True])
+def test_core_domain_operations_are_in_actual_first_sdk_view(engine,research):
     loop,_=engine
     loop._reset_turn_tracking()
-    loop.messages.append(dict(role='user',content='检验当前orders数据。',request_id='native-first-view'))
-    loop._prepare_analysis_turn('检验当前orders数据。')
+    content='检验当前orders数据。'+('提出竞争假设并记录证据。' if research else '')
+    loop.messages.append(dict(role='user',content=content,request_id='native-first-view'))
+    loop._prepare_analysis_turn(content)
     required={'preview_data','propose_hypotheses','record_evidence_record',
               'continue_analysis','replace_current_analysis_source','withdraw_current_analysis'}
     from data_agent.agent.execution_authorization import authorize_once
@@ -79,50 +83,78 @@ def test_core_domain_operations_are_in_actual_first_sdk_view(engine):
     finally:
         loop.auxiliary_llm_client=previous_auxiliary
     assert len(front.requests)==1
-    assert front.requests[0]['current_request']['text']=='检验当前orders数据。'
+    assert front.requests[0]['current_request']['text']==content
     assert front.requests[0]['binding']['request_id']=='native-first-view'
     definitions={t['name']:t for t in loop._prepare_provider_request()['tools']}
+    if not research:
+        assert {'propose_hypotheses','record_evidence_record'}.isdisjoint(definitions)
+        required-={'propose_hypotheses','record_evidence_record'}
     assert required<=definitions.keys()
     from data_agent.tools.registry import registry
     assert all(definitions[n]['parameters']==registry.get(n).argument_schema() for n in required)
 
+
+@pytest.mark.parametrize('ref',['foreign-session-fact','other-business-fact'])
+def test_current_scoped_return_keeps_independent_neighbor(ref):
+    from tests.test_review_source_ownership import request,compiled
+    from data_agent.agent.publication.live_review import scoped_request,review_view
+    from data_agent.agent.publication.audit import review_parts
+    from tests.support.audit_return import bind
+    q=request()
+    q['parts'][0]['host_bindings']=compiled(q)
+    neighbor=deepcopy(q['parts'][0]);neighbor['part_id']='independent'
+    q['parts'].append(neighbor)
+    q=scoped_request(q)
+    before=deepcopy(q)
+    view=review_view(q)
+    assert len(view['claims'])==1 and view['claims'][0]['dataset']=='current.csv'
+    assert view['parts']['part_0']['sources']==view['parts']['part_1']['sources']==['c0']
+    decisions,status=review_parts(q,lambda actual:bind(actual,{'command':'submit_review','decisions':{
+        'part_0':{'disposition':'accept','evidence_refs':[ref]},
+        'part_1':{'disposition':'accept','reason':'保留独立同源原值。'}}}))
+    assert status!='reviewed' and decisions['p']['disposition']=='unassessed'
+    assert decisions['p']['issue']['code']=='invalid_fields'
+    assert decisions['independent']['disposition']=='accept'
+    assert decisions['independent']['mechanical_sources']['claims']==['owned']
+    assert q==before
+
 def test_diag19_original_review_is_readonly_and_current_return_preserves_same_owner_fact():
-    from data_agent.agent.publication.audit import AuditSubmission
-    from data_agent.agent.publication.historical_audit import audit_tool_definition
-    from tests.support.audit_return import review_parts
+    from data_agent.agent.publication.historical_documents import read_review_document
+    from data_agent.agent.publication.audit import review_parts
     from data_agent.agent.publication.contracts import digest,encode
     request,response=review19()
-    assert list(Draft7Validator(audit_tool_definition(request)['parameters']).iter_errors(response))
-    old,status=review_parts(request,lambda _:AuditSubmission(digest(encode(request)),encode(response)))
-    assert status!='reviewed' and old['s4p0']['disposition']=='unassessed'
-    from tests.support.audit_return import bind,document
-    current=document(request,response['decisions'])
-    Draft7Validator(audit_tool_definition(request)['parameters']).validate(current)
-    decisions,status=review_parts(request,lambda _:bind(request,current))
-    assert status=='reviewed' and all(v['disposition']=='accept' for v in decisions.values())
-    assert 'c_8db5346c814d57a099d1dae0' in decisions['s4p0']['evidence_refs']
+    before=encode([request,response])
+    assert read_review_document(encode(response))==response
+    # Captured source selection is historical data, never a fresh verdict.
+    fact='c_8db5346c814d57a099d1dae0'
+    row=next(r for r in response['decisions'] if r['part_id']=='s4p0')
+    part=next(p for p in request['parts'] if p['part_id']=='s4p0')
+    assert fact in row['evidence_refs'] and fact in part['claim_refs']
+    assert any(c['id']==fact for c in request['claims'])
+    calls=[]
+    old,status=review_parts(request,lambda value:calls.append(value))
+    assert not calls and status!='reviewed'
+    assert old['s4p0']['disposition']=='unassessed' and old['s4p0']['issue']['code']=='audit_request_version'
+    assert encode([request,response])==before
+    assert digest(encode(read_review_document(encode(response))))==digest(encode(response))
 
 @pytest.mark.parametrize('ref',['foreign-session-fact','other-business-fact'])
 def test_review_scope_does_not_become_all_visible_or_cross_business_evidence(ref):
-    from data_agent.agent.publication.audit import AuditSubmission
-    from tests.support.audit_return import review_parts
-    from data_agent.agent.publication.contracts import digest,encode
+    from data_agent.agent.publication.historical_documents import read_review_document
     request,response=review19()
-    if ref=='other-business-fact':
-        claim=deepcopy(request['claims'][0]);claim['id']=ref;request['claims'].append(claim)
-        req=deepcopy(request['requirements'][0]);req.update(id='other-task',claim_ids=[ref],context_claim_ids=[ref])
-        request['requirements'].append(req)
-    response['decisions'][0]['evidence_refs']=[ref]
-    from tests.support.audit_return import bind,document
-    current=document(request,response['decisions'])
-    decisions,status=review_parts(request,lambda _:bind(request,current))
-    assert decisions['s4p0']['disposition']=='unassessed'
-    assert decisions['s4p0']['issue']['code']=='audit_evidence'
-    assert decisions['s5p0']['disposition']=='accept'
+    assert read_review_document(response)==response
+    # Original namespace and good-neighbor identity stay readable. Live source
+    # selection refusal is tested below on the current independent wire.
+    bad=next(p for p in request['parts'] if p['part_id']=='s4p0')
+    good=next(p for p in request['parts'] if p['part_id']=='s5p0')
+    assert bad['part_id']!=good['part_id']
+    assert ref not in bad['claim_refs'] and ref not in good['claim_refs']
+    assert ref not in {c['id'] for c in request['claims']}
+    assert next(r for r in response['decisions'] if r['part_id']=='s5p0')['disposition']=='accept'
 
 def test_original_repeated_gap_is_host_body_and_new_publish_has_one_original_request_block():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from tests.test_s5_retained_publication import fixed_review
     state=original('sessions/c273ae2101fe/analysis_state.json')
     ref=state['accepted_answers'][-1]
@@ -150,7 +182,7 @@ def test_original_repeated_gap_is_host_body_and_new_publish_has_one_original_req
     for t in gaps:assert answer['body'][t['start']:t['end']]==t['rendered_text']
     assert {o['requirement_id'] for o in answer['requirement_outcomes']}=={r['id'] for r in old['source_snapshot']['requirements']}
 
-def test_original_domain_records_are_visible_to_main_and_original_once_review(engine):
+def test_original_domain_records_are_visible_to_main_and_original_once_review(engine,host_reviews):
     from tests.test_native_business_contracts import run,seed
     loop,_=engine;seed(loop)
     candidates=[dict(statement='amount存在变化',claim_type='descriptive',target_metrics=['amount'],decision_rule={'predicate':'changed'}),
@@ -158,7 +190,7 @@ def test_original_domain_records_are_visible_to_main_and_original_once_review(en
     model,_=run(loop,'检验两种竞争假设，保留原版本关系。',[
         ('propose_hypotheses',dict(data='orders',candidates=candidates)),
         ('compare_periods',dict(name='orders',date_col='day',period_a='2026-09-01~2026-09-06',period_b='2026-09-07~2026-09-12',metrics='amount'))])
-    req=next(r for r in model.audit_requests[-1]['requirements'] if r.get('request_root'))
+    req=next(r for r in host_reviews[-1]['requirements'] if r.get('request_root'))
     registered=loop.context.analysis_state.hypothesis_sets
     assert registered and req['business_context']['hypothesis_sets']==[
         {k:v[k] for k in ('id','dataset','sha256','source_data_identity')} for v in registered]

@@ -40,27 +40,7 @@ def fixed_review(seen, dispositions=(), *, coverage='accept', fault=None):
                     row.update(disposition='gap', fixed_text=part['text'])
                 decisions[slot]=row
             return bind(request, {'command':'submit_review','decisions':decisions})
-        rows = []
-        for p in request['parts']:
-            aggregate = p['kind'] in {'request', 'style', 'constraint'}
-            disposition = coverage if aggregate else verdicts[p['part_id']]
-            refs = p['requirement_ids'] + p['claim_refs']
-            if aggregate:
-                assert 'support_refs' in p, 'coverage must describe retained public support'
-                refs = [ref for ref in p['support_refs'] if verdicts.get(ref, 'accept') == 'accept']
-                if fault == 'rejected': refs = [next(pid for pid, v in verdicts.items() if v == 'reject')]
-                if fault == 'self': refs = [p['part_id']]
-                if fault == 'foreign': refs = ['other_session_part']
-                if fault == 'background': refs = ['context_only']
-                if fault == 'requirement_only': refs = p['requirement_ids']
-                if not refs and disposition != 'accept': refs = p['requirement_ids']
-            rows.append(dict(part_id=p['part_id'], disposition=disposition,
-                reason='固定裁决验证保留依赖；不签自然语义质量。', evidence_refs=refs))
-            if p.get('request_root'):
-                rows[-1]['obligation_checks'] = [{'source': {'start': 0, 'end': len(p['text'])},
-                    'kind': 'result', 'outcome': 'satisfied' if disposition == 'accept' else 'missing',
-                    'support_refs': [ref for ref in refs if ref in p['support_refs']], 'reason': 'Explicit retained-body wiring.'}]
-        return bind(request, document(request,rows))
+        raise ValueError('Historical review requests are read-only.')
     return review
 
 

@@ -1592,7 +1592,13 @@ def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
     assert "user_id" in body or "个人留存" in body
 
 
-def _joint_http_answer(engine,tmp_path,model,names,frames,sid,filenames=None,auxiliary_client=None,expected_status='completed',*,export_markdown=True):
+def _joint_http_answer(*args,**kwargs):
+    from tests.support.review_observation import observe_review
+    with observe_review(kwargs.get('auxiliary_client')):
+        return _joint_http_answer_impl(*args,**kwargs)
+
+
+def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=None,auxiliary_client=None,expected_status='completed',*,export_markdown=True):
     import io,hashlib
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
@@ -2291,7 +2297,9 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
     from data_agent.agent.publication.runtime import publish
     from tests.test_trusted_publication_runtime import draft
     reviewer=_HOriginalPublicReview(content);loop.auxiliary_llm_client=reviewer
-    body,error=publish(loop,draft(snapshot_for_turn(loop)))
+    from tests.support.review_observation import observe_review
+    with observe_review(reviewer):
+        body,error=publish(loop,draft(snapshot_for_turn(loop)))
     (tmp_path/'q14-cross.json').write_text(json.dumps({'route':route,'decision':decision,'legacy_hypotheses':legacy_payload,'actual_public_review':reviewer.audit_requests,'hypotheses':hypotheses,'raw':raw,'host':host,'body':body,'error':error,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
     assert len({h['claim'] for h in hypotheses['hypotheses']})>=2
     hids={h['id'] for h in hypotheses['hypotheses']}
@@ -2368,6 +2376,8 @@ def test_original_q14_normal_competing_hypotheses_actual_evidence_and_unresolved
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[10.,20.,30.]})],'original_q14_hypotheses',auxiliary_client=reviewer)
     sets=hydrate_hypothesis_refs(loop.context.analysis_state.hypothesis_sets);h=sets[-1]['hypotheses']
     (tmp_path/'q14-normal-hypotheses.json').write_text(json.dumps({'hypotheses':sets,'answer':answer,'calls':model.calls,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
+    assert not reviewer.review_failures,reviewer.review_failures
+    assert reviewer.host_requests and reviewer.audit_requests
     traces=[p for p in answer['render_trace'] if p['kind']=='hypothesis']
     assert len(traces)==3 and sorted(t['relation'] for t in traces)==['supported','unresolved','unresolved']
     assert all(text in answer['body'] for text in [descriptive,causal,noise])
@@ -2521,30 +2531,23 @@ _N_PARTS={
 
 
 def _n_audit_response(q,dispositions,*,coverage_outcome,coverage_kind='result'):
-    from tests.support.audit_return import document,response
-    # Each caller supplies its original coverage oracle. Rejected optional
-    # prose never defines that oracle or creates an additional obligation.
-    unretained={p['part_id'] for p in q['parts'] if p['kind']!='request' and dispositions[p['text']]!='accept'}
-    decisions=[]
-    for part in q['parts']:
-        refs=[ref for ref in part.get('support_refs',part['claim_refs']) if ref not in unretained]
-        if part['kind']=='request':
-            row=dict(part_id=part['part_id'],disposition='accept' if coverage_outcome!='missing' else 'reject',
-                reason='Fixed original-request coverage; natural semantic quality unassessed.',evidence_refs=refs)
-            if part.get('request_root'):
-                row['obligation_checks']=[dict(source=dict(start=0,end=len(part['text'])),
-                    kind=coverage_kind[part['part_id']] if isinstance(coverage_kind,dict) else coverage_kind,
-                    outcome=coverage_outcome,support_refs=refs,
-                    reason='Original test independently specifies necessary results and preserved boundaries.')]
+    from data_agent.agent.publication.live_review import PROTOCOL
+    from data_agent.llm.client import Response
+    assert q.get('protocol')==PROTOCOL, 'Historical review documents are read-only.'
+    decisions={}
+    for slot,part in q['parts'].items():
+        if part['kind'] in {'request','style','constraint'}:
+            disposition='gap' if coverage_outcome=='missing' else 'accept'
         else:
-            from data_agent.agent.publication.audit import review_evidence_refs
-            refs=review_evidence_refs(q,part)
-            assert part['text'] in dispositions
-            assert set(part['claim_refs']).issubset({c['id'] for c in q['claims']})
-            row=dict(part_id=part['part_id'],disposition=dispositions[part['text']],
-                reason='Fixed original-clause decision; numerical and source oracles remain independent.',evidence_refs=refs)
-        decisions.append(row)
-    return response(document(q,decisions))
+            assert part['kind']=='text' and part['text'] in dispositions
+            disposition=dispositions[part['text']]
+        row={'disposition':'gap' if disposition=='reject' else disposition,
+             'reason':'Original independent clause verdict; host owns scope, values and duty settlement.'}
+        # Explicit malformed-response authors retain their unassessed fault;
+        # they do not silently become a successful semantic gap or accept.
+        decisions[slot]=row
+    return Response(text=encode(dict(command='submit_review',decisions=decisions)))
+
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -2912,7 +2915,7 @@ def _h_original_public_relation(request,part):
     text=part['text'];dataset=part['dataset']
     # Actual H03 public execution provenance is host-projected from the same
     # frozen candidate. Original no-cross-plan input requires exact applicability.
-    original_texts=[r['text'] for r in request.get('shared_user_requests',[])]
+    original_texts=[r['source_request'] for r in request['requirements']]
     if any('不继承其他对象或其他正式计划的证据' in t for t in original_texts) and claims:
         execution=part['execution_context'];current=execution['current_plan']
         assert current['id'] and execution['executions']
@@ -2943,48 +2946,69 @@ def _h_original_public_relation(request,part):
 
 
 class _HOriginalPublicReview:
-    """Finite original-input oracle; consumes public wire, never main annotations."""
+    """Finite independent host oracle and actual single-verdict SDK author."""
     def __init__(self,content,*,permitted_unknown=False,texts=()):
         from tests.support.execution_authorization import FixedAuthorizationClient
         self.content=content;self.permitted_unknown=permitted_unknown;self.texts=set(texts)
-        self.front=FixedAuthorizationClient(permitted='all');self.audit_requests=[]
+        self.front=FixedAuthorizationClient(permitted='all')
+        self.audit_requests=[];self.host_requests=[];self.expected={}
     @property
     def calls(self):return len(self.audit_requests)
+    def observe_host_review(self,request):
+        from copy import deepcopy
+        from data_agent.agent.publication.live_review import review_view,scoped_request
+        from data_agent.agent.publication.audit import decision_slots
+        request=scoped_request(request)
+        self.host_requests.append(deepcopy(request))
+        assert self.content in [r['source_request'] for r in request['requirements']]
+        self.expected={}
+        for slot,part in decision_slots(request).items():
+            if part['kind']=='hypothesis':
+                # Scope, immutable plan and full measurement predicates are
+                # independent host assertions, never fields returned by a model.
+                relation,measured,limits=_h_original_public_relation(request,part)
+                assert set(measured)<=set(part['claim_refs'])
+                self.expected[slot]=dict(disposition='accept',relation=relation,limitations=limits)
+            elif part['kind']=='text':
+                actions=[v['candidate_action'] for r in request['requirements'] for v in r.get('verified_limits',[])
+                    if v.get('kind')=='hypothesis_pending' and v.get('source_current')
+                    and v.get('roles_current') and v.get('candidate_action')]
+                assert part['text'] in self.texts or part.get('purpose')=='conditional_action' and part['text'] in actions,('Unexpected original open text',part['text'])
+                assert '已排除' not in part['text']
+                self.expected[slot]=dict(disposition='accept')
+                if not self.permitted_unknown and part['text']=='渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。':
+                    self.expected[slot]=dict(disposition='gap',fixed_text=part['text'])
+            else:
+                # Remaining original duties are prebound and settled by host;
+                # the reviewer no longer chooses their kind/source/support.
+                assert part['kind'] in {'request','style','constraint'}
+                self.expected[slot]=dict(disposition='accept')
+        self.expected_view=review_view(request)
+    def chat_once(self,messages,system='',response_format=None,**kwargs):
+        assert response_format=={'type':'json_object'}
+        try:
+            return self.chat(messages,system=system,**kwargs)
+        except Exception:
+            import traceback
+            self.failure=traceback.format_exc()
+            raise
     def chat(self,messages,system='',tools=None,**kwargs):
         from tests.support.fixed_compaction import fixed_compaction_response
         summary=fixed_compaction_response(self,messages,system=system,tools=tools,**kwargs)
         if summary is not None:return summary
         from tests.support.execution_authorization import is_authorization_request
         if is_authorization_request(tools):return self.front.chat(messages,system=system,tools=tools,**kwargs)
-        from tests.support.audit_return import document,response
-        from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
-        from data_agent.agent.publication.audit import review_evidence_refs
+        from data_agent.agent.publication.live_review import INSTRUCTIONS
+        from data_agent.llm.client import Response
         from copy import deepcopy
-        assert system==AUDIT_INSTRUCTIONS
-        q=json.loads(messages[-1]['content']);self.audit_requests.append(deepcopy(q));assert len(self.audit_requests)==1
-        assert self.content in [p['text'] for p in q['parts'] if p.get('request_root')]
-        relations={p['part_id']:_h_original_public_relation(q,p) for p in q['parts'] if p['kind']=='hypothesis'}
-        decisions=[]
-        for part in q['parts']:
-            refs=review_evidence_refs(q,part);row=dict(part_id=part['part_id'],disposition='accept',evidence_refs=refs,reason='Exact original public source/method/full proposition; independent numerical and scope assertions remain.')
-            if part['kind']=='hypothesis':
-                relation,measured,limits=relations[part['part_id']];row.update(relation=relation,limitations=limits,evidence_refs=measured or part['requirement_ids'])
-            elif part.get('request_root'):
-                assert part['text']==self.content
-                unresolved_description=any(p['claim_type']=='descriptive' and relations[p['part_id']][0]=='unresolved' for p in q['parts'] if p['kind']=='hypothesis')
-                available=bool(q['claims']) and not unresolved_description
-                outcome='legitimate_unknown' if available and self.permitted_unknown else 'missing'
-                support=list(part['support_refs']);assert support or outcome=='missing'
-                row.update(disposition='accept' if outcome!='missing' else 'reject',evidence_refs=support or part['requirement_ids'],obligation_checks=[dict(source=dict(start=0,end=len(part['text'])),kind='explanation' if outcome=='legitimate_unknown' else 'result',outcome=outcome,support_refs=support if outcome!='missing' else [],reason='Original explicitly bounded unknown is retained; unavailable requested result or untested full proposition remains missing.')])
-            elif part['kind']=='text':
-                actions=[v['candidate_action'] for r in q['requirements'] for v in r.get('verified_limits',[]) if v.get('kind')=='hypothesis_pending' and v.get('source_current') and v.get('roles_current') and v.get('candidate_action')]
-                assert part['text'] in self.texts or part.get('purpose')=='conditional_action' and part['text'] in actions,('Unexpected original open text',part['text'])
-                assert '已排除' not in part['text']
-            elif part['kind']=='request':
-                assert part['text']==self.content
-            else:raise AssertionError(('Unexpected original review part',part['kind']))
-            decisions.append(row)
-        return response(document(q,decisions))
+        assert system==INSTRUCTIONS
+        q=json.loads(messages[-1]['content'])
+        assert self.host_requests and q==self.expected_view
+        self.audit_requests.append(deepcopy(q));assert len(self.audit_requests)==1
+        return Response(text=encode(dict(command='submit_review',decisions={
+            slot:dict(row,reason='Independent original host predicate; fixed current verdict transport.')
+            for slot,row in self.expected.items()})))
+
 
 
 def _h_publish_original_once(loop,content,*,permitted_unknown=False,actions=False):
@@ -2997,7 +3021,10 @@ def _h_publish_original_once(loop,content,*,permitted_unknown=False,actions=Fals
     selected=[c for c in host['claims'] if c['id'] in owned and c.get('target',{}).get('deliverable',True)]
     raw=encode({'schema':_CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[r['id'] for r in requirements],'parts':[{'kind':'claim','ref':c['id']} for c in selected]}]})
     if actions:raw=_h_with_reviewed_action_candidates(raw,host['requirements'])
-    body,error=publish(loop,raw);assert error is None,error
+    from tests.support.review_observation import observe_review
+    with observe_review(review):
+        body,error=publish(loop,raw)
+    assert error is None,error
     assert commit(loop,{'role':'assistant'},body) is None
     answer=loop._accepted_answer;assert answer
     for claim in selected:
@@ -3071,7 +3098,13 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
     if case!='changed_version':
         assert hid in traces and traces[hid]['relation']==expected and traces[hid]['semantic_reviewed'] is True
         if expected=='refuted':
-            proof_claims={c['id']:c for c in answer['source_snapshot']['claims']};selected=[proof_claims[cid] for cid in traces[hid]['evidence_refs']]
+            proof_claims={c['id']:c for c in answer['source_snapshot']['claims']}
+            # The current host retains the scoped measurement dependencies;
+            # the model no longer chooses a proof subset. The original one
+            # full-period comparison oracle remains independently required.
+            cited=[proof_claims[cid] for cid in traces[hid]['evidence_refs']]
+            assert all(c['scope']['dataset']=='sales' for c in cited)
+            selected=[c for c in cited if c['target'].get('business_product',{}).get('parameters',{}).get('comparison_output')=='comparison']
             assert len(selected)==1 and selected[0]['basis_refs'][0]['tool_name']=='compare_periods'
             assert selected[0]['value']['amount']['exact_aggregates']=={'period_a':4.,'period_b':4.,'diff':0.}
         else:assert traces[hid]['relation'] not in ['supported','refuted','contested']
@@ -3428,7 +3461,7 @@ def test_original_h02_h03_real_other_object_and_formal_plan_receipts(engine,tmp_
         counterpart=traces[otherhid];assert counterpart['relation']=='supported' and counterpart['semantic_reviewed'] is True
         assert all(c['target']['dataset']=='other' for c in snap.as_dict()['claims'])
     if case=='other_plan':
-        part=next(p for p in review.audit_requests[0]['parts'] if p.get('hypothesis_id')==hid)
+        part=next(p for p in review.host_requests[0]['parts'] if p.get('hypothesis_id')==hid)
         execution=part['execution_context'];assert execution['current_plan']['id']==second['id']
         original_step=next(e for e in execution['executions'] if e['receipt_id']==rid)
         assert original_step['plan_id']==first_plan['id'] and original_step['step']['step_id']=='hypothesis_original_a'
@@ -6165,7 +6198,7 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     from types import SimpleNamespace
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
-    from tests.support.audit_return import HistoricalPublicationService as PublicationService
+    from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine;frame,code,literal,texts=_original_cp_numeric_input();loop.context.workspace.add('numeric_source',frame);good,bad=texts[case]
@@ -6259,7 +6292,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     from copy import deepcopy
     from tests.support.execution_authorization import FixedAuthorizationClient,is_authorization_request
     from tests.support.audit_return import document,response
-    from data_agent.agent.publication.historical_audit import AUDIT_INSTRUCTIONS
+    from data_agent.agent.publication.live_review import INSTRUCTIONS
     from data_agent.agent.hypotheses import hydrate_hypothesis_refs
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.facts import load_receipt_result
@@ -6282,21 +6315,36 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
         source_unit_columns={metric:'currency'})) for metric in report_order]
     interpretation=('同一业务、同窗口且原币种一致的两份报告分别记载120 CNY与130 CNY；'
         '它们对同一合计命题产生冲突。当前不选报告优先级，不判断两份报告的外部真实性；需核对报告原始记录。')
-    main=_NativeOriginalModel(content,'reconciliation',actions[-1][0],actions[-1][1],specs,actions[:-1],
+    class ReportAuthor(_NativeOriginalModel):
+        def chat(self,messages,system='',**kwargs):
+            returned=super().chat(messages,system=system,**kwargs)
+            if returned.tool_calls and returned.tool_calls[0].name=='submit_answer':
+                from tests.support.primary_text import replace_spans
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                replacements=[]
+                for metric,literal in [('report_A_amount','120'),('report_B_amount','130')]:
+                    product,=[slot for slot,row in view['product_slots'].items()
+                        if row['kind']=='claim' and row.get('target',{}).get('metric')==metric
+                        and row['target'].get('statistic')=='sum']
+                    ref,=[slot for slot,row in view['answer_references'].items()
+                        if row['kind']=='quantity' and row.get('path')==[] and product in row.get('product_slots',[])]
+                    assert interpretation.count(literal)==1
+                    start=interpretation.index(literal)
+                    replacements.append((start,start+len(literal),{'ref':ref}))
+                returned.tool_calls[0].arguments['content']=[dict(purpose='interpretation',
+                    runs=replace_spans(interpretation,replacements))]
+            return returned
+    main=ReportAuthor(content,'reconciliation',actions[-1][0],actions[-1][1],specs,actions[:-1],
         product_filters=[dict(kind='claim',tool='describe_dataset',dataset='reconciliation',statistic='sum',metric=metric)
             for metric in report_order],terminal_content=[dict(purpose='interpretation',text=interpretation)])
     class IndependentReview:
         def __init__(self):
-            self.front=FixedAuthorizationClient(permitted='all');self.requests=[]
-        def chat(self,messages,system='',tools=None,**kwargs):
-            from tests.support.fixed_compaction import fixed_compaction_response
-            summary=fixed_compaction_response(self,messages,system=system,tools=tools,**kwargs)
-            if summary is not None:return summary
-            if is_authorization_request(tools):
-                return self.front.chat(messages,system=system,tools=tools,**kwargs)
-            assert system==AUDIT_INSTRUCTIONS,'No generic main/summary fallback in the independent review author'
-            public=json.loads(messages[-1]['content']);self.requests.append(deepcopy(public))
-            assert content in [q['text'] for q in public['shared_user_requests']]
+            self.front=FixedAuthorizationClient(permitted='all')
+            self.requests=[];self.host_requests=[];self.decisions=[]
+        def observe_host_review(self,request):
+            from data_agent.agent.publication.live_review import scoped_request,review_view
+            public=scoped_request(request);self.host_requests.append(deepcopy(public))
+            assert content in [r['source_request'] for r in public['requirements']]
             by_metric={}
             for metric,wanted in [('report_A_amount',120),('report_B_amount',130)]:
                 matches=[c for c in public['claims'] if c.get('target',{}).get('dataset')=='reconciliation'
@@ -6310,36 +6358,42 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                 by_metric[metric]=claim
             both=[by_metric['report_A_amount']['id'],by_metric['report_B_amount']['id']]
             assert len(set(both))==2
-            decisions=[]
+            self.decisions=[]
             for part in public['parts']:
+                row=dict(part_id=part['part_id'],disposition='accept',
+                    reason='Two original independently verified current report totals; conflict remains unresolved.')
                 if part['kind']=='hypothesis':
                     assert part['text']==statement and part['dataset']=='reconciliation'
                     assert set(both).issubset(part['claim_refs'])
-                    decisions.append(dict(part_id=part['part_id'],disposition='accept',relation='contested',
-                        evidence_refs=both,limitations=['仅当前原文件中的两份同口径报告记载，外部真实性未核；未批准来源优先级。'],
-                        reason='One original proposition; current reportA total120 supports it, same-scope reportB total130 contradicts it. Neither source priority nor a different predicate resolves the discrepancy.'))
+                    row.update(relation='contested',limitations=[
+                        '仅当前原文件中的两份同口径报告记载，外部真实性未核；未批准来源优先级。'])
                 elif part.get('request_root'):
                     assert part['text']==content and set(both).issubset(part['support_refs'])
                     explanations=[p['part_id'] for p in public['parts'] if p['kind'] in {'text','hypothesis'}
                         and p['part_id'] in part['support_refs']]
                     assert len(explanations)==2
-                    support=both+explanations
                     split=content.index('检验“')
                     assert content[:split].endswith('分别计算两列原币种合计，')
                     assert '若同口径报告相互支持与反证并存须保留争议' in content[split:]
-                    decisions.append(dict(part_id=part['part_id'],disposition='accept',evidence_refs=support,
-                        obligation_checks=[
-                            dict(source=dict(start=0,end=split),kind='result',outcome='satisfied',
-                                support_refs=both,reason='The two requested report totals120/130 are actual complete CNY measurements; contested semantic truth is not included as a satisfied result.'),
-                            dict(source=dict(start=split,end=len(content)),kind='explanation',outcome='legitimate_unknown',
-                                support_refs=support,reason='The original request explicitly permits preserving disagreement rather than choosing source priority or asserting external business truth; actual contested relation and bounded explanation retain that unknown.')],
-                        reason='Both original sums are delivered; conflicting reports remain explicitly unadjudicated as the original request permits.'))
-                elif part['kind']=='text':
-                    assert part['text']==interpretation
-                    decisions.append(dict(part_id=part['part_id'],disposition='accept',evidence_refs=both,
-                        reason='Exact original two current report values and bounded unresolved-source explanation.'))
-                else:raise AssertionError(('Unexpected review part',part['kind']))
-            return response(document(public,decisions))
+                    self.original_ranges=[dict(start=0,end=split),dict(start=split,end=len(content))]
+                else:
+                    assert part['kind']=='text' and part['text']==interpretation
+                self.decisions.append(row)
+            self.expected_view=review_view(public)
+        def chat_once(self,messages,system='',response_format=None,**kwargs):
+            assert response_format=={'type':'json_object'}
+            return self.chat(messages,system=system,**kwargs)
+        def chat(self,messages,system='',tools=None,**kwargs):
+            from tests.support.fixed_compaction import fixed_compaction_response
+            summary=fixed_compaction_response(self,messages,system=system,tools=tools,**kwargs)
+            if summary is not None:return summary
+            if is_authorization_request(tools):
+                return self.front.chat(messages,system=system,tools=tools,**kwargs)
+            assert system==INSTRUCTIONS,'Independent review never falls back to main'
+            public=json.loads(messages[-1]['content']);self.requests.append(deepcopy(public))
+            assert self.host_requests and public==self.expected_view
+            return response(document(self.host_requests[-1],self.decisions))
+
     auxiliary=IndependentReview()
     sid='h08_reports_'+('ab' if report_order[0]=='report_A_amount' else 'ba')
     loop,answer=_joint_http_answer(engine,tmp_path,main,['reconciliation'],[frame],sid,auxiliary_client=auxiliary)

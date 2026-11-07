@@ -259,11 +259,31 @@ def test_constant_sample_does_not_license_data_origin_or_population_claims(engin
     loop,_=_python_result(engine,{'amount':10,'rows':12})
     host=snapshot_for_turn(loop)
     for text,disposition in [('amount 全等于 10，极可能是脱敏/占位/示意数据，真实业务波动为零。', 'reject'), ('amount 全等于 10；需确认该文件是否为占位或样例数据。', 'accept')]:
-        answer,calls=_open_answer(host,text,disposition)
+        runs=_table_number(host,text,'10',['amount'])
+        answer,calls=_open_answer(host,text,disposition,runs=runs)
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
+
+
+def test_program_literal_citation_never_grants_method_or_unknown_percentage(engine):
+    from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs
+    from data_agent.agent.publication.contracts import ContractError
+    loop,_=_python_result(engine,{'amount':10,'rows':12})
+    host=snapshot_for_turn(loop)
+    text='amount 原程序输出为10；方法仍未独立验证。'
+    runs=_table_number(host,text,'10',['amount'])
+    answer,_=_open_answer(host,text,'accept',runs=runs)
+    assert text in answer['body'] and answer['requirement_outcomes'][0]['status']=='partial'
+    assert all(c['target']['completion_gap'] for c in answer['source_snapshot']['claims'])
+    catalog=build_reference_catalog(host.as_dict()['claims'])
+    from tests.support.primary_text import exact_ref
+    cid=host.as_dict()['claims'][0]['id']
+    ref=exact_ref(catalog,cid,['amount'])
+    with pytest.raises(ContractError) as failure:
+        compile_runs([{'ref':ref,'display':{'style':'percent','decimals':0}}],catalog)
+    assert failure.value.code=='answer_reference_unit'
 
 
 def test_plain_language_non_ledger_inference_is_rejected(engine):
@@ -1076,10 +1096,22 @@ def test_provenance_question_is_not_misread_as_an_asserted_origin(engine):
 
 
 def test_ordinary_sample_size_language_is_not_a_provenance_classification(engine):
-    loop,_=_python_result(engine,{'amount':10,'rows':12})
+    import pandas as pd
+    loop,_=engine
+    loop.context.workspace.add('observations',pd.DataFrame({'amount':[10]*7}))
+    _v2_request(loop,'说明当前七条观测的样本量与不确定性。',{'kind':'measurement',
+        'scope':{'datasets':['observations'],'quantity':'rows'}},purposes=['interpretation'])
+    _,receipt=_v2_execute(loop,'describe_dataset',{'name':'observations','record_count':True})
+    assert receipt['shape']['rows']==7
     host=snapshot_for_turn(loop)
     for text,disposition in [('The observed sample size is 7, so uncertainty remains high.', 'accept')]:
-        answer,calls=_open_answer(host,text,disposition)
+        from data_agent.agent.publication.answer_references import build_reference_catalog
+        from tests.support.primary_text import exact_ref,replace_spans
+        claim,=[c for c in host.as_dict()['claims'] if c['target'].get('statistic')=='rows']
+        assert claim['value']==7
+        ref=exact_ref(build_reference_catalog(host.as_dict()['claims']),claim['id'],[])
+        start=text.index('7')
+        answer,calls=_open_answer(host,text,disposition,runs=replace_spans(text,[(start,start+1,{'ref':ref})]))
         assert len(calls)==1 and calls[0]['parts'][0]['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -1408,7 +1440,7 @@ def _v2_full_period(engine,*,overlap=False):
 
 # Actual source-backed fixtures shared only by the historical behavior tests.
 from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
-from tests.support.audit_return import HistoricalPublicationService as PublicationService
+from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
 
 def _host_answer(host,payload=None,*,auditor=None):
@@ -1441,7 +1473,7 @@ def _python_result(engine,data,*,content='解释原计算范围',code=None):
 
     return loop,cfg
 
-def _open_answer(host,text,disposition,*,claim_refs=None):
+def _open_answer(host,text,disposition,*,claim_refs=None,runs=None):
     # A fixed located response tests one-call dispatch and partial publication;
     # it makes no assertion that a natural auditor chooses this disposition.
     calls=[]
@@ -1454,6 +1486,12 @@ def _open_answer(host,text,disposition,*,claim_refs=None):
     scoped=HostSnapshot.freeze(**source)
     refs=claim_refs if claim_refs is not None else request['claim_ids']
     raw={'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[request['id']],'parts':[{'kind':'text','purpose':'interpretation','text':text,'claim_refs':refs}]}]}
+    if runs is not None:
+        from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs
+        rendered=compile_runs(runs,build_reference_catalog(host.as_dict()['claims'],requirements=requirements))
+        assert rendered['text']==text, 'Primary author must preserve the independent original prose.'
+        part=raw['sections'][0]['parts'][0]
+        part.pop('text');part['runs']=runs
     def audit(payload):
         calls.append(payload)
         from tests.support.audit_return import bind,document
@@ -1471,6 +1509,18 @@ def _open_answer(host,text,disposition,*,claim_refs=None):
     assert [{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in calls[0]['claims']]==expected
     assert answer['audit_status']=='reviewed'
     return answer,calls
+
+
+def _table_number(host,text,literal,path):
+    """Name the original Python output field before checking its display."""
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    from tests.support.primary_text import exact_ref,replace_spans
+    claim,=[c for c in host.as_dict()['claims'] if any(
+        b['result_path']==['result_data','published'] for b in c['basis_refs'])]
+    ref=exact_ref(build_reference_catalog(host.as_dict()['claims']),claim['id'],path)
+    assert text.count(literal)==1
+    start=text.index(literal)
+    return replace_spans(text,[(start,start+len(literal),{'ref':ref})])
 
 def _curve_actual(engine,*,name='渠道 A',days=7,scenarios=True):
     import pandas as pd

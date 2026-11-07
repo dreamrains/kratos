@@ -20,6 +20,33 @@ STYLE_REQUEST='请先让我选择说明方式，再解释相关与因果；不�
 LIMIT='尚未获得本次数据执行许可，未计算当前记录数，不能给出统计结果。'
 
 
+@pytest.mark.parametrize('content,allowed',[
+    ('检验orders的amount是否变化；同时保留竞争原因的未决边界。',True),
+    ('检验orders的竞争性解释，证据不足时保留未知。',True),
+    ('Test competing causes in orders; retain unresolved alternatives.',True),
+    ('描述orders的amount变化。',False),
+    ('描述orders；不要登记竞争假设，也不要检验竞争原因。',False),
+    ('Describe orders; do not test competing explanations.',False),
+])
+def test_original_competing_reason_synonyms_preserve_independent_permission_boundary(engine,content,allowed):
+    from tests.support.publication_runtime import kernel_request_frame
+    from data_agent.agent.execution_authorization import require_tool_permission
+    from data_agent.agent.publication.contracts import ContractError
+    loop,_=engine
+    frame=kernel_request_frame(loop,['propose_hypotheses'],content)
+    assert frame.request_id==loop.messages[-1]['request_id']
+    arguments={'data':'orders','candidates':[{'statement':'amount发生变化。',
+        'claim_type':'descriptive','target_metrics':['amount']}]}
+    if allowed:
+        require_tool_permission(loop,'propose_hypotheses',arguments)
+    else:
+        with pytest.raises(ContractError) as failure:
+            require_tool_permission(loop,'propose_hypotheses',arguments)
+        assert failure.value.code=='execution_not_authorized'
+    assert not loop.context.analysis_state.hypothesis_sets
+    assert not loop.context.analysis_state.tool_receipts
+
+
 @pytest.mark.parametrize('fault', ['byte_sha', 'foreign_path'])
 def test_prior_business_after_compaction_rejects_unverified_original_before_authorization(engine, fault):
     from types import SimpleNamespace
