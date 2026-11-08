@@ -14,7 +14,7 @@ from tests.support.review_observation import observed_turn
 def test_unprovided_large_batch_survives_then_closed_request_is_recoverable(tmp_path, monkeypatch):
     """27 actual outputs, not a larger KEEP_RECENT or a smaller author batch."""
     from data_agent.agent.compact import micro_compact
-    from data_agent.agent.publication.answer_source import complete_reads, record_provided
+    from data_agent.agent.publication.answer_source import complete_reads, record_provided, provided_outputs
     from data_agent.agent.publication import facts
     from data_agent.config import get_config
     cfg = get_config()
@@ -36,22 +36,28 @@ def test_unprovided_large_batch_survives_then_closed_request_is_recoverable(tmp_
     monkeypatch.setattr(facts, 'load_receipt_result', lambda *, session_id, receipt_id: (None, None, results[receipt_id], None))
     state = SimpleNamespace(answer_requirements=[{'id': 'root', 'source_message_ref': 'request'}], tool_receipts=receipts)
     outgoing = []
-    loop = SimpleNamespace(session_id='delivery', context=SimpleNamespace(analysis_state=state),
+    from threading import RLock
+    loop = SimpleNamespace(session_id='delivery', context=SimpleNamespace(analysis_state=state), _tool_lock=RLock(),
                            messages=messages, _provider_messages=lambda: outgoing)
     original = deepcopy(messages)
     assert complete_reads(loop, 'request') == set()  # executed does not mean supplied
-    micro_compact('delivery', messages)
+    micro_compact('delivery', messages, provided=provided_outputs(loop, 'request'))
     assert messages == original  # all 27 unseen pages survive
     outgoing[:] = deepcopy(messages)
     expected = {('analyses/exact.json', sha, 'raw', '')}
     assert complete_reads(loop, 'request') == expected
     frame = SimpleNamespace(request_id='request', turn_id='turn', history_digest='history', sources_json='{}')
     record_provided(loop, frame, {'messages': deepcopy(outgoing), 'tools': [], 'system': 'source delivery'})
-    micro_compact('delivery', messages)
+    assert messages == original  # journaling cannot mutate canonical message identity
+    micro_compact('delivery', messages, provided=provided_outputs(loop, 'request'))
     assert sum(m['content'].startswith('[Compacted:') for m in messages) == 19
     outgoing[:] = deepcopy(messages[-8:])
     assert complete_reads(loop, 'request') == expected  # full closed request survives cold representation
-    marker = messages[0]['_source_provided']
+    cold = SimpleNamespace(session_id='delivery', context=loop.context, messages=messages,
+                           _provider_messages=lambda: outgoing)
+    assert complete_reads(cold, 'request') == expected  # original proof is read from meta/disk
+    assert all('_source_provided' not in message and '_provided_content_sha256' not in message for message in messages)
+    marker, = loop._source_delivery['requests']
     proof = cfg.sessions_resolved / 'delivery' / marker['path']
     proof.write_bytes(proof.read_bytes() + b' ')
     assert complete_reads(loop, 'request') == set()  # corrupt proof cannot fill 19 missing pages

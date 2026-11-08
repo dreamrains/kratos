@@ -6,10 +6,7 @@ from data_agent.agent.compact import micro_compact
 
 
 def _tool_message(tool_call_id: str, content: str) -> dict:
-    # These persistence/collision witnesses represent already supplied results;
-    # unseen legal batches have an independent normal-delivery witness.
-    return {"role": "tool", "tool_call_id": tool_call_id, "content": content,
-            '_provided_content_sha256': hashlib.sha256(content.encode('utf-8')).hexdigest()}
+    return {"role": "tool", "tool_call_id": tool_call_id, "content": content}
 
 
 def _recent_filler(index: int) -> dict:
@@ -29,8 +26,13 @@ def _run_micro_compact(tmp_path, monkeypatch, messages):
 
     cfg = get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
-    micro_compact("compact_preservation", messages)
+    micro_compact("compact_preservation", messages, provided=_provided(messages))
     return tmp_path / "sessions" / "compact_preservation" / "tool_outputs"
+
+
+def _provided(messages):
+    """These persistence/collision fixtures start after actual delivery."""
+    return {(m['tool_call_id'], hashlib.sha256(m['content'].encode('utf-8')).hexdigest()) for m in messages}
 
 
 class TestCompactPreservation:
@@ -59,7 +61,7 @@ class TestCompactPreservation:
         out_dir = _run_micro_compact(tmp_path, monkeypatch, messages_a)
 
         messages_b = [_tool_message("tc_collide", second)] + [_recent_filler(i) for i in range(8)]
-        micro_compact("compact_preservation", messages_b)
+        micro_compact("compact_preservation", messages_b, provided=_provided(messages_b))
 
         stored = sorted(out_dir.glob("tc_collide*.txt"))
         assert len(stored) == 2, "同 id 不同内容必须各自落盘，不得静默复用旧文件"
@@ -85,7 +87,7 @@ class TestCompactPreservation:
             return real_open(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "open", fail_write)
-        micro_compact("compact_preservation", messages)
+        micro_compact("compact_preservation", messages, provided=_provided(messages))
 
         assert messages[0]["content"] == original, "持久化失败时不得进行有损替换"
 
@@ -97,7 +99,7 @@ class TestCompactPreservation:
         stored_before = sorted(out_dir.glob("tc_twice*.txt"))
         assert stored_before
 
-        micro_compact("compact_preservation", messages)
+        micro_compact("compact_preservation", messages, provided=_provided(messages))
 
         assert messages[0]["content"] == compacted, "已压缩消息不得被二次摘要覆盖"
         stored_after = sorted(out_dir.glob("tc_twice*.txt"))
@@ -123,7 +125,7 @@ def test_opaque_call_id_persists_only_in_owned_output_directory(tmp_path, monkey
     if identity == "tc_big":
         assert path.name.startswith("tc_big__")
     messages = [_tool_message(identity, body)] + [_recent_filler(i) for i in range(8)]
-    compact.micro_compact("opaque_ids", messages)
+    compact.micro_compact("opaque_ids", messages, provided=_provided(messages))
     assert messages[0]["tool_call_id"] == identity
     assert messages[0]["content"] != body
     assert path.read_text(encoding="utf-8") == body

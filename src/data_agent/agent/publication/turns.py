@@ -1063,7 +1063,6 @@ def _prepare_terminal_transition(loop, response):
             # The staged view was never saved. Repeat the original frame CAS,
             # then commit the already admitted relationship in one disk write.
             _validate_terminal_origin(loop, response.request_frame)
-            prepared = _checkpoint_terminal_delivery(loop, prepared, before, context_before)
             with rollback_atomic_writes():
                 state.save()
         return prepared
@@ -1093,47 +1092,6 @@ def _validate_terminal_origin(loop, frame):
         frame.validate(loop)
     finally:
         state.answer_requirements, state.requirement_revision = requirements, revision
-
-
-def _checkpoint_terminal_delivery(loop, prepared, original_state, original_context):
-    """Flush closed-request metadata before the staged relationship commits.
-
-    This is not a model-frame rebase. The original frame already passed CAS;
-    only the two host delivery metadata fields may differ in canonical history.
-    A user/tool/body change still refuses the complete transaction.
-    """
-    from data_agent.session.history import load_canonical_history
-    from .contracts import HostSnapshot, PreparedDraft
-    previous = load_canonical_history(loop.session_id)
-    state = loop.context.analysis_state
-    staged_requirements, staged_revision = state.answer_requirements, state.requirement_revision
-    staged_context = {key: getattr(loop.context, key) for key in original_context}
-    try:
-        state.answer_requirements = original_state['answer_requirements']
-        state.requirement_revision = original_state['requirement_revision']
-        for key, value in original_context.items():
-            setattr(loop.context, key, value)
-        loop._auto_save()
-    finally:
-        state.answer_requirements, state.requirement_revision = staged_requirements, staged_revision
-        for key, value in staged_context.items():
-            setattr(loop.context, key, value)
-    current = load_canonical_history(loop.session_id)
-    def content(messages):
-        return [{k: v for k, v in m.items() if k not in {'_source_provided', '_provided_content_sha256'}}
-                for m in messages]
-    if content(previous.messages) != content(current.messages):
-        raise ContractError('stale_terminal_history', '提交前规范正文、工具或原问发生变化。')
-    payload = prepared.snapshot.as_dict()
-    payload['history_revision'] = current.revision
-    keys = ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'mode',
-            'requirements', 'claims', 'artifacts', 'data_identities', 'plan_id',
-            'uses_result_context', 'confirmation_refs', 'effects', 'hypotheses',
-            'current_use_views', 'current_use_requirements')
-    snapshot = HostSnapshot.freeze(**{key: payload[key] for key in keys if key in payload})
-    runtime = loop._publication_runtime
-    loop._publication_runtime = (runtime[0], snapshot, current, runtime[3])
-    return PreparedDraft(prepared.encoded, snapshot.digest, snapshot=snapshot)
 
 
 def _prepare_terminal_draft(loop, response):

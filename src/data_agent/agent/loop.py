@@ -303,9 +303,9 @@ def _estimate_tokens(messages: list[dict]) -> int:
     return estimate_tokens(messages)
 
 
-def _microcompact(session_id: str, messages: list[dict]) -> None:
+def _microcompact(session_id: str, messages: list[dict], *, provided=()) -> None:
     """Module-level wrapper for micro_compact."""
-    micro_compact(session_id, messages)
+    micro_compact(session_id, messages, provided=provided)
 
 
 def _intent_to_budget_profile(intent_type: str) -> str:
@@ -2907,13 +2907,16 @@ class AgentLoop:
         from data_agent.session.history import _read_meta_file, _session_dir
 
         saved = _read_meta_file(_session_dir(self.session_id))
+        from data_agent.agent.publication.answer_source import source_delivery_checkpoint
         return {"publication_schema": SCHEMA, "project_name": self.context.project_name,
+                'source_delivery': source_delivery_checkpoint(self),
                 **{key:saved[key] for key in ("datasets", "loaded_skills", "data_file", "tag") if key in saved}}
 
     def _build_session_meta(self) -> dict:
         """构建丰富的 session 元数据。"""
         from data_agent.agent.publication.contracts import SCHEMA
         from data_agent.agent.publication.turns import terminal_recovery_checkpoint
+        from data_agent.agent.publication.answer_source import source_delivery_checkpoint
         from data_agent.session.workspace import workspace
 
         datasets = workspace.list_datasets()
@@ -2924,6 +2927,7 @@ class AgentLoop:
         return {
             "publication_schema":SCHEMA,
             "terminal_recovery": terminal_recovery_checkpoint(self),
+            'source_delivery': source_delivery_checkpoint(self),
             "project_name": self.context.project_name,
             "datasets": {
                 name: {"rows": info["rows"], "columns": info["columns"]}
@@ -3735,7 +3739,8 @@ class AgentLoop:
                     "基于已获得的所有数据和分析结果输出总结报告。"
                 )})
 
-            _microcompact(self.session_id, self.messages)
+            from data_agent.agent.publication.answer_source import provided_outputs
+            _microcompact(self.session_id, self.messages, provided=provided_outputs(self))
 
             blocked_confirmation = self._runtime_confirmation_checkpoint()
             if blocked_confirmation is not None:

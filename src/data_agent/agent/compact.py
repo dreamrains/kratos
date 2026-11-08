@@ -174,7 +174,7 @@ def _persist_tool_output(session_id: str, tool_call_id: str, content: str) -> Pa
         return None
 
 
-def micro_compact(session_id: str, messages: list[dict]) -> None:
+def micro_compact(session_id: str, messages: list[dict], *, provided=()) -> None:
     """微压缩：旧工具结果先可靠持久化，再替换为带引用的结论摘要。保留最近 KEEP_RECENT 个。"""
     tool_blocks = _collect_tool_result_blocks(messages)
     if len(tool_blocks) <= KEEP_RECENT:
@@ -184,7 +184,7 @@ def micro_compact(session_id: str, messages: list[dict]) -> None:
         content = msg.get("content", "")
         # Never replace a result before its first actual, closed main request.
         # Unknown legacy delivery remains conservatively uncompressed here.
-        if msg.get('_provided_content_sha256') != hashlib.sha256(str(content).encode('utf-8')).hexdigest():
+        if (msg.get('tool_call_id'), hashlib.sha256(str(content).encode('utf-8')).hexdigest()) not in provided:
             continue
         if not isinstance(content, str) or len(content) <= 120:
             continue

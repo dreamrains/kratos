@@ -115,91 +115,139 @@ def _page(content):
         return None
 
 
-def record_provided(loop, frame, request):
-    """Called only after a full response has closed and its frame validated."""
-    import hashlib
-    delivered = {m['tool_call_id']: m['content'] for m in request['messages'] if m.get('role') == 'tool'}
-    for message in loop.messages:
-        content = message.get('content')
-        if message.get('role') == 'tool' and delivered.get(message.get('tool_call_id')) == content:
-            message['_provided_content_sha256'] = hashlib.sha256(content.encode('utf-8')).hexdigest()
-    pages = {m['tool_call_id']: m['content'] for m in request['messages']
-             if m.get('role') == 'tool' and _page(m.get('content'))}
-    if not pages:
-        return
+def _request_id(loop):
+    return next((m.get('request_id') for m in reversed(loop.messages)
+                 if m.get('role') == 'user' and m.get('request_id')), '')
+
+
+def source_delivery_checkpoint(loop, request_id=None):
+    """Index original closed requests in the existing meta checkpoint only."""
+    from data_agent.session.history import _read_meta_file, _session_dir
+    request_id = _request_id(loop) if request_id is None else request_id
+    cached = getattr(loop, '_source_delivery', None)
+    if not isinstance(cached, dict) or cached.get('request_id') != request_id:
+        value = _read_meta_file(_session_dir(loop.session_id)).get('source_delivery', {})
+        if (not isinstance(value, dict) or set(value) != {'schema', 'request_id', 'requests'}
+                or value.get('schema') != 'source_delivery_checkpoint.v1'
+                or value.get('request_id') != request_id or not isinstance(value.get('requests'), list)):
+            value = {'schema': 'source_delivery_checkpoint.v1', 'request_id': request_id, 'requests': []}
+        loop._source_delivery = deepcopy(value)
+    return deepcopy(loop._source_delivery)
+
+
+def _closed_requests(loop, request_id):
     from data_agent.config import get_config
+    state = source_delivery_checkpoint(loop, request_id)
+    root = get_config().sessions_resolved / loop.session_id
+    for reference in state['requests']:
+        try:
+            if not isinstance(reference, dict) or set(reference) != {'path', 'sha256'}:
+                continue
+            sha = reference['sha256']
+            expected = 'tool_outputs/provided_source_' + sha.removeprefix('sha256:') + '.json'
+            if reference['path'] != expected or len(sha) != 71 or not sha.startswith('sha256:'):
+                continue
+            path = root / expected
+            if not path.resolve().is_relative_to((root / 'tool_outputs').resolve()):
+                continue
+            raw = path.read_bytes()
+            if digest(raw.decode('utf-8')) != sha:
+                continue
+            proof = json.loads(raw)
+            if (proof.get('schema') == 'provided_source_request.v1' and proof.get('request_id') == request_id
+                    and proof.get('response_closed') is True and isinstance(proof.get('request', {}).get('messages'), list)):
+                yield proof['request']
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue  # no original request proof, no provided-page authority
+
+
+def provided_outputs(loop, request_id=None):
+    """Current-request transport frontier, reconstructed from original proof."""
+    import hashlib
+    request_id = _request_id(loop) if request_id is None else request_id
+    cached = getattr(loop, '_provided_tool_outputs', None)
+    if not isinstance(cached, dict) or cached.get('request_id') != request_id:
+        cached = loop._provided_tool_outputs = {'request_id': request_id, 'outputs': set()}
+    outputs = set(cached['outputs'])
+    for request in _closed_requests(loop, request_id):
+        outputs.update((m.get('tool_call_id'), hashlib.sha256(m['content'].encode('utf-8')).hexdigest())
+                       for m in request['messages'] if m.get('role') == 'tool' and isinstance(m.get('content'), str))
+    return outputs
+
+
+def record_provided(loop, frame, request):
+    """After full response/frame closure; never edit canonical messages."""
+    import hashlib
+    from data_agent.config import get_config
+    from data_agent.session.history import _read_meta_file
     from data_agent.utils.atomic_files import write_bytes_atomic
+    outputs = provided_outputs(loop, frame.request_id)
+    outputs.update((m.get('tool_call_id'), hashlib.sha256(m['content'].encode('utf-8')).hexdigest())
+                   for m in request['messages'] if m.get('role') == 'tool' and isinstance(m.get('content'), str))
+    loop._provided_tool_outputs = {'request_id': frame.request_id, 'outputs': outputs}
+    if not any(m.get('role') == 'tool' and _page(m.get('content')) for m in request['messages']):
+        return
     proof = {'schema': 'provided_source_request.v1', 'request_id': frame.request_id,
              'turn_id': frame.turn_id, 'history_digest': frame.history_digest,
              'sources_json': frame.sources_json, 'response_closed': True, 'request': request}
     raw = encode(proof).encode('utf-8')
     sha = digest(raw.decode('utf-8'))
     relative = 'tool_outputs/provided_source_' + sha.removeprefix('sha256:') + '.json'
-    path = get_config().sessions_resolved / loop.session_id / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_bytes_atomic(path, raw)
-    for message in loop.messages:
-        if message.get('role') == 'tool' and pages.get(message.get('tool_call_id')) == message.get('content'):
-            message['_source_provided'] = {'path': relative, 'sha256': sha,
-                                          'request_id': frame.request_id,
-                                          'content_sha256': digest(message['content'])}
+    root = get_config().sessions_resolved / loop.session_id
+    state = source_delivery_checkpoint(loop, frame.request_id)
+    reference = {'path': relative, 'sha256': sha}
+    if reference not in state['requests']:
+        state['requests'].append(reference)
+    try:
+        with loop._tool_lock:
+            (root / 'tool_outputs').mkdir(parents=True, exist_ok=True)
+            write_bytes_atomic(root / relative, raw)
+            meta = _read_meta_file(root)
+            if not meta and (root / 'meta.json').exists():
+                raise ValueError('Existing session metadata is unavailable')
+            write_bytes_atomic(root / 'meta.json', encode(dict(meta, source_delivery=state)).encode('utf-8'))
+            loop._source_delivery = state
+    except (OSError, ValueError, TypeError) as exc:
+        raise ContractError('source_delivery_checkpoint', '闭合请求的读取证明未能可靠保存。') from exc
 
 
 def complete_reads(loop, request_id):
-    """Validated receipts intersect actual outgoing/closed request pages.
+    """Receipt pages intersect actual outgoing or exact closed request pages.
 
-    Pending pages may be offered in the current frame. They cannot be admitted
-    until that same frame's response has closed. Compacted old pages require
-    the saved exact closed request, never a marker or execution receipt alone.
+    Pending pages belong to the outgoing frame; only that frame's validated
+    response can use them. The meta index never proves a page by itself.
     """
-    from data_agent.config import get_config
     from .facts import load_receipt_result
-    from data_agent.session.artifact_paths import resolve_reference
     roots = {r['id'] for r in loop.context.analysis_state.answer_requirements
              if r.get('source_message_ref') == request_id}
-    receipts = {r['tool_call_id']: r for r in loop.context.analysis_state.tool_receipts
-                if r['tool_name'] == 'read_file' and r.get('request_requirement_id') in roots}
+    receipts = [r for r in loop.context.analysis_state.tool_receipts
+                if r['tool_name'] == 'read_file' and r.get('request_requirement_id') in roots]
     if not receipts:
         return set()
-    actual = {m.get('tool_call_id'): m.get('content') for m in loop._provider_messages() or []
-              if m.get('role') == 'tool'}
+    pages = {}
+    requests = list(_closed_requests(loop, request_id))
+    requests.append({'messages': loop._provider_messages() or []})
+    for request in requests:
+        for message in request['messages']:
+            page = _page(message.get('content')) if message.get('role') == 'tool' else None
+            if page is not None:
+                pages.setdefault(message.get('tool_call_id'), set()).add(encode(page))
     spans = {}
-    for message in loop.messages:
-        call = message.get('tool_call_id')
-        if message.get('role') != 'tool' or call not in receipts:
-            continue
-        receipt = receipts[call]
+    for receipt in receipts:
         try:
-            _, _, result, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])
-            content = actual.get(call)
-            page = _page(content)
-            if page != result:
-                marker = message.get('_source_provided', {})
-                if marker.get('request_id') != request_id:
-                    continue
-                path = resolve_reference(marker['path'], project=get_config().project_resolved,
-                    sessions=get_config().sessions_resolved, session_id=loop.session_id)
-                raw = path.read_bytes()
-                if digest(raw.decode('utf-8')) != marker['sha256']:
-                    continue
-                proof = json.loads(raw)
-                if (proof.get('schema') != 'provided_source_request.v1' or proof.get('request_id') != request_id
-                        or proof.get('response_closed') is not True):
-                    continue
-                candidates = [m['content'] for m in proof['request']['messages']
-                              if m.get('role') == 'tool' and m.get('tool_call_id') == call]
-                if len(candidates) != 1 or digest(candidates[0]) != marker['content_sha256']:
-                    continue
-                page = _page(candidates[0])
-            if page != result or not receipt['arguments'].get('expected_sha256'):
+            candidates = pages.get(receipt['tool_call_id'], ())
+            if not candidates or not receipt['arguments'].get('expected_sha256'):
                 continue
-            if page.get('schema_version') == PAGE:
-                key = (page['path'], page['sha256'], page['scope'], page['view_sha256'])
-            elif page.get('schema_version') == 'file_page.v1':
-                key = (page['path'], page['sha256'], 'raw', '')
+            _, _, result, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])
+            if encode(result) not in candidates:
+                continue
+            if result.get('schema_version') == PAGE:
+                key = (result['path'], result['sha256'], result['scope'], result['view_sha256'])
+            elif result.get('schema_version') == 'file_page.v1':
+                key = (result['path'], result['sha256'], 'raw', '')
             else:
                 continue
-            spans.setdefault(key, []).append((page['offset'], page['end_offset'], page['total_chars']))
+            spans.setdefault(key, []).append((result['offset'], result['end_offset'], result['total_chars']))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     complete = set()
