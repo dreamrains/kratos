@@ -37,6 +37,59 @@ def css(client):
 
 
 @pytest.fixture
+def buttons_with_ancestors(html):
+    """Parse actual app HTML, preserving structural locations and bindings."""
+    from html.parser import HTMLParser
+
+    class Buttons(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack, self.buttons = [], []
+
+        def handle_starttag(self, tag, attrs):
+            node = (tag, dict(attrs))
+            if tag == 'button':
+                self.buttons.append((node[1], list(self.stack)))
+            if tag not in {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+                           'link', 'meta', 'param', 'source', 'track', 'wbr'}:
+                self.stack.append(node)
+
+        def handle_endtag(self, tag):
+            for index in range(len(self.stack) - 1, -1, -1):
+                if self.stack[index][0] == tag:
+                    del self.stack[index:]
+                    break
+
+    parsed = Buttons()
+    parsed.feed(html)
+    return parsed.buttons
+
+
+def test_rewind_dialog_action_is_bound_to_the_topbar_button(buttons_with_ancestors):
+    matches = [(attrs, ancestors) for attrs, ancestors in buttons_with_ancestors
+               if attrs.get('title') == '回退对话']
+    assert len(matches) == 1
+    attrs, ancestors = matches[0]
+    assert attrs['@click'] == 'showRewindDialog()'
+    assert attrs[':disabled'] == '!currentSessionId || turns.length === 0'
+    assert any(tag == 'header' and 'top-bar' in parent.get('class', '').split()
+               for tag, parent in ancestors)
+    assert not any('x-for' in parent for _, parent in ancestors)
+
+
+def test_message_rewind_action_uses_its_own_round_in_the_user_loop(buttons_with_ancestors):
+    matches = [(attrs, ancestors) for attrs, ancestors in buttons_with_ancestors
+               if attrs.get('title') == '编辑并重新发送']
+    assert len(matches) == 1
+    attrs, ancestors = matches[0]
+    assert attrs['@click'] == 'rewindMessage(turn.roundIndex)'
+    assert attrs['x-show'] == 'currentSessionId && !isLoading'
+    assert any(tag == 'template' and parent.get('x-for') == '(turn, idx) in turns'
+               for tag, parent in ancestors)
+    assert any(parent.get('x-show') == "turn.role === 'user'" for _, parent in ancestors)
+
+
+@pytest.fixture
 def sessions(client):
     resp = client.get("/api/sessions")
     return resp.get_json()

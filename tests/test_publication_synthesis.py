@@ -343,6 +343,27 @@ def test_unqualified_provenance_assertions_require_evidence(text,engine):
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
 
+@pytest.mark.parametrize('text', [
+    '该数据是测试数据。',
+    '该样本由机器生成。',
+    '这是合成数据。',
+    '这个文件是人工构造的。',
+    '这些记录并非真实账本。',
+    '该文件是单一取值的样例数据。',
+    '数据来源分类：占位数据。',
+    '当前交付的这份文件属于测试数据。',
+])
+def test_fixed_provenance_rejection_preserves_eight_original_inputs_and_host_facts(text, engine):
+    # The eight distinct original inputs remain. A supplied reject tests the
+    # host's local disposition only, not natural provenance classification.
+    loop, _ = _python_result(engine, {'amount': 10, 'rows': 7})
+    host = snapshot_for_turn(loop)
+    answer, calls = _open_answer(host, text, 'reject')
+    assert len(calls) == 1 and calls[0]['parts'][0]['text'] == text
+    assert text not in answer['body']
+    assert answer['source_snapshot']['claims'] == host.as_dict()['claims']
+
+
 @pytest.mark.parametrize("text", [
     "需确认该数据是否为测试数据。",
     "尚不清楚该样本是否由机器生成。",

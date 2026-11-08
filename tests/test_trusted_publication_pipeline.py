@@ -205,6 +205,41 @@ def test_one_fact_cannot_answer_two_independent_metric_requirements():
     assert next(t for t in answer["render_trace"] if t["part_id"] == "gap:cost")["reason"] == "成本数据未提供"
 
 
+@pytest.mark.parametrize('neighboring_income', [False, True], ids=['keyword_only', 'adjacent_other_metric'])
+def test_metric_keyword_and_adjacent_foreign_value_cannot_close_uncomputed_result(neighboring_income):
+    # Fixed acceptance exercises host settlement, not natural audit semantics.
+    snap = snapshot(claims=[claim('income', 100)], requirements=[
+        requirement('收入', claims=['income']),
+        requirement('复购率', purposes=['interpretation'],
+                    gap={'status': 'not_computed', 'reason': '复购率没有当前计算结果'}),
+    ])
+    parts = [text_part('复购率', 'interpretation')]
+    if neighboring_income:
+        parts.append({'kind': 'claim', 'ref': 'income'})
+    raw = json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [
+        {'requirement_ids': ['收入'], 'parts': [{'kind': 'claim', 'ref': 'income'}]},
+        {'requirement_ids': ['复购率'], 'parts': parts},
+    ]}, ensure_ascii=False)
+    calls = []
+
+    def audit(request):
+        calls.append(request)
+        return accept_all(request)
+
+    answer = publish(snap, raw, audit)
+    assert len(calls) == 1
+    assert outcomes(answer)['收入']['status'] == 'answered'
+    assert outcomes(answer)['复购率']['status'] == 'partial'
+    assert '复购率没有当前计算结果' in outcomes(answer)['复购率']['reason']
+    assert any(t['kind'] == 'text' and t['disposition'] == 'accepted'
+               and t['requirement_ids'] == ['复购率'] for t in answer['render_trace'])
+    income_traces = [t for t in answer['render_trace']
+                     if t['kind'] == 'claim' and t['ref'] == 'income' and t['disposition'] == 'accepted']
+    assert income_traces and all(t['requirement_ids'] == ['收入'] for t in income_traces)
+    assert bool([i for i in answer['issues'] if i['code'] == 'unbound_deliverable_ref']) == neighboring_income
+    assert '100' in answer['body'] and '复购率' in answer['body']
+
+
 def test_nine_requirements_keep_eight_answers_and_one_precise_gap():
     facts = [claim("metric" + str(i), i) for i in range(8)]
     reqs = [requirement("r" + str(i), claims=[c["id"]]) for i,c in enumerate(facts)]
