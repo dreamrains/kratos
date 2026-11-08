@@ -103,6 +103,9 @@ def test_current_offer_example_uses_real_quantity_slots_and_sanitizes_schema_rea
     assert json.loads(with_noop.as_dict()['submission_trace']['raw_arguments']) == padded
     marker = 'Traceback (most recent call last): private-original-payload'
     broken = {'content':[{'purpose':'interpretation','runs':{'program_arithmetic':{'runs':[{'text':marker}]}}}]}
+    # Exercise exhausted-allowance retention; normal one-shot feedback has a
+    # separate AgentLoop witness in test_n2_responsibility_repair.
+    loop._turn_finalization_recovery_used = True
     rejected = prepare_terminal_draft(loop, _submission(frame, broken))
     issue, = [i for i in rejected.as_dict()['issues'] if i['code']=='typed_terminal_schema']
     assert issue['path'][:2] == ['content',0]
@@ -131,6 +134,7 @@ def test_terminal_ref_must_be_in_actual_offer_even_when_claim_is_visible(engine,
     del view['answer_references'][ref]
     narrowed = replace(frame, view_json=encode(view))
     monkeypatch.setattr(loop, '_active_request_frame', narrowed)
+    loop._turn_finalization_recovery_used = True
     rejected = prepare_terminal_draft(loop, _submission(narrowed, payload)).as_dict()
     issue, = rejected['issues']
     assert issue['code'] == 'answer_reference_foreign' and issue['submitted_part'] == payload['content'][0]
@@ -265,6 +269,7 @@ def test_terminal_prose_placement_preserves_products_source_and_original_obligat
     payload={'products':chosen,'content':[
         {'purpose':'interpretation','text':'图表前的原范围说明。','position':'inline' if invalid_position else 'before_products'},
         {'purpose':'limitation','text':'产品后的原限制。','position':'after_products'}]}
+    loop._turn_finalization_recovery_used = invalid_position
     draft=prepare_terminal_draft(loop,_submission(frame,payload)).as_dict()
     parts=[p for section in draft['sections'] for p in section['parts']]
     product_positions=[i for i,p in enumerate(parts) if p['kind'] in {'claim','artifact','effect'}]

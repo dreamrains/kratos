@@ -493,6 +493,8 @@ def _chart_error(
     *,
     error_code: str = "chart_validation",
     recovery_options: list[dict[str, str]] | None = None,
+    correct_proposal: bool = False,
+    path: tuple[str, ...] = (),
 ) -> str:
     return json.dumps({
         "error": message,
@@ -500,6 +502,8 @@ def _chart_error(
         "error_code": error_code,
         "validation_warnings": warnings,
         "recovery_options": recovery_options or [],
+        **({"code": error_code, "phase": "proposal", "fault_scope": "call",
+            "recoverability": "correct_proposal", "path": list(path)} if correct_proposal else {}),
     }, ensure_ascii=False)
 
 
@@ -1040,6 +1044,24 @@ def create_chart(
     if df is None:
         return "Error: 没有可用数据。请先加载数据或提供 data_json。"
 
+    correctable_evidence_input = False
+    if isinstance(purpose, str) and purpose.strip().lower() in {'evidence', 'insight'} and not _parsed_evidence_ids(evidence_ids):
+        from data_agent.agent.publication.contracts import ContractError
+        from data_agent.agent.publication.turns import current_turn_owner
+        try:
+            loop, frame = current_turn_owner()
+        except ContractError:
+            pass  # No actual request frame: retain the original direct-call stop.
+        else:
+            # Outside the chart renderer's generic exception handler: actual
+            # identity/permission/admission failures keep their typed stop.
+            frame.validate_admission(loop)
+            pinned = json.loads(frame.admitted_sources(loop)).get(data_name)
+            current = workspace.get_data_identity(data_name) if data_name else None
+            if data_name and (not pinned or pinned != current):
+                raise ContractError('stale_chart_source', '缺票提案的当前来源身份与实际请求不一致。')
+            correctable_evidence_input = bool(pinned and pinned == current)
+
     try:
         df, x_col, labels, metadata, validation_error = _chart_input_spec(df, locals(), data_name)
         if validation_error:
@@ -1081,9 +1103,15 @@ def create_chart(
                     and scale_mode == 'raw' and chart_type in {'bar','line'}):
                 metadata['evidence_ids'] = _host_comparison_chart_evidence(data_name,x_col,y_col,df)
             if normalized_purpose in {"evidence", "insight"} and not metadata["evidence_ids"]:
+                # This branch precedes every chart write. Only a registered,
+                # current input identity grants proposal correction; inline or
+                # unidentifiable input retains the original turn-stop guard.
                 return _chart_error(
                     "purpose 'evidence' or 'insight' requires evidence_ids",
                     ["missing evidence_ids for evidence-backed chart"],
+                    error_code="chart_evidence_required" if correctable_evidence_input else "chart_validation",
+                    correct_proposal=correctable_evidence_input,
+                    path=("evidence_ids",),
                 )
             if normalized_purpose in {"evidence", "insight"} and not data_name:
                 return _chart_error(

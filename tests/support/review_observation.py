@@ -48,7 +48,7 @@ def observed_turn(loop, *args, **kwargs):
         return loop.run_turn_structured(*args, **kwargs)
 
 
-def read_selected_answer(author, messages, view, slot, tools):
+def read_selected_answer(author, messages, view, slot, tools, *, page_batch=2):
     """Explicit fixed primary author: read one offered original through read_file.
 
     All bytes arrive in normal tool messages. No state, filesystem or private
@@ -85,7 +85,8 @@ def read_selected_answer(author, messages, view, slot, tools):
     total=next(iter(pages.values()))['total_chars'] if pages else 2000
     # The producer still executes every bounded page, sequentially, with the
     # ordinary request/permission/physical budget. No hidden local read.
-    offsets=list(range(end,total,2000))[:2]
+    assert type(page_batch) is int and 1 <= page_batch <= 48
+    offsets=list(range(end,total,2000))[:page_batch]
     assert 0<len(offsets)<=48,'Original read exceeds the existing finite fixture budget.'
     calls=[]
     for offset in offsets:

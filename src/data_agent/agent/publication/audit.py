@@ -7,7 +7,7 @@ from .contracts import ContractError, digest, encode, fields, strict_loads, text
 # Host-owned runtime version, never negotiated from a model response. Older
 # captured tuples can be evaluated statelessly for read-only diagnosis; their
 # digest cannot bind the current publisher's request.
-AUDIT_REQUEST_SCHEMA = "publication_audit_request.v12"
+AUDIT_REQUEST_SCHEMA = "publication_audit_request.v13"
 MAX_AUDIT_BYTES = 64_000  # Response parser bound; request capacity is enforced by LLMClient.
 MAX_REASON_CHARS = 500
 AUDIT_CHANNEL = 'submit_review'
@@ -53,8 +53,7 @@ def coverage_slots(request):
 
 def decision_slots(request):
     if '_review_decisions' in request:return request['_review_decisions']
-    return {'part_'+str(i):p for i,p in enumerate(request['parts'])
-            if p.get('kind')!='request' or p.get('_duty_review')}
+    return {'part_'+str(i):p for i,p in enumerate(request['parts'])}
 
 
 def reference_slots(request):
@@ -96,15 +95,6 @@ def require_obligation_checks(request, part, decision, parts, decisions):
                           < row['source']['end'] <= end]
                 if any(row['kind'] != 'explanation' for row in scoped):
                     raise ContractError('audit_obligation_origin', '原解释或建议不能重分类为计算或执行。')
-                accepted_purposes = {parts[ref].get('purpose') for row in scoped
-                                     for ref in row['support_refs'] if ref in parts
-                                     and decisions[ref]['disposition'] == 'accept'}
-                if part.get('_duty_review') and decisions[part['part_id']]['disposition'] == 'accept':
-                    # This exact original duty was submitted instead of new
-                    # prose. Its vote still needs real product support below.
-                    accepted_purposes.update(span.get('purposes', ()))
-                if not set(span.get('purposes', ())) <= accepted_purposes:
-                    raise ContractError('audit_obligation_support', '原解释或建议缺少实际保留的对应正文。')
     for check in checks:
         if check['source']['start'] >= check['source']['end']:
             raise ContractError('audit_obligation_source', '原义务必须定位非空原文区间。')
@@ -216,6 +206,9 @@ def review_parts(request, auditor):
     try:
         if request.get('schema') != AUDIT_REQUEST_SCHEMA or request.get('wire_protocol') != PROTOCOL:
             raise ContractError('audit_request_version', '正式审核仅接收当前段裁决请求。')
+        if {p['part_id'] for p in request['parts'] if p['kind'] == 'request'} != {
+                row['part_id'] for row in request.get('_request_units', ())}:
+            raise ContractError('audit_request_units', '原问没有本次宿主固定的响应单元。')
         response = auditor(deepcopy(request))
         if not isinstance(response, AuditSubmission):
             raise ContractError('typed_audit_required', '审核返回不是本次通道的宿主绑定。')
@@ -258,17 +251,10 @@ def review_parts(request, auditor):
         result[pid]['evidence_refs'] = [ref for ref in result[pid]['evidence_refs']
             if ref not in parts or result[ref]['disposition'] == 'accept']
         support = set(result[pid]['evidence_refs']) & set(part.get('support_refs', []))
-        owners = [r for r in request['requirements'] if r['id'] in part['requirement_ids']]
-        turns = {r.get('source_turn') for r in owners}
-        required = [r for r in request['requirements'] if not r.get('withdrawn')
-                    and (r['id'] in part['requirement_ids'] or part['kind']=='constraint'
-                         and r.get('source_turn') in turns)]
-        missing = any(not any(ref in parts and parts[ref].get('purpose') == purpose
-                      and r['id'] in parts[ref]['requirement_ids'] for ref in support)
-                      for r in required for purpose in r.get('open_purposes', ()))
-        if not support or missing or any(ref in parts and result[ref]['disposition'] != 'accept' for ref in support):
+        if not support or any(ref in parts and result[ref]['disposition'] != 'accept' for ref in support):
             result[pid] = _failed(fallback[pid], ContractError('audit_support', '整体约束缺少实际保留的正文或产品。'), ['decisions', pid])
             seen.discard(pid)
+    request['_review_malformed'] = bool(malformed)
     settled = settle_reviewed_duties(request, result, parts)
     result.update(settled)
     seen.difference_update(settled)
@@ -277,7 +263,8 @@ def review_parts(request, auditor):
         result[next(iter(result))]['issues'] = malformed
     # The typed response arrived; local proof/compilation rejection is an
     # incomplete review, not an unavailable transport. It never grants accept.
-    return result, ('reviewed' if len(seen) == len(parts) and not malformed else 'incomplete')
+    mandatory = {pid for pid, part in parts.items() if not part.get('projection_product')}
+    return result, ('reviewed' if mandatory <= seen and not malformed else 'incomplete')
 
 
 def _admit_segment(request, part, row):

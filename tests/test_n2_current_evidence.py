@@ -268,6 +268,16 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
                 if start is not None:
                     charts, self.actions = self.actions[start:], self.actions[:start]
             response = super().chat(messages, system=system, **kwargs)
+            for call in response.tool_calls:
+                if call.name == 'start_analysis':
+                    offered = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                    call.arguments['response_projection'] = {
+                        'source_ref': offered['request_source']['message_ref'],
+                        'results': [entry for name in names for entry in (
+                            {'kind':'table', 'scope': {'datasets':[name], 'metrics':['amount'], 'parameters': {
+                                'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02',
+                                'comparison_output':'comparison'}}},
+                            {'kind':'chart', 'scope': {'datasets':[name], 'metrics':['amount'], 'parameters': {'chart_type':'bar'}}})]}
             # Evidence selection belongs to the production host. The fixed
             # author no longer fills this missing responsibility for it.
             self.actions.extend(charts)
@@ -305,7 +315,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     reference = deepcopy(state.accepted_answers[-1])
     old = read_answer(loop.session_id, reference)
     assert all(r['status']=='answered' for r in old['requirement_outcomes']), old['issues']
-    assert old['audit_status']=='not_applicable' and not first.audit_requests
+    assert old['audit_status']=='reviewed' and len(first.audit_requests)==1
     assert compacted_search and len(old['artifact_refs']) == 6
     assert {a['id']: a['sha256'] for a in running_charts} == {a['id']: a['sha256'] for a in old['artifact_refs']}
     chart_searches = [r for r in state.tool_receipts if r['tool_name']=='tool_search'
@@ -378,6 +388,9 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             return super().chat(messages, system=system, **kwargs)
 
     follow = CoveredFollowup()
+    # This original bare continuation asks for no newly authored explanation.
+    # Keep the exact-AA readback witness separate from new-prose once-review.
+    follow.terminal_content = []
     loop.client = loop.auxiliary_llm_client = follow
     loop.run_turn_structured(matrix['prompts'][1])
     latest = read_answer(loop.session_id, state.accepted_answers[-1])

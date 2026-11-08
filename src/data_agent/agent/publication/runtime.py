@@ -461,15 +461,29 @@ def business_answer_baselines(origins, business_id):
 
 
 def _host_settlement_current(requirement, answer, trace):
-    from .presentation_scope import mechanical_settlements
+    """Read-only validation of the exact stored AA's mechanical proof.
+
+    Never reclassify an old original request with the current prose policy.
+    Callers still fresh-check canonical AA identity, sources, methods and
+    products. Changed duties cannot inherit this historical-only authority.
+    """
+    checks = trace.get('host_obligation_checks')
+    if not checks or trace.get('disposition') != 'accepted' or trace.get('kind') != 'request':
+        return False
+    original = requirement.get('source_request', '')
     selected = {row['ref'] for row in answer['render_trace']
         if row['kind'] in {'claim', 'artifact', 'effect'} and row['disposition'] == 'accepted'
         and requirement['id'] in row['requirement_ids'] and row.get('rendered_text')}
     selected.update(ref for refs in requirement.get('prior_delivery', {}).get('products', {}).values() for ref in refs)
-    snapshot = answer['source_snapshot']
-    checks, remaining = mechanical_settlements(requirement, snapshot['claims'], selected,
-                                               artifacts=snapshot['artifacts'], effects=snapshot['effects'])
-    return bool(checks) and not remaining and checks == trace.get('host_obligation_checks')
+    cursor = 0
+    for check in sorted(checks, key=lambda row: row['source']['start']):
+        start, end = check['source']['start'], check['source']['end']
+        if (type(start) is not int or type(end) is not int or not cursor <= start < end <= len(original)
+                or original[cursor:start].strip() or check.get('outcome') != 'satisfied'
+                or not check.get('support_refs') or not set(check['support_refs']) <= selected):
+            return False
+        cursor = end
+    return not original[cursor:].strip() and checks == trace.get('obligation_checks')
 
 
 def _inherit_completed_requirements(loop, get_origins, projected, *, request_id, canonical_products):
@@ -1177,7 +1191,7 @@ def publication_prompt(loop, *, base_prompt=""):
 选择实际提供的业务工具并给出其真实参数；宿主在执行前登记正式步骤，返回真实结果、来源与限制。工具发现不授予执行权限。
 描述、比较、拟合和制图的正式结果由原问及有效修订确定展示范围，再用真实回执证明产出。研究备注只用于用户需要的记录或实际竞争假设；同一个计算结果无需另登记一次才能交付。
 完成计算后调用submit_answer提交终稿，解释、限制和条件建议放入content的原purpose/text项；直接散文不会进入审核、保存或正式答案。rewrite_answer选择本次answer_slots提供的source_answer、audience和scope。同一响应只提交一个终稿，不与执行工具混批。
-原问已明确的产品由宿主直接交付，无需在submit_answer.products重新选择；其他合法可选产品才用槽位补选。槽位可见不等于已发表，content复述结果不能替代产品交付。额外完整产品保留工作台。纯咨询、合法未知或无合格产品仍可省略并给有用说明，原必需结果未取得仍保留缺口。不得造槽、自动全选或放宽来源/版本/方法/范围。rewrite_answer保留所选原答案实际交付的产品。
+只有product_slots中included_by_default=true的产品由宿主按真实确认或本次响应投影及实际回执直接交付；其他需要展示的合法产品须在submit_answer.products显式选择。原问词语不自动产生默认选择。槽位可见不等于已发表，content复述结果不能替代产品交付。额外完整产品保留工作台。纯咨询、合法未知或无合格产品仍可省略并给有用说明，原必需结果未取得仍保留缺口。不得造槽、自动全选或放宽来源/版本/方法/范围。rewrite_answer保留所选原答案实际交付的产品。
 展示选择不改变原请求义务、必要效果或完成标准。解释和条件建议沿原一次审核；保持单位、范围和证据强度，建议不表示已经执行。无需生成内部ID、SHA或revision。
 </accepted_answer_contract>
 """
@@ -1350,13 +1364,17 @@ def publication_prompt(loop, *, base_prompt=""):
         '可独立交付的背景解释与建议分段，建议保留完整AND、触发和停止条件。'
         '用户给出的未来行动规则按原条件交付，说明实际观察边界；尚未观察的条件不能当作已满足，也不登记为现在必做的新窗口计算。'
         '如果歧义只影响后续行动是否触发，先交付可独立核定的结果并保留原条件，不把它升级成整问确认。'
-        '默认发表的整表/图会按来源直接写入正式正文，无需再次选择或逐项改写为摘要；其他产品用products或product节点补选。'
+        'included_by_default=true的整表/图按原绑定交付；其他需展示产品用products或product节点明确选择，不从原问词语补选或自动全选。'
         '数量省略display_styles表示仅raw；省略expression_operations表示raw、negate、abs。目录只说明编译器允许的显示和运算；'
         '无percent时保原始值或合法无量纲比率，不能仅凭列名、0到1的范围或value_scale推断实际比例尺度。'
         '假设显示必须用hypothetical及本段完整assumption，不得当实际单位或已验证预测。'
         '自然text用于解释、限制和完整条件，不重复抄录已交付事实。审核只判断新增解释、建议和原问剩余义务。'
-        '若给出remaining_answer_obligations，宿主已根据实际产品结算其它原文范围；只写所列未决解释，'
+        '若给出remaining_answer_obligations，它们是尚未闭合的原文；不能假定全是解释，按完整原问保留必要结果、操作及开放内容，'
         '同一义务只交付一次。保留完整条件和反例边界，无需另写事实摘要。')
+    context['model_view_instruction'] += (
+        ' start_analysis/continue_analysis可同时用response_projection给完整原问source_ref及明确kind/scope展示提议；'
+        '提议不确认必要范围、不改变原问或权限。省略时不按词语自动选默认产品，须显式选择实际需要的products。'
+        '需要保原句时可用text配literal_references，每项含Unicode的start/end和value引用；不提交host_bindings。')
     quantity_example = next((key for key,row in context['answer_references'].items()
         if row['kind'] == 'quantity' and row.get('path') == []), None)
     if quantity_example is not None:
@@ -1369,6 +1387,15 @@ def publication_prompt(loop, *, base_prompt=""):
     if context['product_slots'] != full_product_slots:
         context['model_view_instruction'] += (
             ' product_slots带claim_metadata=true时，scope/limitations由同ref的claims行和catalog_context提供；target仍供直接识别方法和指标。')
+    from .answer_references import compact_reference_roles
+    from .turns import compact_request_context
+    compact_reference_roles(context)
+    compact_request_context(context, source)
+    context['model_view_schema'] = 'publication_model_view.v2'
+    context['model_view_instruction'] += (
+        ' request_source仅完整message_ref的span有text，其余span按start/end从完整原问精确取原文；全部ref仍可用。'
+        'answer_request.source_ref及原问字段中的{source_ref:...}均指该完整原问，不缩小回答分母。'
+        'answer_references的role_ref为reference_roles零基索引，精确代替producer_role；路径、原值、单位和方法能力未删。')
     # Check the final actual view, including uploads, exact baselines and slots.
     # A capacity gap cannot erase verified products or approve unread prose.
     if not context.get('model_view_issue') and measure(context)>policy.input_allowance:
@@ -1381,8 +1408,10 @@ def publication_prompt(loop, *, base_prompt=""):
         context['claims']=[]
         context['product_slots']=full_product_slots
         context['answer_references']={}
+        context.pop('reference_roles', None)
         context.pop('catalog_context',None)
-        context['model_view_instruction']='容量不足；可用product_slots选择原已核产品，开放解释本轮未核。原必要义务不变，不得宣称全部完成。'
+        context['model_view_instruction']='容量不足；可用product_slots选择原已核产品，开放解释本轮未核。原必要义务不变，不得宣称全部完成。request_source完整message_ref的span保text，其余span按start/end取同一完整原问；answer_request.source_ref指该完整原问。'
+        compact_request_context(context, source)
     loop._publication_model_view_issue=context.get('model_view_issue')
     loop._publication_request_view = context
     loop._publication_terminal_products = {**available, 'baseline_views': baseline_views,
@@ -1688,6 +1717,43 @@ def _publish(loop,raw):
     if rejected or loop._accepted_answer["issues"]:
         _archive_candidate(loop,snapshot,raw.encoded if isinstance(raw,PreparedDraft) else raw,loop._accepted_answer["issues"]+rejected)
     return loop._accepted_answer["body"],None
+
+
+def retain_repair_draft(loop, code):
+    """Known pre-dispatch capacity refusal: revalidate and retain, never retry.
+
+    This is the original submitted draft, not a manufactured model response.
+    No across-request proof survives and no semantic call is attempted.
+    """
+    pending = getattr(loop, '_terminal_repair', None)
+    if pending is None or loop._interrupt_event.is_set():
+        return None
+    from .turns import request_source_view
+    source = request_source_view(loop)
+    frozen = pending['frame']
+    goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
+    if (source['request_id'] != frozen['request_id'] or loop._publication_turn_id != frozen['turn_id']
+            or encode(loop.context.workspace._publication_source_identities()) != frozen['sources_json']
+            or encode(goals) != frozen['goals_json']
+            or encode(getattr(loop, '_effective_rule_context', {})) != frozen['rules_json']):
+        raise ContractError('stale_terminal_repair', '预算阻断后原问、来源、权限或范围已变化，不能复用旧草案。')
+    fresh = snapshot_for_turn(loop)
+    saved = pending.get('prepared')
+    if saved:
+        current = fresh.as_dict()
+        if {k:v for k,v in current.items() if k != 'history_revision'} != {
+                k:v for k,v in saved['snapshot'].items() if k != 'history_revision'}:
+            raise ContractError('stale_terminal_repair', '预算阻断后产品或提交围栏已变化。')
+        document = strict_loads(saved['encoded'])
+    else:
+        document = {'schema': SCHEMA, 'sections': [], 'issues': [],
+            'submission_trace': {'raw_arguments': pending['raw_arguments'], 'initial_issues': pending['issues']}}
+    issue = {'code': code, 'reason': '修复请求在派发前因容量额度拒绝；已核结果保留，开放内容和原问完成未核。'}
+    document['submission_trace']['repair_capacity_refusal'] = issue
+    loop._publication_service = PublicationService(fresh, auditor=None, model_view_issue=issue,
+        rule_context=getattr(loop, '_publication_rule_context', {}))
+    body, _ = publish(loop, PreparedDraft(encode(document), fresh.digest, snapshot=fresh))
+    return body
 
 
 def read_answer(session_id,reference):

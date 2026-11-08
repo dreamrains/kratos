@@ -35,7 +35,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     must observe the real pre/guard/post checkpoints, without setup reads.
     """
     from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.publication.turns import RequestFrame,ensure_request_root,request_source_view
+    from data_agent.agent.publication.turns import RequestFrame,ensure_request_root,request_source_view,public_request_source
     from data_agent.session.history import save_session
     from data_agent.tools.registry import tool_search
     import json
@@ -75,6 +75,11 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
         turn = loop.context.turn_state
         turn.discovered_tools = list(dict.fromkeys([*turn.discovered_tools, *discovered]))
     loop._publication_request_source=request_source_view(loop)
+    # This is explicitly a kernel frame, not an SDK witness. Supply the same
+    # complete public source DTO without refreshing guarded task/data scope.
+    loop._publication_request_view = {**getattr(loop, '_publication_request_view', {}),
+        'model_view_schema': 'publication_model_view.v2',
+        'request_source': public_request_source(loop._publication_request_source)}
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
     loop._active_request_frame=frame
     return frame

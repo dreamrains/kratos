@@ -427,7 +427,7 @@ def claim_text(claim, *, context=(), include_context=True):
         return _cell(claim["label"])+"："+_cell(_declared_curve_number(claim["value"],scale))+("；"+"；".join(_cell(x) for x in claim["limitations"]) if include_context else "")
     table = _business_table(claim, context)
     if table is not None:
-        details = [claim["scope"]["dataset"], claim["scope"]["population"], "单位未知" if claim["unit"] is None else claim["unit"]] + claim["limitations"]
+        details = [_scope_caption(claim, context), "单位未知" if claim["unit"] is None else claim["unit"]] + claim["limitations"]
         common_count = len(details)
         if source_unit:details.append("核定源单位："+source_unit["units"][0])
         multiple=target.get("source_unit_proofs")

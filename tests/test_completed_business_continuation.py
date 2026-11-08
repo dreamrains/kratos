@@ -130,7 +130,10 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     assert len(model.audit_requests) == 1
     completion = model.main_views[-1]['business_completion']
     assert completion['business_requirement_id']==owner and completion['prior_requirements_complete'] is True
-    assert completion['requires_current_review']==[] and completion['current_request']==current
+    from data_agent.agent.publication.turns import answer_request_text
+    assert completion['requires_current_review']==[]
+    assert completion['current_request']=={'source_ref': model.main_views[-1]['request_source']['message_ref']}
+    assert answer_request_text(model.main_views[-1])==current
     assert any(r['requirement_id']==owner and r['answer_id']==old['answer_id'] for r in completion['inherited_prior'])
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
     (tmp_path/'continuation-original.json').write_text(json.dumps({'original':old,'current':current,'main_views':model.main_views,'host_reviews':model.host_review_requests,'model_reviews':model.audit_requests,'answer':latest},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -282,7 +285,7 @@ def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
 class ExactContinuationRewrite(_NativeProductModel):
     def __init__(self, answer):
         super().__init__('', None, None, None, [], expected_root_kind='presentation',
-            authorization_permissions='none')
+            authorization_permissions=('tool_search','read_file'))
         self.answer = answer
 
     def chat(self, messages, system='', tools=None, **kwargs):
@@ -293,9 +296,26 @@ class ExactContinuationRewrite(_NativeProductModel):
         view = json.loads(system.split(marker,1)[1])
         slots = [slot for slot, aid in view['answer_slots'].items() if aid == self.answer['answer_id']]
         assert len(slots) == 1
+        # The scalar's source is the exact original completion anchor, not the
+        # later presentation object that includes prior file-read products.
+        anchors = {row['answer_id'] for row in view['reusable_answers']
+                   if row['original_requests'] == ['请报告 orders 的 amount 合计，并保留原来源。']}
+        anchor_slot, = [slot for slot, aid in view['answer_slots'].items() if aid in anchors]
+        response, original = read_selected_answer(self, messages, view, anchor_slot, tools, page_batch=48)
+        if response:
+            return response
+        sum_ids = {row['id'] for row in original['source_snapshot']['claims']
+                   if row['target'].get('statistic') == 'sum' and row['target'].get('metric') == 'amount'}
+        ref, = [key for key, row in view['answer_references'].items()
+                if row.get('claim_id') in sum_ids and row.get('path') == []]
+        assert view['answer_references'][ref]['value'] == 180
+        text = self.answer['body']  # Finite authored original prose, never proof authority.
+        assert text.count('180') == 1
+        start = text.index('180')
         return Response(tool_calls=[ToolCall('rewrite_exact_continuation','rewrite_answer',{
             'source_answer':slots[0], 'audience':'plain', 'scope':'turn',
-            'content':[{'purpose':'interpretation','text':self.answer['body']}]
+            'content':[{'purpose':'interpretation','text':text,
+                        'literal_references':[{'start':start,'end':start+3,'value':{'ref':ref}}]}]
         })])
 
 
@@ -315,9 +335,9 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
         assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
     model = ExactContinuationRewrite(answer)
     loop.client = loop.auxiliary_llm_client = model
-    observed_turn(loop,'仅将刚才的复述按原口径重新表述，不新增计算。')
+    result = observed_turn(loop,'仅将刚才的复述按原口径重新表述，不新增计算。')
     rewritten = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
-    assert rewritten['answer_id'] != answer['answer_id'] and len(model.audit_requests)==1
+    assert rewritten['answer_id'] != answer['answer_id'] and len(model.audit_requests)==1, result
     anchors.append(next(r for r in rewritten['source_snapshot']['requirements'] if r['id']==owner)['inherited_answer'])
     assert all(anchor == anchors[0] and anchor['answer_ref']==reference for anchor in anchors)
     assert all(o['status']=='answered' for o in rewritten['requirement_outcomes']), rewritten['requirement_outcomes']
@@ -425,7 +445,8 @@ def completed_confirmed_original(engine, monkeypatch):
     assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered', result
     assert requirement['required_delivery_contracts'] == [{'id':requirement['necessary_scope']['results'][0]['need_id'],
         'requirement_id':owner,'kind':'measurement','label':'orders 全表 amount 合计','scope':scope}]
-    assert requirement['claim_ids'] and answer['audit_status']=='reviewed'
+    assert requirement['claim_ids'] and answer['audit_status']=='not_applicable'
+    assert not model.audit_requests, 'A real confirmed closed scope is mechanically settled, without a semantic call.'
     original_bytes = (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
     return owner, reference, answer, original_bytes, record
 

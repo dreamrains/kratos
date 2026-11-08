@@ -92,7 +92,7 @@ def quantity_atoms(request, part):
         for span in spans)]
 
 
-def compile_correction(request, part, runs, *, retained=None, bind_literals=None):
+def compile_correction(request, part, runs, *, retained=None):
     """A correction may use verified references without choosing new products."""
     from .answer_references import (compile_runs, part_reference_catalog, selected_inline_claim_refs,
                                     validate_host_bindings)
@@ -103,8 +103,6 @@ def compile_correction(request, part, runs, *, retained=None, bind_literals=None
         raise ContractError('audit_correction', '纠偏须给出实际变化的非空正文。')
     corrected = {**part, 'text': compiled['text'], 'host_bindings': compiled['host_bindings']}
     corrected.pop('text_origin', None)
-    if bind_literals is not None:
-        corrected = bind_literals(request, corrected)
     validate_host_bindings(request, corrected)
     if quantity_atoms(request, corrected):
         raise ContractError('audit_correction_quantity', '纠偏中的实际数量须用当前已核引用。')

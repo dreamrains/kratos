@@ -210,6 +210,8 @@ def operation_spec(action,arguments):
         bound=inspect.signature(tool.func).bind(**arguments);bound.apply_defaults()
     except TypeError as exc:raise ContractError("operation_arguments",str(exc)) from exc
     args=dict(bound.arguments)
+    if action in {'start_analysis', 'continue_analysis'} and args.get('response_projection') is None:
+        args.pop('response_projection', None)  # Preserve exact historical no-proposal identities.
     if action in CONVERSATION_OPERATIONS and args.get("reply_target")=="conversation":
         args.pop("reply_target")  # Preserve historical normalized operation identities.
     if not operation_requested(action,args):raise ContractError("operation_arguments","TopN 操作交付须指定 save_as 新对象。")

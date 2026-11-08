@@ -1104,7 +1104,21 @@ class ScriptedClient:
             elif scenario=='M06' and number==3:new_sources=['m06_promo']
             if new_sources:
                 index=1 if actions and actions[0][0] in {'load_data','reload_data'} else 0
-                actions.insert(index,('start_analysis',{'datasets':new_sources}))
+                arguments = {'datasets':new_sources}
+                # Finite author choices from the original scenario, never a
+                # host keyword classifier or a proof/completion declaration.
+                projected = []
+                if scenario == 'M01' and number == 3:
+                    projected = [
+                        {'kind':'measurement','scope':{'datasets':['M01-sales'],'quantity':'rows'}},
+                        {'kind':'measurement','scope':{'datasets':['M01-sales'],'metrics':['amount'],'quantity':'sum'}}]
+                elif scenario == 'M01' and number == 4:
+                    projected = [{'kind':'table','scope':{'datasets':['M01-action'],
+                        'metrics':['amount','campaign_cost','net_contribution','orders'],
+                        'parameters':{'comparison_output':'comparison'}}}]
+                if projected:
+                    arguments['response_projection'] = {'source_ref':view['request_source']['message_ref'], 'results':projected}
+                actions.insert(index,('start_analysis',arguments))
             queues[key]=actions
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1
         self.trace.append('s2_native_decision',scenario=scenario,number=number,step=self._rounds[marker])

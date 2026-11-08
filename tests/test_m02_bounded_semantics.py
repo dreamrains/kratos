@@ -132,6 +132,14 @@ def test_new_read_only_observers_reach_all_old_families_and_scope_rows():
 
 @pytest.mark.parametrize('confirmed',[False,True])
 def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_export(engine,confirmed):
+    _m02_normal_http(engine, confirmed)
+
+
+def test_m02_unexpected_numeric_admission_rejection_keeps_products_but_not_request_completion(engine):
+    _m02_normal_http(engine, False, challenge_numeric_admission=True)
+
+
+def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_export
     from tests.test_web_upload_binding import _upload
@@ -153,7 +161,7 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_expor
     class Main(_NativeProductModel):
         def chat(self, messages, system='', **kwargs):
             response = super().chat(messages, system=system, **kwargs)
-            if confirmed and response.tool_calls and response.tool_calls[0].name == 'submit_answer':
+            if response.tool_calls and response.tool_calls[0].name == 'submit_answer':
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 refs = view['answer_references']
                 first, = [key for key, row in refs.items()
@@ -163,10 +171,18 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_expor
                 assert refs[first]['value'] == .55 and refs[last]['value'] == .10
                 assert refs[first]['claim_id'] == refs[last]['claim_id']
                 part = response.tool_calls[0].arguments['content'][0]
-                part.pop('text')
-                part['runs'] = [{'text':GOOD_RATIO + '\nD7比D1降低'},
-                    {'expression':{'op':'percentage_point_change','inputs':[{'ref':last},{'ref':first}]},
-                     'display':{'style':'percentage_points','decimals':0}}, {'text':'。'}]
+                if confirmed:
+                    part.pop('text')
+                    part['runs'] = [{'text':'D7/D1约为'},
+                        {'expression':{'op':'ratio','inputs':[{'ref':last},{'ref':first}]},
+                         'display':{'style':'percent','decimals':1}},
+                        {'text':'，这是同一变量的无量纲比率。\nD7比D1降低'},
+                        {'expression':{'op':'percentage_point_change','inputs':[{'ref':last},{'ref':first}]},
+                         'display':{'style':'percentage_points','decimals':0}}, {'text':'。'}]
+                else:
+                    start = GOOD_RATIO.index('18.2%')
+                    part['literal_references'] = [{'start':start,'end':start+len('18.2%'),
+                        'value':{'expression':{'op':'ratio','inputs':[{'ref':last},{'ref':first}]}}}]
             return response
     main=Main('',name,'curve_fitting',args,[],preparatory_calls=prep,
         terminal_content=content,product_filters=[{'kind':'claim','tool':'curve_fitting','product_kind':k}
@@ -178,6 +194,11 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_expor
             self.audit_requests.append(deepcopy(view))
             decisions={}
             for slot, part in view['parts'].items():
+                if part['kind'] in {'request', 'constraint'}:
+                    if part['kind'] == 'request':
+                        assert part['text'] == original and part['segments']
+                    decisions[slot] = {'disposition':'accept', 'reason':'固定原问核全部合法保留正文、原值和三模型族实际产品；不靠purpose/D词表。'}
+                    continue
                 assert part['kind'] == 'text'
                 prose=part['text']
                 assert prose in {GOOD_RATIO,BAD_PP,BAD_GATE,BAD_SCALE,ADVICE}
@@ -191,7 +212,7 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_expor
                     assert [point['y'] for point in series['value']] == VALUES
                 # Deliberately challenge the numeric guard with the unknown
                 # scale claim; a semantic gap alone cannot witness that guard.
-                decisions[slot]={'disposition':'accept' if keep or prose == BAD_SCALE else 'gap',
+                decisions[slot]={'disposition':'accept' if keep or prose == BAD_SCALE and challenge_numeric_admission else 'gap',
                     'reason':'保留真实无量纲比率、已确认尺度的下降与条件验证；不授予未知尺度或虚构成熟门槛。'}
             return Response(text=encode({'command':'submit_review','decisions':decisions}))
     reviewer=Reviewer('',name,'curve_fitting',args,[])
@@ -214,7 +235,7 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_expor
         answer=read_answer(sid,saved['answer_ref'])
         assert GOOD_RATIO in answer['body'] and ADVICE in answer['body'] and BAD_GATE not in answer['body']
         assert (BAD_PP in answer['body']) is confirmed
-        assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
+        assert all(r['status']=='answered' for r in answer['requirement_outcomes']) is not challenge_numeric_admission
         claims={c['id']:c for c in answer['source_snapshot']['claims']}
         published=[claims[t['ref']] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
         groups={c['target']['business_product']['kind']:c for c in published if c['target']['tool']=='curve_fitting'}
@@ -228,7 +249,9 @@ def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_expor
             assert BAD_SCALE not in answer['body']
             bad_scale_parts=[t for t in answer['render_trace'] if t['kind']=='text' and t.get('purpose')=='limitation']
             assert bad_scale_parts and all(t['disposition']!='accepted' for t in bad_scale_parts)
-            assert any(i['code']=='audit_numeric_coverage' for i in answer['issues'])
+            if challenge_numeric_admission:
+                assert any(i['code']=='audit_numeric_coverage' for i in answer['issues'])
+                assert any(i['code']=='audit_unit_composition' for i in answer['issues'])
             assert groups['series']['unit'] is None and 'curve_scale_binding' not in groups['series']['target']
             assert '按参数假设的呈现示例' in answer['body']
             assert http.get('/api/sessions/'+sid).get_json()['active_confirmation'] is None

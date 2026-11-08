@@ -1434,6 +1434,7 @@ class AgentLoop:
             self.messages.append({
                 "role": "tool",
                 "tool_call_id": tc.id,
+                "name": tc.name,
                 "content": json.dumps({"error": reason, "error_type": "early_termination"}, ensure_ascii=False),
             })
 
@@ -1586,6 +1587,7 @@ class AgentLoop:
         self._turn_finalization_mode = False
         self._turn_budget_exhaustion = None
         self._turn_finalization_recovery_used = False
+        self._terminal_repair = None
         self._turn_publication_recovery_used = False
         self._turn_semantic_review_calls = 0
         self._turn_origin_revision_issued = False
@@ -1608,7 +1610,7 @@ class AgentLoop:
 
     _continuation_tracking_fields=('_turn_tools_used','_turn_successful_substantive_tools',
         '_turn_successful_publication_tools','_turn_loaded_data','_turn_finalization_mode',
-        '_turn_budget_exhaustion','_turn_finalization_recovery_used','_turn_publication_recovery_used',
+        '_turn_budget_exhaustion','_turn_finalization_recovery_used','_terminal_repair','_turn_publication_recovery_used',
         '_turn_semantic_review_calls','_publication_audit_used')
 
     def _continuation_tracking(self):
@@ -2853,6 +2855,8 @@ class AgentLoop:
     def _auto_save(self, *, persist_workspace=True) -> None:
         """自动保存会话状态。增量推送新消息到 JSONL + 全量保存。"""
         with self.__context_operation("use"):
+            from data_agent.agent.publication.turns import terminal_recovery_checkpoint
+            terminal_recovery_checkpoint(self)
             # Persist the datasets readable in this execution scope before
             # publishing the terminal. No broader storage access is granted.
             from data_agent.session.workspace import workspace
@@ -2900,6 +2904,7 @@ class AgentLoop:
     def _build_session_meta(self) -> dict:
         """构建丰富的 session 元数据。"""
         from data_agent.agent.publication.contracts import SCHEMA
+        from data_agent.agent.publication.turns import terminal_recovery_checkpoint
         from data_agent.session.workspace import workspace
 
         datasets = workspace.list_datasets()
@@ -2909,6 +2914,7 @@ class AgentLoop:
 
         return {
             "publication_schema":SCHEMA,
+            "terminal_recovery": terminal_recovery_checkpoint(self),
             "project_name": self.context.project_name,
             "datasets": {
                 name: {"rows": info["rows"], "columns": info["columns"]}
@@ -3207,6 +3213,9 @@ class AgentLoop:
             code = ("acceptance_stopped" if getattr(exc, "error_domain", "") == "acceptance"
                     else getattr(exc, "code", None) or "provider_request_failed")
             failure = {"type": "_round_failure", "code": code, "detail": _provider_failure_detail(exc)}
+            from data_agent.llm.request_policy import RequestCapacityError
+            if isinstance(exc, RequestCapacityError):
+                failure['pre_dispatch_capacity'] = True
             if code == "execution_authorization_storage":
                 failure["phase"] = getattr(exc, "phase", None)
             yield failure
@@ -3575,12 +3584,15 @@ class AgentLoop:
         else:
             for index, tc in enumerate(calls):
                 events = self._invoke_tool(tc, round_num, response.request_frame)
+                exhausted = bool(getattr(self, '_turn_budget_exhaustion', None))
+                stopped = any(e['type'] in {'suspended', 'error'} for e in events) or self._interrupt_event.is_set()
+                # Consumers may close this generator immediately on error.
+                # Pair unissued calls before exposing that terminal event.
+                if exhausted or stopped:
+                    self._fill_remaining_tool_responses(calls, index + 1,
+                        'Tool execution budget exhausted' if exhausted else 'Turn suspended or cancelled')
                 yield from events
-                if getattr(self, '_turn_budget_exhaustion', None):
-                    self._fill_remaining_tool_responses(calls, index + 1, 'Tool execution budget exhausted')
-                    return
-                if any(e["type"] in {"suspended", "error"} for e in events) or self._interrupt_event.is_set():
-                    self._fill_remaining_tool_responses(calls, index + 1, "Turn suspended or cancelled")
+                if exhausted or stopped:
                     return
         self._auto_save()
 
@@ -3740,6 +3752,7 @@ class AgentLoop:
             round_failure = ""
             round_failure_detail = ""
             round_failure_phase = None
+            pre_dispatch_capacity = False
             for ev in self._model_round(round_num, streaming=streaming):
                 if ev["type"] == "_response":
                     response = ev["response"]
@@ -3748,6 +3761,7 @@ class AgentLoop:
                     round_failure = str(ev.get("code") or "")
                     round_failure_detail = str(ev.get("detail") or "")
                     round_failure_phase = ev.get("phase")
+                    pre_dispatch_capacity = ev.get('pre_dispatch_capacity', False)
                 elif ev["type"] == "text_delta":
                     if buffer_text_events:
                         pending_text_events.append(ev)
@@ -3762,6 +3776,27 @@ class AgentLoop:
                 return
 
             if round_failure:
+                if pre_dispatch_capacity and getattr(self, '_terminal_repair', None) is not None:
+                    from data_agent.agent.publication.runtime import retain_repair_draft
+                    from data_agent.agent.publication.contracts import ContractError
+                    try:
+                        retained = retain_repair_draft(self, round_failure)
+                    except ContractError as exc:
+                        yield {'type': 'error', 'code': exc.code, 'message': str(exc)}
+                        return
+                    if retained is not None:
+                        if self._interrupt_event.is_set():
+                            yield {'type': 'error', 'message': '本轮已停止。', 'code': 'cancelled'}
+                            return
+                        error = self._persist_accepted_answer({'role': 'assistant', 'content': retained}, retained)
+                        if error:
+                            yield {'type': 'error', 'message': error}
+                            return
+                        self._close_ledger_for_published_turn()
+                        for event in self._post_commit_export_events:
+                            yield event
+                        yield {'type': 'text_delta', 'text': retained, 'turn_id': None}
+                        return
                 if round_failure == "execution_authorization_storage":
                     message = f"执行授权证据保存失败（{round_failure}）"
                     if round_failure_detail:
@@ -3817,15 +3852,21 @@ class AgentLoop:
                     final_text = prepare_terminal_draft(self, response)
                 except ContractError as exc:
                     shell_errors = {'typed_terminal_required', 'typed_terminal_envelope', 'invalid_json', 'duplicate_json_key',
-                                    'invalid_unicode', 'typed_terminal_schema'}
+                                    'invalid_unicode', 'typed_terminal_schema', 'terminal_parts_repair'}
                     if (exc.code not in shell_errors or self._turn_finalization_recovery_used):
                         yield {"type": "error", "message": str(exc), "code": exc.code, "path": exc.path}
                         return
                     self._turn_finalization_recovery_used = True
-                    self.messages.append({"role": "system", "content": json.dumps({
+                    self._turn_finalization_mode = True
+                    self._prompt_cache_dirty = True
+                    from data_agent.agent.publication.turns import terminal_submission_record
+                    self.messages.append({"role": "system", "context_kind": "terminal_feedback",
+                        "terminal_submission": terminal_submission_record(response),
+                        "content": json.dumps({
                         "error_type": exc.code, "code": exc.code, "phase": "terminal",
                         "path": exc.path, "reason": str(exc), "recoverability": "correct_proposal",
-                        "recovery_remaining": 0}, ensure_ascii=False)})
+                        "recovery_remaining": 0,
+                        **({'repair': exc.feedback} if hasattr(exc, 'feedback') else {})}, ensure_ascii=False)})
                     self._auto_save()
                     continue
                 from data_agent.agent.publication.runtime import publish

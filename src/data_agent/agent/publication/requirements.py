@@ -1085,6 +1085,8 @@ def project_requirements(state, snapshot, bindings):
                     if r.get('request_root') and r.get('business_requirement_id')==r['id']
                     and r.get('lifecycle_status')=='active' and r['source_message_ref']!=req['source_message_ref']]
         if req.get('request_root'): projected['request_root'] = True
+        if req.get('response_projection'):
+            projected['response_projection'] = deepcopy(req['response_projection'])
         if req.get('confirmed_necessary_scope'):
             projected['necessary_scope']=deepcopy(req['confirmed_necessary_scope'])
         for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','direct_product_refs','gap_context'):

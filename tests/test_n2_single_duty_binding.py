@@ -18,33 +18,29 @@ def _wire(q):
 
 def test_duty_bindings_derive_once_per_review(monkeypatch):
     q = _wire(request('完整解释原问题并保留限制。', curve=True, root=True))
-    calls = {'n': 0}
-    original = live_review._duty_bindings
-
-    def counting(req):
-        calls['n'] += 1
-        return original(req)
-
-    monkeypatch.setattr(live_review, '_duty_bindings', counting)
+    frozen = deepcopy(q['_request_units'])
+    def redispatch_forbidden(*args, **kwargs):
+        raise AssertionError('The original request membership must not be re-derived after dispatch.')
+    monkeypatch.setattr(live_review, 'scoped_request', redispatch_forbidden)
     view = live_review.review_view(q)
     assert view['parts'], 'view built with segments'
-    slot = next(iter(view['parts']))
     decisions, status = review_parts(deepcopy(q), lambda actual: bind(actual, {
         'command': 'submit_review',
-        'decisions': {slot: {'disposition': 'accept', 'reason': '固定作者一次裁决。'}}}))
+        'decisions': {slot: {'disposition': 'accept', 'reason': '固定作者一次裁决。'} for slot in view['parts']}}))
     assert status in ('reviewed', 'incomplete'), status
-    assert calls['n'] <= 1, 'duty bindings must be derived at most once (dispatch) and consumed post-return'
+    assert q['_request_units'] == frozen
 
 
 def test_scoped_request_freezes_the_binding_rows():
     q = _wire(request('完整解释原问题并保留限制。', curve=True, root=True))
-    stored = q.get('_duty_bindings')
+    stored = q.get('_request_units')
     assert isinstance(stored, list)
     ids = {row['part_id'] for row in stored}
     assert ids and all(pid in {p['part_id'] for p in q['parts']} for pid in ids)
     for row in stored:
-        assert isinstance(row['duty'], dict) and 'source' in row['duty']
-        assert isinstance(row['groups'], dict)
+        assert isinstance(row['members'], list)
+        assert set(row['members']) <= {p['part_id'] for p in q['parts']}
+        assert all(row[key].startswith('sha256:') for key in ('root_sha256','members_sha256','presentations_sha256'))
 
 
 @pytest.mark.parametrize('changed_range', [False, True])
@@ -64,7 +60,7 @@ def test_duty_only_vote_uses_actual_products_and_a_failed_settlement_is_not_revi
     decision = decisions[root['part_id']]
     if changed_range:
         assert status != 'reviewed' and decision['disposition'] == 'unassessed'
-        assert decision['issue']['code'] == 'audit_obligation_missing'
+        assert decision['issue']['code'] == 'audit_unit_identity'
     else:
         assert status == 'reviewed' and decision['disposition'] == 'accept'
         assert decision['obligation_checks'][0]['support_refs'] == ['curve']

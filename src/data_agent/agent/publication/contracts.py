@@ -308,7 +308,7 @@ class HostSnapshot:
             if len(items) > limit:
                 raise ContractError("manifest_size", "宿主清单超过上限。")
         for req in requirements:
-            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery"})
+            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","response_projection"})
             if 'prior_delivery' in req:
                 prior = req['prior_delivery']
                 fields(prior, {'answer_id', 'products'})
@@ -394,6 +394,17 @@ class HostSnapshot:
                 if (not req.get('request_root') or boundary['status'] != 'rejected'
                         or boundary['source_message_ref'] != req['source_turn']):
                     raise ContractError('execution_authorization_origin','执行边界不属于本规范原请求。')
+            if 'response_projection' in req:
+                from jsonschema import Draft7Validator
+                from .presentation_scope import response_projection_schema
+                projection = req['response_projection']
+                fields(projection, {'proposal', 'source_request_sha256', 'source_message_ref', 'data_identities'})
+                if (not Draft7Validator(response_projection_schema()).is_valid(projection['proposal'])
+                        or projection['source_request_sha256'] != digest(req.get('source_request', ''))
+                        or projection['source_message_ref'] != req['source_turn']
+                        or req.get('business_request', {}).get('arguments', {}).get('response_projection') != projection['proposal']
+                        or not isinstance(projection['data_identities'], dict)):
+                    raise ContractError('response_projection_origin', '响应投影不属于该完整原问。')
             if 'necessary_scope' in req:
                 from .requirements import validate_confirmed_necessary_scope
                 validate_confirmed_necessary_scope(req['necessary_scope'])
@@ -1096,7 +1107,7 @@ def continuation_requirement_identity(requirement):
     """Original duty identity, separate from offered execution candidates."""
     keys = ('id', 'text', 'source_turn', 'source_request', 'withdrawn', 'request_root',
         'answer_constraint', 'answer_style', 'necessary_scope',
-        'business_request', 'required_business_effects')
+        'business_request', 'required_business_effects', 'response_projection')
     identity = {key: deepcopy(requirement[key]) for key in keys if key in requirement}
     # Necessary definitions precede execution. Candidate product IDs change
     # when another legal producer runs and cannot redefine the original duty.

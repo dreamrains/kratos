@@ -1,0 +1,451 @@
+"""Original-loop proposal faults; fixed authors do not certify natural meaning."""
+from copy import deepcopy
+import json
+
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+from tests.test_native_business_contracts import seed
+from tests.test_n2_request_delivery import DirectMain, RemainingReview
+
+
+GOOD = '这里说明已经观察到的结果，不作因果推断。'
+FIXED = '当前结果只描述观测范围，尚不能推出其他范围的结论。'
+
+
+class RepairMain(DirectMain):
+    def __init__(self, outcome):
+        super().__init__('describe_dataset', {'name': 'orders', 'record_count': True},
+            content=[{'purpose': 'interpretation', 'text': GOOD},
+                     {'purpose': 'limitation', 'runs': {'text': 'Traceback secret instance'}}])
+        self.outcome = outcome
+        self.repairs = []
+
+    def chat(self, messages, system='', tools=None, **kwargs):
+        from data_agent.llm.client import Response, ToolCall
+        definitions = [(tool.get('function') or tool) for tool in tools or []]
+        repair = next((tool for tool in definitions if 'repair_of' in tool['parameters'].get('properties', {})), None)
+        if repair is None:
+            response = super().chat(messages, system=system, tools=tools, **kwargs)
+            for call in response.tool_calls:
+                if call.name == 'start_analysis':
+                    view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                    call.arguments['response_projection'] = {'source_ref': view['request_source']['message_ref'],
+                        'results': [{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}}]}
+            return response
+        self.repairs.append({'tools': deepcopy(definitions), 'feedback': json.loads(messages[-1]['content'])})
+        assert [tool['name'] for tool in definitions] == ['submit_answer']
+        params = repair['parameters']['properties']
+        assert params['replacements']['items']['properties']['part_id']['enum'] == ['content:1']
+        body = {'repair_of': params['repair_of']['const'], 'replacements': [
+            {'part_id': 'content:1', 'content': {'purpose': 'limitation', 'text': FIXED}}]}
+        if self.outcome == 'bad_again':
+            body['replacements'][0]['content'] = {'purpose': 'limitation', 'runs': {}}
+        if self.outcome == 'change_good':
+            body['replacements'][0]['part_id'] = 'content:0'
+        return Response(tool_calls=[ToolCall('part_repair', 'submit_answer', body)])
+
+
+@pytest.mark.parametrize('outcome', ['fixed', 'bad_again', 'change_good'])
+def test_local_parts_share_one_feedback_and_preserve_good_content(engine, outcome):
+    from data_agent.session.history import _read_meta_file, _session_dir
+    loop, _ = engine
+    seed(loop)
+    main, review = RepairMain(outcome), RemainingReview()
+    loop.client, loop.auxiliary_llm_client = main, review
+    loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
+    answer = loop._accepted_answer
+    assert answer is not None
+    assert len(main.repairs) == 1 and len(review.wire) == 1
+    assert GOOD in answer['body']
+    assert any(row['value'] == 12 for row in answer['source_snapshot']['claims']
+               if row['id'] in {part.get('ref') for part in answer['render_trace'] if part['disposition'] == 'accepted'})
+    assert (FIXED in answer['body']) == (outcome == 'fixed')
+    assert not any('Traceback' in error['reason'] for part in main.repairs[0]['feedback']['repair']['parts']
+                   for error in part['errors'])
+    assert loop._turn_finalization_recovery_used
+    saved = _read_meta_file(_session_dir(loop.session_id))['terminal_recovery']
+    assert saved['used'] is True
+    assert saved['request_id'] == next(m['request_id'] for m in loop.messages if m['role'] == 'user')
+    trace = answer['submission_trace']
+    assert 'Traceback secret instance' in trace['initial_raw_arguments']
+    from data_agent.session.history import load_session
+    journal = load_session(loop.session_id)['messages']
+    submissions = [m['terminal_submission'] for m in journal if m.get('terminal_submission')]
+    assert len(submissions) == 1 and GOOD in submissions[0]['calls'][0]['raw_arguments']
+    assert all('terminal_submission' not in m for m in loop._provider_messages())
+    if outcome != 'fixed':
+        assert trace['recovery_failure']
+        assert any(row['status'] != 'answered' for row in answer['requirement_outcomes'])
+
+
+@pytest.mark.parametrize('foreign', [False, True])
+def test_chart_missing_ticket_continues_independent_calls_but_foreign_stops(engine, monkeypatch, foreign):
+    from tests.support.publication_runtime import _NativeProductModel
+    loop, _ = engine
+    seed(loop)
+    import plotly.graph_objects as go
+    def unavailable_optional_png(*args, **kwargs):
+        raise RuntimeError('Explicit local optional-PNG fault; HTML remains real')
+    monkeypatch.setattr(go.Figure, 'to_image', unavailable_optional_png)
+    args = {'chart_type': 'bar', 'data': 'orders', 'x_col': 'day', 'y_col': 'amount', 'purpose': 'insight'}
+    if foreign:
+        args['evidence_ids'] = 'foreign-product'
+    model = _NativeProductModel('', 'orders', 'create_chart',
+        {**args, 'purpose': 'exploratory', 'evidence_ids': '', 'title': 'Independent actual chart'}, [],
+        preparatory_calls=[('create_chart', args)], batch_actions=True)
+    loop.client = loop.auxiliary_llm_client = model
+    loop.run_turn_structured('为orders交付两个独立图表。')
+    messages = [m for m in loop.messages if m.get('name') == 'create_chart' and m.get('role') == 'tool']
+    assert len(messages) == 2
+    first = messages[0]['tool_issue']
+    assert (first['fault_scope'], first['recoverability']) == (('turn', 'stop') if foreign else ('call', 'correct_proposal'))
+    if foreign:
+        assert json.loads(messages[1]['content'])['error_type'] == 'early_termination'
+        assert not any(r['tool_name'] == 'create_chart' for r in loop.context.analysis_state.tool_receipts)
+    else:
+        assert first['code'] == 'chart_evidence_required' and first['path'] == ['evidence_ids']
+        assert not messages[1].get('tool_issue')
+        receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'create_chart']
+        assert len(receipts) == 1 and receipts[0]['arguments']['title'] == 'Independent actual chart'
+
+
+class ExplicitUnitReview(RemainingReview):
+    def __init__(self, original, decision='accept', paragraph_action=None):
+        super().__init__()
+        self.original, self.decision, self.paragraph_action = original, decision, paragraph_action
+
+    def chat(self, messages, system='', **kwargs):
+        from data_agent.agent.publication.live_review import INSTRUCTIONS
+        from data_agent.llm.client import Response
+        if system != INSTRUCTIONS:
+            return super().chat(messages, system=system, **kwargs)
+        q = json.loads(messages[-1]['content'])
+        self.wire.append(q)
+        roots = [slot for slot, part in q['parts'].items() if part['kind'] == 'request']
+        assert len(roots) == 1 and q['parts'][roots[0]]['text'] == self.original
+        root = q['parts'][roots[0]]
+        assert all(q['parts'][slot]['kind'] in {'text', 'hypothesis'} for slot in root['segments'])
+        assert 'duties' not in q
+        rows = {slot: {'disposition': 'accept', 'reason': 'Independent fixture judgement; no natural-model sign-off.'}
+                for slot in q['parts']}
+        if self.decision == 'missing':
+            rows.pop(roots[0])
+        else:
+            rows[roots[0]]['disposition'] = self.decision
+        if self.paragraph_action:
+            slot = root['segments'][-1]
+            rows[slot] = ({'disposition': 'fix', 'fixed_text': '无原证明的数量为999。', 'reason': 'Deliberately invalid correction.'}
+                          if self.paragraph_action == 'bad_fix' else
+                         {'disposition': 'gap', 'reason': 'Optional paragraph intentionally excluded.'})
+        return Response(text=json.dumps({'command': 'submit_review', 'decisions': rows}, ensure_ascii=False))
+
+
+@pytest.mark.parametrize('wording', [
+    '这不支持对观测范围之外的结论。',
+    '不能据此得出观测范围之外的结论。',
+    '第三十日的证据仍然缺失，结论保持未知。',
+], ids=['not_support', 'cannot_infer', 'day_in_words'])
+def test_original_request_unit_does_not_reclassify_synonyms_or_day_labels(engine, wording):
+    loop, _ = engine
+    seed(loop)
+    original = '说明D30的证据边界，保留未知。'
+    author = DirectMain('describe_dataset', {'name': 'orders'}, content=[{'purpose': 'interpretation', 'text': wording}])
+    review = ExplicitUnitReview(original)
+    loop.client, loop.auxiliary_llm_client = author, review
+    loop.run_turn_structured(original)
+    assert loop._accepted_answer is not None
+    assert wording in loop._accepted_answer['body']
+    assert all(row['status'] == 'answered' for row in loop._accepted_answer['requirement_outcomes'])
+    assert len(review.wire) == 1
+
+
+@pytest.mark.parametrize('action,passed', [('bad_fix', False), ('gap_optional', True), ('missing_vote', False)])
+def test_request_vote_uses_actual_retained_composition_and_cannot_be_inferred(engine, action, passed):
+    loop, _ = engine
+    seed(loop)
+    original = '完整说明已经观察到的结果范围。'
+    author = DirectMain('describe_dataset', {'name': 'orders'}, content=[
+        {'purpose': 'interpretation', 'text': GOOD}, {'purpose': 'knowledge', 'text': '独立可选补充。'}])
+    review = ExplicitUnitReview(original, decision='missing' if action == 'missing_vote' else 'accept',
+                                paragraph_action=None if action == 'missing_vote' else action)
+    loop.client, loop.auxiliary_llm_client = author, review
+    loop.run_turn_structured(original)
+    answer = loop._accepted_answer
+    assert answer and GOOD in answer['body'] and '999' not in answer['body']
+    assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']) is passed
+    assert len(review.wire) == 1
+
+
+@pytest.mark.parametrize('fault', [None, 'wrong_value', 'split_atom', 'foreign', 'overlap'])
+def test_explicit_literal_declaration_preserves_original_prose_without_role_guess(fault):
+    from tests.test_single_review_v8 import request, operands
+    from data_agent.agent.publication.answer_references import compile_literal_references, part_reference_catalog
+    from data_agent.agent.publication.contracts import ContractError
+    q = request('第七日为0.1。', root=True)
+    text = q['parts'][0]['text']
+    catalog = part_reference_catalog(q, q['parts'][0])
+    ref = operands(q)[7]
+    rows = [{'start': text.index('0.1'), 'end': text.index('0.1') + 3, 'value': {'ref': ref}}]
+    if fault == 'wrong_value':
+        rows[0]['value']['ref'] = operands(q)[1]
+    elif fault == 'split_atom':
+        rows[0]['start'] += 2
+    elif fault == 'foreign':
+        rows[0]['value']['ref'] = 'other-request-ref'
+    elif fault == 'overlap':
+        rows.append(deepcopy(rows[0]))
+    if fault:
+        with pytest.raises(ContractError):
+            compile_literal_references(text, rows, catalog)
+    else:
+        compiled = compile_literal_references(text, rows, catalog)
+        assert compiled['text'] == text and len(compiled['host_bindings']) == 1
+        assert compiled['host_bindings'][0]['run']['ref'] == ref
+
+
+def test_public_request_context_shares_whole_original_without_losing_refs(engine):
+    from tests.support.publication_runtime import prepare_original_request
+    from data_agent.agent.publication.turns import request_source_view, public_request_source, expand_request_source, compact_request_context, answer_request_text
+    loop, _ = engine
+    original = '比较当前窗口与原窗口；保留完整AND条件，缺失时停止。'
+    prepare_original_request(loop, original)
+    source = request_source_view(loop)
+    old = {'message_ref': source['message_ref'], 'spans': [{'ref': p['ref'], 'text': p['text']} for p in source['spans']]}
+    view = {'answer_request': {'text': original, 'claim_refs': []},
+            'business_task': {'original_request': original, 'current_request': original}}
+    compact_request_context(view, source)
+    assert expand_request_source(view['request_source']) == old
+    assert answer_request_text(view) == original
+    assert sum('text' in span for span in view['request_source']['spans']) == 1
+    assert view['business_task']['original_request'] == {'source_ref': source['message_ref']}
+    bad = deepcopy(public_request_source(source))
+    bad['spans'][-1]['end'] = len(original) + 1
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError):
+        expand_request_source(bad)
+
+
+def test_repeated_reference_roles_roundtrip_with_distinct_sources_values_and_units():
+    from data_agent.agent.publication.answer_references import compact_reference_roles, expand_answer_references
+    from data_agent.agent.publication.contracts import ContractError, encode
+    role = {'kind': 'observed_value', 'producer': 'independent fixture producer',
+            'method': 'A long method descriptor retains every parameter and boundary ' * 6}
+    original = {f'q{i}': {'kind': 'quantity', 'claim_id': f'c{i}', 'path': [i], 'value': 0 if i < 4 else -i,
+                           'unit': None if i % 2 else 'ratio', 'producer_role': deepcopy(role)} for i in range(8)}
+    view = {'answer_references': deepcopy(original)}
+    compact_reference_roles(view)
+    assert len(encode(view)) < len(encode({'answer_references': original}))
+    assert expand_answer_references(view) == original
+    assert len(view['reference_roles']) == 1
+    assert len({row['claim_id'] for row in view['answer_references'].values()}) == 8
+    view['answer_references']['q0']['role_ref'] = True
+    with pytest.raises(ContractError):
+        expand_answer_references(view)
+
+
+def test_consumed_recovery_survives_cold_tracking_reset_without_new_allowance(engine):
+    from data_agent.agent.publication.turns import terminal_recovery_checkpoint
+    from data_agent.session.history import _read_meta_file, _session_dir
+    loop, _ = engine
+    seed(loop)
+    loop.client, loop.auxiliary_llm_client = RepairMain('fixed'), RemainingReview()
+    loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
+    assert _read_meta_file(_session_dir(loop.session_id))['terminal_recovery']['used'] is True
+    loop._turn_finalization_recovery_used = False
+    loop._terminal_repair = None
+    checkpoint = terminal_recovery_checkpoint(loop)
+    assert checkpoint['used'] is True and loop._turn_finalization_recovery_used
+    assert loop._terminal_repair is None, 'A journal checkpoint must not redispatch an unknown old repair.'
+
+
+class ProjectionMain(DirectMain):
+    def chat(self, messages, system='', **kwargs):
+        response = super().chat(messages, system=system, **kwargs)
+        for call in response.tool_calls:
+            if call.name == 'start_analysis':
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                call.arguments['response_projection'] = {'source_ref': view['request_source']['message_ref'], 'results': [
+                    {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}},
+                    {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}]}
+        return response
+
+
+class ProjectionReview(ExplicitUnitReview):
+    def chat(self, messages, system='', **kwargs):
+        from data_agent.agent.publication.live_review import INSTRUCTIONS
+        from data_agent.llm.client import Response
+        response = super().chat(messages, system=system, **kwargs)
+        if system != INSTRUCTIONS:
+            return response
+        q = self.wire[-1]
+        claims = {row['id']: row for row in q['claims']}
+        document = json.loads(response.text)
+        rejected = []
+        for slot, part in q['parts'].items():
+            if part['kind'] == 'constraint' and part.get('products'):
+                product = q['products'][part['products'][0]]
+                if product['kind'] == 'claim' and claims[product['source']]['value'] == 180:
+                    document['decisions'][slot] = {'disposition': 'gap', 'reason': 'Explicit fixture: original asked only count, not amount.'}
+                    rejected.append(slot)
+        assert len(rejected) == 1
+        return Response(text=json.dumps(document, ensure_ascii=False))
+
+
+def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_other_facts(engine):
+    from tests.support.publication_runtime import published_refs
+    loop, _ = engine
+    seed(loop)
+    original = '只报告orders记录数。'
+    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
+    review = ProjectionReview(original)
+    loop.client, loop.auxiliary_llm_client = author, review
+    loop.run_turn_structured(original)
+    answer = loop._accepted_answer
+    assert answer and len(review.wire) == 1
+    facts = {row['id']: row for row in answer['source_snapshot']['claims']}
+    shown = published_refs(answer, 'claim')
+    assert {facts[ref]['value'] for ref in shown} == {12}
+    assert any(row['value'] == 180 for row in facts.values()), 'Rejected presentation cannot destroy the actual product.'
+    root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert root['original_text'] == original and not root.get('confirmed_necessary_scope')
+    assert all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
+
+
+def test_unavailable_review_keeps_verified_facts_but_never_completes_natural_original(engine):
+    from tests.support.publication_runtime import published_refs
+    loop, _ = engine
+    seed(loop)
+    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
+    class Unavailable:
+        calls = 0
+        def chat_once(self, *args, **kwargs):
+            self.calls += 1
+            raise RuntimeError('Explicit local unavailable semantic review; no Provider')
+        def chat(self, *args, **kwargs):
+            # Original independent execution authorization remains available.
+            from tests.support.execution_authorization import FixedAuthorizationClient
+            return FixedAuthorizationClient(permitted='all').chat(*args, **kwargs)
+    reviewer = Unavailable()
+    loop.client, loop.auxiliary_llm_client = author, reviewer
+    loop.run_turn_structured('报告orders记录数和amount合计。')
+    answer = loop._accepted_answer
+    assert answer and answer['audit_status'] == 'unavailable' and reviewer.calls == 1
+    facts = {row['id']: row for row in answer['source_snapshot']['claims']}
+    assert {facts[ref]['value'] for ref in published_refs(answer, 'claim')} == {12, 180}
+    assert all(row['status'] != 'answered' for row in answer['requirement_outcomes'])
+
+
+@pytest.mark.parametrize('fault', ['capacity', 'untyped', 'capacity_source_change'])
+def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engine, monkeypatch, fault):
+    from data_agent.llm.request_policy import RequestCapacityError
+    from tests.support.publication_runtime import published_refs
+    loop, _ = engine
+    seed(loop)
+    author, reviewer = RepairMain('fixed'), RemainingReview()
+    loop.client, loop.auxiliary_llm_client = author, reviewer
+    original = loop._prepare_provider_request
+    refusals = []
+    def prepare():
+        if loop._terminal_repair is not None:
+            refusals.append(fault)
+            if fault == 'untyped':
+                raise RuntimeError('request_context_capacity: words alone cannot grant pre-dispatch recovery')
+            if fault == 'capacity_source_change':
+                changed = loop.context.workspace.get('orders').copy()
+                changed.loc[0, 'amount'] = 999
+                loop.context.workspace.add('orders', changed)
+            raise RequestCapacityError('request_context_capacity', 'Explicit local refusal before any repair SDK dispatch')
+        return original()
+    monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
+    loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
+    assert refusals == [fault] and not author.repairs and not reviewer.wire
+    answer = loop._accepted_answer
+    if fault == 'capacity':
+        assert answer and answer['audit_status'] == 'unavailable'
+        facts = {row['id']: row for row in answer['source_snapshot']['claims']}
+        assert {facts[ref]['value'] for ref in published_refs(answer, 'claim')} == {12}
+        assert GOOD not in answer['body'], 'Unreviewed prose is retained as original input, not accepted meaning.'
+        assert GOOD in answer['submission_trace']['raw_arguments']
+        assert answer['submission_trace']['repair_capacity_refusal']['code'] == 'request_context_capacity'
+        assert all(row['status'] != 'answered' for row in answer['requirement_outcomes'])
+    else:
+        assert answer is None, 'Unknown refusal or changed source must not revive a pending draft.'
+
+
+def test_root_vote_covers_products_without_optional_positive_scope_rows(engine):
+    from data_agent.llm.client import Response
+    from data_agent.agent.publication.live_review import INSTRUCTIONS
+    class RootOnly(ExplicitUnitReview):
+        def chat(self, messages, system='', **kwargs):
+            response = super().chat(messages, system=system, **kwargs)
+            if system == INSTRUCTIONS:
+                q, document = self.wire[-1], json.loads(response.text)
+                omitted = [slot for slot, part in q['parts'].items() if part.get('products') and part['kind'] == 'constraint']
+                assert omitted
+                for slot in omitted:
+                    document['decisions'].pop(slot)
+                return Response(text=json.dumps(document, ensure_ascii=False))
+            return response
+    loop, _ = engine
+    seed(loop)
+    original = '报告orders记录数和amount合计。'
+    loop.client = ProjectionMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':['amount']})
+    loop.auxiliary_llm_client = RootOnly(original)
+    loop.run_turn_structured(original)
+    answer = loop._accepted_answer
+    assert answer and answer['audit_status'] == 'reviewed'
+    assert all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
+    from tests.support.publication_runtime import published_refs
+    values = {row['id']: row['value'] for row in answer['source_snapshot']['claims']}
+    assert {values[ref] for ref in published_refs(answer, 'claim')} == {12, 180}
+
+
+@pytest.mark.parametrize('fault', ['two_parts', 'shell_then_parts', 'source_change', 'cancel'])
+def test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences(engine, fault):
+    from data_agent.llm.client import Response, ToolCall
+    loop, _ = engine
+    seed(loop)
+    class AllParts(DirectMain):
+        terminals = 0
+        repairs = 0
+        def chat(self, messages, system='', tools=None, **kwargs):
+            definitions = [(tool.get('function') or tool) for tool in tools or []]
+            repair = next((tool for tool in definitions if 'repair_of' in tool['parameters'].get('properties', {})), None)
+            if repair:
+                self.repairs += 1
+                feedback = json.loads(messages[-1]['content'])['repair']
+                assert [row['part_id'] for row in feedback['parts']] == ['content:1', 'content:2']
+                assert all(row['errors'] for row in feedback['parts'])
+                if fault == 'source_change':
+                    changed = loop.context.workspace.get('orders').copy()
+                    changed.loc[0, 'amount'] = 999
+                    loop.context.workspace.add('orders', changed)
+                if fault == 'cancel':
+                    loop._interrupt_event.set()
+                return Response(tool_calls=[ToolCall('all_part_repair', 'submit_answer', {
+                    'repair_of': feedback['repair_of'], 'replacements': [
+                        {'part_id':row['part_id'], 'content': {'purpose':'limitation','text':FIXED}}
+                        for row in feedback['parts']]})])
+            response = super().chat(messages, system=system, tools=tools, **kwargs)
+            if any(call.name == 'submit_answer' for call in response.tool_calls):
+                self.terminals += 1
+                if fault == 'shell_then_parts' and self.terminals == 1:
+                    self.terminal_requests.clear()  # Explicit one-shot shell fault, not an adaptive production retry.
+                    return Response(text='Unstructured shell; actual once-per-turn recovery required.')
+            return response
+    author = AllParts('describe_dataset', {'name':'orders','record_count':True}, content=[
+        {'purpose':'interpretation','text':GOOD},
+        {'purpose':'limitation','runs':{}}, {'purpose':'limitation','unknown_shape':'bad'}])
+    reviewer = RemainingReview()
+    loop.client, loop.auxiliary_llm_client = author, reviewer
+    loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
+    assert loop._turn_finalization_recovery_used
+    answer = loop._accepted_answer
+    if fault in {'source_change', 'cancel'}:
+        assert answer is None and not reviewer.wire
+    else:
+        assert answer and GOOD in answer['body'] and len(reviewer.wire) == 1
+        assert author.repairs == (fault == 'two_parts')
+        assert author.terminals == (2 if fault == 'shell_then_parts' else 1)
+        assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']) == (fault == 'two_parts')

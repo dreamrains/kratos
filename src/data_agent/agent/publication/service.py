@@ -243,18 +243,12 @@ class PublicationService:
                     and inherited['requirement_id'] == prior['id']
                     and inherited['outcome']['status'] == 'answered'):
                 inherited_continuations[rid] = inherited
-        # A bare continuation with an exact, current, completed AA has no new
-        # semantic task. The host reads back its completion; optional authored
-        # acknowledgements cannot reopen it or publish a contradictory gap.
+        # An exact current readback with no new authored content has no new
+        # semantic task. New prose still uses the one original review.
         readback_ids = {rid for rid in inherited_continuations if all(
             not active[rid].get(key) for key in
-            ('open_purposes', 'gap', 'gap_context', 'pending_deliveries'))}
-        readback_parts = [node for node in nodes if node['kind'] in {'text', 'invalid'}
-            and node['requirement_ids'] and set(node['requirement_ids']).issubset(readback_ids)]
-        readback_pids = {node['part_id'] for node in readback_parts}
-        nodes = [node for node in nodes if node['part_id'] not in readback_pids]
-        open_parts = [node for node in open_parts if node['part_id'] not in readback_pids]
-        issues = [issue for issue in issues if issue.get('part_id') not in readback_pids]
+            ('open_purposes', 'gap', 'gap_context', 'pending_deliveries'))
+            and not any(node['kind'] in {'text', 'invalid'} and rid in node['requirement_ids'] for node in nodes)}
         deferred = {cid for rid, req in active.items() if prior_refs[rid]
                     for cid in req.get('context_claim_ids', req['claim_ids'])}
         needed_now = {cid for part in open_parts for cid in part['claim_refs']}
@@ -278,6 +272,13 @@ class PublicationService:
                     ref for ref in req['claim_ids'] if ref not in prior_refs[rid]]
                 row['claim_refs'] = list(dict.fromkeys(row['claim_refs'] + [ref for ref in context if ref not in deferred]))
         request_parts = list(requests.values())
+        if prepared:
+            for part in request_parts:
+                failed = [{key: deepcopy(issue[key]) for key in ('code', 'reason', 'path', 'part_id') if key in issue}
+                    for issue in draft.get('issues', ())
+                    if set(issue.get('requirement_ids', ())) & set(part['requirement_ids'])]
+                if failed:
+                    part['submission_issues'] = failed
         # Pure presentation may re-evaluate preservation/support, but cannot
         # invent a new operation or reclassify an already sealed old obligation.
         # These anchors come only from the actually selected, fresh baseline.
@@ -336,6 +337,7 @@ class PublicationService:
             owners = [active[rid] for rid in part['requirement_ids']]
             inherited = [inherited_continuations.get(req['id']) for req in owners]
             readback = (bool(owners) and all(inherited) and not part.get('retained_obligations')
+                and all(req['id'] in readback_ids for req in owners)
                 and all(not req.get('open_purposes') and not req.get('gap')
                         and not req.get('gap_context') and not req.get('pending_deliveries') for req in owners))
             settled, remainder = ([{'source':{'start':0,'end':len(part['text'])},
@@ -351,48 +353,27 @@ class PublicationService:
                 host_checks[part['part_id']] = settled
             if not settled or remainder:
                 review_requests.append(part)
-        audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts
-        # A duty whose necessary products are all delivered and still has
-        # support belongs in the one semantic review even without open prose;
-        # missing necessities stay a named gap without spending the call.
+        # Each unconfirmed presentation is fixed by actual selected product
+        # identity. These votes judge scope only, never re-prove its facts.
+        presentation_parts = []
         for part in review_requests:
-            owners = [rid for rid in part['requirement_ids'] if rid in active]
-            if any(set(candidate['requirement_ids']).intersection(owners)
-                   for candidate in open_parts):
-                continue
-            remainder = part.get('unsettled_ranges') or []
-            available = set().union(*(set(products_by_owner.get(rid, ())) | prior_refs[rid] for rid in owners)) if owners else set()
-            for rid in owners:
-                inherited = inherited_continuations.get(rid)
-                if inherited:
-                    # This exact AA has already passed the current runtime
-                    # identity/source/method/product fences. Historical
-                    # business summaries never enter this authority path.
-                    available.update(entry['ref'] for entry in inherited['products']
-                        if entry['kind'] in ('claim', 'artifact', 'effect'))
-                    part['claim_refs'] = list(dict.fromkeys(part['claim_refs'] +
-                        [entry['ref'] for entry in inherited['products'] if entry['kind'] == 'claim']))
-            # A published relationship carries its real measured basis even
-            # when that basis is not separately selected as a numeric result.
-            # It may support an original semantic vote, never satisfy a
-            # missing result/operation or substitute for that vote itself.
-            available.update(ref for candidate in hypothesis_parts
-                if set(candidate['requirement_ids']).intersection(owners)
-                for ref in candidate['claim_refs'] if ref in claims
-                and claims[ref].get('value') is not None
-                and not claims[ref].get('target',{}).get('completion_gap'))
-            # Required owners and direct original-request products determine
-            # readiness. The display directory also contains optional native
-            # statistics, which are not extra requirements. Registered
-            # hypotheses do not replace the original unresolved duty vote.
-            expected = [ref for rid in owners for key in
-                        ('claim_ids','artifact_ids','effect_ids','direct_product_refs')
-                        for ref in active[rid].get(key, ())]
-            if (available
-                    and all(duty.get('kind') not in ('result', 'operation') for duty in remainder)
-                    and all(ref in available for ref in expected)):
-                part['support_refs'] = list(dict.fromkeys(part.get('support_refs', []) + sorted(available)))
-                part['_duty_review'] = True
+            owners = set(part['requirement_ids'])
+            for (kind, ref), selected_owners in product_owners.items():
+                affected = sorted(owners & set(selected_owners))
+                if not affected or any(active[rid].get('necessary_scope')
+                        and ref in active[rid].get(kind + '_ids', ()) for rid in affected):
+                    continue
+                presentation_parts.append({'part_id': 'presentation:' + part['part_id'] + ':' + str(len(presentation_parts)),
+                    'kind': 'constraint', 'purpose': 'constraint', 'text': part['text'],
+                    'requirement_ids': affected, 'claim_refs': [ref] if kind == 'claim' else [],
+                    'support_refs': [ref], 'projection_request': part['part_id'],
+                    'projection_product': {'kind': kind, 'ref': ref}})
+        constraint_parts.extend(presentation_parts)
+        audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts
+        # Every unresolved original request has its own vote in this same
+        # review. Absence of prose/products is a gap, never a lexical exemption.
+        for part in review_requests:
+            part['_duty_review'] = True
         if (not (open_parts or hypothesis_parts or constraint_parts or style_parts)
                 and not any(part.get('_duty_review') for part in review_requests)):
             decisions = {p['part_id']: {'disposition':'unassessed',
@@ -450,6 +431,15 @@ class PublicationService:
             decision['evidence_refs'] = list(dict.fromkeys(decision.get('evidence_refs', [])
                 + [ref for check in settled for ref in check['support_refs']]))
         nodes = self._reviewed_nodes(nodes, decisions)
+        for part in presentation_parts:
+            if decisions[part['part_id']]['disposition'] == 'reject':
+                product = part['projection_product']
+                key = (product['kind'], product['ref'])
+                remaining = [rid for rid in product_owners.get(key, ()) if rid not in part['requirement_ids']]
+                if remaining:
+                    product_owners[key] = remaining
+                else:
+                    product_owners.pop(key, None)
         reviewed_parts = [node for node in nodes if node['kind'] == 'text' and node['part_id'] in decisions]
         reviewed_parts.extend(part for part in audit_parts if part['kind'] != 'text')
         for part in reviewed_parts:
@@ -472,10 +462,13 @@ class PublicationService:
         render_context_ids = {cid for r in active.values() for cid in r["claim_ids"] + r.get("context_claim_ids", [])}
         render_context = [c for cid, c in claims.items() if cid in render_context_ids]
         renderer = Renderer()
-        for part in readback_parts:
-            renderer.add(None, part_id=part['part_id'], kind='text',
-                requirement_ids=part['requirement_ids'], disposition='unassessed',
-                reason='无新增义务的准确正式答复回读由宿主结算；不发布可选作者确认文字。')
+        for part in presentation_parts:
+            decision = decisions[part['part_id']]
+            renderer.add(None, part_id=part['part_id'], kind='constraint',
+                requirement_ids=part['requirement_ids'],
+                disposition='accepted' if decision['disposition'] == 'accept' else decision['disposition'],
+                reason=decision['reason'], semantic_reviewed=bool(requires_review and decision['disposition'] == 'accept'))
+            renderer.trace[-1]['projection_product'] = deepcopy(part['projection_product'])
         renderer.bind_products([c for cid,c in claims.items() if ('claim',cid) in product_owners])
         published_claims, published_artifacts, published_effects = set(), set(), set()
         delivered_purposes = {rid:set() for rid in active}
@@ -493,6 +486,8 @@ class PublicationService:
                 issues.append({'code':exc.code,'reason':str(exc),'requirement_ids':[rid]})
         open_reasons = {rid:[] for rid in active}
         unreviewed_purposes = {rid:set() for rid in active}
+        semantic_coverage = {rid for part in review_requests if decisions[part['part_id']]['disposition'] == 'accept'
+                             for rid in part['requirement_ids']}
         for part in request_parts:
             decision = decisions[part['part_id']]
             if decision['disposition']=='reject' and not decision.get('issue'):
@@ -667,7 +662,8 @@ class PublicationService:
                 missing_claims = set(req["claim_ids"])-published_claims-set(previous.get('claim', []))
                 missing_artifacts = set(req["artifact_ids"])-published_artifacts-set(previous.get('artifact', []))
                 missing_effects=set(req.get("effect_ids",[]))-published_effects-set(previous.get('effect', []))
-                missing_purposes = set(req["open_purposes"])-delivered_purposes[rid]
+                missing_purposes = (set() if rid in semantic_coverage else
+                                    set(req["open_purposes"])-delivered_purposes[rid])
                 optional={'claim':set(req.get('context_claim_ids',[])+req.get('product_claim_ids',[])),
                           'artifact':set(req.get('product_artifact_ids',[])),
                           'effect':set(req.get('product_effect_ids',[]))}
@@ -676,10 +672,12 @@ class PublicationService:
                 own_hypothesis=any(t['kind']=='hypothesis' and t['disposition']=='accepted'
                     and t.get('semantic_reviewed') is True and rid in t['requirement_ids']
                     for t in renderer.trace)
+                own_text = any(t['kind'] == 'text' and t['disposition'] == 'accepted'
+                    and t.get('semantic_reviewed') is True and rid in t['requirement_ids'] for t in renderer.trace)
                 fulfilled = (any(claims[cid]["value"] is not None for cid in set(req["claim_ids"]) & published_claims)
                              or bool(set(req["artifact_ids"]) & published_artifacts)
                              or bool(set(req.get("effect_ids",[])) & published_effects)
-                             or bool(delivered_purposes[rid]) or own_context or own_hypothesis or bool(prior_refs[rid])
+                             or bool(delivered_purposes[rid]) or own_text or own_context or own_hypothesis or bool(prior_refs[rid])
                              or bool(inherited_continuations.get(rid, {}).get('products')))
                 gap = req["gap"]
                 if gap is None and reviewed_source_gaps[rid]:

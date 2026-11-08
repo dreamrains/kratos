@@ -176,23 +176,121 @@ def terminal_tool_definition(loop=None, *, rewrite=False):
             {'required':['purpose','runs'],'not':{'anyOf':[{'required':['product']},{'required':['text']}]}},
             {'required':['product'],'not':{'anyOf':[{'required':[key]}
                 for key in ('purpose','text','runs','position','text_units')]}}]
+    from .answer_references import quantity_run_schema
+    content_item['properties']['literal_references'] = {
+        'type': 'array', 'maxItems': 256,
+        'description': '保原句时显式声明Unicode数量区间[start,end)和本次value引用；宿主核原字面/数值/单位，不猜语义。仅与text并用。',
+        'items': {'type': 'object', 'additionalProperties': False, 'required': ['start', 'end', 'value'],
+            'properties': {'start': {'type': 'integer', 'minimum': 0},
+                           'end': {'type': 'integer', 'minimum': 1}, 'value': quantity_run_schema()}}}
+    content_item['dependencies'] = {'literal_references': ['text']}
     properties = {'content': {'type':'array','maxItems':256,'items':content_item}}
     required=['content']
     if not rewrite:
         properties['products'] = {'type':'array','uniqueItems':True,'maxItems':2048,
             'items':{'type':'string','pattern':r'^product_[0-9]+$'},
-            'description':'只为原问选需要附加展示的本次product_slots。included_by_default为true的必要结果由宿主交付，可省略，无须再选择或抄写数值。其他可选结果按实际需要选择。不得造槽，选择不改变原义务、范围、方法或权限。'}
+            'description':'选择本次product_slots实际需要的产品。只有included_by_default=true的产品已由宿主按真实确认或响应投影与实际产出选定，可省略；其他需展示产品须显式选。投影及选择都不能缩小原问分母或改变方法、权限。'}
     if rewrite:
         properties.update(source_answer={'type':'string','pattern':r'^answer_[0-9]+$'}, audience={'enum':['business','analyst','manager','plain','technical']},
                           scope={'enum':['turn','session']})
         required += ['source_answer','audience','scope']
+    repair = getattr(loop, '_terminal_repair', None)
+    if repair is not None and not rewrite:
+        properties = {'repair_of': {'const': repair['token']},
+            'replacements': {'type': 'array', 'minItems': 1, 'maxItems': len(repair['parts']),
+                'items': {'type': 'object', 'additionalProperties': False,
+                    'required': ['part_id', 'content'], 'properties': {
+                        'part_id': {'enum': list(repair['parts'])}, 'content': content_item}}}}
+        required = ['repair_of', 'replacements']
     return {'name':'rewrite_answer' if rewrite else TERMINAL_CHANNEL,
             'description':('同源改写明确提供的原接受答案，保留事实、范围与限制。' if rewrite else '提交解释、额外限制和条件建议。默认产品由宿主发布，可用products或{product:产品槽}附加需要展示的原产品。每个文字节点只有一个purpose和一种文字形态。') + '终稿独立提交，开放内容沿原一次审核。',
             'parameters':{'type':'object','additionalProperties':False,'required':required,'properties':properties}}
 
 
 def terminal_tool_definitions(loop=None):
+    if getattr(loop, '_terminal_repair', None) is not None:
+        return [terminal_tool_definition(loop)]
     return [terminal_tool_definition(loop), terminal_tool_definition(loop,rewrite=True)]
+
+
+def terminal_recovery_checkpoint(loop):
+    """Restore the same request's consumed allowance from existing session meta.
+
+    Missing/corrupt repair details cannot create a new allowance. The original
+    confirmation continuation also persists these fields in its turn tracking.
+    """
+    from data_agent.session.history import _read_meta_file, _session_dir
+    request_id = next((m.get('request_id') for m in reversed(loop.messages)
+                       if m.get('role') == 'user'), None)
+    saved = _read_meta_file(_session_dir(loop.session_id)).get('terminal_recovery', {})
+    if (request_id and isinstance(saved, dict) and saved.get('request_id') == request_id
+            and saved.get('used')):
+        loop._turn_finalization_recovery_used = True
+    return {'request_id': request_id, 'used': bool(getattr(loop, '_turn_finalization_recovery_used', False))}
+
+
+def terminal_submission_record(response):
+    """Original submissions in the existing journal, outside model context."""
+    calls = []
+    for call in response.tool_calls:
+        raw = getattr(call, 'raw_arguments', None)
+        raw = raw if isinstance(raw, str) else encode(call.arguments)
+        row = {'name': call.name, 'id': call.id}
+        try:
+            raw.encode('utf-8')
+        except UnicodeEncodeError:
+            row.update(raw_encoding='utf8_surrogatepass_hex', raw_arguments=raw.encode('utf-8', errors='surrogatepass').hex())
+        else:
+            row.update(raw_encoding='utf8', raw_arguments=raw)
+        calls.append(row)
+    return {'request_id': response.request_frame.request_id, 'turn_id': response.request_frame.turn_id,
+            'calls': calls}
+
+
+def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepared=None):
+    if not issues or getattr(loop, '_turn_finalization_recovery_used', False):
+        return
+    turn = getattr(loop.context, 'turn_state', None)
+    limit = getattr(getattr(turn, 'budget', None), 'max_elapsed_seconds', None)
+    if limit is not None and turn.elapsed_seconds >= limit:
+        return  # Existing publisher retains facts with no new author allowance.
+    frame.validate(loop)
+    from .contracts import digest
+    parts = list(dict.fromkeys(issue['part_id'] for issue in issues))
+    frozen = {key: getattr(frame, key) for key in
+        ('session_id', 'turn_id', 'request_id', 'sources_json', 'goals_json',
+         'bindings_json', 'products_json', 'rules_json', 'method_json')}
+    token = digest(encode({'frame': frozen, 'arguments': raw}))
+    loop._terminal_repair = {'token': token, 'parts': parts, 'arguments': deepcopy(raw),
+        'channel': channel, 'frame': frozen,
+        'raw_arguments': original if isinstance(original, str) else encode(raw),
+        'issues': deepcopy(issues)}
+    if prepared is not None:
+        loop._terminal_repair['prepared'] = {'encoded': prepared.encoded, 'snapshot': prepared.snapshot.as_dict()}
+    exc = ContractError('terminal_parts_repair', '终稿存在可重提的局部部件。',
+                        fault_scope='call', recoverability='correct_proposal')
+    exc.feedback = {'repair_of': token, 'parts': [
+        {'part_id': part_id, 'submitted_part': deepcopy(raw['content'][int(part_id.split(':')[1])]),
+         'errors': [{key: issue[key] for key in ('code', 'reason', 'path')}
+                    for issue in issues if issue['part_id'] == part_id]} for part_id in parts],
+        'instruction': '只替换具名坏部件；其余正文、产品、原问及顺序由宿主保留。使用本次实际提供的引用。'}
+    raise exc
+
+
+def _assemble_part_repair(loop, frame, raw):
+    repair = loop._terminal_repair
+    if any(getattr(frame, key) != value for key, value in repair['frame'].items()):
+        raise ContractError('stale_terminal_repair', '修复期间原来源、范围、产品或合同身份发生变化。')
+    if raw['repair_of'] != repair['token']:
+        raise ContractError('terminal_repair_identity', '修复不属于原提交。')
+    replacements = raw['replacements']
+    ids = [row['part_id'] for row in replacements]
+    if len(set(ids)) != len(ids) or set(ids) != set(repair['parts']):
+        raise ContractError('terminal_repair_parts', '须且仅须替换全部具名坏部件，不能改变有效部件。')
+    merged = deepcopy(repair['arguments'])
+    for row in replacements:
+        merged['content'][int(row['part_id'].split(':')[1])] = row['content']
+    return merged, repair['channel']
 
 
 def is_terminal_response(response):
@@ -240,6 +338,55 @@ def request_source_view(loop, history=None):
             'text': original, 'message_ref': ref(0, len(original)), 'spans': [
                 {'ref': ref(start, end), 'start': start, 'end': end, 'text': original[start:end]}
                 for start, end in sorted(ranges)]}
+
+
+def public_request_source(source):
+    """One original text plus exact host offsets; all offered refs survive."""
+    return {'message_ref': source['message_ref'], 'spans': [
+        {'ref': row['ref'], 'start': row['start'], 'end': row['end'],
+         **({'text': row['text']} if row['ref'] == source['message_ref'] else {})}
+        for row in source['spans']]}
+
+
+def expand_request_source(source):
+    """Decode the public source alone, without private request-frame data."""
+    whole = next((row.get('text') for row in source['spans'] if row['ref'] == source['message_ref']), None)
+    if not isinstance(whole, str):
+        raise ContractError('request_source_view', '实际提供的完整原问缺失。')
+    rows = []
+    for row in source['spans']:
+        if 'start' in row or 'end' in row:
+            start, end = row.get('start'), row.get('end')
+            if type(start) is not int or type(end) is not int or not 0 <= start <= end <= len(whole):
+                raise ContractError('request_source_view', '原文引用区间越界。')
+            value = whole[start:end]
+            if 'text' in row and row['text'] != value:
+                raise ContractError('request_source_view', '原文引用不等于完整原问的该区间。')
+        else:
+            value = row['text']  # Historical public view, read-only decoder.
+        rows.append({'ref': row['ref'], 'text': value})
+    return {'message_ref': source['message_ref'], 'spans': rows}
+
+
+def answer_request_text(view):
+    request = view['answer_request']
+    if request.get('source_ref') != view['request_source']['message_ref']:
+        raise ContractError('request_context_view', '回答范围未引用本次完整原问。')
+    source = expand_request_source(view['request_source'])
+    return next(row['text'] for row in source['spans'] if row['ref'] == source['message_ref'])
+
+
+def compact_request_context(view, source):
+    view['request_source'] = public_request_source(source)
+    request = view['answer_request']
+    if request.get('text') == source['text']:
+        request.pop('text')
+        request['source_ref'] = source['message_ref']
+    for owner, keys in (('business_task', ('original_request', 'current_request')),
+                        ('business_completion', ('current_request',))):
+        for key in keys:
+            if view.get(owner, {}).get(key) == source['text']:
+                view[owner][key] = {'source_ref': source['message_ref']}
 
 
 def prior_request_slots(loop):
@@ -333,6 +480,9 @@ class RequestFrame:
         source = request_source_view(loop, history)
         if tools is not None and source != getattr(loop, '_publication_request_source', None):
             raise ContractError('request_source_view', '实际请求原文视图与规范历史不一致。')
+        if tools is not None and (view.get('model_view_schema') != 'publication_model_view.v2'
+                or view.get('request_source') != public_request_source(source)):
+            raise ContractError('request_source_view', '实际请求未提供本版完整原文与全部引用区间。')
         goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
         return cls(loop.session_id, loop._publication_turn_id, request.get("request_id", ""),
                    history.sha256, loop.context.analysis_state.requirement_revision,
@@ -895,9 +1045,33 @@ def prepare_terminal_draft(loop, response):
     call = calls[0]
     # Preserve the actual transport JSON until strict duplicate/Unicode parsing.
     original = getattr(call, 'raw_arguments', None)
-    raw = strict_loads(original if isinstance(original, str) else encode(call.arguments))
-    errors = list(Draft7Validator(offered['parameters']).iter_errors(raw))
+    terminal_recovery_checkpoint(loop)
+    repair = getattr(loop, '_terminal_repair', None)
+    channel = call.name
+    repair_failure = None
+    if repair is not None and any(getattr(frame, key) != value for key, value in repair['frame'].items()):
+        raise ContractError('stale_terminal_repair', '修复期间原来源、范围、产品或合同身份发生变化。')
+    try:
+        raw = strict_loads(original if isinstance(original, str) else encode(call.arguments))
+        if encode(raw) != encode(call.arguments):
+            raise ContractError('typed_terminal_arguments', '解码参数与原始提交不一致。')
+        if repair is not None:
+            bad = next(Draft7Validator(offered['parameters']).iter_errors(raw), None)
+            if bad is not None:
+                raise ContractError('typed_terminal_schema', '修复参数不符合本次合同。', path=list(bad.absolute_path))
+            raw, channel = _assemble_part_repair(loop, frame, raw)
+    except ContractError as exc:
+        if repair is None:
+            raise
+        # The one allowance was already consumed. Invalid replacement never
+        # mutates accepted parts or starts another request; retain the original
+        # draft with its actual local gaps and archive this failed proposal.
+        raw, channel = deepcopy(repair['arguments']), repair['channel']
+        repair_failure = {'code': exc.code, 'reason': str(exc), 'path': exc.path}
+    parameters = terminal_tool_definition(None, rewrite=channel == 'rewrite_answer')['parameters']
+    errors = list(Draft7Validator(parameters).iter_errors(raw))
     local_errors = {}
+    local_diagnostics = []
     for error in errors:
         path = list(error.absolute_path)
         if len(path) >= 2 and path[0] == 'content' and isinstance(path[1], int):
@@ -907,17 +1081,18 @@ def prepare_terminal_draft(loop, response):
             expected = ('，需要'+str(error.validator_value) if error.validator == 'type' else '')
             local_errors.setdefault(path[1], ContractError('typed_terminal_schema',
                 '终稿字段不符合'+str(error.validator)+'结构合同'+expected+'。', path=path))
+            local_diagnostics.append({'code': 'typed_terminal_schema',
+                'reason': '终稿字段不符合'+str(error.validator)+'结构合同'+expected+'。',
+                'path': path, 'part_id': f'content:{path[1]}'})
         else:
             raise ContractError('typed_terminal_schema', '终稿参数不符合本次提供的结构合同。', path=path)
-    if encode(raw) != encode(call.arguments):
-        raise ContractError('typed_terminal_arguments', '解码参数与原始提交不一致。')
     view = json.loads(frame.view_json)
     visible = frame.visible_refs()
     selected = set()
     rewrite_products = None
     baseline = None
     slots = view.get('product_slots', {})
-    from .answer_references import compile_runs, resolve_run_slots
+    from .answer_references import compile_runs, resolve_run_slots, compile_literal_references
     frozen_products = json.loads(frame.products_json)
     offered = frozen_products.get('terminal_references', {})
     offered_slots = {slot: offered[slot]['ref'] for slot in view.get('answer_references', {})}
@@ -925,9 +1100,18 @@ def prepare_terminal_draft(loop, response):
                          if slot in offered_slots}
     inline_content = {}
     for index,item in enumerate(raw['content']):
-        if index in local_errors or 'runs' not in item:
+        if index in local_errors:
             continue
         try:
+            if 'text_units' in item and 'text' in item:
+                from .contracts import text_unit_spans
+                text_unit_spans(item['text'], item['text_units'])
+            if 'runs' not in item:
+                if item.get('literal_references'):
+                    inline_content[index] = compile_literal_references(item['text'],
+                        [{**row, 'value': resolve_run_slots(row['value'], offered_slots)}
+                         for row in item['literal_references']], reference_catalog)
+                continue
             runs = [resolve_run_slots(run, offered_slots) for run in item['runs']]
             compiled = compile_runs(runs, reference_catalog)
             if len(compiled['text']) > 12000:
@@ -935,7 +1119,10 @@ def prepare_terminal_draft(loop, response):
             inline_content[index] = compiled
         except ContractError as exc:
             local_errors[index] = exc
-    if call.name == 'rewrite_answer':
+            local_diagnostics.append({'code': exc.code, 'reason': str(exc),
+                'path': ['content', index] + exc.path, 'part_id': f'content:{index}'})
+    if channel == 'rewrite_answer':
+        _request_part_repair(loop, frame, raw, channel, original, local_diagnostics)
         baseline, rewrite_products = accept_rewrite(loop, frame, raw)
         selected = {(p['kind'],p['ref']) for p in baseline['published_products']}
         for kind, rows in rewrite_products.items():
@@ -949,7 +1136,7 @@ def prepare_terminal_draft(loop, response):
                 raise ContractError('request_product_slot', '展示产品未在本次实际请求提供。', path=['products',slot])
             row = slots[slot]
             selected.add((row['kind'],row['ref']))
-    introduced = call.name == 'rewrite_answer'
+    introduced = channel == 'rewrite_answer'
     fresh_snapshot = snapshot_for_turn(loop)
     snapshot = fresh_snapshot.as_dict()
     requirements = [r for r in snapshot['requirements'] if not r['withdrawn'] and not r.get('answer_constraint')]
@@ -1017,7 +1204,8 @@ def prepare_terminal_draft(loop, response):
     offered_context = {'text':offered_owner['source_request'],
                        'claim_refs':[ref for ref in offered_owner.get('context_claim_ids',offered_owner['claim_ids'])
                                      if ref in frame.visible_refs()['claim']]}
-    if view.get('answer_request') != offered_context:
+    actual_context = {'text': answer_request_text(view), 'claim_refs': view['answer_request']['claim_refs']}
+    if actual_context != offered_context:
         raise ContractError('request_context_view', '实际投递的原请求回答范围与宿主冻结绑定不一致。')
     supported = ([] if view.get('model_view_issue') else [ref for ref in
         owner.get('context_claim_ids', owner['claim_ids']) if ref in visible['claim']])
@@ -1075,7 +1263,14 @@ def prepare_terminal_draft(loop, response):
     if sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'])>256:
         raise ContractError('parts_size','展开原文单元后仍须遵守原256节点上限。')
     from .contracts import PreparedDraft
-    return PreparedDraft(encode({'schema': SCHEMA, 'sections': sections, 'issues': issues,
+    diagnostics = local_diagnostics + [issue for issue in issues
+        if issue['part_id'] not in {row['part_id'] for row in local_diagnostics}]
+    prepared = PreparedDraft(encode({'schema': SCHEMA, 'sections': sections, 'issues': issues,
         'submission_trace': {'raw_arguments': original if isinstance(original,str) else encode(call.arguments),
+                             **({'initial_raw_arguments': repair['raw_arguments'],
+                                 'initial_issues': repair['issues'], 'recovery_failure': repair_failure}
+                                if repair is not None else {}),
                              'execution_progress': response.text}}),
                          fresh_snapshot.digest, snapshot=fresh_snapshot)
+    _request_part_repair(loop, frame, raw, channel, original, diagnostics, prepared=prepared)
+    return prepared

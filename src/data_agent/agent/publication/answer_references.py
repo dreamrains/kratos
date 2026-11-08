@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext, ROUND_HALF_EVEN
 import re
 
-from .contracts import ContractError, digest, encode, public_claim_target
+from .contracts import ContractError, digest, encode, public_claim_target, fields
 from .answer_expressions import (assertion_schema, check_assertion, evaluate,
                                  expression_schema, verified_scale)
 from .numeric_literals import literal_spec
@@ -339,6 +339,40 @@ def compact_terminal_reference_view(view):
         for key, row in view.items()
         if row['kind'] in {'quantity', 'coordinate', 'date', 'identifier', 'version', 'rule', 'request_literal'}
     }
+
+
+def compact_reference_roles(context):
+    """Intern repeated method descriptors in this one public request only."""
+    references = context.get('answer_references', {})
+    table, indexes, compact = [], {}, {}
+    for slot, original in references.items():
+        row = deepcopy(original)
+        if 'producer_role' in row:
+            role = row.pop('producer_role')
+            identity = encode(role)
+            if identity not in indexes:
+                indexes[identity] = len(table)
+                table.append(role)
+            row['role_ref'] = indexes[identity]
+        compact[slot] = row
+    before = {'answer_references': references}
+    after = {'answer_references': compact, 'reference_roles': table}
+    if table and len(encode(after).encode('utf-8')) < len(encode(before).encode('utf-8')):
+        context.update(after)
+
+
+def expand_answer_references(context):
+    """Decode only the actual public wire; no private host catalog is read."""
+    roles, result = context.get('reference_roles', []), {}
+    for slot, original in context.get('answer_references', {}).items():
+        row = deepcopy(original)
+        if 'role_ref' in row:
+            index = row.pop('role_ref')
+            if type(index) is not int or not 0 <= index < len(roles) or 'producer_role' in row:
+                _fail('context', '方法描述索引不属于当前完整请求。')
+            row['producer_role'] = deepcopy(roles[index])
+        result[slot] = row
+    return result
 
 
 def run_schema():
@@ -708,6 +742,39 @@ def verify_literal(run, catalog, literal, *, context_text=None):
         _fail('kind', '自然文字不能伪装成已核数量。')
     return {'source': {'start': 0, 'end': len(literal)}, 'literal': literal,
             'kind': kind, 'run': deepcopy(run), 'proof': proof, 'text_sha256': digest(literal)}
+
+
+def compile_literal_references(text, declarations, catalog):
+    """Compile explicitly declared original spans; no prose-to-source inference."""
+    from .numeric_literals import numeric_atoms
+    if not isinstance(declarations, list) or len(declarations) > 256:
+        _fail('bindings', '字面引用声明数量不符合原上限。')
+    atom_spans = {(atom['source']['start'], atom['source']['end']) for atom in numeric_atoms(text)}
+    cursor, bindings = 0, []
+    for declaration in declarations:
+        fields(declaration, {'start', 'end', 'value'})
+        start, end, run = (declaration[key] for key in ('start', 'end', 'value'))
+        if type(start) is not int or type(end) is not int or not cursor <= start < end <= len(text):
+            _fail('span', '字面引用须明确指向原文完整、不重叠的Unicode区间。')
+        literal = text[start:end]
+        kind = _lookup(catalog, run['ref'])['kind'] if 'ref' in run else 'expression'
+        if kind in {'quantity', 'coordinate', 'expression'}:
+            if (start, end) not in atom_spans:
+                _fail('span', '不能把原文字面数量的一部分另授数量证明。')
+            binding = verify_literal(run, catalog, literal, context_text=text)
+        else:
+            compiled = compile_runs([run], catalog, context_text=text)
+            if compiled['text'] != literal or len(compiled['host_bindings']) != 1:
+                _fail('literal', '原文须精确等于该已提供引用的合法显示。')
+            binding = compiled['host_bindings'][0]
+        binding.update(source={'start': start, 'end': end}, text_sha256=digest(text))
+        bindings.append(binding)
+        cursor = end
+    return {'text': text, 'host_bindings': bindings,
+            'claim_refs': list(dict.fromkeys(ref for binding in bindings for ref in
+                ([binding['proof']['claim_id']] if 'claim_id' in binding['proof'] else
+                 [row['claim_id'] for row in binding['proof'].get('bindings', ())]))),
+            'selected_claim_refs': selected_inline_claim_refs(bindings)}
 
 
 def slice_host_bindings(text, bindings, start, end):

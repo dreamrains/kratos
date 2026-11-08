@@ -156,11 +156,15 @@ def _bind_business_request(loop,current,owner):
     loop.context.turn_intent=TurnIntent('directed_analysis','clear','data_loaded','execute','guide_analysis')
 
 
-@registry.register(name='start_analysis',description='把本次原请求登记为独立新业务，绑定已加载来源；正式业务计算前与继续/换源/撤回择一登记。仅创建业务身份，不拆题或制定方法计划。',
+from data_agent.agent.publication.presentation_scope import response_projection_schema
+
+
+@registry.register(name='start_analysis',description='把本次原请求登记为独立新业务，绑定已加载来源；可同时提议response_projection响应展示范围，提议不确认必要范围、不授权执行、不缩小完整原问。正式业务计算前与继续/换源/撤回择一登记。',
     declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'start_analysis'),
-    schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}}},
+    schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
+                      'response_projection': {'anyOf': [response_projection_schema(), {'type': 'null'}]}},
     capability={'capability_id':'business.start','category':'analysis_control'})
-def start_analysis(datasets: list[str]) -> str:
+def start_analysis(datasets: list[str], response_projection: dict | None = None) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.turns import current_turn_owner,ensure_request_root
     from data_agent.agent.publication.contracts import ContractError
@@ -175,19 +179,32 @@ def start_analysis(datasets: list[str]) -> str:
         current['business_scope']={'datasets':sorted(identities)}
         current['source_data_identities']=deepcopy(identities)
         _bind_business_request(loop,current,current)
+        from data_agent.agent.publication.presentation_scope import bind_response_projection
+        bind_response_projection(loop, frame, current, response_projection)
         return {'status':'started','business_requirement_id':current['id'],'original_request':current['original_text']}
-    return _commit_business_change(loop,frame,mutate,action='start_analysis',arguments={'datasets':datasets})
+    arguments = {'datasets': datasets}
+    if response_projection is not None:
+        arguments['response_projection'] = response_projection
+    return _commit_business_change(loop,frame,mutate,action='start_analysis',arguments=arguments)
 
 
 @registry.register(name='continue_analysis',description='本原请求复用明确原业务及其原义务；可给目录中的task_id，多个任务真歧义时由原确认选择。',
     declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'continue_analysis'),
-    capability={'capability_id':'business.continue','category':'analysis_control'})
-def continue_analysis(task_id: str | None = None) -> str:
+    capability={'capability_id':'business.continue','category':'analysis_control'},
+    schema_overrides={'response_projection': {'anyOf': [response_projection_schema(), {'type': 'null'}]}})
+def continue_analysis(task_id: str | None = None, response_projection: dict | None = None) -> str:
+    from copy import deepcopy
     loop,frame,owner=_business_owner(task_id=task_id)
     def mutate(current):
         _bind_business_request(loop,current,owner)
+        current['source_data_identities'] = deepcopy(owner.get('source_data_identities', {}))
+        from data_agent.agent.publication.presentation_scope import bind_response_projection
+        bind_response_projection(loop, frame, current, response_projection)
         return {'status':'continued','original_request':owner['original_text'],'business_requirement_id':owner['id']}
-    return _commit_business_change(loop,frame,mutate,action='continue_analysis',arguments={'task_id':task_id})
+    arguments = {'task_id': task_id}
+    if response_projection is not None:
+        arguments['response_projection'] = response_projection
+    return _commit_business_change(loop,frame,mutate,action='continue_analysis',arguments=arguments)
 
 
 def _withdrawal(loop,frame,owner,scope):
