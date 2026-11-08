@@ -1,5 +1,6 @@
 """Current entry/host authority; scripted authors do not sign natural semantics."""
 import json
+from copy import deepcopy
 
 import pytest
 
@@ -14,8 +15,9 @@ def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decisi
 
     loop, _ = engine
     if not loaded:
-        loop.context.workspace.clear()
-    before = list(loop.context.workspace.list_datasets())
+        loop.context.workspace.remove('orders')
+    before = deepcopy(loop.context.workspace.list_datasets())
+    assert bool(before) == loaded
     calls = []
 
     class Greeting:
