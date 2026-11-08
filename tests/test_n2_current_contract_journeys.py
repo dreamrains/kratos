@@ -141,6 +141,9 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             assert roots[0]['membership_sha256']
             assert len(roots[0]['presentations']) == (0 if delivery == 'inline' else 2)
             assert 'duties' not in q
+            claims_by_slot={c['id']:c for c in q['claims']}
+            assert {claims_by_slot[p['source']]['value'] for p in q['products'].values()} == {12,120}
+            assert set(roots[0]['products']) == set(q['products'])
             return Response(text=encode({'command':'submit_review', 'decisions':decisions}))
 
     # A: one review sees the full original and retained composition.
