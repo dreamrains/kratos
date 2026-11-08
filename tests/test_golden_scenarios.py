@@ -126,7 +126,7 @@ def text_response(text: str) -> Response:
     return Response(text=text)
 
 
-def run_scenario(case: ScenarioCase, tmp_path: Path) -> ScenarioResult:
+def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=FakeLLMClient) -> ScenarioResult:
     from data_agent import config
     from data_agent.config import AgentConfig
 
@@ -135,14 +135,15 @@ def run_scenario(case: ScenarioCase, tmp_path: Path) -> ScenarioResult:
     old_next_id = task_manager._next_id_val
 
     # Keep Windows artifact paths below MAX_PATH while retaining per-case isolation.
-    case_key = hashlib.sha256(case.name.encode("utf-8")).hexdigest()[:8]
+    case_key = hashlib.sha256((case.name + ":" + tmp_path.name).encode("utf-8")).hexdigest()[:8]
     case_root = tmp_path.parent / "g" / case_key
     config._config = AgentConfig(PROJECT_DIR=case_root / "project", SESSIONS_DIR=case_root / "sessions")
     task_manager._dir = case_root / "tasks"
     task_manager._next_id_val = 0
 
     try:
-        loop = AgentLoop(client=FakeLLMClient(case), session_id=f"g_{case_key}", project_name=case.name)
+        author = client_factory(case)
+        loop = AgentLoop(client=author, auxiliary_llm_client=author, session_id=f"g_{case_key}", project_name=case.name)
         with use_agent_context(loop.context):
             for name, df in case.datasets.items():
                 workspace.add(name, df)
@@ -484,7 +485,7 @@ def assert_method_templates(case: ScenarioCase):
 def test_golden_savings_card_effect_evaluation_current_author(tmp_path,no_retired_intent_decision):
     case = savings_card_case()
     assert_method_templates(case)
-    result = run_scenario(case, tmp_path)
+    result = run_scenario(case, tmp_path, client_factory=CurrentGoldenClient)
 
     assert_state(result, has_requirement=True)
     assert_task_workflow(result, min_tasks=1, node_types={"analysis"})
@@ -502,8 +503,10 @@ def test_golden_savings_card_effect_evaluation_current_author(tmp_path,no_retire
 
 def test_golden_revenue_decline_attribution_current_author(tmp_path,no_retired_intent_decision):
     case = revenue_decline_case()
+    case.user_input += "；请记录本次描述性证据作为研究备注，不授予因果结论。"
+    case.research_note = True
     assert_method_templates(case)
-    result = run_scenario(case, tmp_path)
+    result = run_scenario(case, tmp_path, client_factory=CurrentGoldenClient)
 
     assert_state(result, has_spec=True, min_evidence=1)
     assert_legacy_spec_is_display_only(result)
@@ -525,8 +528,10 @@ def test_golden_revenue_decline_attribution_current_author(tmp_path,no_retired_i
 
 def test_golden_funnel_conversion_analysis_current_author(tmp_path,no_retired_intent_decision):
     case = funnel_case()
+    case.user_input += "；请记录本次描述性证据作为研究备注，不授予因果结论。"
+    case.research_note = True
     assert_method_templates(case)
-    result = run_scenario(case, tmp_path)
+    result = run_scenario(case, tmp_path, client_factory=CurrentGoldenClient)
 
     assert_state(result, has_spec=True, min_evidence=1)
     assert_legacy_spec_is_display_only(result)
@@ -535,3 +540,59 @@ def test_golden_funnel_conversion_analysis_current_author(tmp_path,no_retired_in
     task_text = json.dumps(result.state.analysis_spec, ensure_ascii=False).lower()
     assert "analysis.funnel" in task_text
     assert_final_boundary(result, ["limitation", "confidence"])
+
+
+class CurrentGoldenClient:
+    """Explicit fixed actions follow the current public contract, without routing words."""
+    def __init__(self, case):
+        from tests.support.publication_runtime import _NativeProductModel
+        self.original = case.user_input
+        self.calls = []
+        # The two explicit note controls are authored at their call sites.
+        # Ordinary originals do not create an extra research obligation.
+        requested_note = getattr(case, 'research_note', False)
+        actions = [(c.name, c.arguments) for r in case.responses for c in r.tool_calls
+                   if requested_note or c.name != 'record_evidence_record']
+        text = next(r.text for r in reversed(case.responses) if not r.has_tool_calls)
+        tool, args = actions[-1] if actions else (None,None)
+        self.native = _NativeProductModel(case.user_input,None,tool,args,[],actions[:-1],
+            business_datasets=list(case.datasets), expected_root_kind='result' if case.datasets else 'explanation',
+            terminal_content=[{'purpose':'interpretation' if case.datasets else 'knowledge','text':text}],
+            authorization_permissions='all' if case.datasets else ('record_data_requirement','task_create','tool_search'))
+
+    def chat_once(self,messages,system='',response_format=None,**kwargs):
+        assert response_format == {'type':'json_object'}
+        if system.startswith('回答通用数据分析咨询或普通寒暄。'):
+            assert messages == [{'role':'user','content':self.original}]
+            # Explicit author requests the controlled route to persist its data
+            # requirements; neither a keyword classifier nor a source ticket.
+            return Response(text=json.dumps({'answer':'','needs_analysis':True}))
+        return self.native.chat_once(messages,system=system,response_format=response_format,**kwargs)
+
+    def chat(self,messages,tools=None,system=None,**kwargs):
+        self.calls.append({'messages':messages,'tools':tools,'system':system})
+        return self.native.chat(messages,tools=tools,system=system or '',**kwargs)
+
+
+def test_golden_originals_keep_numeric_products_without_unsolicited_research(tmp_path,no_retired_intent_decision):
+    for factory in (revenue_decline_case, funnel_case):
+        case = factory()
+        result = run_scenario(case, tmp_path, client_factory=CurrentGoldenClient)
+        assert result.answer['audit_status'] == 'reviewed'
+        assert all(o['status']=='answered' for o in result.answer['requirement_outcomes'])
+        assert not result.state.evidence_records
+        assert not any(t.name=='record_evidence_record' for t in result.traces)
+        assert_legacy_spec_is_display_only(result)
+        assert not result.state.pending_confirmations
+        assert result.answer['body'] == result.final_text
+        if factory is revenue_decline_case:
+            claims = result.answer['source_snapshot']['claims']
+            assert {c['label']:c['value'] for c in claims if c['label'].startswith('revenue / paid')} == {
+                'revenue / paid：前期':1750,'revenue / paid：后期':1320,
+                'revenue / paid：差值':-430,'revenue / paid：相对变化':-24.57}
+            assert {c['value'] for c in claims if c['unit']=='天' and c['basis_refs'][0]['result_path'][0] in {'period_a','period_b'}} == {59,61}
+            assert [c['value'] for c in claims if c['basis_refs'][0]['result_path']==['combined','day_count']] == [120]
+            assert 'descriptive attribution' in result.final_text and 'paid' in result.final_text
+        else:
+            assert_final_boundary(result,['limitation','confidence'])
+            assert_tool_trace(result,includes={'funnel_analysis'})
