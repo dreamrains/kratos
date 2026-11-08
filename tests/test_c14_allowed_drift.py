@@ -1,6 +1,7 @@
 """Approved F successors: keep each original allowed-slot drift stimulus."""
 from copy import deepcopy
 from dataclasses import asdict
+from functools import wraps
 import hashlib
 import json
 import marshal
@@ -11,7 +12,7 @@ from tests.test_trusted_publication_semantics import engine
 from tests.test_execution_authorization import PermissionClient, install, run, CONCEPT, EXPLANATION
 
 
-@pytest.mark.parametrize('changed', ['description', 'callable', 'code_filename'])
+@pytest.mark.parametrize('changed', ['description', 'callable', 'code_filename', 'callable_same_schema'])
 def test_allowed_slot_drift_stops_before_dispatch_or_new_generation(engine, monkeypatch, changed):
     from data_agent.tools.registry import registry
 
@@ -43,6 +44,7 @@ def test_allowed_slot_drift_stops_before_dispatch_or_new_generation(engine, monk
             assert json.loads(frame.tools_json) == sent
             tool = registry.get('describe_dataset')
             definition = deepcopy(tool.to_llm_schema())
+            declared_parameters = deepcopy(tool.parameters)
             assert next(t for t in sent if t['name'] == 'describe_dataset') == definition
             root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
             permission = deepcopy(root['execution_authorization'])
@@ -88,9 +90,26 @@ def test_allowed_slot_drift_stops_before_dispatch_or_new_generation(engine, monk
                 assert tool.func.__code__.co_code == before_code.co_code
                 assert tool.func.__code__.replace(co_filename=before_code.co_filename) == before_code
                 assert hashlib.sha256(marshal.dumps(tool.func.__code__)).hexdigest() != before_code_hash
-            else:
+            elif changed == 'callable':
                 monkeypatch.setattr(tool, 'func', lambda **_args: physical.append('changed_callable'))
+                # Keep the exact old **kwargs stimulus. Its new signature also
+                # removes the host-inferred additionalProperties=False field.
+                expected = deepcopy(definition)
+                expected['parameters'] = declared_parameters
+                assert tool.func is not before_func and tool.to_llm_schema() == expected
+                assert definition['parameters'] == dict(declared_parameters, additionalProperties=False)
+            else:
+                # Additional control, not a replacement for the old stimulus:
+                # wraps keeps the public signature and JSON unchanged while the
+                # real callable code changes, even with matching module/name.
+                @wraps(before_func)
+                def replacement(**_args):
+                    physical.append('changed_callable')
+
+                monkeypatch.setattr(tool, 'func', replacement)
                 assert tool.func is not before_func and tool.to_llm_schema() == definition
+                assert tool.func.__qualname__ == before_func.__qualname__
+                assert hashlib.sha256(marshal.dumps(tool.func.__code__)).hexdigest() != before_code_hash
             observations.append({'frame': asdict(frame), 'permission': permission,
                                  'originals': originals, 'groups': groups,
                                  'definition_before': definition,
