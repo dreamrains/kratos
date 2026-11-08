@@ -39,6 +39,41 @@ def test_single_keyword_matching_still_works():
     assert found, "single keyword should still match something"
 
 
+def test_compound_query_does_not_discover_tools_through_schema_syntax(monkeypatch):
+    """The real M02 query must not discover an unrelated name-only operation."""
+    from importlib import import_module
+    module = import_module('data_agent.tools.registry')
+    from data_agent.tools.registry import ToolRegistry
+    isolated = ToolRegistry()
+    isolated._discovered = True
+    isolated.register(name='curve_fitting', description='Curve families', parameters={
+        'type':'object','properties':{
+            'x_col':{'type':'string'},'y_col':{'type':'string'},
+            'family':{'type':'string','enum':['power','exponential']}}})(lambda **kwargs: 'ok')
+    isolated.register(name='remove_thing', description='Remove a named item', parameters={
+        'type':'object','properties':{'name':{'type':'string'}},'required':['name']})(lambda **kwargs: 'ok')
+    monkeypatch.setattr(module, 'registry', isolated)
+    query='curve_fitting parameters x_col y_col series_columns scenario_points R²'
+    found=json.loads(module.tool_search(query))
+    assert [row['name'] for row in found['tools']]==['curve_fitting']
+    assert found['matches']==found['returned']==1
+    assert _names(module.tool_search('y_col'))==['curve_fitting']
+    assert _names(module.tool_search('exponential'))==['curve_fitting']
+    assert _names(module.tool_search('remove_thing'))==['remove_thing']
+    # Explicit schema-word searches retain the original public search scope;
+    # the compound identifier must not be split into those incidental hits.
+
+
+def test_registered_tool_names_keep_discovery_and_the_exact_callable_contract():
+    """Independent registry inventory; search cannot amputate any native tool."""
+    for name in registry.tool_names:
+        definition=registry.get(name)
+        found=json.loads(tool_search(name))
+        assert any(row['name']==name for row in found['tools']), name
+        active=[row for row in registry.active_definitions() if row['name']==name]
+        assert len(active)==1 and active[0]['parameters']==definition.argument_schema(), name
+
+
 def test_all_tokens_required_so_unrelated_words_do_not_flood():
     found = _names(tool_search("kitchen sink plan"))
     assert "record_analysis_plan" not in found, found

@@ -965,7 +965,9 @@ def tool_search(keyword: str) -> str:
     # A query contains independent search terms, not conjunctive execution
     # requirements. Rank exact names and token coverage; one missing synonym
     # must not hide an otherwise matching real capability.
-    tokens = [token for token in re.split(r"[\s,;/]+", kw.replace("_", " ")) if token]
+    # A compound identifier remains one search term. English words may match
+    # snake_case names, but x_col/y_col must not become unrelated x/y substrings.
+    tokens = [token.replace('_',' ') for token in re.split(r"[\s,;/]+", kw) if token]
     matches = []
     for tool in registry._tools.values():
         haystack = _tool_search_haystack(tool)

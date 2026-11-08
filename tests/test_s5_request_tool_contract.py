@@ -117,7 +117,8 @@ def test_actual_request_admission_rejects_before_hooks_budget_and_group_expansio
     receipts = deepcopy(loop.context.analysis_state.tool_receipts)
     if mode=='changed_contract':
         # Preserve the original offered-frame owner rejection independently.
-        # C14 rejects the same changed contract earlier in the public dispatch.
+            # Public dispatch must preserve the first offered-frame rejection;
+            # permission cannot turn a changed executable contract into a call.
         from data_agent.agent.publication.contracts import ContractError
         with pytest.raises(ContractError) as original_guard:
             response.request_frame.require_offered_tool(loop,registry,'describe_dataset')
@@ -127,9 +128,9 @@ def test_actual_request_admission_rejects_before_hooks_budget_and_group_expansio
         assert [e['code'] for e in events if e.get('type')=='error']==['tool_not_offered'],events
     else:
         issues=[e['issue'] for e in events if e.get('type')=='tool_issue']
-        assert len(issues)==1 and issues[0]['code']=='execution_not_authorized',events
-        assert issues[0]['phase']=='admission' and issues[0]['fault_scope']=='call'
-        assert issues[0]['recoverability']=='correct_proposal'
+        assert len(issues)==1 and issues[0]['code']=='tool_contract_changed',events
+        assert issues[0]['phase']=='admission' and issues[0]['fault_scope']=='turn'
+        assert issues[0]['recoverability']=='stop'
     assert not seen and loop.context.active_tool_groups == groups
     assert not budget_calls
     assert loop.context.analysis_state.tool_receipts == receipts
@@ -167,3 +168,47 @@ def test_discovery_offers_new_contract_only_in_next_request_and_keeps_schema_gua
     invalid = loop._invoke_tool(ToolCall(id='invalid_args', name='top_n', arguments={'name': 'M01-sales', 'sort_by': 'amount', 'n': '12'}), 2, next_frame)
     assert any(e.get('issue', {}).get('code') == 'invalid_tool_arguments' for e in invalid), invalid
     assert not seen
+
+
+def test_real_compound_query_does_not_offer_unrelated_admin_contracts(engine):
+    from data_agent.llm.client import LLMClient, ToolCall
+    from data_agent.llm.request_policy import ONE_SHOT
+    from types import SimpleNamespace as NS
+    from data_agent.tools.registry import registry
+    from tests.support.m05_transport import ExplicitAuthorizationTransport
+    from data_agent.tools.data_io import _record_trust_workflow
+    loop, _ = engine
+    data=pd.read_csv('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
+    loop.context.workspace.add('M01-sales',data)
+    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='M01-sales',
+        df=data,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    original='查看当前数据可用的曲线拟合工具与完整参数合同，不执行拟合。'
+    loop._reset_turn_tracking()
+    loop.messages.append({'role':'user','content':original,'request_id':'compound-query-original'})
+    loop._auto_save()
+    loop._prepare_analysis_turn(original)
+    def permitted(request):
+        assert request['current_request']['text']==original
+        # An explicit catalogue-wide fixture grant isolates discovery from
+        # permission filtering. Only search actually executes; this witness
+        # does not sign natural-language authorization semantics.
+        return tuple(registry.tool_names)
+    loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096,
+        transport=ExplicitAuthorizationTransport(
+            lambda **_: NS(choices=[NS(message=NS(content='',tool_calls=[]),finish_reason='stop')]),
+            permitted=permitted),
+        request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client=loop.client.for_purpose()
+    first = next(e['response'].request_frame for e in loop._model_round(1, streaming=False)
+                 if e['type']=='_response')
+    query='curve_fitting parameters x_col y_col series_columns scenario_points R²'
+    events=loop._invoke_tool(ToolCall(id='compound-search',name='tool_search',arguments={'keyword':query}),1,first)
+    assert not any(e['type'] in {'error','tool_issue'} for e in events),events
+    second=next(e['response'].request_frame for e in loop._model_round(2,streaming=False)
+                if e['type']=='_response')
+    definitions={d['name']:d for d in json.loads(second.tools_json)}
+    assert 'curve_fitting' in definitions and 'create_chart' in definitions
+    assert 'delete_skill' not in definitions and 'disable_mcp_server' not in definitions
+    for name in ['curve_fitting','create_chart']:
+        assert definitions[name]['parameters']==registry.get(name).argument_schema()
+    assert 'curve_fitting' not in {d['name'] for d in json.loads(first.tools_json)}
