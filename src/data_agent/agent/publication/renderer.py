@@ -677,9 +677,21 @@ class Renderer:
             # differing prerequisite attached to its actual product, including
             # an exact leaf whose value is already visible in a whole table.
             specific = list(dict.fromkeys(note for item in group for note in item['limitations'] if note not in limits))
+            applicability = {}
             for note in specific:
-                owners = list(dict.fromkeys(item['label'] for item in group if note in item['limitations']))
-                pieces.append('、'.join(_cell(label) for label in owners) + '：' + _cell(note))
+                owners = []
+                for item in group:
+                    if note not in item['limitations']:
+                        continue
+                    path = item['basis_refs'][0]['result_path']
+                    label = ({'points':'实际观测','fits':'拟合模型与误差',
+                        'scenarios':'未验证参数情景','effective_n':'有效观测数'}.get(path[0],item['label'])
+                        if item['target'].get('tool')=='curve_fitting' and len(path)==1 else item['label'])
+                    if label not in owners: owners.append(label)
+                applicability.setdefault(tuple(owners), []).append(note)
+            for owners, notes in applicability.items():
+                content = _cell(notes[0]) if len(notes)==1 else '\n'+'\n'.join('- '+_cell(note) for note in notes)
+                pieces.append('、'.join(_cell(label) for label in owners) + '：' + content)
             pieces += [_scope_caption(first, context), '未声明的单位保持未知。',
                        '；'.join(_cell(note) for note in limits)]
             value = '\n\n'.join(piece for piece in pieces if piece)

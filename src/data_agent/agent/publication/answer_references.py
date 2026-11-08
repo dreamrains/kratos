@@ -363,7 +363,10 @@ def run_schema():
         {'type': 'object', 'additionalProperties': False, 'required': ['text'],
          'properties': {'text': {'type': 'string', 'minLength': 0, 'maxLength': 128000}}},
         {'type': 'object', 'additionalProperties': False, 'required': ['ref'],
-         'properties': {'ref': ref, 'display': display}},
+         'description':'数值ref可用decimals指定raw显示精度；不改变原值、单位或证明，且不与display并用。',
+         'properties': {'ref': ref, 'display': display,
+                        'decimals':{'type':'integer','minimum':0,'maximum':8}},
+         'not':{'required':['display','decimals']}},
         {'type': 'object', 'additionalProperties': False, 'required': ['expression', 'display'],
          'properties': {'expression': expression_schema(),
                         'display': display,
@@ -479,7 +482,8 @@ def _compile_run(run, catalog):
         literal, assertion = _render_evaluated(evaluated, style, decimals)
         return literal, 'expression', _expression_proof(run, evaluated, assertion), [r['claim_id'] for r in evaluated['bindings']], []
     row = _lookup(catalog, run['ref'])
-    style, decimals = _display(run.get('display'), 'label' if row['kind'] in {'identifier', 'date', 'version'} else 'raw')
+    display = {'style':'raw','decimals':run['decimals']} if 'decimals' in run else run.get('display')
+    style, decimals = _display(display, 'label' if row['kind'] in {'identifier', 'date', 'version'} else 'raw')
     if row['kind'] == 'request_literal':
         if style != 'raw' or decimals is not None:
             _fail('kind', '原用户数量只能保原字面；不能授予数据尺度或改写为新规则。')

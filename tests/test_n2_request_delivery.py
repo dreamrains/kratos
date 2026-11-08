@@ -52,6 +52,97 @@ class RemainingReview(_NativeProductModel):
         return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions}))
 
 
+@pytest.mark.parametrize('position', ['before_products','after_products'])
+def test_default_host_products_honor_the_authored_position(engine, position):
+    from data_agent.agent.publication.runtime import read_answer
+    loop, _ = engine
+    seed(loop)
+    note='这里解释已核统计的读取范围，不作因果推断。'
+    main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},
+                    content=[{'position':position,'purpose':'interpretation','text':note}])
+    reviewer=RemainingReview()
+    loop.client,loop.auxiliary_llm_client=main,reviewer
+    loop.run_turn_structured('报告orders记录数和amount合计，解释口径。')
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
+    fact=answer['body'].index('记录数')
+    assert (answer['body'].index(note)<fact) is (position=='before_products')
+    assert '180' in answer['body'] and len(reviewer.wire)==1
+
+
+def test_completed_request_does_not_resurrect_its_unselected_preview(engine):
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.products import current_results
+    from data_agent.agent.trust_view import build_trust_view
+    loop,_=engine
+    seed(loop)
+    main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
+    main.actions.insert(0,('preview_data',{'name':'orders','n':12}))
+    loop.client=loop.auxiliary_llm_client=main
+    loop.run_turn_structured('报告orders记录数和amount合计。')
+    state=loop.context.analysis_state
+    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
+    assert any('源表当前顺序前行预览' in g['rendered_content'] for g in main.live)
+    assert current_results(state)==[]
+    view=build_trust_view(state,session_id=loop.session_id)
+    assert not view['workbench']['current_results']
+    published=set(published_refs(answer,'claim'))
+    assert published.issubset({c['id'] for c in view['workbench']['verified_conclusions']})
+    assert read_answer(loop.session_id,state.accepted_answers[-1])==answer
+
+
+@pytest.mark.parametrize('fault',['ambiguous','changed_source','outside_window','foreign_ids'])
+def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(engine, tmp_path, monkeypatch, fault):
+    import pandas as pd
+    from data_agent.agent.context import get_current_context
+    import data_agent.tools.visualization as visualization
+    loop,cfg=engine
+    frame=pd.DataFrame({'day':pd.to_datetime(['2026-09-01','2026-09-02']),'amount':[10,11]})
+    if fault=='outside_window':
+        frame['plot_day']=pd.to_datetime(['2026-09-01','2026-09-03'])
+    loop.context.workspace.add('orders',frame)
+    seed(loop)
+    args={'name':'orders','date_col':'day','metrics':'amount',
+          'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}
+    observed={}
+    if fault=='changed_source':
+        original=visualization._host_comparison_chart_evidence
+        def source_changed_at_producer(dataset,x_col,y_col,data):
+            # Probe at the real producer, where the actual frame is admitted.
+            # The source changes externally; its plotted values stay identical.
+            assert len(original(dataset,x_col,y_col,data))==1
+            ctx=get_current_context()
+            changed=frame.copy();changed['source_revision_marker']='v2'
+            from concurrent.futures import ThreadPoolExecutor
+            from contextvars import Context
+            before=ctx.workspace.get_data_identity('orders')
+            # An external test actor changes the fixture; the executing tool
+            # keeps its original protected scope and cannot broaden it.
+            with ThreadPoolExecutor(max_workers=1) as external:
+                external.submit(lambda:Context().run(lambda:ctx.workspace.add('orders',changed))).result()
+            assert ctx.workspace.get_data_identity('orders')!=before
+            declined=original(dataset,x_col,y_col,changed)
+            assert declined==[]
+            observed['changed_source_declined']=True
+            return declined
+        monkeypatch.setattr(visualization,'_host_comparison_chart_evidence',source_changed_at_producer)
+    main=DirectMain('compare_periods',args)
+    if fault=='ambiguous':main.actions.append(('compare_periods',dict(args)))
+    chart={'data':'orders','chart_type':'bar','x_col':'day','y_col':'amount','purpose':'evidence','scale_mode':'raw'}
+    if fault=='outside_window':chart['x_col']='plot_day'
+    if fault=='foreign_ids':chart['evidence_ids']='foreign-product'
+    main.actions.append(('create_chart',chart))
+    loop.client=loop.auxiliary_llm_client=main
+    events=list(loop.stream_turn('比较orders两个原日窗口的amount，展示原值证据图。'))
+    (tmp_path/'chart-guard-events.json').write_text(json.dumps(events,ensure_ascii=False,default=str),encoding='utf-8')
+    rejected=[e for e in events if e['type'] in {'error','tool_issue'}]
+    assert any(e.get('code')=='chart_validation' for e in rejected),rejected
+    if fault=='changed_source':assert observed.get('changed_source_declined')
+    assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
+    assert not list((cfg.sessions_resolved/loop.session_id/'charts').glob('*.html'))
+
+
 @pytest.mark.parametrize('constant', [True, False])
 def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(engine, constant):
     from data_agent.agent.publication.live_review import INSTRUCTIONS

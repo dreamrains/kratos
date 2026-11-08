@@ -41,6 +41,32 @@ def ratio(catalog):
             'display': {'style': 'percent', 'decimals': 1}}
 
 
+def test_decimal_reference_uses_the_same_bounded_raw_format_and_exact_proof():
+    request, part = context()
+    catalog = part_reference_catalog(request, part)
+    key = ref(catalog, 'curve', [0, 'y'])
+    short = compile_runs([{'ref':key, 'decimals':3}],catalog)
+    explicit = compile_runs([{'ref':key, 'display':{'style':'raw','decimals':3}}],catalog)
+    assert short['text'] == explicit['text'] == '0.550'
+    assert short['host_bindings'][0]['proof'] == explicit['host_bindings'][0]['proof']
+    part.update(text=short['text'],host_bindings=short['host_bindings'])
+    assert validate_host_bindings(request,part)
+    changed = deepcopy(request)
+    changed['claims'][0]['value'][0]['y'] = .42
+    with pytest.raises(ContractError): validate_host_bindings(changed,part)
+
+
+@pytest.mark.parametrize('run', [
+    {'ref':'foreign','decimals':2}, {'ref':'q','decimals':True},
+    {'ref':'q','decimals':9}, {'ref':'q','decimals':-1},
+    {'ref':'q','decimals':2,'display':'raw'}, {'ref':'q','decimals':2,'text':'value'}])
+def test_decimal_reference_never_repairs_foreign_or_conflicting_fields(run):
+    request, part = context()
+    catalog = part_reference_catalog(request,part)
+    if run['ref']=='q': run=dict(run,ref=ref(catalog,'curve',[0,'y']))
+    with pytest.raises(ContractError):compile_runs([run],catalog)
+
+
 def test_original_m02_label_raw_value_ratio_and_free_text_share_one_compiler():
     request, part = context()
     catalog = part_reference_catalog(request, part)

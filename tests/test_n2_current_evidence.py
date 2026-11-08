@@ -268,17 +268,8 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
                 if start is not None:
                     charts, self.actions = self.actions[start:], self.actions[:start]
             response = super().chat(messages, system=system, **kwargs)
-            if chart_purpose == 'evidence' and any(call.name == 'create_chart' for call in response.tool_calls):
-                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                for call in response.tool_calls:
-                    if call.name != 'create_chart':
-                        continue
-                    name = call.arguments['data']
-                    claim, = [slot['ref'] for slot in view['product_slots'].values()
-                        if slot['kind'] == 'claim' and slot.get('target', {}).get('dataset') == name
-                        and slot['target'].get('business_product', {}).get('kind') == 'table'
-                        and slot['target']['business_product'].get('parameters', {}).get('comparison_output') == 'comparison']
-                    call.arguments['evidence_ids'] = claim
+            # Evidence selection belongs to the production host. The fixed
+            # author no longer fills this missing responsibility for it.
             self.actions.extend(charts)
             return response
     first = SixSourceMain('', None, None, None, [], actions, terminal_content=[],

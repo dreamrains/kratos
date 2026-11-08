@@ -710,6 +710,19 @@ def test_shared_curve_context_keeps_each_product_specific_prerequisite():
     assert 'second：此计数未作业务实体去重。' in body
 
 
+def test_one_limit_applicability_group_is_not_repeated_for_each_note():
+    from tests.test_trusted_publication_pipeline import claim
+    from data_agent.agent.publication.renderer import Renderer
+    products=[claim('first',1),claim('second',2),claim('third',3)]
+    for c in products:c['target']={'tool':'curve_fitting','metric':None,'parameters':{}}
+    for c in products[:2]:c['limitations']+=['此组只描述已观测值。','此组没有外部验证。']
+    renderer=Renderer();renderer.bind_products(products)
+    for c in products:renderer.add_claim(c,part_id=c['id'],ref=c['id'])
+    body=renderer.body
+    assert body.count('first、second')==1
+    assert body.count('此组只描述已观测值。')==1 and body.count('此组没有外部验证。')==1
+
+
 @pytest.mark.parametrize('a,b', [(1e-06, 2e-06), (0.123456, 0.234567), (0, 20), (-10, -20)])
 def test_native_comparison_uses_original_precision_not_display_rounding(engine,a,b):
     from data_agent.agent.publication.native import resolve_native_products

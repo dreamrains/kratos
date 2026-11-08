@@ -3,8 +3,7 @@ from tests.test_trusted_publication_semantics import engine
 
 
 def test_current_results_render_the_published_formal_claims(engine):
-    from data_agent.agent.publication.products import current_results
-    from data_agent.agent.publication.renderer import claim_text
+    from data_agent.agent.trust_view import build_trust_view
     from data_agent.agent.publication.runtime import read_answer
     from tests.test_native_business_contracts import seed
     from tests.test_n2_request_delivery import DirectMain
@@ -18,12 +17,16 @@ def test_current_results_render_the_published_formal_claims(engine):
     published = [claims[t['ref']] for t in answer['render_trace']
                  if t.get('kind') == 'claim' and t.get('disposition') == 'accepted' and t['ref'] in claims]
     assert published, 'formal answer published claims'
-    groups = current_results(loop.context.analysis_state)
-    rendered = '\n'.join(group.get('rendered_content', '') for group in groups)
+    view = build_trust_view(loop.context.analysis_state, session_id=loop.session_id)
+    # Formal facts belong to the exact accepted-answer cards; a completed
+    # producer's optional preview is not an alternate current calculation.
+    cards = {row['id']:row for row in view['workbench']['verified_conclusions']}
+    assert not view['workbench']['current_results']
     for claim in published:
-        # Same verified value and source identity as the formal publication;
-        # presentation prefixes may differ between the two renderers.
+        assert claim['id'] in cards
+        card = cards[claim['id']]
         value = claim.get('value')
         dataset = claim.get('scope', {}).get('dataset')
-        assert value is not None and str(value) in rendered, claim['id']
-        assert dataset and dataset in rendered, claim['id']
+        assert value is not None and str(value) in card['summary'], claim['id']
+        assert dataset and dataset == card['dataset'], claim['id']
+        assert card['answer_id'] == answer['answer_id']

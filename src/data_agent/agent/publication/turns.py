@@ -994,7 +994,9 @@ def prepare_terminal_draft(loop, response):
         for kind, key in (('claim', 'claim_ids'), ('artifact', 'artifact_ids'), ('effect', 'effect_ids')):
             needed = [] if requirement.get('inherited_answer') else [r for r in requirement.get(key, [])
                                                                      if r not in prior.get(kind, ())]
-            for ref in dict.fromkeys(needed +
+            defaults = ([] if requirement.get('inherited_answer') else [ref for ref in
+                requirement.get('direct_product_refs', []) if ref in available[kind] and ref not in prior.get(kind, ())])
+            for ref in dict.fromkeys(needed + defaults +
                     [r for r in requirement.get(key, []) if (kind,r) in selected] +
                     [r for r in requirement.get('product_'+key, []) if (kind,r) in selected]):
                 if kind=='claim' and not claim_is_result_product(claim_map.get(ref),requirement):

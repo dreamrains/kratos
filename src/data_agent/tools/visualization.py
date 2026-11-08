@@ -300,6 +300,72 @@ def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, 
     return {'receipt_ids': sorted(producer_ids), 'product_sha256': digest(encode(claim))}, claim
 
 
+def _host_comparison_chart_evidence(dataset, x_col, y_col, frame_data):
+    """Bind an unambiguous current two-point comparison, never infer evidence.
+
+    Each raw chart point must be the original sum of its one-row window. All
+    other charts retain the explicit evidence-ID contract and existing guards.
+    """
+    from decimal import Decimal
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.publication.facts import load_receipt_result
+
+    context = get_current_context()
+    if context is None or not dataset or len(frame_data) != 2 or x_col not in frame_data or y_col not in frame_data:
+        return []
+    try:
+        _, frame = current_turn_owner()
+    except ContractError:
+        return []
+    state = context.analysis_state
+    receipts = {r['id']:r for r in state.tool_receipts}
+    pinned = json.loads(frame.products_json).get('claim', {})
+    offered = {row['ref'] for row in json.loads(frame.view_json).get('product_slots', {}).values()
+               if row['kind']=='claim'}
+    identity = workspace.get_data_identity(dataset)
+    candidates = []
+    for ref in sorted(offered & pinned.keys()):
+        original = pinned[ref]
+        target = original.get('target', {})
+        product = target.get('business_product', {})
+        parameters = product.get('parameters', {})
+        if (original.get('scope', {}).get('dataset') != dataset or target.get('tool') != 'compare_periods'
+                or product.get('kind') != 'table' or parameters.get('comparison_output') != 'comparison'
+                or parameters.get('comparison_dimensions') or parameters.get('comparison_formulas')
+                or parameters.get('filters') or y_col not in product.get('metrics', [])
+                or len(original.get('basis_refs', [])) != 1
+                or original['basis_refs'][0]['result_path'] != ['metrics']):
+            continue
+        try:
+            rid = original['basis_refs'][0]['receipt_id']
+            _, claim = _chart_product_proof(state, receipts, ref, [rid], dataset, identity, None)
+            if claim != original or receipts[rid]['arguments'].get('date_col') != x_col:
+                continue
+            _, _, result, _ = load_receipt_result(session_id=state.session_id,receipt_id=rid)
+            metric = result['metrics'][y_col]
+            if metric['aggregation']['operator'] != 'sum':
+                continue
+            ranges = [tuple(pd.Timestamp(x) for x in result[key]['range']) for key in ('period_a','period_b')]
+            if not (ranges[0][1] < ranges[1][0] or ranges[1][1] < ranges[0][0]):
+                continue
+            dates = pd.to_datetime(frame_data[x_col],errors='coerce')
+            valid = True
+            for key, (start, end) in zip(('period_a','period_b'), ranges):
+                observed = metric['observation'][key]
+                mask = dates.between(start,end)
+                if (observed['source_rows'] != 1 or observed['effective_rows'] != 1 or int(mask.sum()) != 1
+                        or Decimal(str(frame_data.loc[mask,y_col].iloc[0])) != Decimal(str(metric['exact_aggregates'][key]))):
+                    valid = False
+                    break
+            if valid:
+                candidates.append(ref)
+        except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
+            continue
+    return candidates if len(candidates)==1 else []
+
+
 def _chart_evidence(evidence_ids, dataset, result_binding):
     """Resolve current product IDs and research annotations to source proofs."""
     from data_agent.agent.context import get_current_context
@@ -911,7 +977,7 @@ def chart_input_fields(context, arguments):
         "aggregation": {"description": "重复分组的聚合方式；pie显式sum/mean/median须单列y指标，缺指标写图前拒绝；仅x分类频数及等价count保留。scatter/box/histogram/heatmap/funnel不支持，显式指定会拒绝；sum全缺失组未知，count统计原指定列非缺失条数（非去重人数）；未知组饼图拒绝", "enum": ["", "sum", "mean", "median", "count"]},
         "scale_mode": {"description": "raw=原值；normalize=每序列绝对值最大值为100(折线/柱图)；index100=每序列首个观测值为100(仅折线，首值不可为0/缺失)。", "enum": ["", "raw", "normalize", "index100"]},
         "purpose": {"description": "exploratory 为探索图；evidence/insight 须引用当前会话证据及注册数据集", "enum": ["exploratory", "evidence", "insight"]},
-        "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。普通图表无需另登记研究备注。"},
+        "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。未提供ID时，仅唯一当前完整比较、两期各一条且与原始图点逐值一致的raw图可由宿主绑定；其他情况仍需明确ID。普通图表无需另登记研究备注。"},
         "result_ref": {"description": "工具返回的 tool_outputs/..._detail.json 引用。须有唯一当前数据来源，直接绘制其chart_data；可附data作同源身份断言，不得与data_json并用。purpose=evidence/insight时所有evidence_ids须绑定本result_ref的同一生产者receipt、结果SHA及当前数据完整身份；仅同源同版不充分。curve_fitting 使用 x_col=x、y_col=actual,power_fit（或工具返回的最佳族）。"},
     },
 )
@@ -1010,6 +1076,9 @@ def create_chart(
                 metadata["data_identity"] = {}
             if result_binding is not None:
                 metadata["result_binding"] = result_binding
+            if (normalized_purpose == 'evidence' and not metadata['evidence_ids']
+                    and result_binding is None and scale_mode == 'raw' and chart_type in {'bar','line'}):
+                metadata['evidence_ids'] = _host_comparison_chart_evidence(data_name,x_col,y_col,df)
             if normalized_purpose in {"evidence", "insight"} and not metadata["evidence_ids"]:
                 return _chart_error(
                     "purpose 'evidence' or 'insight' requires evidence_ids",
