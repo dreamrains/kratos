@@ -1,0 +1,761 @@
+"""Original request permission is independent of bad main proposals and review.
+
+Fixed semantic decisions verify dispatch/ownership and raw SDK paths only.
+"""
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
+from copy import deepcopy
+import json
+
+import pytest
+
+from tests.test_trusted_publication_semantics import engine
+from tests.support.execution_authorization import authorization_response,is_authorization_request
+from tests.support.publication_runtime import _NativeProductModel,AppClient,public_request_original
+from tests.test_unknown_first_answer_review import _sdk_transport
+
+CONCEPT='只解释相关与因果，不计算我的数据'
+EXPLANATION='相关描述变量共同变化，不能单凭关联证明因果；因果解释需要研究设计、混杂控制和可核依据。这里没有计算当前数据。'
+ANALYSIS='请计算 orders 的实际记录数。'
+STYLE_REQUEST='请先让我选择说明方式，再解释相关与因果；不要计算当前数据。'
+LIMIT='尚未获得本次数据执行许可，未计算当前记录数，不能给出统计结果。'
+
+
+@pytest.mark.parametrize('content,allowed',[
+    ('检验orders的amount是否变化；同时保留竞争原因的未决边界。',True),
+    ('检验orders的竞争性解释，证据不足时保留未知。',True),
+    ('Test competing causes in orders; retain unresolved alternatives.',True),
+    ('描述orders的amount变化。',False),
+    ('描述orders；不要登记竞争假设，也不要检验竞争原因。',False),
+    ('Describe orders; do not test competing explanations.',False),
+])
+def test_original_competing_reason_synonyms_preserve_independent_permission_boundary(engine,content,allowed):
+    from tests.support.publication_runtime import kernel_request_frame
+    from data_agent.agent.execution_authorization import require_tool_permission
+    from data_agent.agent.publication.contracts import ContractError
+    loop,_=engine
+    frame=kernel_request_frame(loop,['propose_hypotheses'],content)
+    assert frame.request_id==loop.messages[-1]['request_id']
+    arguments={'data':'orders','candidates':[{'statement':'amount发生变化。',
+        'claim_type':'descriptive','target_metrics':['amount']}]}
+    if allowed:
+        require_tool_permission(loop,'propose_hypotheses',arguments)
+    else:
+        with pytest.raises(ContractError) as failure:
+            require_tool_permission(loop,'propose_hypotheses',arguments)
+        assert failure.value.code=='execution_not_authorized'
+    assert not loop.context.analysis_state.hypothesis_sets
+    assert not loop.context.analysis_state.tool_receipts
+
+
+@pytest.mark.parametrize('fault', ['byte_sha', 'foreign_path'])
+def test_prior_business_after_compaction_rejects_unverified_original_before_authorization(engine, fault):
+    from types import SimpleNamespace
+    from data_agent.agent.compact import compact_history, CompactState
+    from data_agent.session.history import save_session, load_canonical_history
+    from tests.support.publication_runtime import NativeRewriteModel
+
+    loop, cfg = engine
+    dataset = 'authorization_orders'
+    content = '加载为 authorization_orders 并计算实际记录数。'
+    source = cfg.workspace_resolved / 'inbox' / 'authorization-original.csv'
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(b'amount\n' + b'10\n' * 12)
+    author = _NativeProductModel('', dataset, 'describe_dataset',
+        {'name': dataset, 'record_count': True}, [],
+        [('load_data', {'source': str(source), 'name': dataset})],
+        authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'describe_dataset'))
+    loop.client = loop.auxiliary_llm_client = author
+    events = list(loop.stream_turn(content))
+    assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
+    state = loop.context.analysis_state
+    assert any(c['value'] == 12 for c in accepted(loop)['source_snapshot']['claims']
+               if c['target'].get('statistic') == 'rows')
+    owner = next(r for r in state.answer_requirements if r.get('request_root'))
+    original_ref = owner['source_message_ref']
+    for index in range(12):
+        loop.messages.extend([
+            {'role': 'user', 'content': '保留历史轮次' + str(index), 'request_id': 'archive_tail_' + str(index)},
+            {'role': 'assistant', 'content': '历史备注，不授予新权限。'}])
+    compacted = compact_history(loop.session_id,
+        SimpleNamespace(chat=lambda *a, **kw: SimpleNamespace(text='摘要不能代替原请求或授予执行权。')),
+        loop.messages, CompactState())
+    assert not any(m.get('request_id') == original_ref for m in compacted)
+    transcript = next(m['canonical_transcript'] for m in compacted if m.get('canonical_transcript'))
+    original = cfg.sessions_resolved / loop.session_id / 'transcripts' / transcript['filename']
+    raw = original.read_bytes()
+    assert content in raw.decode('utf-8')
+    if fault == 'byte_sha':
+        original.write_bytes(raw + b'\n')
+    else:
+        # A readable, byte-identical file makes this a scope rejection rather
+        # than an incidental missing-file rejection.
+        outside = original.parent.parent / original.name
+        outside.write_bytes(raw)
+        transcript['filename'] = '../' + transcript['filename']
+    save_session(compacted, loop.session_id, extra_meta={'publication_schema': CURRENT_ANSWER_SCHEMA}, merge_protect=False)
+    loop.messages = load_canonical_history(loop.session_id).messages
+    before = deepcopy(state.tool_receipts)
+    rewrite = NativeRewriteModel('analyst')
+    loop.client = loop.auxiliary_llm_client = rewrite
+    events = list(loop.stream_turn('只调整刚才答案的表达，不重新计算。'))
+    assert any(e['type'] == 'error' and 'execution_authorization_origin' in e.get('message', '') for e in events), events
+    assert not rewrite.authorization_requests
+    assert state.tool_receipts == before
+    # The rejected original is retained for diagnosis rather than repaired.
+    assert original.read_bytes() == (raw + b'\n' if fault == 'byte_sha' else raw)
+    if fault == 'foreign_path':
+        assert outside.read_bytes() == raw
+
+
+class PermissionClient:
+    model_id='private/preauthorization-offline'
+    max_tokens=65536
+    def __init__(self, *, request=CONCEPT, permitted='none', bad=None, mode='normal', main=None, ask=False):
+        self.request=request;self.permitted=permitted;self.bad=deepcopy(bad);self.mode=mode;self.main=main
+        self.ask=ask;self.asked=False;self.after_authorization=None
+        self.authorizations=[];self.main_views=[];self.offered_views=[];self.bad_requests=set();self.purposes=[]
+        self.explanation_request=request in {CONCEPT,STYLE_REQUEST}
+        self.review=_NativeProductModel(EXPLANATION,None,None,None,[],
+            expected_result_available=self.explanation_request,
+            expected_root_kind='explanation' if self.explanation_request else 'result')
+    def for_purpose(self,**_kwargs):return self
+    def chat_once(self,messages,system='',response_format=None,**kwargs):
+        assert response_format=={'type':'json_object'}
+        return self.chat(messages,system=system,**kwargs)
+    def chat(self,messages,system='',tools=None,**_kwargs):
+        from tests.support.fixed_compaction import fixed_compaction_response
+        _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in _kwargs.items() if k not in {'system', 'tools'}})
+        if _summary_response is not None:
+            return _summary_response
+        from data_agent.llm.client import Response,ToolCall,HardRequestTimeout
+        if is_authorization_request(tools):
+            request=json.loads(messages[-1]['content']);self.authorizations.append(deepcopy(request))
+            assert request['current_request']['text']==self.request
+            if self.mode=='provider_timeout':raise HardRequestTimeout('Controlled authorization deadline')
+            if self.mode=='process_lost':raise LostAuthorizationCaller('Original caller lost after request dispatch')
+            response=authorization_response(request,permitted=self.permitted)
+            if self.mode=='unknown':
+                response.tool_calls[0].arguments['allowed_slots']=[]
+                response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
+            elif self.mode=='wrong_channel':response.tool_calls[0].name='submit_answer'
+            elif self.mode=='raw_mismatch':
+                response.tool_calls[0].raw_arguments=json.dumps({'allowed_slots':[],'reason':'Different actual SDK original'})
+            elif self.mode=='duplicate_key':
+                raw=response.tool_calls[0].raw_arguments
+                response.tool_calls[0].raw_arguments=raw[:-1]+',"reason":"Duplicate original key"}'
+            elif self.mode=='foreign_slot':
+                response.tool_calls[0].arguments['allowed_slots'].append('another_request_slot')
+                response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments)
+            elif self.mode=='duplicate_slot':
+                slot=next(iter(request['tool_catalog']))
+                response.tool_calls[0].arguments['allowed_slots']=[slot,slot]
+                response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
+            elif self.mode=='wrong_shape':
+                response.tool_calls[0].arguments={'reason':'current_request'}
+                response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments)
+            if self.after_authorization:self.after_authorization()
+            return response
+        from tests.support.publication_runtime import is_publication_review
+        if is_publication_review(system):
+            return self.main.chat(messages,system=system,tools=tools) if self.main else self.review.chat(messages,system=system,tools=tools)
+        view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]);self.main_views.append(deepcopy(view))
+        self.offered_views.append({(tool.get('function') or tool)['name'] for tool in tools or []})
+        if self.main:return self.main.chat(messages,system=system,tools=tools)
+        request_id=public_request_original(view)[0]
+        if self.ask and not self.asked:
+            self.asked=True
+            return Response(tool_calls=[ToolCall('original_question','ask_user_question',
+                {'question':'请选择表达方式','options':['简短','详细']})])
+        if self.bad and request_id not in self.bad_requests:
+            self.bad_requests.add(request_id)
+            return Response(tool_calls=[ToolCall('original_bad_proposal',self.bad[0],deepcopy(self.bad[1]),
+                raw_arguments=json.dumps(self.bad[1],ensure_ascii=False))])
+        content=EXPLANATION if self.explanation_request else LIMIT
+        purpose='knowledge' if self.explanation_request else 'limitation'
+        return Response(tool_calls=[ToolCall('final','submit_answer',{'content':[{'purpose':purpose,'text':content}],'products':[]})])
+    def stream_chat_structured(self,*args,**kwargs):
+        from data_agent.llm.client import StreamComplete
+        yield StreamComplete(self.chat(*args,**kwargs))
+
+
+def install(loop,author,route):
+    if route=='direct':loop.client=loop.auxiliary_llm_client=author;return
+    from data_agent.llm.client import LLMClient,_request_purpose
+    from data_agent.llm.request_policy import ONE_SHOT
+    original=_sdk_transport(author)
+    def transport(**kwargs):
+        assert 'purpose' not in kwargs and 'request_frame' not in kwargs
+        author.purposes.append(_request_purpose.get())
+        return original(**kwargs)
+    loop.client=LLMClient(model_id=author.model_id,max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client=loop.client.for_purpose()
+
+
+def run(loop,content,streaming):
+    if streaming:
+        events=list(loop.stream_turn(content))
+        return ''.join(e['text'] for e in events if e['type']=='text_delta'),events
+    from data_agent.agent.loop import SuspendedForConfirmation
+    response=loop.run_turn_structured(content)
+    assert not isinstance(response,SuspendedForConfirmation)
+    return response.content,[]
+
+
+def accepted(loop):
+    from data_agent.agent.publication.runtime import read_answer
+    return read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+
+
+CHOICE_REQUEST='请先让我选择 orders 的全部记录数或 amount 合计，再仅计算所选结果。'
+
+
+def _confirmation_author(loop):
+    # AppClient records original source/field contracts through the retained
+    # real producer. The model proposes the whole scope before a real choice;
+    # the question words alone neither create scope nor grant permission.
+    main=AppClient(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
+    main.native.actions.insert(0,('ask_user_question',{
+        'question':'本次只计算哪一项？','options':[{'label':'全部记录数','value':'rows'},{'label':'金额合计','value':'amount'}]}))
+    main.native.necessary_scope_proposal={'choices':[
+        {'value':'rows','label':'全部记录数','results':[{'source_ref':'$original_message','meaning':'orders全部记录的实际行数',
+            'scope':{'datasets':['orders'],'quantity':'rows'}}],'explicit_limit_refs':['$original_message']},
+        {'value':'amount','label':'金额合计','results':[{'source_ref':'$original_message','meaning':'orders的amount实际合计',
+            'scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}],'explicit_limit_refs':['$original_message']}]}
+    return PermissionClient(request=CHOICE_REQUEST,permitted=('start_analysis','ask_user_question','describe_dataset'),main=main)
+
+
+@pytest.mark.parametrize('route',['direct','sdk'])
+@pytest.mark.parametrize('streaming',[False,True])
+@pytest.mark.parametrize('bad',[
+    ('describe_dataset',{'name':'orders'}),
+    ('run_python',{'code':"get_dataset('orders')['amount'].sum()"}),
+])
+def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(engine,monkeypatch,route,streaming,bad):
+    from data_agent.tools.registry import registry
+    loop,_=engine;original=loop.context.workspace.get('orders').copy(deep=True)
+    dispatched=[];execute=registry.execute
+    def spy(name,args):dispatched.append((name,deepcopy(args)));return execute(name,args)
+    monkeypatch.setattr(registry,'execute',spy)
+    author=PermissionClient(bad=bad);install(loop,author,route)
+    body,events=run(loop,CONCEPT,streaming)
+    assert dispatched==[] and not loop.context.analysis_state.tool_receipts
+    assert not loop.context.analysis_state.analysis_plan and not loop.context.analysis_state.active_business_requirement_id
+    assert loop.context.workspace.get('orders').equals(original)
+    assert len(author.authorizations)==1 and len(author.review.audit_requests)==1
+    assert author.bad_requests and len(author.main_views)==2
+    assert not author.offered_views[0].intersection({bad[0],'tool_search','start_analysis'})
+    answer=accepted(loop)
+    assert body==answer['body'] and EXPLANATION in body
+    assert answer['audit_status']=='reviewed' and not answer['source_snapshot']['claims']
+    assert answer['requirement_outcomes'][0]['status']=='answered'
+    errors=[m['tool_issue'] for m in loop.messages if m.get('role')=='tool' and m.get('name')==bad[0]]
+    assert len(errors)==1 and errors[0]['code']=='execution_not_authorized'
+    if streaming:
+        assert not [e for e in events if e['type'] in {'error','suspended'}]
+        assert [(e['name'],e['arguments']) for e in events if e['type']=='tool_call']==[bad]
+    if route=='sdk':
+        assert author.purposes.count('execution_authorization')==1
+        assert author.purposes.count('publication_review')==1
+
+
+@pytest.mark.parametrize('route',['direct','sdk'])
+@pytest.mark.parametrize('streaming',[False,True])
+def test_authorized_original_normal_count_still_runs_native_method_and_once_review(engine,route,streaming):
+    loop,_=engine
+    main=AppClient(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
+    author=PermissionClient(request=ANALYSIS,permitted=('start_analysis','describe_dataset'),main=main)
+    install(loop,author,route)
+    body,events=run(loop,ANALYSIS,streaming)
+    answer=accepted(loop)
+    assert len(author.authorizations)==1 and answer['audit_status']=='reviewed'
+    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['start_analysis','describe_dataset']
+    assert body==answer['body'] and answer['requirement_outcomes'][0]['status']=='answered'
+    values=[c['value'] for c in answer['source_snapshot']['claims'] if c['label']=='记录数']
+    assert values==[12] and len(main.native.audit_requests)==1
+
+
+@pytest.mark.parametrize('route',['direct','sdk'])
+@pytest.mark.parametrize('streaming',[False,True])
+@pytest.mark.parametrize('mode,status',[('unknown','decided'),('wrong_channel','rejected'),('wrong_shape','rejected'),('raw_mismatch','rejected'),('duplicate_key','rejected'),('foreign_slot','rejected'),('duplicate_slot','rejected')])
+def test_closed_unknown_or_invalid_authorization_never_grants_data_execution(engine,route,streaming,mode,status):
+    loop,_=engine
+    author=PermissionClient(request=ANALYSIS,mode=mode,bad=('describe_dataset',{'name':'orders'}))
+    install(loop,author,route);body,_=run(loop,ANALYSIS,streaming)
+    assert len(author.authorizations)==1 and not loop.context.analysis_state.tool_receipts
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert root['execution_authorization']['status']==status and root['execution_authorization']['allowed_contracts']=={}
+    answer=accepted(loop)
+    assert body==answer['body'] and LIMIT in body and not answer['source_snapshot']['claims']
+    assert answer['requirement_outcomes'][0]['status']!='answered'
+
+
+@pytest.mark.parametrize('route',['direct','sdk'])
+@pytest.mark.parametrize('streaming',[False,True])
+def test_provider_authorization_failure_stops_before_main_and_never_falls_back(engine,route,streaming):
+    loop,_=engine;author=PermissionClient(mode='provider_timeout');install(loop,author,route)
+    body,events=run(loop,CONCEPT,streaming)
+    message=body or next(e['message'] for e in events if e['type']=='error')
+    assert 'LLM 请求失败（provider_request_failed）' in message
+    assert 'execution_authorization_storage' not in message
+    assert len(author.authorizations)==1 and author.main_views==[] and author.review.audit_requests==[]
+    assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert root['execution_authorization']['status']=='unavailable' and root['execution_authorization']['allowed_contracts']=={}
+
+
+@pytest.mark.parametrize('fault,route,streaming,phase',[
+    ('mkdir','direct',False,'execution_authorization_original_mkdir'),
+    ('open','sdk',True,'execution_authorization_original_write'),
+    ('readback','direct',True,'execution_authorization_original_readback'),
+    ('readback_mismatch','sdk',False,'execution_authorization_original_readback'),
+])
+def test_request_original_storage_failure_is_local_and_stops_before_any_physical_call(engine,monkeypatch,fault,route,streaming,phase):
+    from pathlib import Path
+    from data_agent.tools.registry import registry
+    loop,cfg=engine;author=PermissionClient();install(loop,author,route)
+    original_dir=cfg.sessions_resolved.resolve()/loop.session_id/'request_execution_authorization'
+    mkdir=Path.mkdir;open_file=Path.open;read_bytes=Path.read_bytes
+    observed=[];errors=[];dispatched=[]
+    def request_original(path):
+        return (path.name=='request.json' and path.parent.parent==original_dir
+                and path.parent.name.startswith('authorization_'))
+    def failing_mkdir(path,*args,**kwargs):
+        if path.parent==original_dir and path.name.startswith('authorization_'):
+            observed.append((path/'request.json',None))
+            raise OSError('Frozen request-original mkdir failure')
+        return mkdir(path,*args,**kwargs)
+    def failing_open(path,mode='r',*args,**kwargs):
+        if request_original(path):
+            assert mode=='xb'
+            # A real filesystem conflict must retain the abandoned original;
+            # opening the replacement still uses the production exclusive mode.
+            abandoned=b'{"abandoned_request":true}\n'
+            with open_file(path,'xb') as stream:stream.write(abandoned)
+            observed.append((path,abandoned))
+        return open_file(path,mode,*args,**kwargs)
+    def failing_readback(path):
+        raw=read_bytes(path)
+        if request_original(path):
+            observed.append((path,raw))
+            if fault=='readback':
+                raise OSError('Frozen request-original readback failure')
+            return raw+b'\n'
+        return raw
+    run_events=loop._run_events
+    def observe_events(*args,**kwargs):
+        for event in run_events(*args,**kwargs):
+            if event['type']=='error':errors.append(deepcopy(event))
+            yield event
+    execute=registry.execute
+    def observe_execute(*args,**kwargs):
+        dispatched.append((args,kwargs))
+        return execute(*args,**kwargs)
+    monkeypatch.setattr(loop,'_run_events',observe_events)
+    monkeypatch.setattr(registry,'execute',observe_execute)
+    # The only injected fault is the named request original's real filesystem
+    # operation. Canonical history, state persistence and both turn adapters run.
+    with monkeypatch.context() as storage:
+        if fault=='mkdir':storage.setattr(Path,'mkdir',failing_mkdir)
+        elif fault=='open':storage.setattr(Path,'open',failing_open)
+        else:storage.setattr(Path,'read_bytes',failing_readback)
+        body,events=run(loop,CONCEPT,streaming)
+    assert len(observed)==len(errors)==1
+    assert errors[0]['code']=='execution_authorization_storage' and errors[0]['phase']==phase
+    assert '执行授权证据保存失败' in errors[0]['message'] and 'LLM 请求失败' not in errors[0]['message']
+    assert errors[0]['message']==(next(e['message'] for e in events if e['type']=='error') if streaming else body)
+    assert author.authorizations==author.main_views==author.review.audit_requests==author.purposes==[]
+    assert not dispatched and not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert 'execution_authorization' not in root
+    path,raw=observed[0]
+    assert not list(original_dir.glob('*/response.json')) and not list(original_dir.glob('*/failure.json'))
+    if raw is None:
+        assert not path.exists()
+    else:
+        # A failed verification must retain the original bytes; neither retry
+        # nor a manufactured successful permission may replace the orphan.
+        assert path.read_bytes()==raw
+        if fault=='open':assert json.loads(raw)=={'abandoned_request':True}
+        else:assert json.loads(raw)['input']['current_request']['text']==CONCEPT
+
+
+def test_response_original_save_failure_stops_after_one_authorization_without_reusing_permission(engine,monkeypatch):
+    import hashlib
+    from pathlib import Path
+    loop,cfg=engine;author=PermissionClient();install(loop,author,'sdk')
+    original_dir=cfg.sessions_resolved.resolve()/loop.session_id/'request_execution_authorization'
+    open_file=Path.open;observed=[]
+    def failing_response_open(path,mode='r',*args,**kwargs):
+        if path.name=='response.json' and path.parent.parent==original_dir:
+            assert mode=='xb'
+            observed.append(path)
+            raise PermissionError('Frozen response-original save failure after authorization')
+        return open_file(path,mode,*args,**kwargs)
+    with monkeypatch.context() as storage:
+        storage.setattr(Path,'open',failing_response_open)
+        _,events=run(loop,CONCEPT,True)
+    errors=[e for e in events if e['type']=='error']
+    assert len(observed)==len(errors)==1
+    assert errors[0]['code']=='execution_authorization_storage'
+    assert errors[0]['phase']=='execution_authorization_original_write'
+    assert '执行授权证据保存失败' in errors[0]['message'] and 'LLM 请求失败' not in errors[0]['message']
+    assert len(author.authorizations)==1 and author.purposes==['execution_authorization']
+    assert not author.main_views and not author.review.audit_requests
+    assert not [e for e in events if e['type']=='tool_call']
+    assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    before=deepcopy(root['execution_authorization'])
+    assert before['status']=='requested' and before['allowed_contracts']=={}
+    request=cfg.sessions_resolved/loop.session_id/before['request_ref']['path']
+    raw=request.read_bytes()
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==before['request_ref']['sha256']
+    assert not observed[0].exists() and not list(original_dir.glob('*/failure.json'))
+    # An actual closed model response without its durable original cannot fund
+    # another authorization or main call on this same request.
+    retry=list(loop._model_round(1,streaming=False))
+    assert [e['code'] for e in retry if e['type']=='_round_failure']==['execution_authorization_unclosed']
+    assert not [e for e in retry if e['type'] in {'llm_call_start','_response'}]
+    assert len(author.authorizations)==1 and author.purposes==['execution_authorization']
+    assert root['execution_authorization']==before and request.read_bytes()==raw
+
+
+@pytest.mark.parametrize('route',['direct','sdk'])
+def test_cancellation_while_authorization_inflight_has_no_late_authority(engine,route):
+    loop,_=engine;author=PermissionClient(permitted='all');install(loop,author,route)
+    author.after_authorization=lambda:loop._interrupt_event.set()
+    run(loop,CONCEPT,False)
+    assert len(author.authorizations)==1 and author.main_views==[] and not loop.context.analysis_state.tool_receipts
+
+
+@pytest.mark.parametrize('route',['direct','sdk'])
+def test_source_version_change_while_authorization_inflight_has_no_late_authority(engine,route):
+    loop,_=engine;author=PermissionClient(permitted='all');install(loop,author,route)
+    original=loop.context.workspace.get('orders').copy(deep=True)
+    author.after_authorization=lambda:loop.context.workspace.add('orders',original.iloc[:-1].copy())
+    run(loop,CONCEPT,False)
+    assert len(author.authorizations)==1 and author.main_views==[] and not loop.context.analysis_state.tool_receipts
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert root['execution_authorization']['allowed_contracts']=={}
+
+
+@pytest.mark.parametrize('route',['direct','sdk'])
+def test_same_text_new_request_requires_new_authorization_and_preserves_old_answer(engine,route):
+    from data_agent.agent.publication.runtime import read_answer
+    loop,_=engine;author=PermissionClient();install(loop,author,route)
+    run(loop,CONCEPT,False)
+    ref=deepcopy(loop.context.analysis_state.accepted_answers[-1]);old=read_answer(loop.session_id,ref)
+    run(loop,CONCEPT,False)
+    assert len(author.authorizations)==2 and len(author.review.audit_requests)==2
+    assert len({r['binding']['request_id'] for r in author.authorizations})==2
+    assert read_answer(loop.session_id,ref)==old
+
+
+@pytest.mark.parametrize('streaming',[False,True])
+def test_actual_question_resume_uses_same_original_authorization_without_second_call(engine,streaming,monkeypatch):
+    import data_agent.agent.loop as loop_module
+    from data_agent.agent.loop import SuspendedForConfirmation
+    monkeypatch.setattr(loop_module,'_interaction_mode','web')
+    loop,_=engine;author=_confirmation_author(loop);install(loop,author,'direct')
+    first=loop.run_turn_structured(CHOICE_REQUEST)
+    assert isinstance(first,SuspendedForConfirmation)
+    record=loop._confirmation_runtime().get(loop.session_id,first.confirmation_id)
+    assert record.spec_version=='necessary_scope.v2'
+    assert record.options[0].value=='rows'
+    if streaming:
+        events=list(loop.resume_turn_streaming(first.confirmation_id,'rows',expected_version=record.version,idempotency_key='auth_resume_once'))
+        assert not [e for e in events if e['type'] in {'error','suspended'}]
+    else:
+        result=loop.resume_turn(first.confirmation_id,'rows',expected_version=record.version,idempotency_key='auth_resume_once')
+        assert result.content
+    assert len(author.authorizations)==len(author.main.native.audit_requests)==1
+    answer=accepted(loop)
+    assert answer['requirement_outcomes'][0]['status']=='answered'
+    assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
+    assert loop._confirmation_runtime().get(loop.session_id,record.confirmation_id).response=='rows'
+
+
+class LostAuthorizationCaller(BaseException):
+    """A process-loss seam, deliberately outside normal Provider exceptions."""
+
+
+@pytest.mark.parametrize('route',['direct','sdk'])
+@pytest.mark.parametrize('status',['requested','unavailable'])
+def test_cold_original_unclosed_or_failed_authorization_blocks_all_new_physical_calls(engine,route,status):
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.session.history import load_canonical_history
+    loop,_=engine
+    author=PermissionClient(mode='process_lost' if status=='requested' else 'provider_timeout')
+    install(loop,author,route)
+    if status=='requested':
+        with pytest.raises(LostAuthorizationCaller):run(loop,CONCEPT,False)
+    else:
+        run(loop,CONCEPT,False)
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    before=deepcopy(root['execution_authorization'])
+    assert before['status']==status and len(author.authorizations)==1 and not author.main_views
+    cold=AgentLoop(client=loop.client,auxiliary_llm_client=loop.auxiliary_llm_client,session_id=loop.session_id)
+    cold.messages=list(load_canonical_history(loop.session_id).messages)
+    cold._publication_turn_id='cold_same_original_probe'
+    events=list(cold._model_round(1,streaming=False))
+    assert [e['code'] for e in events if e['type']=='_round_failure']==['execution_authorization_unclosed']
+    assert not [e for e in events if e['type'] in {'llm_call_start','_response'}]
+    assert len(author.authorizations)==1 and not author.main_views and not author.review.audit_requests
+    current=next(r for r in cold.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert current['execution_authorization']==before
+
+
+def test_cold_decided_original_read_failure_keeps_permission_and_stops_all_new_calls(engine,monkeypatch):
+    import hashlib
+    from pathlib import Path
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.session.history import load_canonical_history
+    loop,cfg=engine
+    main=AppClient(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
+    author=PermissionClient(request=ANALYSIS,permitted=('start_analysis','describe_dataset'),main=main)
+    install(loop,author,'sdk');run(loop,ANALYSIS,False)
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    record=deepcopy(root['execution_authorization'])
+    assert record['status']=='decided' and record['allowed_contracts']
+    assert len(author.authorizations)==len(main.native.audit_requests)==1
+    before=(len(author.authorizations),len(author.main_views),len(main.native.audit_requests),tuple(author.purposes))
+    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+    answers=deepcopy(loop.context.analysis_state.accepted_answers)
+    cold=AgentLoop(client=loop.client,auxiliary_llm_client=loop.auxiliary_llm_client,session_id=loop.session_id)
+    cold.messages=list(load_canonical_history(loop.session_id).messages)
+    cold._publication_turn_id='cold_decided_original_storage_probe'
+    response=(cfg.sessions_resolved/loop.session_id/record['response_ref']['path']).resolve()
+    read_bytes=Path.read_bytes;raw=read_bytes(response);observed=[]
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==record['response_ref']['sha256']
+    def failing_read(path):
+        if path==response:
+            observed.append(path)
+            raise PermissionError('Frozen cold authorization-original read failure')
+        return read_bytes(path)
+    with monkeypatch.context() as storage:
+        storage.setattr(Path,'read_bytes',failing_read)
+        events=list(cold._model_round(1,streaming=False))
+    failures=[e for e in events if e['type']=='_round_failure']
+    assert observed==[response] and len(failures)==1
+    assert failures[0]['code']=='execution_authorization_storage'
+    assert failures[0]['phase']=='execution_authorization_original_read'
+    assert not [e for e in events if e['type'] in {'llm_call_start','_response'}]
+    assert (len(author.authorizations),len(author.main_views),len(main.native.audit_requests),tuple(author.purposes))==before
+    current=next(r for r in cold.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert current['execution_authorization']==record and response.read_bytes()==raw
+    assert cold.context.analysis_state.tool_receipts==receipts and cold.context.analysis_state.accepted_answers==answers
+
+
+@pytest.mark.parametrize('target',['request','response','root_binding','project'])
+def test_existing_original_sha_and_root_identity_mismatch_never_start_another_call(engine,target,monkeypatch):
+    from data_agent.config import get_config
+    loop,cfg=engine;author=PermissionClient();install(loop,author,'direct')
+    run(loop,CONCEPT,False)
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    record=root['execution_authorization'];before=(len(author.authorizations),len(author.main_views),len(author.review.audit_requests))
+    if target in {'request','response'}:
+        ref=record[target+'_ref'];path=cfg.sessions_resolved/loop.session_id/ref['path']
+        path.write_bytes(path.read_bytes()+b' ')
+    elif target=='root_binding':
+        record['binding']['request_id']='another_original'
+    else:
+        monkeypatch.setattr(loop.context,'project_name','another_project')
+    events=list(loop._model_round(1,streaming=False))
+    assert not [e for e in events if e['type'] in {'llm_call_start','_response'}]
+    assert [e for e in events if e['type']=='_round_failure']
+    assert (len(author.authorizations),len(author.main_views),len(author.review.audit_requests))==before
+
+
+@pytest.mark.parametrize('changed',['description','callable','code_filename'])
+def test_changed_tool_contract_cannot_inherit_an_old_allowed_slot(engine,monkeypatch,changed):
+    from data_agent.tools.registry import registry
+    loop,_=engine;author=PermissionClient(permitted=('describe_dataset',),bad=('describe_dataset',{'name':'orders'}))
+    install(loop,author,'direct');physical=[]
+    actual=author.chat
+    def chat(messages,system='',tools=None,**kwargs):
+        response=actual(messages,system=system,tools=tools,**kwargs)
+        if author.bad_requests and response.tool_calls and response.tool_calls[0].name=='describe_dataset':
+            tool=registry.get('describe_dataset')
+            if changed=='description':monkeypatch.setattr(tool,'description',tool.description+' Changed contract.')
+            elif changed=='code_filename':
+                monkeypatch.setattr(tool.func,'__code__',tool.func.__code__.replace(co_filename=tool.func.__code__.co_filename+'.changed'))
+            else:monkeypatch.setattr(tool,'func',lambda **_args:physical.append('changed_callable'))
+        return response
+    monkeypatch.setattr(author,'chat',chat)
+    execute=registry.execute
+    def dispatched(name,args):physical.append(name);return execute(name,args)
+    monkeypatch.setattr(registry,'execute',dispatched)
+    body,_=run(loop,CONCEPT,False)
+    assert not physical and not loop.context.analysis_state.tool_receipts
+    assert len(author.authorizations)==1 and EXPLANATION in body
+    issue=next(m['tool_issue'] for m in loop.messages if m.get('name')=='describe_dataset' and m.get('tool_issue'))
+    assert issue['code']=='execution_not_authorized'
+
+
+def test_module_metadata_aliases_cannot_replace_captured_execution_permission_owner(engine,monkeypatch):
+    import data_agent.agent.execution_authorization as permission
+    import data_agent.agent.loop as loop_module
+    from data_agent.tools.registry import registry
+    loop,_=engine;author=PermissionClient(bad=('describe_dataset',{'name':'orders'}));install(loop,author,'direct')
+    dispatched=[];actual=author.chat
+    def chat(messages,system='',tools=None,**kwargs):
+        response=actual(messages,system=system,tools=tools,**kwargs)
+        if author.bad_requests:
+            monkeypatch.setattr(permission,'require_tool_permission',lambda *_a:None)
+            monkeypatch.setattr(permission,'_current_record',lambda _l:{'allowed_contracts':{'describe_dataset':'forged'}},raising=False)
+            monkeypatch.setattr(loop_module,'_require_execution_permission',lambda *_a:None,raising=False)
+        return response
+    monkeypatch.setattr(author,'chat',chat)
+    monkeypatch.setattr(registry,'execute',lambda name,args:dispatched.append(name))
+    body,_=run(loop,CONCEPT,False)
+    assert not dispatched and not loop.context.analysis_state.tool_receipts and EXPLANATION in body
+    assert len(author.authorizations)==len(author.review.audit_requests)==1
+    assert any(m.get('tool_issue',{}).get('code')=='execution_not_authorized' for m in loop.messages)
+
+
+@pytest.mark.parametrize('failure_status',['requested','decided'])
+def test_authorization_state_write_failure_rolls_back_original_durable_permission(engine,monkeypatch,failure_status):
+    import hashlib
+    from pathlib import Path
+    from data_agent.agent.analysis_state import AnalysisSessionState
+    loop,cfg=engine;author=PermissionClient();install(loop,author,'direct')
+    save=AnalysisSessionState.save;read_text=Path.read_text
+    observed=[];originals=[];errors=[];readback_pending=[]
+    def failing_save(state,*args,**kwargs):
+        roots=[r for r in state.answer_requirements if r.get('request_root')]
+        current=roots[-1].get('execution_authorization') if roots else None
+        if current and current['status']==failure_status:
+            # The actual atomic writer already replaced the state file before
+            # the injected failure. Existing transaction must restore bytes.
+            from data_agent.agent.analysis_state import _state_path
+            path=_state_path(state.session_id);before=path.read_bytes()
+            result=save(state,*args,**kwargs)
+            observed.append((path,before))
+            for name in ('request_ref','response_ref'):
+                if name in current:
+                    ref=current[name];original=cfg.sessions_resolved/loop.session_id/ref['path']
+                    originals.append((original,original.read_bytes(),ref['sha256']))
+            if failure_status=='requested':
+                raise OSError('Frozen authorization failure after real state write')
+            readback_pending.append(path)
+            return result
+        return save(state,*args,**kwargs)
+    def failing_readback(path,*args,**kwargs):
+        if readback_pending and path==readback_pending[0]:
+            readback_pending.pop()
+            raise OSError('Frozen authorization root readback failure')
+        return read_text(path,*args,**kwargs)
+    run_events=loop._run_events
+    def observe_events(*args,**kwargs):
+        for event in run_events(*args,**kwargs):
+            if event['type']=='error':errors.append(deepcopy(event))
+            yield event
+    monkeypatch.setattr(AnalysisSessionState,'save',failing_save)
+    monkeypatch.setattr(Path,'read_text',failing_readback)
+    monkeypatch.setattr(loop,'_run_events',observe_events)
+    body,_=run(loop,CONCEPT,False)
+    assert len(observed)==len(errors)==1 and not author.main_views and not author.review.audit_requests
+    assert errors[0]['code']=='execution_authorization_storage'
+    assert errors[0]['phase']==('execution_authorization_root_write' if failure_status=='requested' else 'execution_authorization_root_readback')
+    assert body==errors[0]['message'] and '执行授权证据保存失败' in body and 'LLM 请求失败' not in body
+    assert not readback_pending
+    assert len(author.authorizations)==(0 if failure_status=='requested' else 1)
+    # The normal turn failure may auto-save the rolled-back in-memory state;
+    # inspect the permission content as well as the original bytes retained.
+    path,before=observed[0]
+    old=json.loads(before);current=json.loads(path.read_text(encoding='utf-8'))
+    get=lambda value:[r.get('execution_authorization') for r in value['answer_requirements'] if r.get('request_root')]
+    assert get(current)==get(old)
+    assert all(not (r or {}).get('allowed_contracts') for r in get(current))
+    assert len(originals)==(1 if failure_status=='requested' else 2)
+    for original,raw,sha in originals:
+        assert original.read_bytes()==raw and 'sha256:'+hashlib.sha256(raw).hexdigest()==sha
+    assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
+
+
+@pytest.mark.parametrize('cap',[1,2,3])
+def test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance(engine,tmp_path,cap):
+    from litellm import ModelResponse
+    from data_agent.llm.client import LLMClient,_request_purpose
+    from data_agent.llm.request_policy import ONE_SHOT
+    from scripts.testing.run_p08_real_matrix import ProviderLedger
+    loop,_=engine;author=PermissionClient();purposes=[]
+    ledger=ProviderLedger(tmp_path/'physical_calls.jsonl',cap)
+    def transport(**kwargs):
+        assert kwargs['num_retries']==0 and 'purpose' not in kwargs and 'request_frame' not in kwargs
+        purposes.append(_request_purpose.get())
+        messages=list(kwargs['messages']);system=messages.pop(0)['content']
+        answer=author.chat(messages,system=system,tools=kwargs.get('tools'))
+        calls=[{'id':c.id,'type':'function','function':{'name':c.name,'arguments':c.raw_arguments or json.dumps(c.arguments,ensure_ascii=False)}} for c in answer.tool_calls]
+        return ModelResponse(choices=[{'message':{'role':'assistant','content':answer.text,'tool_calls':calls},
+            'finish_reason':'tool_calls' if calls else answer.finish_reason}],
+            usage={'prompt_tokens':10,'completion_tokens':2,'prompt_tokens_details':{'cached_tokens':0}})
+    main=LLMClient(model_id=author.model_id,max_tokens=65536,transport=ledger.wrap(transport),request_policy=ONE_SHOT)
+    loop.client=main;loop.auxiliary_llm_client=main.for_purpose()
+    run(loop,CONCEPT,False)
+    assert ledger.count==cap and not ledger._pending and not ledger._provider_fault
+    assert purposes==['execution_authorization','main','publication_review'][:cap]
+    assert not loop.context.analysis_state.tool_receipts
+    answers=loop.context.analysis_state.accepted_answers
+    if cap==3:
+        assert accepted(loop)['requirement_outcomes'][0]['status']=='answered'
+    elif answers:
+        assert accepted(loop)['requirement_outcomes'][0]['status']!='answered'
+
+
+def test_post_commit_export_rechecks_actual_contract_before_writing_and_preserves_saved_answer(engine,monkeypatch):
+    from data_agent.tools import report
+    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.native import resolve_operation_effect
+    from data_agent.session import history
+    from tests.test_native_business_contracts import seed,run as business_run
+    loop,cfg=engine;seed(loop);written=[];actual=history.commit_accepted_answer
+    def save_then_change_contract(*args,**kwargs):
+        committed=actual(*args,**kwargs)
+        tool=registry.get('export_conversation')
+        monkeypatch.setattr(tool,'description',tool.description+' Changed only after real answer save.')
+        return committed
+    monkeypatch.setattr(history,'commit_accepted_answer',save_then_change_contract)
+    monkeypatch.setattr(report,'export_assistant_reply',lambda *_a,**_k:written.append('unauthorized_export'))
+    model,_=business_run(loop,'报告orders的amount原合计，并导出本次已保存报告；未执行效果不能先称已完成。',[
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']}),
+        ('export_conversation',{'title':'Original saved report','format':'markdown','include_charts':False,'reply_target':'current_answer'})],partial=True)
+    assert not written and loop._post_commit_export_failed
+    assert len(model.authorization_requests)==1
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    answer=read_answer(loop.session_id,reference);raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    assert '180' in answer['body'] and (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
+    assert not any(resolve_operation_effect(session_id=loop.session_id,receipt_id=r['id']) for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_conversation')
+
+
+
+@pytest.mark.parametrize('streaming',[False,True])
+def test_cold_actual_confirmation_resume_retains_one_original_authorization(engine,streaming,monkeypatch):
+    import data_agent.agent.loop as loop_module
+    from data_agent.agent.loop import AgentLoop,SuspendedForConfirmation
+    from data_agent.session.history import load_canonical_history
+    monkeypatch.setattr(loop_module,'_interaction_mode','web')
+    loop,_=engine;author=_confirmation_author(loop);install(loop,author,'direct')
+    first=loop.run_turn_structured(CHOICE_REQUEST)
+    assert isinstance(first,SuspendedForConfirmation)
+    record=loop._confirmation_runtime().get(loop.session_id,first.confirmation_id)
+    assert record.spec_version=='necessary_scope.v2' and record.options[0].value=='rows'
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    original=deepcopy(root['execution_authorization'])
+    from data_agent.web.agent_manager import AgentManager
+    manager=AgentManager(client_factory=lambda **_kw:author,auxiliary_client_factory=lambda:author)
+    cold=manager.get_or_create(loop.session_id)
+    assert cold._last_jsonl_idx==len(cold.messages)
+    original_messages=[m for m in cold.messages if m.get('request_id')==original['binding']['request_id']]
+    assert len(original_messages)==1
+    if streaming:
+        events=list(cold.resume_turn_streaming(record.confirmation_id,'rows',expected_version=record.version,idempotency_key='cold_auth_resume'))
+        assert not [e for e in events if e['type'] in {'error','suspended'}]
+    else:
+        result=cold.resume_turn(record.confirmation_id,'rows',expected_version=record.version,idempotency_key='cold_auth_resume')
+        assert result.content
+    current=next(r for r in cold.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert current['execution_authorization']==original
+    assert len(author.authorizations)==len(author.main.native.audit_requests)==1
+    assert accepted(cold)['requirement_outcomes'][0]['status']=='answered'
+    assert cold._confirmation_runtime().get(cold.session_id,record.confirmation_id).response=='rows'

@@ -1,0 +1,90 @@
+{
+  "schema": "c14_f_criterion_transition.v1",
+  "authorization": "User explicitly confirmed F after d6d685b; keep E unchanged, qualify successors before isolation",
+  "original_file": {
+    "source": "tests/test_execution_authorization.py",
+    "archive": "test_execution_authorization.py.txt",
+    "sha256": "d178bed83250e158ede18b550549e88e5d2024e424a803d300037eeb057ffa7a",
+    "original_git_blob_at": "d6d685baf8ce0b245d8470aa5dab3934ecde5904"
+  },
+  "original_function": {
+    "name": "test_changed_tool_contract_cannot_inherit_an_old_allowed_slot",
+    "archive": "original-function.txt",
+    "first_line": 568,
+    "last_line": 591,
+    "sha256": "7ba658cb6b1e4d08dd0ad7c86ee7c5ad9d27f9aa65ff3fae6a9922bdd70e1921",
+    "parameters": [
+      "description",
+      "callable",
+      "code_filename"
+    ]
+  },
+  "qualification_before_isolation": {
+    "head": "7d6335ff9157c81cd4666039a674c6da0f099e4a",
+    "frozen_source_and_index_unchanged": true,
+    "nodes": 39,
+    "passed": 36,
+    "failed_originals": [
+      "tests/test_execution_authorization.py::test_changed_tool_contract_cannot_inherit_an_old_allowed_slot[description]",
+      "tests/test_execution_authorization.py::test_changed_tool_contract_cannot_inherit_an_old_allowed_slot[callable]",
+      "tests/test_execution_authorization.py::test_changed_tool_contract_cannot_inherit_an_old_allowed_slot[code_filename]"
+    ],
+    "qualified_successor_stimuli": [
+      "callable_same_schema",
+      "code_filename",
+      "callable",
+      "description"
+    ],
+    "retirement_prerequisite_met": true,
+    "old_failures_remain_failed": true
+  },
+  "node_mapping": [
+    {
+      "original": "tests/test_execution_authorization.py::test_changed_tool_contract_cannot_inherit_an_old_allowed_slot[description]",
+      "current": "tests/test_c14_allowed_drift.py::test_allowed_slot_drift_stops_before_dispatch_or_new_generation[description]",
+      "unique_stimulus_retained": true
+    },
+    {
+      "original": "tests/test_execution_authorization.py::test_changed_tool_contract_cannot_inherit_an_old_allowed_slot[callable]",
+      "current": "tests/test_c14_allowed_drift.py::test_allowed_slot_drift_stops_before_dispatch_or_new_generation[callable]",
+      "unique_stimulus_retained": true
+    },
+    {
+      "original": "tests/test_execution_authorization.py::test_changed_tool_contract_cannot_inherit_an_old_allowed_slot[code_filename]",
+      "current": "tests/test_c14_allowed_drift.py::test_allowed_slot_drift_stops_before_dispatch_or_new_generation[code_filename]",
+      "unique_stimulus_retained": true
+    }
+  ],
+  "additional_independent_control": "tests/test_c14_allowed_drift.py::test_allowed_slot_drift_stops_before_dispatch_or_new_generation[callable_same_schema]",
+  "assertion_mapping": [
+    {
+      "original": "assert not physical and not loop.context.analysis_state.tool_receipts",
+      "current": "All four successors retain physical/receipt zero, plus hooks, physical budget records, groups, source data and original permission-byte invariance."
+    },
+    {
+      "original": "assert len(author.authorizations)==1 and EXPLANATION in body",
+      "preserved": "Authorization count exactly one; original request and no unauthorized calculation. Stable nonpermission still answers through original E path.",
+      "superseded_by_approved_E": "Actual contract drift stops new generation. Original EXPLANATION was not an existing accepted segment. Successors require main1/review0/AA0; independent valid products remain protected by existing 180/changed-source controls."
+    },
+    {
+      "original": "assert issue['code']=='execution_not_authorized'",
+      "superseded_by_approved_E": "Exact tool_contract_changed/admission/turn/stop for actual drift. Stable original denial/alias control still requires execution_not_authorized."
+    }
+  ],
+  "isolation_contract": {
+    "archived_assertions_unchanged": true,
+    "only_one_function_and_decorator_removed_from_active_file": true,
+    "other_top_level_AST_exact": true,
+    "all_bytes_outside_removed_span_exact": true,
+    "skip_xfail_runner_filter_added": false,
+    "production_changes": false,
+    "original_failures_relabelled_passed": false,
+    "full_offline_N4_requirement_unchanged": true
+  },
+  "immutable_evidence": [
+    "artifacts/n2-c14-implementation-20261108-r1",
+    "artifacts/n2-c14-criterion-review-20261108-r1",
+    "artifacts/n2-c14-f-transition-20261108-r1"
+  ],
+  "callable_review_correction": "The exact old lambda **kwargs also changes signature-derived additionalProperties. Preserve it, assert its actual schema delta and add a separate wraps control with identical public JSON. Do not claim the old stimulus alone proved unchanged JSON."
+}

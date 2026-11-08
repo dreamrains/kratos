@@ -1,0 +1,27 @@
+[
+  {
+    "path": ".gitattributes",
+    "size": 94,
+    "sha256": "9592b773c9fc64deb081d8de7d06486910c597f87d89b2f3cb2fbae6a5aef9cf"
+  },
+  {
+    "path": "acceptance-map.json",
+    "size": 4794,
+    "sha256": "5459ccb625928620a5ef4224935d1df9e76101fd47bc3935d6d8a29f18730a83"
+  },
+  {
+    "path": "original-function.txt",
+    "size": 1690,
+    "sha256": "7ba658cb6b1e4d08dd0ad7c86ee7c5ad9d27f9aa65ff3fae6a9922bdd70e1921"
+  },
+  {
+    "path": "README.md",
+    "size": 1099,
+    "sha256": "a3620ea7a52820035333581952fc45289419fe95236a89e783cb93c9488b9a9f"
+  },
+  {
+    "path": "test_execution_authorization.py.txt",
+    "size": 48694,
+    "sha256": "d178bed83250e158ede18b550549e88e5d2024e424a803d300037eeb057ffa7a"
+  }
+]

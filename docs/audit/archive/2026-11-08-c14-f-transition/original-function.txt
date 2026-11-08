@@ -1,0 +1,24 @@
+@pytest.mark.parametrize('changed',['description','callable','code_filename'])
+def test_changed_tool_contract_cannot_inherit_an_old_allowed_slot(engine,monkeypatch,changed):
+    from data_agent.tools.registry import registry
+    loop,_=engine;author=PermissionClient(permitted=('describe_dataset',),bad=('describe_dataset',{'name':'orders'}))
+    install(loop,author,'direct');physical=[]
+    actual=author.chat
+    def chat(messages,system='',tools=None,**kwargs):
+        response=actual(messages,system=system,tools=tools,**kwargs)
+        if author.bad_requests and response.tool_calls and response.tool_calls[0].name=='describe_dataset':
+            tool=registry.get('describe_dataset')
+            if changed=='description':monkeypatch.setattr(tool,'description',tool.description+' Changed contract.')
+            elif changed=='code_filename':
+                monkeypatch.setattr(tool.func,'__code__',tool.func.__code__.replace(co_filename=tool.func.__code__.co_filename+'.changed'))
+            else:monkeypatch.setattr(tool,'func',lambda **_args:physical.append('changed_callable'))
+        return response
+    monkeypatch.setattr(author,'chat',chat)
+    execute=registry.execute
+    def dispatched(name,args):physical.append(name);return execute(name,args)
+    monkeypatch.setattr(registry,'execute',dispatched)
+    body,_=run(loop,CONCEPT,False)
+    assert not physical and not loop.context.analysis_state.tool_receipts
+    assert len(author.authorizations)==1 and EXPLANATION in body
+    issue=next(m['tool_issue'] for m in loop.messages if m.get('name')=='describe_dataset' and m.get('tool_issue'))
+    assert issue['code']=='execution_not_authorized'
