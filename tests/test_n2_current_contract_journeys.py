@@ -85,7 +85,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
                     arguments['name'] = self.dataset
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             for call in response.tool_calls:
-                if call.name == 'start_analysis':
+                if call.name == 'start_analysis' and delivery != 'inline':
                     call.arguments['response_projection'] = {
                         'source_ref': current['request_source']['message_ref'], 'results': [
                             {'kind':'measurement','scope':{'datasets':[self.dataset],'quantity':'rows'}},
@@ -100,7 +100,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
                     if row['kind']=='claim' and row.get('target',{}).get('dataset')==self.dataset
                     and row['target'].get('tool')=='describe_dataset'
                     and row['target'].get('statistic')==statistic
-                    and row['included_by_default']
+                    and (delivery == 'inline' or row['included_by_default'])
                     and (metric is None or row['target'].get('metric')==metric)}
                 candidates = [key for key,row in refs.items()
                     if row['kind']=='quantity' and row['path']==[] and row['value']==value
@@ -110,7 +110,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             args = {'content':[{'purpose':'interpretation','runs':[
                 {'text':'当前上传销售订单共有'}, {'ref':scalar(12,'rows'),'display':'raw'},
                 {'text':'条记录，amount合计'}, {'ref':scalar(120,'sum','amount'),'display':'raw'},
-                {'text':f'。来源为M01-sales.csv，版本 {version}，起于 2026-09-01；amount单位未声明。这里只是当前文件的描述统计，不证明活动因果效果或未来趋势。'}]},
+                {'text':f'。来源为M01-sales.csv，来源版本 {version}，起于 2026-09-01；amount单位未声明。这里只是当前文件的描述统计，不证明活动因果效果或未来趋势。'}]},
                 {'purpose':'conditional_action','text':'建议先确认amount单位及订单标识，再按相同口径收集后续数据；若口径改变或结果无法复核，停止比较并先排查来源。'}]}
             if delivery != 'inline':
                 args['content'][0] = {'purpose':'interpretation','text':
@@ -124,7 +124,10 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             q = json.loads(messages[-1]['content'])
             assert q['protocol'] == PROTOCOL and 'requests' not in q
             self.audit_requests.append(q)
-            assert all(c['label'] != '源表当前顺序前行预览' for c in q['claims'])
+            # A reviews the whole original, including available context; a
+            # preview must never become a presented result or completion proof.
+            previews={c['id'] for c in q['claims'] if c['label']=='源表当前顺序前行预览'}
+            assert not any(product.get('source') in previews for product in q['products'].values())
             if delivery == 'inline':
                 assert all(not part.get('quantities') for part in q['parts'].values())
             if delivery == 'review_timeout':
@@ -135,12 +138,13 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
                          for s, p in q['parts'].items()}
             roots = [p for p in q['parts'].values() if p['kind']=='request']
             assert len(roots)==1 and roots[0]['text']==original
-            assert roots[0]['membership_sha256'] and roots[0]['presentations']
+            assert roots[0]['membership_sha256']
+            assert len(roots[0]['presentations']) == (0 if delivery == 'inline' else 2)
             assert 'duties' not in q
             return Response(text=encode({'command':'submit_review', 'decisions':decisions}))
 
-    # The reviewer checks only the unresolved language. Actual result
-    # support and its final render trace belong to the host.
+    # A: one review sees the full original and retained composition.
+    # The host independently proves each actual product and render span.
     reviewer = Reviewer('',None,None,{},[],expected_root_kind='result',expected_result_available=True)
     main = Main('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':['amount']}, [], expected_result_available=True,
@@ -231,11 +235,16 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
     main = ProjectedWindowAuthor('compare_periods', {'name':'M01-action','date_col':'date',
         'metrics':'amount' if limited else 'amount,campaign_cost,net_contribution,orders',
         'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'}, dataset='M01-action')
+    windows={'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'}
     main.projection_results = ([{'kind':'measurement','scope':{'datasets':['M01-action'],
-        'metrics':['amount'],'quantity':'difference'}}] if limited else [
-        {'kind':'table','scope':{'datasets':['M01-action'],'metrics':[metric],
-             'parameters':{'comparison_output':'comparison'}}}
-        for metric in ['amount','campaign_cost','net_contribution','orders']])
+        'metrics':['amount'],'quantity':'difference','parameters':windows}}] if limited else
+        [{'kind':'measurement','scope':{'datasets':['M01-action'],'metrics':[metric],
+            'quantity':quantity,'parameters':windows}}
+         for metric in ['amount','campaign_cost','net_contribution','orders']
+         for quantity in ['sum','difference','relative_change']] +
+        [{'kind':'table','scope':{'datasets':['M01-action'],
+            'metrics':['amount','campaign_cost','net_contribution','orders'],
+            'parameters':dict(windows,comparison_output='comparison')}}])
     main.original_request = prompt
     main.original_complete = limited  # Full original AND advice is deliberately absent.
     loop.client = loop.auxiliary_llm_client = main
@@ -245,6 +254,9 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
     selected = set(published_refs(answer, 'claim'))
     quantities = {r['id']:r['quantity'] for r in catalogue(claims)}
     assert selected
+    assert len(main.audit_requests)==1
+    if limited:
+        assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
     assert {r['ref'] for r in main.offered.values() if r['included_by_default']} == selected
     live = '\n'.join(g.get('reply_content', '') for g in main.live)
     workbench = '\n'.join(g['rendered_content'] for g in main.live)
