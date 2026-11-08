@@ -2034,7 +2034,7 @@ def test_original_i02_normal_current_report_export_follows_unique_saved_answer(e
 
 @pytest.mark.parametrize("language",["zh","en"])
 @pytest.mark.parametrize("case",["export_only","analysis"])
-def test_original_i04_normal_equivalent_main_goal_original_delivery(engine,tmp_path,language,case):
+def test_original_i04_normal_equivalent_main_goal_original_delivery(engine,tmp_path,language,case,no_retired_intent_decision):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
@@ -2055,7 +2055,7 @@ def test_original_i04_normal_equivalent_main_goal_original_delivery(engine,tmp_p
 
 
 @pytest.mark.parametrize("case",["no_data","missing_column"])
-def test_original_i12_normal_missing_data_does_not_create_computed_result(engine,tmp_path,case):
+def test_original_i12_normal_missing_data_does_not_create_computed_result(engine,tmp_path,case,no_retired_intent_decision):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
@@ -2107,7 +2107,7 @@ def test_original_i12_normal_missing_data_does_not_create_computed_result(engine
 
 
 @pytest.mark.parametrize("language",["zh","en"])
-def test_original_i04_normal_contradiction_waits_for_original_choice_before_analysis(engine,tmp_path,language):
+def test_original_i04_normal_contradiction_waits_for_original_choice_before_analysis(engine,tmp_path,language,no_retired_intent_decision):
     import io
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response,ToolCall
@@ -2154,7 +2154,7 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
     assert answer["body"]==owner["content"] and answer["source_snapshot"]["confirmation_refs"]
 
 
-def test_original_i03_normal_pure_method_consultation_requests_no_data_execution(engine,tmp_path):
+def test_original_i03_normal_pure_method_consultation_requests_no_data_execution(engine,tmp_path,no_retired_intent_decision):
     from data_agent.agent.loop import AgentLoop
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode

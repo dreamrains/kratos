@@ -464,3 +464,41 @@ def test_golden_funnel_conversion_analysis(tmp_path):
     task_text = json.dumps(result.state.analysis_spec, ensure_ascii=False).lower()
     assert "analysis.funnel" in task_text
     assert_final_boundary(result, ["limitation", "confidence"])
+
+
+@patch("data_agent.agent.llm_playbook.select_playbook_llm", lambda *a, **k: None)
+def test_feature_effect_method_templates_from_explicit_author_input(no_retired_intent_decision):
+    from tests.support.method_author_input import method_author_input
+    from data_agent.agent.method_playbooks import select_playbooks
+
+    ctx = (
+        "- orders: 7206 rows x 8 cols, columns: user_id, payment, pay_time, user_type\n"
+        "- feature_orders: 71 rows x 5 cols, columns: user_id, product_name, price, pay_time"
+    )
+    user_input = "分析某个产品功能对用户付费行为的影响，包含收益、付费前后变化，并告诉我还能分析哪些维度"
+    intent = method_author_input(has_data=True)
+
+    selection = select_playbooks(user_input, intent, dataset_profile=ctx)
+    ids = [selection.primary_playbook_id] + selection.supporting_playbook_ids
+
+    assert "product_feature_analysis" in ids or "effect_evaluation" in ids
+    assert "revenue_profitability" in ids
+    assert "user_behavior_analysis" in ids
+
+
+@patch("data_agent.agent.llm_playbook.select_playbook_llm", lambda *a, **k: None)
+def test_campaign_method_templates_from_explicit_author_input(no_retired_intent_decision):
+    from tests.support.method_author_input import method_author_input
+    from data_agent.agent.method_playbooks import select_playbooks
+
+    ctx = "- campaign_orders: 5000 rows x 9 cols, columns: user_id, campaign_id, revenue, cost, order_time, channel, is_exposed"
+    user_input = "分析这次营销活动是否有效，包含收入、成本、用户行为变化，并给出还能继续分析的方向"
+    intent = method_author_input(has_data=True)
+
+    selection = select_playbooks(user_input, intent, dataset_profile=ctx)
+    ids = [selection.primary_playbook_id] + selection.supporting_playbook_ids
+
+    assert "effect_evaluation" in ids
+    assert "revenue_profitability" in ids
+    assert "user_behavior_analysis" in ids
+    assert "growth_opportunity" in ids

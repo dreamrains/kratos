@@ -204,7 +204,7 @@ def test_explicit_literal_declaration_preserves_original_prose_without_role_gues
         assert compiled['host_bindings'][0]['run']['ref'] == ref
 
 
-def test_public_request_context_shares_whole_original_without_losing_refs(engine):
+def test_public_request_context_shares_whole_original_without_losing_refs(engine,no_retired_intent_decision):
     from tests.support.publication_runtime import prepare_original_request
     from data_agent.agent.publication.turns import request_source_view, public_request_source, expand_request_source, compact_request_context, answer_request_text
     loop, _ = engine
@@ -292,7 +292,7 @@ class ProjectionReview(ExplicitUnitReview):
         return Response(text=json.dumps(document, ensure_ascii=False))
 
 
-def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_other_facts(engine):
+def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_other_facts(engine,no_retired_intent_decision):
     from tests.support.publication_runtime import published_refs
     loop, _ = engine
     seed(loop)

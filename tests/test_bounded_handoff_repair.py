@@ -104,7 +104,7 @@ def _saved(cfg, sid):
     return saved, answer
 
 
-def test_normal_http_native_short_continuation_preserves_real_products_cold_and_export(engine, monkeypatch, tmp_path, host_reviews):
+def test_normal_http_native_short_continuation_preserves_real_products_cold_and_export(engine, monkeypatch, tmp_path, host_reviews,no_retired_intent_decision):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_export
     from data_agent.agent.publication import runtime

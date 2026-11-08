@@ -485,3 +485,97 @@ def test_playbook_legacy_analysis_spec_is_display_only(tmp_path):
     finally:
         task_manager._dir = old_task_dir
         task_manager._next_id_val = old_next_id
+
+
+@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+def test_no_data_method_requirements_from_explicit_author_input(no_retired_intent_decision):
+    from tests.support.method_author_input import method_author_input
+    user_input = "I want to evaluate whether a savings card is worth long term operation. What data do I need?"
+    intent = method_author_input(has_data=False)
+    selection = select_playbooks(user_input, intent, AnalysisSessionState(session_id="s"), "")
+
+    assert selection.primary_playbook_id == "evaluation_causal"
+    assert "retention_lifecycle" in selection.supporting_playbook_ids
+    assert selection.analysis_spec is None
+    assert selection.data_requirement is not None
+    text = json.dumps(selection.data_requirement).lower()
+    for term in ("treatment", "outcome", "control", "cost"):
+        assert term in text
+
+
+@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+def test_english_method_templates_from_explicit_author_input(no_retired_intent_decision):
+    from tests.support.method_author_input import method_author_input
+    context = _loaded_context("date, revenue, cost, user_id, funnel_step")
+    cases = [
+        ("Analyze the rewarded video funnel from request to completed watch", "funnel_conversion"),
+        ("Forecast next month revenue and ROI trend", "forecast_decision_simulation"),
+        ("Evaluate whether the savings card is worth long-term operation and discuss retention", {"evaluation_causal", "retention_lifecycle"}),
+    ]
+
+    for text, expected_playbook in cases:
+        intent = method_author_input(has_data=True)
+        selection = select_playbooks(text, intent, AnalysisSessionState(session_id="english_direct"), context)
+        if isinstance(expected_playbook, set):
+            assert selection.primary_playbook_id in expected_playbook, f"Expected one of {expected_playbook}, got {selection.primary_playbook_id}"
+        else:
+            assert selection.primary_playbook_id == expected_playbook
+
+
+@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+def test_controller_display_only_from_explicit_author_input(tmp_path, no_retired_intent_decision):
+    from tests.support.method_author_input import method_author_input
+    old_task_dir = task_manager._dir
+    old_next_id = task_manager._next_id_val
+    task_manager._dir = tmp_path / "tasks"
+    task_manager._next_id_val = 0
+    try:
+        state = AnalysisSessionState(session_id="controller_workflow", project_name=None)
+        intent = method_author_input(has_data=True)
+        intent.intent_type = "directed_analysis"
+        intent.data_state = "data_loaded"
+
+        controller = AnalysisFlowController("controller_workflow")
+        controller.prepare_turn(state, intent, user_input="why did revenue decline", dataset_profile=_loaded_context())
+        first_tasks = task_manager.list_for_scope(session_id="controller_workflow")
+        controller.prepare_turn(state, intent, user_input="why did revenue decline", dataset_profile=_loaded_context())
+        second_tasks = task_manager.list_for_scope(session_id="controller_workflow")
+
+        assert state.analysis_spec is not None
+        assert state.analysis_spec.get("contract_version") is None
+        assert state.analysis_spec.get("workflow_id") is None
+        assert first_tasks == []
+        assert second_tasks == []
+    finally:
+        task_manager._dir = old_task_dir
+        task_manager._next_id_val = old_next_id
+
+
+@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+def test_legacy_spec_display_only_from_explicit_author_input(tmp_path, no_retired_intent_decision):
+    from tests.support.method_author_input import method_author_input
+    old_task_dir = task_manager._dir
+    old_next_id = task_manager._next_id_val
+    task_manager._dir = tmp_path / "tasks"
+    task_manager._next_id_val = 0
+    ctx = AgentContext(session_id="playbook_tasks", workspace=Workspace())
+    try:
+        user_input = "forecast next month revenue and estimate ROI"
+        intent = method_author_input(has_data=True)
+        intent.intent_type = "directed_analysis"
+        intent.data_state = "data_loaded"
+        selection = select_playbooks(user_input, intent, AnalysisSessionState(session_id="playbook_tasks"), _loaded_context("month, revenue, cost"))
+
+        with use_agent_context(ctx):
+            result = json.loads(record_analysis_spec(json.dumps(selection.analysis_spec)))
+
+        assert result["workflow"] == {
+            "created": 0,
+            "task_ids": [],
+            "display_only": True,
+            "reason": "legacy_analysis_spec_display_only",
+        }
+        assert task_manager.list_for_scope(session_id="playbook_tasks") == []
+    finally:
+        task_manager._dir = old_task_dir
+        task_manager._next_id_val = old_next_id

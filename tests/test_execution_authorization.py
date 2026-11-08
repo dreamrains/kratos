@@ -230,7 +230,7 @@ def _confirmation_author(loop):
     ('describe_dataset',{'name':'orders'}),
     ('run_python',{'code':"get_dataset('orders')['amount'].sum()"}),
 ])
-def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(engine,monkeypatch,route,streaming,bad):
+def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(engine,monkeypatch,route,streaming,bad,no_retired_intent_decision):
     from data_agent.tools.registry import registry
     loop,_=engine;original=loop.context.workspace.get('orders').copy(deep=True)
     dispatched=[];execute=registry.execute
@@ -260,7 +260,7 @@ def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(eng
 
 @pytest.mark.parametrize('route',['direct','sdk'])
 @pytest.mark.parametrize('streaming',[False,True])
-def test_authorized_original_normal_count_still_runs_native_method_and_once_review(engine,route,streaming):
+def test_authorized_original_normal_count_still_runs_native_method_and_once_review(engine,route,streaming,no_retired_intent_decision):
     loop,_=engine
     main=AppClient(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
     author=PermissionClient(request=ANALYSIS,permitted=('start_analysis','describe_dataset'),main=main)
@@ -649,7 +649,7 @@ def test_authorization_state_write_failure_rolls_back_original_durable_permissio
 
 
 @pytest.mark.parametrize('cap',[1,2,3])
-def test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance(engine,tmp_path,cap):
+def test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance(engine,tmp_path,cap,no_retired_intent_decision):
     from litellm import ModelResponse
     from data_agent.llm.client import LLMClient,_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
@@ -706,7 +706,7 @@ def test_post_commit_export_rechecks_actual_contract_before_writing_and_preserve
 
 
 @pytest.mark.parametrize('streaming',[False,True])
-def test_cold_actual_confirmation_resume_retains_one_original_authorization(engine,streaming,monkeypatch):
+def test_cold_actual_confirmation_resume_retains_one_original_authorization(engine,streaming,monkeypatch,no_retired_intent_decision):
     import data_agent.agent.loop as loop_module
     from data_agent.agent.loop import AgentLoop,SuspendedForConfirmation
     from data_agent.session.history import load_canonical_history

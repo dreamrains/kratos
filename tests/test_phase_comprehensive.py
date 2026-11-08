@@ -1236,3 +1236,31 @@ class TestAutoDerivedReadOnlyTools:
         finally:
             registry._tools.pop("test_high_risk", None)
             registry._capabilities.pop("test_high_risk", None)
+
+
+def test_real_load_insight_prompt_without_retired_classifier(no_retired_intent_decision):
+    """Original real load → auto_insight → prompt; current routing is qualified separately."""
+    from data_agent.session.workspace import Workspace
+    from data_agent.tools.auto_insight import auto_insight_scan, format_auto_insight
+    from data_agent.agent.prompts import build_system_prompt, detect_user_proficiency
+
+    # Load real data
+    df = _load_excel("游戏A内购数据.xlsx")
+
+    # Auto insight
+    insight = auto_insight_scan(df, "iap")
+    text = format_auto_insight(insight)
+    assert len(text) > 0
+
+    # Preserve the original data context without an obsolete classification step.
+    ctx = "- iap: 248 rows x 13 cols"
+
+    # Build prompt with proficiency
+    prof = detect_user_proficiency("分析一下付费率的变化趋势")
+    prompt = build_system_prompt(
+        tool_list="analyze_time_series, compare_periods",
+        user_input="分析一下付费率的变化趋势",
+        session_context=ctx,
+        proficiency=prof,
+    )
+    assert "analyze_time_series" in prompt
