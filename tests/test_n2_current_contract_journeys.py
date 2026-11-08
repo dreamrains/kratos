@@ -29,7 +29,7 @@ class ProjectedWindowAuthor(DirectMain):
         from data_agent.llm.client import Response
         self.audit_requests.append(deepcopy(view))
         roots=[slot for slot,p in view['parts'].items() if p['kind']=='request']
-        assert len(roots)==1 and view['parts'][roots[0]]['text']==self.original_request
+        assert len(roots)==1 and view['parts'][roots[0]]['text']==self.expected_original_request
         assert 'duties' not in view
         rows={slot:{'disposition':'accept','reason':'Fixed actual presentation; no natural sign-off.'} for slot in view['parts']}
         rows[roots[0]]['disposition']='accept' if self.original_complete else 'gap'
@@ -254,7 +254,7 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
         [{'kind':'table','scope':{'datasets':['M01-action'],
             'metrics':['amount','campaign_cost','net_contribution','orders'],
             'parameters':dict(windows,comparison_output='comparison')}}])
-    main.original_request = prompt
+    main.expected_original_request = prompt  # Independent input, not the author-read request cache.
     main.original_complete = limited  # Full original AND advice is deliberately absent.
     loop.client = loop.auxiliary_llm_client = main
     loop.run_turn_structured(prompt)
