@@ -1,0 +1,1333 @@
+{
+  "source_head": "6be491dd3a8a9f034c5d3ec843a59cf7c4d2b33b",
+  "purpose": "Exact original source/context preservation only; no legacy intent verdicts or natural-semantic pass claim.",
+  "requests": [
+    {
+      "question": "你好",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents",
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_clarity_clear_for_obvious_inputs",
+        "tests/test_comprehensive_analysis_flow.py::TestMultiTurnConversation::test_no_data_multi_turn",
+        "tests/test_intent_classification.py::TestSimpleResponse::test_greetings_and_thanks",
+        "tests/test_intent_classification.py::TestDataStatePropagation::test_no_data_state"
+      ]
+    },
+    {
+      "question": "hello",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents",
+        "tests/test_intent_classification.py::TestSimpleResponse::test_greetings_and_thanks"
+      ]
+    },
+    {
+      "question": "谢谢",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents",
+        "tests/test_intent_classification.py::TestSimpleResponse::test_greetings_and_thanks"
+      ]
+    },
+    {
+      "question": "好的",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "明白了",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "继续",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "什么是A/B测试",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "解释一下p值",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "怎么分析用户留存",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "这个数据应该用什么分析方法",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "为什么说转化率下降了",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "这个结论可靠吗",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "帮我筛选金额大于100的订单",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "按月汇总",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "给我一份完整分析报告",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "出个报告",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "需要哪些数据",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents",
+        "tests/test_intent_classification.py::TestDataRequirement::test_requirement_keywords"
+      ]
+    },
+    {
+      "question": "分析一下",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents",
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_data_state_inference"
+      ]
+    },
+    {
+      "question": "帮我看看这份数据",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "分析一下收入趋势",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "为什么销量下降了",
+      "original_context": "rows: 100, columns: 10",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_fast_path_intents"
+      ]
+    },
+    {
+      "question": "好的",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_clarity_clear_for_obvious_inputs",
+        "tests/test_intent_classification.py::TestSimpleResponse::test_confirmations"
+      ]
+    },
+    {
+      "question": "什么是p值",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_clarity_clear_for_obvious_inputs"
+      ]
+    },
+    {
+      "question": "导出数据",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_clarity_clear_for_obvious_inputs"
+      ]
+    },
+    {
+      "question": "分析收入趋势",
+      "original_context": "rows: 100",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_intent_recommended_action_mapping"
+      ]
+    },
+    {
+      "question": "分析收入趋势",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestIntentClassification::test_intent_recommended_action_mapping"
+      ]
+    },
+    {
+      "question": "为什么说转化率下降了",
+      "original_context": "rows: 100, columns: date, conversion_rate",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestMultiTurnConversation::test_follow_up_question_flow"
+      ]
+    },
+    {
+      "question": "什么是归因分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestMultiTurnConversation::test_no_data_multi_turn"
+      ]
+    },
+    {
+      "question": "帮我分析一下",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestMultiTurnConversation::test_no_data_multi_turn"
+      ]
+    },
+    {
+      "question": "分析一下趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势趋势",
+      "original_context": "rows: 100",
+      "original_nodes": [
+        "tests/test_comprehensive_analysis_flow.py::TestEdgeCases::test_very_long_input_text"
+      ]
+    },
+    {
+      "question": "分析某个产品功能对用户付费行为的影响，包含收益、付费前后变化，并告诉我还能分析哪些维度",
+      "original_context": "- orders: 7206 rows x 8 cols, columns: user_id, payment, pay_time, user_type\n- feature_orders: 71 rows x 5 cols, columns: user_id, product_name, price, pay_time",
+      "original_nodes": [
+        "tests/test_golden_scenarios.py::test_feature_effect_goal_selects_business_playbook_stack"
+      ]
+    },
+    {
+      "question": "分析这次营销活动是否有效，包含收入、成本、用户行为变化，并给出还能继续分析的方向",
+      "original_context": "- campaign_orders: 5000 rows x 9 cols, columns: user_id, campaign_id, revenue, cost, order_time, channel, is_exposed",
+      "original_nodes": [
+        "tests/test_golden_scenarios.py::test_marketing_campaign_goal_selects_business_playbook_stack"
+      ]
+    },
+    {
+      "question": "",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestEdgeCases::test_empty_string"
+      ]
+    },
+    {
+      "question": "   ",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestEdgeCases::test_whitespace_only"
+      ]
+    },
+    {
+      "question": "ab",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestEdgeCases::test_very_short_input_two_chars"
+      ]
+    },
+    {
+      "question": "x",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestEdgeCases::test_very_short_input_single_char"
+      ]
+    },
+    {
+      "question": "",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestEdgeCases::test_none_like_input"
+      ]
+    },
+    {
+      "question": "  \t ",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestEdgeCases::test_whitespace_with_data_loaded"
+      ]
+    },
+    {
+      "question": "hi",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestSimpleResponse::test_greetings_and_thanks"
+      ]
+    },
+    {
+      "question": "thanks",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestSimpleResponse::test_greetings_and_thanks"
+      ]
+    },
+    {
+      "question": "明白",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestSimpleResponse::test_confirmations"
+      ]
+    },
+    {
+      "question": "了解了",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestSimpleResponse::test_confirmations"
+      ]
+    },
+    {
+      "question": "ok",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestSimpleResponse::test_confirmations"
+      ]
+    },
+    {
+      "question": "继续",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestSimpleResponse::test_confirmations"
+      ]
+    },
+    {
+      "question": "没问题",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestSimpleResponse::test_confirmations"
+      ]
+    },
+    {
+      "question": "hello",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestSimpleResponse::test_greeting_with_data_loaded"
+      ]
+    },
+    {
+      "question": "什么是回归分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestKnowledgeQA::test_knowledge_qa_prefixes",
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i05_regular_operation_and_qa_unaffected"
+      ]
+    },
+    {
+      "question": "是什么原因导致异常",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestKnowledgeQA::test_knowledge_qa_prefixes"
+      ]
+    },
+    {
+      "question": "解释一下p值",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestKnowledgeQA::test_knowledge_qa_prefixes"
+      ]
+    },
+    {
+      "question": "what is standard deviation",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestKnowledgeQA::test_knowledge_qa_prefixes"
+      ]
+    },
+    {
+      "question": "explain overfitting",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestKnowledgeQA::test_knowledge_qa_prefixes"
+      ]
+    },
+    {
+      "question": "describe A/B testing",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestKnowledgeQA::test_knowledge_qa_prefixes"
+      ]
+    },
+    {
+      "question": "什么是相关系数",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestKnowledgeQA::test_knowledge_qa_with_data_loaded"
+      ]
+    },
+    {
+      "question": "怎么分析这份数据比较好",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestAnalysisConsultation::test_consultation_keywords"
+      ]
+    },
+    {
+      "question": "如何分析用户留存",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestAnalysisConsultation::test_consultation_keywords"
+      ]
+    },
+    {
+      "question": "分析方法有哪些",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestAnalysisConsultation::test_consultation_keywords"
+      ]
+    },
+    {
+      "question": "应该用什么模型",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestAnalysisConsultation::test_consultation_keywords"
+      ]
+    },
+    {
+      "question": "how to analyze this dataset",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestAnalysisConsultation::test_consultation_keywords"
+      ]
+    },
+    {
+      "question": "which method should I use",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestAnalysisConsultation::test_consultation_keywords"
+      ]
+    },
+    {
+      "question": "为什么说这个趋势是显著的",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestResultFollowup::test_followup_keywords"
+      ]
+    },
+    {
+      "question": "这个结论可靠吗",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestResultFollowup::test_followup_keywords"
+      ]
+    },
+    {
+      "question": "怎么得出这个结果的",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestResultFollowup::test_followup_keywords"
+      ]
+    },
+    {
+      "question": "能解释一下这个p值吗",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestResultFollowup::test_followup_keywords"
+      ]
+    },
+    {
+      "question": "这个结果说明什么",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestResultFollowup::test_followup_keywords"
+      ]
+    },
+    {
+      "question": "报告",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_no_data",
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_short_report_keyword_chinese",
+        "tests/test_intent_classification.py::TestPriorityOrdering::test_report_beats_short_input"
+      ]
+    },
+    {
+      "question": "完整分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_no_data"
+      ]
+    },
+    {
+      "question": "综合分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_no_data"
+      ]
+    },
+    {
+      "question": "出个报告",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_no_data"
+      ]
+    },
+    {
+      "question": "给我一份报告",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_no_data"
+      ]
+    },
+    {
+      "question": "full report",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_no_data"
+      ]
+    },
+    {
+      "question": "comprehensive analysis",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_no_data"
+      ]
+    },
+    {
+      "question": "complete analysis report",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_no_data"
+      ]
+    },
+    {
+      "question": "报告",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_with_data",
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_short_report_keyword_data_loaded"
+      ]
+    },
+    {
+      "question": "分析报告",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_with_data"
+      ]
+    },
+    {
+      "question": "完整报告",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_with_data"
+      ]
+    },
+    {
+      "question": "full report",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_keywords_with_data"
+      ]
+    },
+    {
+      "question": "Create a full report from orders.csv",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestComprehensiveReport::test_report_with_file_reference_is_pending_load"
+      ]
+    },
+    {
+      "question": "要哪些数据",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataRequirement::test_requirement_keywords"
+      ]
+    },
+    {
+      "question": "准备哪些数据",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataRequirement::test_requirement_keywords"
+      ]
+    },
+    {
+      "question": "什么数据能做这个分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataRequirement::test_requirement_keywords"
+      ]
+    },
+    {
+      "question": "没有数据怎么办",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataRequirement::test_requirement_keywords"
+      ]
+    },
+    {
+      "question": "what data do I need",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataRequirement::test_requirement_keywords"
+      ]
+    },
+    {
+      "question": "which data is required",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataRequirement::test_requirement_keywords"
+      ]
+    },
+    {
+      "question": "need data for analysis",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataRequirement::test_requirement_keywords"
+      ]
+    },
+    {
+      "question": "What csv files should I prepare if I want to analyze revenue decline?",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataRequirement::test_hypothetical_csv_preparation_question_is_data_requirement"
+      ]
+    },
+    {
+      "question": "汇总一下数据",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "导出csv",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "筛选出金额大于100的",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "排序按日期",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "重命名列名",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "按月分组",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "计算总和",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "select all records",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "filter by date",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "export to csv",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "sort by revenue",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_pure_operation_keywords"
+      ]
+    },
+    {
+      "question": "分析一下趋势并汇总",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_operation_not_triggered_with_analysis_keyword"
+      ]
+    },
+    {
+      "question": "导出数据",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataOperation::test_operation_with_data_loaded"
+      ]
+    },
+    {
+      "question": "最近三个月的收入趋势如何",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_with_data"
+      ]
+    },
+    {
+      "question": "对比两个渠道的表现",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_with_data"
+      ]
+    },
+    {
+      "question": "为什么用户增长下降了",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_with_data"
+      ]
+    },
+    {
+      "question": "预测下个季度的营收",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_with_data"
+      ]
+    },
+    {
+      "question": "异常值检测",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_with_data"
+      ]
+    },
+    {
+      "question": "这份数据的趋势分析",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_with_data"
+      ]
+    },
+    {
+      "question": "evaluate the ROI of this campaign",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_with_data"
+      ]
+    },
+    {
+      "question": "analyze the correlation between variables",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_with_data"
+      ]
+    },
+    {
+      "question": "is this worth continuing",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_with_data"
+      ]
+    },
+    {
+      "question": "趋势分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_no_data_redirect",
+        "tests/test_intent_classification.py::TestDataStatePropagation::test_directed_analysis_different_actions_by_data"
+      ]
+    },
+    {
+      "question": "对比分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_no_data_redirect"
+      ]
+    },
+    {
+      "question": "原因分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analysis_keywords_no_data_redirect"
+      ]
+    },
+    {
+      "question": "Please analyze revenue decline and retention change in these files:\nD:\\Project\\Daily\\data\\orders.xlsx\nD:\\Project\\Daily\\data\\payments.csv\nFocus on trend, driver decomposition, and limitations.",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_clear_analysis_with_file_paths_is_pending_load_directed_analysis"
+      ]
+    },
+    {
+      "question": "Analyze why revenue declined by channel",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_clear_analysis_without_data_source_is_missing_data"
+      ]
+    },
+    {
+      "question": "evaluate the model performance",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_evaluate_keyword"
+      ]
+    },
+    {
+      "question": "analyze the revenue data",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_analyze_keyword"
+      ]
+    },
+    {
+      "question": "is this product worth investing in",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_worth_keyword"
+      ]
+    },
+    {
+      "question": "情景模拟",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_simulation_terms_are_analysis_requests"
+      ]
+    },
+    {
+      "question": "模拟分析收入变化",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDirectedAnalysis::test_simulation_terms_are_analysis_requests"
+      ]
+    },
+    {
+      "question": "帮我看看这份数据",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestGuidanceBranching::test_guidance_data_loaded_becomes_intent_negotiation"
+      ]
+    },
+    {
+      "question": "帮我看看这份数据",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestGuidanceBranching::test_guidance_no_data_becomes_data_requirement"
+      ]
+    },
+    {
+      "question": "分析一下趋势",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestGuidanceBranching::test_guidance_keyword_with_analysis_keyword_not_guidance"
+      ]
+    },
+    {
+      "question": "看看数据有什么",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestGuidanceBranching::test_guidance_keyword_without_analysis_keyword"
+      ]
+    },
+    {
+      "question": "你好",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataStatePropagation::test_data_loaded_state",
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i01_pure_greeting_remains_simple"
+      ]
+    },
+    {
+      "question": "趋势分析",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataStatePropagation::test_directed_analysis_different_actions_by_data"
+      ]
+    },
+    {
+      "question": "something completely unknown xyz",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataStatePropagation::test_default_fallback_data_loaded",
+        "tests/test_intent_classification.py::TestLLMFallback::test_llm_returns_with_ambiguities"
+      ]
+    },
+    {
+      "question": "something completely unknown xyz",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestDataStatePropagation::test_default_fallback_no_data",
+        "tests/test_intent_classification.py::TestLLMFallback::test_llm_returns_intent",
+        "tests/test_intent_classification.py::TestLLMFallback::test_llm_returns_none_falls_to_default"
+      ]
+    },
+    {
+      "question": "这个结论请给出有条件行动建议。",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestLLMFallback::test_followup_keeps_source_bound_requested_output"
+      ]
+    },
+    {
+      "question": "请计算订单记录数和 amount 总额，并给出有条件行动建议。",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestLLMFallback::test_clear_analysis_keeps_route_and_enriches_outputs_only_when_requested"
+      ]
+    },
+    {
+      "question": "请评估促销净收益。净收益可只扣代金券成本，也可同时扣渠道成本；该业务选择会改变结果，请先确认，随后把已算、未算和缺少证据分开。",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestLLMFallback::test_multiclause_business_decision_does_not_become_pure_operation"
+      ]
+    },
+    {
+      "question": "Please evaluate Net Revenue; explain missing inputs.",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestLLMFallback::test_semantic_requested_output_keeps_original_case"
+      ]
+    },
+    {
+      "question": "继续当前分析步骤",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestLLMFallback::test_continuation_requires_exact_current_plan_identity"
+      ]
+    },
+    {
+      "question": "什么是回归",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestLLMFallback::test_llm_not_called_when_rule_matches"
+      ]
+    },
+    {
+      "question": "xyzzy unseen input",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestLLMFallback::test_llm_stage_and_action_derived_correctly"
+      ]
+    },
+    {
+      "question": "HELLO",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestCaseInsensitivity::test_uppercase_greeting"
+      ]
+    },
+    {
+      "question": "FULL REPORT",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestCaseInsensitivity::test_uppercase_report"
+      ]
+    },
+    {
+      "question": "Filter the data",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestCaseInsensitivity::test_mixed_case_filter"
+      ]
+    },
+    {
+      "question": "完整报告",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestPriorityOrdering::test_report_beats_confirmation"
+      ]
+    },
+    {
+      "question": "什么是趋势分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestPriorityOrdering::test_knowledge_qa_beats_analysis"
+      ]
+    },
+    {
+      "question": "怎么分析趋势",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestPriorityOrdering::test_consultation_beats_analysis"
+      ]
+    },
+    {
+      "question": "需要什么数据来汇总",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestPriorityOrdering::test_data_requirement_beats_operation"
+      ]
+    },
+    {
+      "question": "按月分析趋势",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestPriorityOrdering::test_operation_not_triggered_with_analysis"
+      ]
+    },
+    {
+      "question": "帮我分析收入趋势",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestPriorityOrdering::test_guidance_suppressed_when_analysis_keyword_present"
+      ]
+    },
+    {
+      "question": "分析一下",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestPriorityOrdering::test_guidance_suppressed_when_analysis_keyword_present"
+      ]
+    },
+    {
+      "question": "你好，请分析收入趋势",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i01_greeting_plus_analysis_keeps_main_task"
+      ]
+    },
+    {
+      "question": "你好呀",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i01_greeting_with_particle_remains_simple"
+      ]
+    },
+    {
+      "question": "不要报告，只导出这张表",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i02_negated_report_with_export_is_operation"
+      ]
+    },
+    {
+      "question": "导出报告并完整分析",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i02_composite_export_and_report_keeps_report_goal"
+      ]
+    },
+    {
+      "question": "请分析收入下降原因并给出分析建议",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i03_execution_with_advice_tail_stays_directed"
+      ]
+    },
+    {
+      "question": "应该如何分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i03_pure_method_question_stays_consultation"
+      ]
+    },
+    {
+      "question": "我说的不是不要报告",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i04_double_negated_report_defers_to_semantic_layer"
+      ]
+    },
+    {
+      "question": "如何分析？还是直接帮我分析吧",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i06_conflicting_consult_and_execution_defers"
+      ]
+    },
+    {
+      "question": "计算总收入",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_intent_classification.py::TestValuePreservationP2Intent::test_i05_regular_operation_and_qa_unaffected"
+      ]
+    },
+    {
+      "question": "I want to evaluate whether a savings card is worth long term operation. What data do I need?",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_method_playbooks.py::test_selector_handles_no_data_business_question_as_requirement"
+      ]
+    },
+    {
+      "question": "Analyze the rewarded video funnel from request to completed watch",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, cost, user_id, funnel_step",
+      "original_nodes": [
+        "tests/test_method_playbooks.py::test_english_business_requests_are_direct_analysis"
+      ]
+    },
+    {
+      "question": "Forecast next month revenue and ROI trend",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, cost, user_id, funnel_step",
+      "original_nodes": [
+        "tests/test_method_playbooks.py::test_english_business_requests_are_direct_analysis"
+      ]
+    },
+    {
+      "question": "Evaluate whether the savings card is worth long-term operation and discuss retention",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, cost, user_id, funnel_step",
+      "original_nodes": [
+        "tests/test_method_playbooks.py::test_english_business_requests_are_direct_analysis"
+      ]
+    },
+    {
+      "question": "why did revenue decline",
+      "original_context": "- main: 10 rows x 3 cols, columns: date, revenue, channel",
+      "original_nodes": [
+        "tests/test_method_playbooks.py::test_controller_keeps_generated_legacy_spec_display_only"
+      ]
+    },
+    {
+      "question": "forecast next month revenue and estimate ROI",
+      "original_context": "- main: 10 rows x 3 cols, columns: month, revenue, cost",
+      "original_nodes": [
+        "tests/test_method_playbooks.py::test_playbook_legacy_analysis_spec_is_display_only"
+      ]
+    },
+    {
+      "question": "谢谢你的分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_fast_path_thanks"
+      ]
+    },
+    {
+      "question": "给我出一份完整分析报告",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_fast_path_report_keyword"
+      ]
+    },
+    {
+      "question": "导出数据到CSV",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_fast_path_export"
+      ]
+    },
+    {
+      "question": "分析一下销售趋势",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_analysis_keywords"
+      ]
+    },
+    {
+      "question": "为什么收入下降了",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_analysis_keywords"
+      ]
+    },
+    {
+      "question": "对比一下各渠道的转化率",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_analysis_keywords"
+      ]
+    },
+    {
+      "question": "帮我做个漏斗分析",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_analysis_keywords"
+      ]
+    },
+    {
+      "question": "什么是ARPU",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_knowledge_qa_detection"
+      ]
+    },
+    {
+      "question": "分析一下",
+      "original_context": "- main: 100 rows x 5 cols",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_data_state_inference"
+      ]
+    },
+    {
+      "question": "帮我看下这份数据",
+      "original_context": "- main: 100 rows x 5 cols",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_vague_input_gets_non_trivial_intent"
+      ]
+    },
+    {
+      "question": "分析一下Banner广告收入趋势",
+      "original_context": "- banner: 248 rows x 18 cols",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_intent_with_real_game_data_context"
+      ]
+    },
+    {
+      "question": "哪些用户购买频次最高",
+      "original_context": "- orders: 13815 rows x 8 cols, columns: order_id, user_id, product_id",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestPhase1IntentClassification::test_intent_with_savings_card_context"
+      ]
+    },
+    {
+      "question": "分析一下付费率的变化趋势",
+      "original_context": "- iap: 248 rows x 13 cols",
+      "original_nodes": [
+        "tests/test_phase_comprehensive.py::TestCrossPhaseIntegration::test_load_insight_classify_respond"
+      ]
+    },
+    {
+      "question": "重新分析当前版本的 amount 竞争假设和描述性趋势。",
+      "original_context": "hyp: 3 rows x 2 cols",
+      "original_nodes": [
+        "tests/test_publication_runtime_statistics.py::test_fast_analysis_route_continues_only_exact_current_plan"
+      ]
+    },
+    {
+      "question": "不要报告，只导出这张表",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "不要只导出表，请完整分析并生成报告",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "我说的不是不要报告",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "既不要报告，也必须生成报告",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "Do not create a full report, only export this table",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "Do not only export the table; create a complete analysis report",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "I did not say do not create a full report",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "Do not create a full report; also a full report is required",
+      "original_context": "",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "不要报告，只导出这张表",
+      "original_context": "rows:12 columns:day,amount",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "不要只导出表，请完整分析并生成报告",
+      "original_context": "rows:12 columns:day,amount",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "我说的不是不要报告",
+      "original_context": "rows:12 columns:day,amount",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "既不要报告，也必须生成报告",
+      "original_context": "rows:12 columns:day,amount",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "Do not create a full report, only export this table",
+      "original_context": "rows:12 columns:day,amount",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "Do not only export the table; create a complete analysis report",
+      "original_context": "rows:12 columns:day,amount",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "I did not say do not create a full report",
+      "original_context": "rows:12 columns:day,amount",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    },
+    {
+      "question": "Do not create a full report; also a full report is required",
+      "original_context": "rows:12 columns:day,amount",
+      "original_nodes": [
+        "tests/test_slice3_method_integrity.py::test_original_i04_equivalent_negation_and_contradiction_fallback_boundary"
+      ]
+    }
+  ]
+}

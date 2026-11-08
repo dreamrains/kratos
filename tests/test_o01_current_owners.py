@@ -79,9 +79,8 @@ def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(
 
 
 @pytest.mark.parametrize('streaming', [False, True])
-@pytest.mark.parametrize('open_explanation', [False, True])
 def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
-        engine, streaming, open_explanation, monkeypatch, no_retired_intent_decision):
+        engine, streaming, monkeypatch, no_retired_intent_decision):
     from data_agent.agent.loop import SuspendedForConfirmation
     import data_agent.agent.loop as loop_module
     from data_agent.session.history import load_canonical_history
@@ -93,14 +92,6 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
     loop, _ = engine
     author = _confirmation_author(loop)
     question = CHOICE_REQUEST
-    if open_explanation:
-        question = '请先让我选择 orders 的全部记录数或 amount 合计，计算所选结果并解释结果的适用范围。'
-        author.request = question
-        author.main.native.content = '该记录数描述当前来源的观测范围，不代表因果关系或未来变化。'
-        # The selection only resolves the metric; it does not limit away the
-        # original explanation. This is an explicit author, not a text parser.
-        for choice in author.main.native.necessary_scope_proposal['choices']:
-            choice['explicit_limit_refs'] = []
     install(loop, author, 'direct')
     first = loop.run_turn_structured(question)
     assert isinstance(first, SuspendedForConfirmation)
@@ -128,10 +119,102 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
                for c in answer['source_snapshot']['claims'])
     assert [r['tool_name'] for r in cold.context.analysis_state.tool_receipts] == ['start_analysis', 'describe_dataset']
     assert cold._confirmation_runtime().get(cold.session_id, record.confirmation_id).response == 'rows'
-    assert len(author.main.native.audit_requests) == int(open_explanation)
-    assert answer['audit_status'] == ('reviewed' if open_explanation else 'not_applicable')
-    if open_explanation:
-        assert author.main.native.content in answer['body']
+    assert len(author.main.native.audit_requests) == 0
+    assert answer['audit_status'] == 'not_applicable'
     saved = load_canonical_history(cold.session_id)
     owner = next(m for m in reversed(saved.messages) if m.get('answer_ref'))
     assert owner['content'] == answer['body']
+
+
+@pytest.mark.parametrize('streaming', [False, True])
+def test_cold_style_choice_preserves_open_original_review_and_forbids_execution(
+        engine, streaming, monkeypatch, no_retired_intent_decision):
+    from data_agent.agent.loop import SuspendedForConfirmation
+    import data_agent.agent.loop as loop_module
+    from data_agent.web.agent_manager import AgentManager
+    from tests.test_execution_authorization import PermissionClient, STYLE_REQUEST, EXPLANATION, install, accepted
+    monkeypatch.setattr(loop_module, '_interaction_mode', 'web')
+    loop, _ = engine
+    original_data = loop.context.workspace.get('orders').copy(deep=True)
+    author = PermissionClient(request=STYLE_REQUEST, ask=True)
+    install(loop, author, 'direct')
+    first = loop.run_turn_structured(STYLE_REQUEST)
+    assert isinstance(first, SuspendedForConfirmation)
+    record = loop._confirmation_runtime().get(loop.session_id, first.confirmation_id)
+    assert record.spec_version != 'necessary_scope.v2'
+    root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    permission = deepcopy(root['execution_authorization'])
+    manager = AgentManager(client_factory=lambda **kw: author, auxiliary_client_factory=lambda: author)
+    cold = manager.get_or_create(loop.session_id)
+    selected = record.options[0].value
+    if streaming:
+        events = list(cold.resume_turn_streaming(record.confirmation_id, selected,
+            expected_version=record.version, idempotency_key='o01_cold_style'))
+        assert not [e for e in events if e['type'] in {'error', 'suspended'}]
+    else:
+        assert cold.resume_turn(record.confirmation_id, selected, expected_version=record.version,
+            idempotency_key='o01_cold_style').content
+    current = next(r for r in cold.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert current['execution_authorization'] == permission and current['original_text'] == STYLE_REQUEST
+    assert not current.get('confirmed_necessary_scope')
+    assert len(author.authorizations) == len(author.review.audit_requests) == 1
+    answer = accepted(cold)
+    assert answer['audit_status'] == 'reviewed' and EXPLANATION in answer['body']
+    assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
+    assert not cold.context.analysis_state.tool_receipts
+    assert not answer['source_snapshot']['claims'] and not answer['source_snapshot']['data_identities']
+    assert cold.context.workspace.get('orders').equals(original_data)
+    assert cold._confirmation_runtime().get(cold.session_id, record.confirmation_id).response == selected
+
+
+from pathlib import Path
+from types import SimpleNamespace
+
+_ORIGINAL_SOURCES = json.loads((Path(__file__).parent / 'fixtures' /
+    'o01-original-request-sources.json').read_text(encoding='utf-8'))['requests']
+
+
+@pytest.mark.parametrize('original', _ORIGINAL_SOURCES, ids=[f'original-{i:03}' for i in range(len(_ORIGINAL_SOURCES))])
+def test_original_classifier_inputs_survive_current_lossless_source_contract(original, no_retired_intent_decision):
+    """Positional encoding only. Current normal effects have separate witnesses.
+
+    Old data-summary text is retained as historical context, not promoted to
+    a dataset receipt, an execution permission, or a semantic completion.
+    """
+    from data_agent.agent.publication.turns import request_source_view, public_request_source, expand_request_source
+    from data_agent.agent.publication.contracts import ContractError
+    question = original['question']
+    history = SimpleNamespace(messages=[{'role':'user', 'request_id':'original', 'content':question}], sha256='unit-history')
+    source = request_source_view(SimpleNamespace(session_id='o01-sources'), history=history)
+    assert source['text'] == question and source['request_id'] == 'original'
+    assert len({r['ref'] for r in source['spans']}) == len(source['spans'])
+    for row in source['spans']:
+        assert row['text'] == question[row['start']:row['end']]
+    public = public_request_source(source)
+    if question == '':
+        with pytest.raises(ContractError) as error:
+            expand_request_source(public)
+        assert error.value.code == 'request_source_view'
+    else:
+        decoded = expand_request_source(public)
+        assert next(r['text'] for r in decoded['spans'] if r['ref']==decoded['message_ref']) == question
+        assert [(r['ref'],r['text']) for r in decoded['spans']] == [(r['ref'],r['text']) for r in source['spans']]
+    assert 'original_context' in original and original['original_nodes']
+
+
+@pytest.mark.parametrize('fault', ['offset', 'different_whole', 'missing_whole'])
+def test_public_source_contract_rejects_positional_corruption(fault, no_retired_intent_decision):
+    from data_agent.agent.publication.turns import request_source_view, public_request_source, expand_request_source
+    from data_agent.agent.publication.contracts import ContractError
+    question = '你好；保留原问题，计算结果。'
+    source = public_request_source(request_source_view(SimpleNamespace(session_id='o01-negative'),
+        history=SimpleNamespace(messages=[{'role':'user','request_id':'negative','content':question}],sha256='unit-history')))
+    if fault == 'offset':
+        source['spans'][0]['end'] = len(question)+1
+    elif fault == 'different_whole':
+        next(r for r in source['spans'] if r['ref']==source['message_ref'])['text'] = '缩小'
+    else:
+        source['spans'] = [r for r in source['spans'] if r['ref']!=source['message_ref']]
+    with pytest.raises(ContractError) as error:
+        expand_request_source(source)
+    assert error.value.code == 'request_source_view'
