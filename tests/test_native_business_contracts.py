@@ -57,8 +57,10 @@ class PublicModel(_NativeProductModel):
         for call in response.tool_calls:call.id=self.call_prefix+'_'+call.id
         if self.partial and is_publication_review(system):
             document = json.loads(response.text)
-            for decision in document['decisions'].values():
-                decision.update(disposition='gap', reason='Original request still has a required uncomputed amount sum.')
+            review = json.loads(messages[-1]['content'])
+            for slot, decision in document['decisions'].items():
+                if review['parts'][slot]['kind'] == 'request':
+                    decision.update(disposition='gap', reason='Original request is not fully completed by the pre-save delivery.')
             from data_agent.llm.client import Response
             response = Response(text=json.dumps(document, ensure_ascii=False))
         return response

@@ -1841,7 +1841,7 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         fresh = fresh.with_requirements(seeded)
     return _publish_verified_results(loop, fresh,
         {'code': 'publication_product_invalidated', 'reason': '部分来源或产物在提交前失效，相关结果和解释未完成。'},
-        answer.get('submission_trace', {}))
+        answer.get('submission_trace', {}), retain_from=answer)
 
 
 def _published_product_refs(answer):
@@ -1880,11 +1880,16 @@ def seed_prior_delivery(requirements, answer, fresh_ids):
     return seeded
 
 
-def _publish_verified_results(loop, snapshot, issue, submission_trace):
+def _publish_verified_results(loop, snapshot, issue, submission_trace, *, retain_from=None):
     service = PublicationService(snapshot, model_view_issue=issue)
     draft = PreparedDraft(encode({'schema': SCHEMA, 'sections': [],
         'submission_trace': submission_trace}), snapshot.digest)
     retained = service.publish(draft).as_dict()
+    if retain_from is not None:
+        previous = _published_product_refs(retain_from)
+        current = _published_product_refs(retained)
+        if not any(set(previous[kind]) & set(current[kind]) for kind in previous):
+            raise ContractError('publication_snapshot', '提交前原交付已失效，没有独立有效产品可保留。')
     loop._publication_service = service
     loop._accepted_answer = retained
     return retained
