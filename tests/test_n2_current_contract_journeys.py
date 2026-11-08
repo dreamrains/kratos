@@ -142,8 +142,13 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             assert len(roots[0]['presentations']) == (0 if delivery == 'inline' else 2)
             assert 'duties' not in q
             claims_by_slot={c['id']:c for c in q['claims']}
-            assert {claims_by_slot[p['source']]['value'] for p in q['products'].values()} == {12,120}
-            assert set(roots[0]['products']) == set(q['products'])
+            if delivery == 'inline':
+                bound, = [p for p in q['parts'].values() if p.get('retained_bindings')]
+                assert set(bound['retained_bindings'].values()) == {'12','120'}
+                assert {claims_by_slot[slot]['value'] for slot in bound['sources']} == {12,120}
+            else:
+                assert {claims_by_slot[p['source']]['value'] for p in q['products'].values()} == {12,120}
+                assert set(roots[0]['products']) == set(q['products'])
             return Response(text=encode({'command':'submit_review', 'decisions':decisions}))
 
     # A: one review sees the full original and retained composition.
