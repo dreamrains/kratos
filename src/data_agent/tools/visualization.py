@@ -977,7 +977,7 @@ def chart_input_fields(context, arguments):
         "aggregation": {"description": "重复分组的聚合方式；pie显式sum/mean/median须单列y指标，缺指标写图前拒绝；仅x分类频数及等价count保留。scatter/box/histogram/heatmap/funnel不支持，显式指定会拒绝；sum全缺失组未知，count统计原指定列非缺失条数（非去重人数）；未知组饼图拒绝", "enum": ["", "sum", "mean", "median", "count"]},
         "scale_mode": {"description": "raw=原值；normalize=每序列绝对值最大值为100(折线/柱图)；index100=每序列首个观测值为100(仅折线，首值不可为0/缺失)。", "enum": ["", "raw", "normalize", "index100"]},
         "purpose": {"description": "exploratory 为探索图；evidence/insight 须引用当前会话证据及注册数据集", "enum": ["exploratory", "evidence", "insight"]},
-        "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。未提供ID时，仅唯一当前完整比较、两期各一条且与原始图点逐值一致的raw图可由宿主绑定；其他情况仍需明确ID。普通图表无需另登记研究备注。"},
+        "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。未提供ID时，仅唯一当前完整比较、两期各一条且与原始图点逐值一致、无额外聚合的raw图可由宿主绑定；其他情况仍需明确ID。普通图表无需另登记研究备注。"},
         "result_ref": {"description": "工具返回的 tool_outputs/..._detail.json 引用。须有唯一当前数据来源，直接绘制其chart_data；可附data作同源身份断言，不得与data_json并用。purpose=evidence/insight时所有evidence_ids须绑定本result_ref的同一生产者receipt、结果SHA及当前数据完整身份；仅同源同版不充分。curve_fitting 使用 x_col=x、y_col=actual,power_fit（或工具返回的最佳族）。"},
     },
 )
@@ -1077,7 +1077,8 @@ def create_chart(
             if result_binding is not None:
                 metadata["result_binding"] = result_binding
             if (normalized_purpose == 'evidence' and not metadata['evidence_ids']
-                    and result_binding is None and scale_mode == 'raw' and chart_type in {'bar','line'}):
+                    and result_binding is None and not aggregation
+                    and scale_mode == 'raw' and chart_type in {'bar','line'}):
                 metadata['evidence_ids'] = _host_comparison_chart_evidence(data_name,x_col,y_col,df)
             if normalized_purpose in {"evidence", "insight"} and not metadata["evidence_ids"]:
                 return _chart_error(

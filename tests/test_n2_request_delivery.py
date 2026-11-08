@@ -92,7 +92,7 @@ def test_completed_request_does_not_resurrect_its_unselected_preview(engine):
     assert read_answer(loop.session_id,state.accepted_answers[-1])==answer
 
 
-@pytest.mark.parametrize('fault',['ambiguous','changed_source','outside_window','foreign_ids'])
+@pytest.mark.parametrize('fault',['ambiguous','changed_source','outside_window','foreign_ids','aggregation'])
 def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(engine, tmp_path, monkeypatch, fault):
     import pandas as pd
     from data_agent.agent.context import get_current_context
@@ -132,6 +132,13 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
     chart={'data':'orders','chart_type':'bar','x_col':'day','y_col':'amount','purpose':'evidence','scale_mode':'raw'}
     if fault=='outside_window':chart['x_col']='plot_day'
     if fault=='foreign_ids':chart['evidence_ids']='foreign-product'
+    if fault=='aggregation':
+        chart['aggregation']='count'
+        # This counter must reach the real chart producer without depending
+        # on the optional external static renderer.
+        import plotly.graph_objects as go
+        def no_png(*args,**kwargs):raise RuntimeError('local static renderer unavailable')
+        monkeypatch.setattr(go.Figure,'to_image',no_png)
     main.actions.append(('create_chart',chart))
     loop.client=loop.auxiliary_llm_client=main
     events=list(loop.stream_turn('比较orders两个原日窗口的amount，展示原值证据图。'))
