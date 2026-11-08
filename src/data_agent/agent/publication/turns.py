@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from .contracts import ContractError, SCHEMA, encode, strict_loads
+from data_agent.agent.execution_authorization import permission_identity as _permission_identity, inspect_permission as _inspect_permission
 
 _owner = ContextVar("main_response_owner", default=None)
 _baseline_metadata_owner = ContextVar("selected_baseline_metadata_owner", default=None)
@@ -469,10 +470,13 @@ class RequestFrame:
     bindings_json: str = "[]"
     plan_state_json: str = "{}"
     rules_json: str = "{}"
+    permission_json: str = "null"
+    prerequisites_json: str = "{}"
 
     @classmethod
-    def capture(cls, loop, *, tools=None):
+    def capture(cls, loop, *, tools=None, _permission=_permission_identity):
         from data_agent.session.history import load_canonical_history
+        from data_agent.tools.registry import registry
         history = load_canonical_history(loop.session_id)
         request = next((m for m in reversed(history.messages) if m.get("request_id") and m.get("role") == "user"), {})
         view = getattr(loop, "_publication_request_view", {})
@@ -490,7 +494,8 @@ class RequestFrame:
                    encode(source), encode(goals), encode(getattr(loop, '_publication_terminal_products', {})),
                    encode(getattr(loop, '_publication_terminal_requirements', [])),
                    encode(loop.context.analysis_state.analysis_plan or {}),
-                   encode(getattr(loop,"_effective_rule_context",{})))
+                   encode(getattr(loop,"_effective_rule_context",{})), encode(_permission(loop)),
+                   encode({name: list(registry.get(name).requires) for name in registry.tool_names}))
 
     def source_span(self, source_ref=None):
         import json
@@ -578,7 +583,8 @@ class RequestFrame:
             raise ContractError('stale_request_scope','原追问已变化、撤回或不再属于当前业务。')
         return deepcopy(row)
 
-    def require_offered_tool(self, loop, registry, name):
+    def require_offered_tool(self, loop, registry, name, *, _inspect=_inspect_permission,
+                             _inspect_code=_inspect_permission.__code__):
         """Admit against this actual request, without activating any tool group.
 
         Registry execution retains argument validation, hooks and permissions.
@@ -586,10 +592,27 @@ class RequestFrame:
         """
         import json
         self._validate_owner(loop)
+        self.validate_admission(loop)
+        if _inspect.__code__ is not _inspect_code:
+            raise ContractError('execution_authorization_owner', '真实许可检查所有者已变化。')
+        denied = _inspect(loop, json.loads(self.permission_json), name)
+        prerequisites = json.loads(self.prerequisites_json)
+        current = registry.get(name)
+        if name in prerequisites and (current is None or current.requires != prerequisites[name]):
+            raise ContractError('tool_contract_changed', '本帧钉扎的工具派发前提已变化。')
         offered = next((t for t in json.loads(self.tools_json) if t["name"] == name), None)
         if offered is None:
+            if denied:
+                from data_agent.session.history import load_canonical_history
+                if (load_canonical_history(loop.session_id).sha256 != self.history_digest
+                        or encode(getattr(loop, '_effective_rule_context', {})) != self.rules_json
+                        or encode(loop.context.workspace._publication_source_identities()) != self.sources_json):
+                    raise ContractError('stale_request_frame', '未许可提议的原帧、规则或来源已变化。')
+                refusal = ContractError('execution_not_authorized', '本请求未许可该动作，未执行；只能继续交付原获准内容。',
+                    fault_scope='call', recoverability='correct_proposal')
+                refusal.closed_denial_proof = denied
+                raise refusal
             raise ContractError("tool_not_offered", "该工具未在本次实际请求中提供；不能执行或自动扩组。")
-        current = registry.get(name)
         current_view = next((t for t in loop._tools_for_current_round() if t['name'] == name), None)
         if current is None or encode(current_view) != encode(offered):
             raise ContractError('tool_contract_changed', '本次提供的工具合同已变化。')

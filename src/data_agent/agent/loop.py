@@ -3352,17 +3352,18 @@ class AgentLoop:
                     self._native_admission_state = None
 
     def _invoke_tool(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
-                     _require_permission=_require_execution_permission):
+                     _require_permission=_require_execution_permission, *, _admission_error=None):
         """The normal owner and kernel routes share one input cleanup scope."""
         with self._input_preparation_transaction(frame, tc) as (retain, finish):
             events = self._invoke_tool_prepared(tc, round_num, frame, _scope_guard,
-                _require_permission, on_input_preparation=retain)
+                _require_permission, on_input_preparation=retain, _admission_error=_admission_error)
             if not any(e['type'] in {'error','tool_issue','suspended'} for e in events):
                 finish()
             return events
 
     def _invoke_tool_prepared(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
-                     _require_permission=_require_execution_permission, *, on_input_preparation=None):
+                     _require_permission=_require_execution_permission, *, on_input_preparation=None, _admission_error=None,
+                     _scope_code=_protected_scope_guard.__code__, _permission_code=_require_execution_permission.__code__):
         """One admission/execution/receipt owner, independent of scheduling."""
         from copy import deepcopy
         from data_agent.agent.publication.contracts import ContractError
@@ -3374,16 +3375,30 @@ class AgentLoop:
                    "arguments": args, "round": round_num}]
         started = time.monotonic()
         binding = {}
+        denial_proof = None
         turn_state = getattr(self.context, "turn_state", None)
         try:
             with self._tool_lock:
+                if _scope_guard.__code__ is not _scope_code or _require_permission.__code__ is not _permission_code:
+                    raise ContractError('execution_authorization_owner', '真实派发守卫或许可所有者已变化。')
+                if _admission_error is not None:
+                    raise _admission_error
                 pre_scope = self.__context_operation("refresh")
                 if pre_scope.phase == 'error':
                     raise ContractError(pre_scope.error_type or 'tool_scope', pre_scope.message)
                 if self._interrupt_event.is_set():
                     raise ContractError("cancelled", "本轮已取消。")
                 frame.validate_admission(self)
-                accepted = frame.require_offered_tool(self, registry, tc.name)
+                try:
+                    accepted = frame.require_offered_tool(self, registry, tc.name)
+                except ContractError as exc:
+                    if getattr(exc, 'closed_denial_proof', None) and turn_state is not None:
+                        # Refused proposals still obey existing time/error limits;
+                        # they never record physical tool execution.
+                        turn_state.ensure_can_call(tc.name, args)
+                        if turn_state.consecutive_errors >= turn_state.budget.max_consecutive_errors:
+                            raise BudgetExceeded('Consecutive proposal errors reached the original limit.', code='consecutive_tool_errors')
+                    raise
                 from data_agent.agent.publication.contracts import encode
                 if any(k in args and encode(args[k]) != encode(v) for k, v in accepted.items()):
                     raise ContractError("method_parameters", "实际调用显式改变已接受参数；须先沿原计划明确变更。")
@@ -3489,6 +3504,7 @@ class AgentLoop:
             result = ToolResult.from_str(json.dumps({"error": str(exc), "error_type": exc.code,
                 "code": exc.code, "phase": "admission", "fault_scope": "call", "recoverability": "finalize"}))
         except ContractError as exc:
+            denial_proof = getattr(exc, 'closed_denial_proof', None)
             result = ToolResult.from_str(json.dumps(exc.as_tool_error(phase="admission"), ensure_ascii=False))
         except Exception as exc:
             # Metadata lookup and admission use the same fail-closed owner as
@@ -3532,6 +3548,8 @@ class AgentLoop:
                                 *turn_state.discovered_tools, *(tool['name'] for tool in data.get('tools', [])),
                             ]))
             message = {"role": "tool", "tool_call_id": tc.id, "name": tc.name, "content": content}
+            if denial_proof:
+                message['permission_refusal'] = denial_proof
             if failed:
                 message["public_summary"] = result.to_web()["summary"]
                 message["tool_issue"] = {"code": data.get("code") or data.get("error_type") or "execution_failed",
@@ -3570,6 +3588,38 @@ class AgentLoop:
         from concurrent.futures import ThreadPoolExecutor
         from data_agent.tools.registry import get_read_only_tools
         calls = response.tool_calls
+        from data_agent.agent.publication.contracts import ContractError
+        # Inspect the whole batch before any proposal can write. Each dispatch
+        # below still repeats admission; no preflight result grants trust.
+        hard = None
+        denied_calls = {}
+        with self._tool_lock:
+            for index, tc in enumerate(calls):
+                try:
+                    response.request_frame.require_offered_tool(self, registry, tc.name)
+                except ContractError as exc:
+                    if exc.fault_scope == 'turn' or exc.recoverability == 'stop':
+                        hard = (index, exc)
+                        break
+                    if getattr(exc, 'closed_denial_proof', None):
+                        denied_calls[tc.id] = tc.name
+                except Exception:
+                    hard = (index, ContractError('tool_admission_preflight', '本批提议的准入状态不能核定。'))
+                    break
+        if hard:
+            index, refusal = hard
+            self._fill_remaining_tool_responses(calls[:index], 0, 'Not dispatched: batch admission stopped.')
+            events = self._invoke_tool(calls[index], round_num, response.request_frame, _admission_error=refusal)
+            self._fill_remaining_tool_responses(calls[index + 1:], 0, 'Not dispatched: batch admission stopped.')
+            retained = None
+            if refusal.code == 'tool_contract_changed' and not self._interrupt_event.is_set():
+                from data_agent.agent.publication.runtime import retain_verified_results
+                retained = retain_verified_results(self, str(refusal), frame=response.request_frame)
+            yield from (e for e in events if retained is None or e['type'] != 'error')
+            if retained is not None:
+                yield {'type': 'text_delta', 'text': retained, 'turn_id': None}
+                yield {'type': 'finalized'}
+            return
         from data_agent.agent.execution_authorization import pending_action_proposals, authorize_proposed_actions
         proposed = pending_action_proposals(self, calls)
         if proposed:
@@ -3589,7 +3639,7 @@ class AgentLoop:
                        "message": _provider_failure_detail(exc)}
                 return
         # Admission mutates the original domain state even for read-only data tools.
-        parallel = len(calls) > 1 and all(tc.name in get_read_only_tools(registry,for_parallel=True) for tc in calls)
+        parallel = not denied_calls and len(calls) > 1 and all(tc.name in get_read_only_tools(registry,for_parallel=True) for tc in calls)
         if parallel:
             with ThreadPoolExecutor(max_workers=min(3, len(calls))) as pool:
                 futures = [pool.submit(copy_context().run, self._invoke_tool, tc, round_num, response.request_frame) for tc in calls]
@@ -3598,7 +3648,13 @@ class AgentLoop:
                     yield from future.result()
         else:
             for index, tc in enumerate(calls):
-                events = self._invoke_tool(tc, round_num, response.request_frame)
+                definition = registry.get(tc.name)
+                blocked = [call_id for call_id, name in denied_calls.items()
+                           if definition is not None and name in (definition.requires or [])
+                           and name not in self.context.executed_tools]
+                dependency = (ContractError('tool_dependency_unavailable', '本提案依赖的本批动作未执行，本提案未派发。',
+                    phase='dependency', fault_scope='call', recoverability='correct_proposal') if blocked else None)
+                events = self._invoke_tool(tc, round_num, response.request_frame, _admission_error=dependency)
                 exhausted = bool(getattr(self, '_turn_budget_exhaustion', None))
                 stopped = any(e['type'] in {'suspended', 'error'} for e in events) or self._interrupt_event.is_set()
                 # Consumers may close this generator immediately on error.

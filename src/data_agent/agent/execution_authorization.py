@@ -808,8 +808,63 @@ def _create_execution_authorization_owner():
         return {'source_message_ref':record['binding']['request_id'],
                 'status':'rejected', 'error_code':record['error_code']}
 
-    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions
+    def _record_identity(record):
+        if record is None or record['schema'] == SCOPED_SCHEMA:
+            return None
+        return {key: deepcopy(record.get(key)) for key in
+                ('schema', 'binding', 'status', 'input_digest', 'request_ref', 'response_ref')}
+
+    def permission_identity(loop):
+        """Pin existing originals, never a cached permission decision."""
+        _validate_permission_owner()
+        record = _current_record(loop)
+        return _record_identity(record)
+
+    def inspect_permission(loop, pinned, name):
+        """Separate a stable closed non-permission from an altered contract."""
+        _validate_permission_owner()
+        canonical = _canonical(loop)
+        record = _current_record(loop, canonical)
+        identity = _record_identity(record)
+        if identity != pinned:
+            raise ContractError('execution_authorization_identity', '本帧原执行许可身份发生变化。')
+        if record is None or record['schema'] == SCOPED_SCHEMA:
+            return None
+        original = _read_original(loop, record['request_ref'])
+        rows = [row for row in original['tool_catalog_original'].values() if row['name'] == name]
+        if len(rows) > 1:
+            raise ContractError('execution_authorization_original', '原工具目录没有唯一动作身份。')
+        if not rows:
+            return None
+        from data_agent.tools.registry import registry
+        definition = registry.get(name)
+        if definition is None or digest(encode(_tool_contract(definition))) != rows[0]['contract_sha256']:
+            raise ContractError('tool_contract_changed', '原C14钉扎的完整工具合同或执行者已变化。')
+        if record['status'] != 'decided':
+            return None
+        if record['schema'] == LEGACY_SCHEMA:
+            decisions = _parse_decisions(original['input'], _read_original(loop, record['response_ref']))
+            slot = next(slot for slot, row in original['tool_catalog_original'].items() if row['name'] == name)
+            denied = decisions['decisions'][slot] == 'deny'
+        else:
+            denied = name not in record['allowed_contracts']
+        if not denied:
+            return None
+        return {'request_ref': deepcopy(record['request_ref']), 'response_ref': deepcopy(record['response_ref']),
+                'contract_sha256': rows[0]['contract_sha256'], 'tool_name': name,
+                'request_id': canonical[3]['request_id'], 'status': 'closed_nonpermission'}
+
+    def _validate_permission_owner():
+        if any(fn.__code__ is not code for fn, code in permission_owner_codes):
+            raise ContractError('execution_authorization_owner', '真实执行许可所有者已变化，不能恢复提议。')
+
+    # Only immutable code identities are pinned; records/sources/contracts are
+    # re-read on every inspection. Public module aliases confer no authority.
+    permission_owner_codes = tuple((fn, fn.__code__) for fn in
+        (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
+         _canonical, _current_record, _read_original, _tool_contract, _parse_decisions, _allowed, _record_identity))
+    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission
 
 
-(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

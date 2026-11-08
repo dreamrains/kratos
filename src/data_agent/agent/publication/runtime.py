@@ -1880,11 +1880,13 @@ def seed_prior_delivery(requirements, answer, fresh_ids):
     return seeded
 
 
-def _publish_verified_results(loop, snapshot, issue, submission_trace, *, retain_from=None):
+def _publish_verified_results(loop, snapshot, issue, submission_trace, *, retain_from=None, require_product=False):
     service = PublicationService(snapshot, model_view_issue=issue)
     draft = PreparedDraft(encode({'schema': SCHEMA, 'sections': [],
         'submission_trace': submission_trace}), snapshot.digest)
     retained = service.publish(draft).as_dict()
+    if require_product and not any(_published_product_refs(retained).values()):
+        raise ContractError('publication_snapshot', '本轮没有独立有效产品可保留。')
     if retain_from is not None:
         previous = _published_product_refs(retain_from)
         current = _published_product_refs(retained)
@@ -1895,16 +1897,25 @@ def _publish_verified_results(loop, snapshot, issue, submission_trace, *, retain
     return retained
 
 
-def retain_verified_results(loop, reason):
+def retain_verified_results(loop, reason, *, frame=None):
     """Close with verified local products after a failed controlled action."""
     try:
+        if frame is not None:
+            frame.validate(loop)
         snapshot = snapshot_for_turn(loop)
+        if frame is not None:
+            pinned = strict_loads(frame.products_json)
+            for kind, key in [('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects')]:
+                if any(pinned.get(kind, {}).get(row['id']) != row for row in snapshot.as_dict().get(key, [])):
+                    return None
         if not any(r.get('direct_product_refs') or r.get('effect_ids') or r.get('product_effect_ids')
+                   or frame is not None and r.get('claim_ids')
                    for r in snapshot.as_dict()['requirements']
                    if not r['withdrawn'] and not r.get('inherited_answer')):
             return None
         retained = _publish_verified_results(loop, snapshot,
-            {'code': 'execution_authorization_unclosed', 'reason': reason}, {})
+            {'code': 'tool_contract_changed' if frame is not None else 'execution_authorization_unclosed', 'reason': reason}, {},
+            require_product=frame is not None)
         message = {'role': 'assistant', 'content': retained['body']}
         if commit(loop, message, retained['body']) is not None:
             return None
