@@ -147,6 +147,9 @@ def test_discovery_offers_new_contract_only_in_next_request_and_keeps_schema_gua
         transport=lambda **_: NS(choices=[NS(message=NS(content='', tool_calls=[]), finish_reason='stop')]), request_policy=ONE_SHOT)
     frame = next(e['response'].request_frame for e in loop._model_round(1, streaming=False) if e['type'] == '_response')
     assert not any(t['name'] == 'top_n' for t in json.loads(frame.tools_json))
+    loop.messages.append({'role': 'assistant', 'content': '', 'tool_calls': [
+        {'id': 'search', 'type': 'function', 'function': {'name': 'tool_search',
+         'arguments': json.dumps({'keyword': 'top_n'})}}]})
     search = loop._invoke_tool(ToolCall(id='search', name='tool_search', arguments={'keyword': 'top_n'}), 1, frame)
     assert not any(e['type'] == 'error' for e in search), search
     seen = []
@@ -156,14 +159,18 @@ def test_discovery_offers_new_contract_only_in_next_request_and_keeps_schema_gua
     # In M03, twelve later tool results pushed the search result out of the
     # uncompressed tail before the model could call the discovered tool.
     from data_agent.agent.compact import micro_compact
+    from data_agent.agent.publication.answer_source import provided_outputs
     from data_agent.agent.execution_control import TurnExecutionState
     search_message = next(m for m in loop.messages if m.get('tool_call_id') == 'search')
+    # The existing D contract compacts only results actually supplied in a
+    # closed request. Exercise that real boundary before adding unseen results.
+    next(e['response'] for e in loop._model_round(2, streaming=False) if e['type'] == '_response')
     loop.messages.extend({'role': 'tool', 'tool_call_id': f'prior-{i}', 'content': 'result'}
                          for i in range(12))
-    micro_compact(loop.session_id, loop.messages)
+    micro_compact(loop.session_id, loop.messages, provided=provided_outputs(loop))
     assert search_message['content'].startswith('[Compacted:')
     loop.context.turn_state = TurnExecutionState.from_checkpoint(loop.context.turn_state.checkpoint())
-    next_frame = next(e['response'].request_frame for e in loop._model_round(2, streaming=False) if e['type'] == '_response')
+    next_frame = next(e['response'].request_frame for e in loop._model_round(3, streaming=False) if e['type'] == '_response')
     assert any(t['name'] == 'top_n' for t in json.loads(next_frame.tools_json))
     invalid = loop._invoke_tool(ToolCall(id='invalid_args', name='top_n', arguments={'name': 'M01-sales', 'sort_by': 'amount', 'n': '12'}), 2, next_frame)
     assert any(e.get('issue', {}).get('code') == 'invalid_tool_arguments' for e in invalid), invalid
