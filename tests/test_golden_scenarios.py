@@ -61,26 +61,6 @@ class ScenarioResult:
     answer: dict[str, Any] = field(default_factory=dict)
 
 
-class FakeLLMClient:
-    """Original scripted business actions use the actual native turn contract."""
-    def __init__(self, case):
-        from tests.support.publication_runtime import _NativeProductModel
-        actions=[(call.name,call.arguments) for response in case.responses for call in response.tool_calls]
-        text=next(response.text for response in reversed(case.responses) if not response.has_tool_calls)
-        tool,args=actions[-1] if actions else (None,None)
-        original_permissions={
-            'I want to evaluate whether a savings card should keep operating. What data do I need?':('record_data_requirement','task_create','tool_search'),
-            '为什么收入下降':'all',
-            '分析转化漏斗哪里流失最大':'all',
-        }
-        assert case.user_input in original_permissions,'Unreviewed golden input has no permission fallback'
-        self.native=_NativeProductModel(case.user_input,None,tool,args,[],actions[:-1],
-            business_datasets=list(case.datasets),expected_root_kind="result" if case.datasets else "explanation",terminal_content=[{
-                'purpose':'interpretation' if case.datasets else 'knowledge','text':text}],authorization_permissions=original_permissions[case.user_input])
-        self.calls=[]
-    def chat(self,messages,tools=None,system=None):
-        self.calls.append({'messages':messages,'tools':tools,'system':system})
-        return self.native.chat(messages,tools=tools,system=system or '')
 
 
 class ToolTraceRecorder:
@@ -125,7 +105,7 @@ def text_response(text: str) -> Response:
     return Response(text=text)
 
 
-def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=FakeLLMClient) -> ScenarioResult:
+def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=None) -> ScenarioResult:
     from data_agent import config
     from data_agent.config import AgentConfig
 
@@ -141,7 +121,7 @@ def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=FakeLLMCl
     task_manager._next_id_val = 0
 
     try:
-        author = client_factory(case)
+        author = (client_factory or CurrentGoldenClient)(case)
         loop = AgentLoop(client=author, auxiliary_llm_client=author, session_id=f"g_{case_key}", project_name=case.name)
         with use_agent_context(loop.context):
             for name, df in case.datasets.items():
@@ -514,7 +494,7 @@ class CurrentGoldenClient:
 def test_golden_originals_keep_numeric_products_without_unsolicited_research(tmp_path,no_retired_intent_decision):
     for factory in (revenue_decline_case, funnel_case):
         case = factory()
-        result = run_scenario(case, tmp_path, client_factory=CurrentGoldenClient)
+        result = run_scenario(case, tmp_path)
         assert result.answer['audit_status'] == 'reviewed'
         assert all(o['status']=='answered' for o in result.answer['requirement_outcomes'])
         assert not result.state.evidence_records
