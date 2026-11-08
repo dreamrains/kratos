@@ -1,6 +1,6 @@
 # M01旧消费者只读归档
 
-原候选ca0a798的两个完整文件、原参数和51条assert保持原字节；原3F/2F在本轮readiness原件中保留，绝不改记PASS。新见证7bd96cf五项通过后才作本次隔离，无skip、xfail或runner过滤。
+原候选ca0a798的两个完整文件、原参数和51条assert在original-files.zip保持原字节（manifest逐成员SHA）；.txt仅供导航，Git可能规范换行；原3F/2F在本轮readiness原件中保留，绝不改记PASS。新见证7bd96cf五项通过后才作本次隔离，无skip、xfail或runner过滤。
 
 `manifest.json`逐条记录原断言AST和新owner。内联36条中32条原样保留；4条旧wire判据按已批准A承接：旧duties的包含/排除两条改为完整原问及成员摘要；旧拆分result_check改为宿主真实12/120及唯一精确render绑定、完整原问一次裁决；旧审核目录排除preview改为preview不得成为所选产品，正文仍明确断言不发表preview。完整原问审核可以看到真实上下文，目录可见不授发表或完成。
 

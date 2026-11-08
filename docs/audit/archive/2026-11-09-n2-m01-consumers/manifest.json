@@ -341,5 +341,14 @@
       ],
       "all_other_top_level_ast_identical": true
     }
-  ]
+  ],
+  "raw_byte_archive": {
+    "path": "original-files.zip",
+    "sha256": "5998d97055c9c7321965d2059ed581b613c46683f852ad797eed90b0e15e0a53",
+    "members": {
+      "tests/test_n2_inline_user_chain.py": "757cc305184a22e915af7a948cdca158a19c1d5c979a26ad8fdfa807ec5cee26",
+      "tests/test_n2_request_delivery.py": "ae72396b8fa3358c7ce7501fcd31675ad0fe679b10d9785372c451044ac6f7ff"
+    },
+    "note": "ZIP members are the raw-byte originals; navigation .txt may undergo Git line-ending conversion."
+  }
 }
