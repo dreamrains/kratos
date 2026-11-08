@@ -235,7 +235,7 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
 from data_agent.agent.publication.contracts import digest
 
 
-def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
+def test_completed_continuation_cannot_answer_new_unobserved_work(engine,no_retired_intent_decision):
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication.runtime import read_answer
     loop, _ = engine

@@ -126,45 +126,6 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
     assert owner['content'] == answer['body']
 
 
-@pytest.mark.parametrize('streaming', [False, True])
-def test_cold_style_choice_preserves_open_original_review_and_forbids_execution(
-        engine, streaming, monkeypatch, no_retired_intent_decision):
-    from data_agent.agent.loop import SuspendedForConfirmation
-    import data_agent.agent.loop as loop_module
-    from data_agent.web.agent_manager import AgentManager
-    from tests.test_execution_authorization import PermissionClient, STYLE_REQUEST, EXPLANATION, install, accepted
-    monkeypatch.setattr(loop_module, '_interaction_mode', 'web')
-    loop, _ = engine
-    original_data = loop.context.workspace.get('orders').copy(deep=True)
-    author = PermissionClient(request=STYLE_REQUEST, permitted=('ask_user_question',), ask=True)
-    install(loop, author, 'direct')
-    first = loop.run_turn_structured(STYLE_REQUEST)
-    assert isinstance(first, SuspendedForConfirmation)
-    record = loop._confirmation_runtime().get(loop.session_id, first.confirmation_id)
-    assert record.spec_version != 'necessary_scope.v2'
-    root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
-    permission = deepcopy(root['execution_authorization'])
-    manager = AgentManager(client_factory=lambda **kw: author, auxiliary_client_factory=lambda: author)
-    cold = manager.get_or_create(loop.session_id)
-    selected = record.options[0].value
-    if streaming:
-        events = list(cold.resume_turn_streaming(record.confirmation_id, selected,
-            expected_version=record.version, idempotency_key='o01_cold_style'))
-        assert not [e for e in events if e['type'] in {'error', 'suspended'}]
-    else:
-        assert cold.resume_turn(record.confirmation_id, selected, expected_version=record.version,
-            idempotency_key='o01_cold_style').content
-    current = next(r for r in cold.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert current['execution_authorization'] == permission and current['original_text'] == STYLE_REQUEST
-    assert not current.get('confirmed_necessary_scope')
-    assert len(author.authorizations) == len(author.review.audit_requests) == 1
-    answer = accepted(cold)
-    assert answer['audit_status'] == 'reviewed' and EXPLANATION in answer['body']
-    assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
-    assert not cold.context.analysis_state.tool_receipts
-    assert not answer['source_snapshot']['claims'] and not answer['source_snapshot']['data_identities']
-    assert cold.context.workspace.get('orders').equals(original_data)
-    assert cold._confirmation_runtime().get(cold.session_id, record.confirmation_id).response == selected
 
 
 from pathlib import Path

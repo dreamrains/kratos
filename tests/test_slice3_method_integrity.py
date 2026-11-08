@@ -1942,7 +1942,7 @@ def test_original_i03_normal_decline_advice_and_original_answer(engine,tmp_path,
 
 
 @pytest.mark.parametrize("format,fault",[("markdown",""),("html",""),("markdown","export"),("markdown","receipt"),("markdown","save"),("markdown","budget"),("markdown","python"),("markdown","queued")])
-def test_original_i02_normal_current_report_export_follows_unique_saved_answer(engine,tmp_path,monkeypatch,format,fault):
+def test_original_i02_normal_current_report_export_follows_unique_saved_answer(engine,tmp_path,monkeypatch,format,fault,no_retired_intent_decision):
     import io
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.agent.publication.native import operation_spec,resolve_operation_effect
