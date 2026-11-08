@@ -2163,10 +2163,18 @@ def test_original_i03_normal_pure_method_consultation_requests_no_data_execution
     class Consultation(_NativeOriginalModel):
         def __init__(self):
             super().__init__('先明确收入定义、观察窗口及数据完整性，再逐渠道核订单与退款构成；控制混杂并设计对照，描述性下降不证明原因。',None,None,None,[])
+        def chat_once(self,messages,system='',response_format=None,**kwargs):
+            # This explicit no-data author implements the current isolated
+            # consultation input, rather than parsing a controlled-tool frame.
+            assert messages==[{'role':'user','content':content}]
+            assert response_format=={'type':'json_object'}
+            self.calls.append('isolated_consultation')
+            return Response(text=encode({'answer':self.content,'needs_analysis':False}))
     model=Consultation();loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id="original_i03_consultation");result=loop.run_turn_structured(content)
     assert "逐渠道" in result.content and loop._accepted_answer["source_snapshot"]["mode"]=="consultation"
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.pending_confirmations
     assert not loop._accepted_answer["source_snapshot"]["claims"] and not loop._accepted_answer["source_snapshot"]["data_identities"]
+    assert model.calls==['isolated_consultation']
     (tmp_path/"i03-consultation.json").write_text(json.dumps({"answer":loop._accepted_answer,"calls":model.calls,"Provider":0},ensure_ascii=False,indent=2),encoding="utf-8")
 
 
