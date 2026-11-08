@@ -284,7 +284,6 @@ class TestIntentClassification:
         ("分析一下", "no_data", "data_requirement"),
         # 模糊引导（有数据时）— "分析"命中 ANALYSIS_KEYWORDS 走 directed_analysis
         ("帮我看看这份数据", "data_loaded", "intent_negotiation"),
-        ("帮我看看这份数据", "data_loaded", "intent_negotiation"),
         # 有方向的分析
         ("分析一下收入趋势", "data_loaded", "directed_analysis"),
         ("为什么销量下降了", "data_loaded", "directed_analysis"),

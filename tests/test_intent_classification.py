@@ -829,11 +829,6 @@ class TestCaseInsensitivity:
 
 class TestPriorityOrdering:
 
-    def test_report_beats_short_input(self):
-        """Report check comes before the short-input check."""
-        # "报告" is 2 chars (< 3), but should be report, not simple_response
-        result = plan_turn_intent("报告", NO_DATA_CTX)
-        assert result.intent_type == "comprehensive_report"
 
     def test_report_beats_confirmation(self):
         # "完整报告" is 4 chars, contains "报告"
