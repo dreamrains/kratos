@@ -360,24 +360,6 @@ class TestCSeriesCalibration:
         assert next(c["value"] for c in facts if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="sum")==180
         assert all(c["label"]!='仅研究注释；不是发布事实' for c in facts)
 
-    def test_c07_missing_or_zero_semantics_not_fabricated(self, engine):
-        """Retired generic heuristic: annotations cannot grant or suppress facts."""
-        from data_agent.tools.analysis_flow import record_evidence_record
-        from data_agent.agent.publication.native import resolve_native_products
-        from tests.test_trusted_publication_semantics import execute
-        loop, _ = engine
-        rid, _ = execute(loop, "describe_dataset", {"name":"orders"})
-        record={"claim":'仅研究注释；不是发布事实',"dataset":"orders","method":'descriptive_sum',
-            "tool_calls":["describe_dataset"],"tool_receipt_ids":[rid],"result_summary":"research annotation",
-            "limitations":[],"confidence":'high',"sample_size":120,"time_scope":'2026-09-01 至 2026-09-12',"significance":"not significant"}
-        output=json.loads(record_evidence_record(record))
-        assert "error" not in output, output
-        annotation=loop.context.analysis_state.evidence_records[-1]
-        assert annotation["confidence"]=='high'
-        assert not annotation.get("confidence_auto_downgraded") and not annotation.get("auto_generated_limitations")
-        facts=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
-        assert next(c["value"] for c in facts if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="sum")==180
-        assert all(c["label"]!='仅研究注释；不是发布事实' for c in facts)
 
     def test_c08_causal_method_annotation_cannot_grant_fact_strength(self):
         evidence = {

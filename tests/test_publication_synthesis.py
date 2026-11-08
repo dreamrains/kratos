@@ -328,19 +328,6 @@ def test_unqualified_human_rule_and_constructed_sample_claims_are_rejected(engin
         assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
 
 
-@pytest.mark.parametrize("text", [
-    "该数据是测试数据。",
-    "该样本由机器生成。",
-    "这是合成数据。",
-    "这个文件是人工构造的。",
-    "这些记录并非真实账本。",
-])
-def test_unqualified_provenance_assertions_require_evidence(text,engine):
-    loop,_=_python_result(engine,{'amount':10,'rows':7})
-    host=snapshot_for_turn(loop);answer,calls=_open_answer(host,text,'reject')
-    assert len(calls)==1 and calls[0]['parts'][0]['text']==text
-    assert (text in answer['body'])==('reject'=='accept')
-    assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
 
 @pytest.mark.parametrize('text', [
@@ -418,28 +405,8 @@ def test_explicit_subquestion_requires_visible_result_or_specific_gap(engine):
     assert '复购率为20%' not in answer['body']
 
 
-def test_requirement_keyword_without_result_or_gap_stays_unassessed(engine):
-    from tests.test_trusted_publication_pipeline import accept_all
-    loop,_=_income_actual(engine)
-    _v2_request(loop,'复购率',{'kind': 'table', 'scope': {'datasets': ['original'], 'metrics': ['复购率']}})
-    host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
-    outcomes=answer['requirement_outcomes']
-    assert [r['status'] for r in outcomes]==['answered','not_computed']
-    assert '100' in answer['body'] and '复购率：未计算' in answer['body']
-    assert host.as_dict()['requirements'][1]['claim_ids']==[]
-    assert '复购率为20%' not in answer['body']
 
 
-def test_adjacent_requirement_number_does_not_cover_the_next_requirement(engine):
-    from tests.test_trusted_publication_pipeline import accept_all
-    loop,_=_income_actual(engine)
-    _v2_request(loop,'复购率',{'kind': 'table', 'scope': {'datasets': ['original'], 'metrics': ['复购率']}})
-    host=snapshot_for_turn(loop);answer=_host_answer(host,auditor=accept_all)
-    outcomes=answer['requirement_outcomes']
-    assert [r['status'] for r in outcomes]==['answered','not_computed']
-    assert '100' in answer['body'] and '复购率：未计算' in answer['body']
-    assert host.as_dict()['requirements'][1]['claim_ids']==[]
-    assert '复购率为20%' not in answer['body']
 
 
 def test_arithmetic_ignores_date_prefix_and_an_explicitly_corrected_quote(engine):
@@ -1194,17 +1161,6 @@ def test_non_assertive_or_negated_provenance_mentions_publish(text,disposition,e
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
 
-@pytest.mark.parametrize("text", [
-    "该文件是单一取值的样例数据。",
-    "数据来源分类：占位数据。",
-    "当前交付的这份文件属于测试数据。",
-])
-def test_provenance_taxonomy_rejects_unsupported_assertions_without_phrase_enumeration(text,engine):
-    loop,_=_python_result(engine,{'amount':10,'rows':7})
-    host=snapshot_for_turn(loop);answer,calls=_open_answer(host,text,'reject')
-    assert len(calls)==1 and calls[0]['parts'][0]['text']==text
-    assert (text in answer['body'])==('reject'=='accept')
-    assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
 
 

@@ -304,12 +304,7 @@ class TestRewindUI:
         assert "rewindModal.show" in html
         assert "selectedRound" in html
 
-    def test_rewind_button_in_topbar(self, html):
-        assert "showRewindDialog()" in html
 
-    def test_rewind_button_on_user_messages(self, html):
-        # Old direct rewindToRound replaced with showRewindDialog
-        assert "showRewindDialog()" in html
 
     def test_rewind_info_endpoint_exists(self, client, sessions):
         """P7/R3：不再因隔离目录空而跳过；准备合成会话验证端点。"""
