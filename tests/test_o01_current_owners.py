@@ -136,7 +136,7 @@ def test_cold_style_choice_preserves_open_original_review_and_forbids_execution(
     monkeypatch.setattr(loop_module, '_interaction_mode', 'web')
     loop, _ = engine
     original_data = loop.context.workspace.get('orders').copy(deep=True)
-    author = PermissionClient(request=STYLE_REQUEST, ask=True)
+    author = PermissionClient(request=STYLE_REQUEST, permitted=('ask_user_question',), ask=True)
     install(loop, author, 'direct')
     first = loop.run_turn_structured(STYLE_REQUEST)
     assert isinstance(first, SuspendedForConfirmation)
