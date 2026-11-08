@@ -1,0 +1,345 @@
+{
+  "schema": "n2_m01_policy_a_consumer_transition.v1",
+  "original_head": "ca0a7984872b7b62e71e5539d13809ed48e3dfa7",
+  "qualified_head": "7bd96cf98abea447e2ff5ca85f6b4ec4764f747f",
+  "qualified_run": "tmp/n2-ready-1109-consumer-qualified-verify",
+  "original_failures": {
+    "run": "tmp/n2-ready-1109-data-verify",
+    "M01_failed": 5,
+    "M02_passed": 2
+  },
+  "policy": "User approved A; complete original replaces keyword-cropped duties. No production or guard change.",
+  "mapping": [
+    {
+      "old_file": "tests/test_n2_inline_user_chain.py",
+      "original_full_file_sha256": "757cc305184a22e915af7a948cdca158a19c1d5c979a26ad8fdfa807ec5cee26",
+      "old_function": "test_original_m01_inline_scalars_publish_once_and_survive_cold_export",
+      "new_file": "tests/test_n2_current_contract_journeys.py",
+      "new_function": "test_current_m01_inline_direct_and_timeout_preserve_original_obligations",
+      "old_assert_count": 36,
+      "new_assert_count": 42,
+      "unchanged_assert_count": 32,
+      "old_asserts": [
+        {
+          "line": 37,
+          "test": "len(raw.decode().splitlines()) == 13",
+          "ast": "Compare(left=Call(func=Name(id='len', ctx=Load()), args=[Call(func=Attribute(value=Call(func=Attribute(value=Name(id='raw', ctx=Load()), attr='decode', ctx=Load())), attr='splitlines', ctx=Load()))]), ops=[Eq()], comparators=[Constant(value=13)])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 39,
+          "test": "len(records)==12 and sum(Decimal(r['amount']) for r in records)==120",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Call(func=Name(id='len', ctx=Load()), args=[Name(id='records', ctx=Load())]), ops=[Eq()], comparators=[Constant(value=12)]), Compare(left=Call(func=Name(id='sum', ctx=Load()), args=[GeneratorExp(elt=Call(func=Name(id='Decimal', ctx=Load()), args=[Subscript(value=Name(id='r', ctx=Load()), slice=Constant(value='amount'), ctx=Load())]), generators=[comprehension(target=Name(id='r', ctx=Store()), iter=Name(id='records', ctx=Load()), is_async=0)])]), ops=[Eq()], comparators=[Constant(value=120)])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 148,
+          "test": "len(main.proposals)==1 and 'products' not in main.proposals[0]",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Call(func=Name(id='len', ctx=Load()), args=[Attribute(value=Name(id='main', ctx=Load()), attr='proposals', ctx=Load())]), ops=[Eq()], comparators=[Constant(value=1)]), Compare(left=Constant(value='products'), ops=[NotIn()], comparators=[Subscript(value=Attribute(value=Name(id='main', ctx=Load()), attr='proposals', ctx=Load()), slice=Constant(value=0), ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 150,
+          "test": "answer['audit_status'] == ('unavailable' if timed_out else 'reviewed')",
+          "ast": "Compare(left=Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='audit_status'), ctx=Load()), ops=[Eq()], comparators=[IfExp(test=Name(id='timed_out', ctx=Load()), body=Constant(value='unavailable'), orelse=Constant(value='reviewed'))])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 151,
+          "test": "all(r['status'] == ('partial' if timed_out else 'answered') for r in answer['requirement_outcomes'])",
+          "ast": "Call(func=Name(id='all', ctx=Load()), args=[GeneratorExp(elt=Compare(left=Subscript(value=Name(id='r', ctx=Load()), slice=Constant(value='status'), ctx=Load()), ops=[Eq()], comparators=[IfExp(test=Name(id='timed_out', ctx=Load()), body=Constant(value='partial'), orelse=Constant(value='answered'))]), generators=[comprehension(target=Name(id='r', ctx=Store()), iter=Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='requirement_outcomes'), ctx=Load()), is_async=0)])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 156,
+          "test": "len(published) == 2",
+          "ast": "Compare(left=Call(func=Name(id='len', ctx=Load()), args=[Name(id='published', ctx=Load())]), ops=[Eq()], comparators=[Constant(value=2)])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 157,
+          "test": "{claims[t['ref']]['value'] for t in published} == {12,120}",
+          "ast": "Compare(left=SetComp(elt=Subscript(value=Subscript(value=Name(id='claims', ctx=Load()), slice=Subscript(value=Name(id='t', ctx=Load()), slice=Constant(value='ref'), ctx=Load()), ctx=Load()), slice=Constant(value='value'), ctx=Load()), generators=[comprehension(target=Name(id='t', ctx=Store()), iter=Name(id='published', ctx=Load()), is_async=0)]), ops=[Eq()], comparators=[Set(elts=[Constant(value=12), Constant(value=120)])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 160,
+          "test": "set(result_check['support_refs']) == {t['ref'] for t in published}",
+          "ast": "Compare(left=Call(func=Name(id='set', ctx=Load()), args=[Subscript(value=Name(id='result_check', ctx=Load()), slice=Constant(value='support_refs'), ctx=Load())]), ops=[Eq()], comparators=[SetComp(elt=Subscript(value=Name(id='t', ctx=Load()), slice=Constant(value='ref'), ctx=Load()), generators=[comprehension(target=Name(id='t', ctx=Store()), iter=Name(id='published', ctx=Load()), is_async=0)])])",
+          "identical_current_count": 0
+        },
+        {
+          "line": 167,
+          "test": "'M01-sales' in answer['body'] and '单位未声明' in answer['body'] and '来源版本' in answer['body']",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Constant(value='M01-sales'), ops=[In()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())]), Compare(left=Constant(value='单位未声明'), ops=[In()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())]), Compare(left=Constant(value='来源版本'), ops=[In()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 174,
+          "test": "len(reviewer.audit_requests)==1 and not reviewer.authorization_requests",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Call(func=Name(id='len', ctx=Load()), args=[Attribute(value=Name(id='reviewer', ctx=Load()), attr='audit_requests', ctx=Load())]), ops=[Eq()], comparators=[Constant(value=1)]), UnaryOp(op=Not(), operand=Attribute(value=Name(id='reviewer', ctx=Load()), attr='authorization_requests', ctx=Load()))])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 175,
+          "test": "'record_evidence_record' not in main.calls and 'load_data' not in main.calls",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Constant(value='record_evidence_record'), ops=[NotIn()], comparators=[Attribute(value=Name(id='main', ctx=Load()), attr='calls', ctx=Load())]), Compare(left=Constant(value='load_data'), ops=[NotIn()], comparators=[Attribute(value=Name(id='main', ctx=Load()), attr='calls', ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 179,
+          "test": "result['export']['status']=='exported'",
+          "ast": "Compare(left=Subscript(value=Subscript(value=Name(id='result', ctx=Load()), slice=Constant(value='export'), ctx=Load()), slice=Constant(value='status'), ctx=Load()), ops=[Eq()], comparators=[Constant(value='exported')])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 31,
+          "test": "'sha256:'+hashlib.sha256(raw).hexdigest() == manifest[csv_name]['sha256']",
+          "ast": "Compare(left=BinOp(left=Constant(value='sha256:'), op=Add(), right=Call(func=Attribute(value=Call(func=Attribute(value=Name(id='hashlib', ctx=Load()), attr='sha256', ctx=Load()), args=[Name(id='raw', ctx=Load())]), attr='hexdigest', ctx=Load()))), ops=[Eq()], comparators=[Subscript(value=Subscript(value=Name(id='manifest', ctx=Load()), slice=Name(id='csv_name', ctx=Load()), ctx=Load()), slice=Constant(value='sha256'), ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 33,
+          "test": "'sha256:'+hashlib.sha256(request_raw).hexdigest()==manifest['run/provider-requests/0012-request.json']['sha256']",
+          "ast": "Compare(left=BinOp(left=Constant(value='sha256:'), op=Add(), right=Call(func=Attribute(value=Call(func=Attribute(value=Name(id='hashlib', ctx=Load()), attr='sha256', ctx=Load()), args=[Name(id='request_raw', ctx=Load())]), attr='hexdigest', ctx=Load()))), ops=[Eq()], comparators=[Subscript(value=Subscript(value=Name(id='manifest', ctx=Load()), slice=Constant(value='run/provider-requests/0012-request.json'), ctx=Load()), slice=Constant(value='sha256'), ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 141,
+          "test": "uploaded.status_code==200",
+          "ast": "Compare(left=Attribute(value=Name(id='uploaded', ctx=Load()), attr='status_code', ctx=Load()), ops=[Eq()], comparators=[Constant(value=200)])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 144,
+          "test": "not main.failures",
+          "ast": "UnaryOp(op=Not(), operand=Attribute(value=Name(id='main', ctx=Load()), attr='failures', ctx=Load()))",
+          "identical_current_count": 1
+        },
+        {
+          "line": 145,
+          "test": "not observed_errors",
+          "ast": "UnaryOp(op=Not(), operand=Name(id='observed_errors', ctx=Load()))",
+          "identical_current_count": 1
+        },
+        {
+          "line": 162,
+          "test": "[t for t in answer['render_trace'] if t.get('ref')==trace['ref']\n            and t['kind']=='claim' and t['disposition']=='accepted']==[trace]",
+          "ast": "Compare(left=ListComp(elt=Name(id='t', ctx=Load()), generators=[comprehension(target=Name(id='t', ctx=Store()), iter=Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='render_trace'), ctx=Load()), ifs=[BoolOp(op=And(), values=[Compare(left=Call(func=Attribute(value=Name(id='t', ctx=Load()), attr='get', ctx=Load()), args=[Constant(value='ref')]), ops=[Eq()], comparators=[Subscript(value=Name(id='trace', ctx=Load()), slice=Constant(value='ref'), ctx=Load())]), Compare(left=Subscript(value=Name(id='t', ctx=Load()), slice=Constant(value='kind'), ctx=Load()), ops=[Eq()], comparators=[Constant(value='claim')]), Compare(left=Subscript(value=Name(id='t', ctx=Load()), slice=Constant(value='disposition'), ctx=Load()), ops=[Eq()], comparators=[Constant(value='accepted')])])], is_async=0)]), ops=[Eq()], comparators=[List(elts=[Name(id='trace', ctx=Load())], ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 164,
+          "test": "answer['body'][trace['start']:trace['end']]==trace['rendered_text']",
+          "ast": "Compare(left=Subscript(value=Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load()), slice=Slice(lower=Subscript(value=Name(id='trace', ctx=Load()), slice=Constant(value='start'), ctx=Load()), upper=Subscript(value=Name(id='trace', ctx=Load()), slice=Constant(value='end'), ctx=Load())), ctx=Load()), ops=[Eq()], comparators=[Subscript(value=Name(id='trace', ctx=Load()), slice=Constant(value='rendered_text'), ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 169,
+          "test": "'M01-sales.csv' in answer['body']",
+          "ast": "Compare(left=Constant(value='M01-sales.csv'), ops=[In()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 171,
+          "test": "'条件性建议未核' in answer['body'] and '停止比较' not in answer['body']",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Constant(value='条件性建议未核'), ops=[In()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())]), Compare(left=Constant(value='停止比较'), ops=[NotIn()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 173,
+          "test": "'未来趋势' in answer['body'] and '停止比较' in answer['body']",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Constant(value='未来趋势'), ops=[In()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())]), Compare(left=Constant(value='停止比较'), ops=[In()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 177,
+          "test": "'preview_data' in main.calls and '前行预览' not in answer['body']",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Constant(value='preview_data'), ops=[In()], comparators=[Attribute(value=Name(id='main', ctx=Load()), attr='calls', ctx=Load())]), Compare(left=Constant(value='前行预览'), ops=[NotIn()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 54,
+          "test": "offered['filename'] == 'M01-sales.csv' and offered['sha256'] == self.ticket['sha256']",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Subscript(value=Name(id='offered', ctx=Load()), slice=Constant(value='filename'), ctx=Load()), ops=[Eq()], comparators=[Constant(value='M01-sales.csv')]), Compare(left=Subscript(value=Name(id='offered', ctx=Load()), slice=Constant(value='sha256'), ctx=Load()), ops=[Eq()], comparators=[Subscript(value=Attribute(value=Name(id='self', ctx=Load()), attr='ticket', ctx=Load()), slice=Constant(value='sha256'), ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 55,
+          "test": "'ask_user_question' not in {tool['name'] for tool in tools or []}",
+          "ast": "Compare(left=Constant(value='ask_user_question'), ops=[NotIn()], comparators=[SetComp(elt=Subscript(value=Name(id='tool', ctx=Load()), slice=Constant(value='name'), ctx=Load()), generators=[comprehension(target=Name(id='tool', ctx=Store()), iter=BoolOp(op=Or(), values=[Name(id='tools', ctx=Load()), List(ctx=Load())]), is_async=0)])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 58,
+          "test": "start['parameters']['properties']['datasets']['items']['enum'] == [offered['dataset']]",
+          "ast": "Compare(left=Subscript(value=Subscript(value=Subscript(value=Subscript(value=Subscript(value=Name(id='start', ctx=Load()), slice=Constant(value='parameters'), ctx=Load()), slice=Constant(value='properties'), ctx=Load()), slice=Constant(value='datasets'), ctx=Load()), slice=Constant(value='items'), ctx=Load()), slice=Constant(value='enum'), ctx=Load()), ops=[Eq()], comparators=[List(elts=[Subscript(value=Name(id='offered', ctx=Load()), slice=Constant(value='dataset'), ctx=Load())], ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 59,
+          "test": "not any(line.startswith('- ' + offered['dataset'] + '__raw:') for line in system.splitlines())",
+          "ast": "UnaryOp(op=Not(), operand=Call(func=Name(id='any', ctx=Load()), args=[GeneratorExp(elt=Call(func=Attribute(value=Name(id='line', ctx=Load()), attr='startswith', ctx=Load()), args=[BinOp(left=BinOp(left=Constant(value='- '), op=Add(), right=Subscript(value=Name(id='offered', ctx=Load()), slice=Constant(value='dataset'), ctx=Load())), op=Add(), right=Constant(value='__raw:'))]), generators=[comprehension(target=Name(id='line', ctx=Store()), iter=Call(func=Attribute(value=Name(id='system', ctx=Load()), attr='splitlines', ctx=Load())), is_async=0)])]))",
+          "identical_current_count": 1
+        },
+        {
+          "line": 61,
+          "test": "'amount' not in unit_schema['enum'] and 'channel' in unit_schema['enum']",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Constant(value='amount'), ops=[NotIn()], comparators=[Subscript(value=Name(id='unit_schema', ctx=Load()), slice=Constant(value='enum'), ctx=Load())]), Compare(left=Constant(value='channel'), ops=[In()], comparators=[Subscript(value=Name(id='unit_schema', ctx=Load()), slice=Constant(value='enum'), ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 97,
+          "test": "system == INSTRUCTIONS and not tools",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Name(id='system', ctx=Load()), ops=[Eq()], comparators=[Name(id='INSTRUCTIONS', ctx=Load())]), UnaryOp(op=Not(), operand=Name(id='tools', ctx=Load()))])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 99,
+          "test": "q['protocol'] == PROTOCOL and 'requests' not in q",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Subscript(value=Name(id='q', ctx=Load()), slice=Constant(value='protocol'), ctx=Load()), ops=[Eq()], comparators=[Name(id='PROTOCOL', ctx=Load())]), Compare(left=Constant(value='requests'), ops=[NotIn()], comparators=[Name(id='q', ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 101,
+          "test": "all(c['label'] != '源表当前顺序前行预览' for c in q['claims'])",
+          "ast": "Call(func=Name(id='all', ctx=Load()), args=[GeneratorExp(elt=Compare(left=Subscript(value=Name(id='c', ctx=Load()), slice=Constant(value='label'), ctx=Load()), ops=[NotEq()], comparators=[Constant(value='源表当前顺序前行预览')]), generators=[comprehension(target=Name(id='c', ctx=Store()), iter=Subscript(value=Name(id='q', ctx=Load()), slice=Constant(value='claims'), ctx=Load()), is_async=0)])])",
+          "identical_current_count": 0
+        },
+        {
+          "line": 111,
+          "test": "'有条件的行动建议' in residual and '停止条件' in residual",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Constant(value='有条件的行动建议'), ops=[In()], comparators=[Name(id='residual', ctx=Load())]), Compare(left=Constant(value='停止条件'), ops=[In()], comparators=[Name(id='residual', ctx=Load())])])",
+          "identical_current_count": 0
+        },
+        {
+          "line": 112,
+          "test": "'关键业务事实' not in residual and '分析文件:' not in residual",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Constant(value='关键业务事实'), ops=[NotIn()], comparators=[Name(id='residual', ctx=Load())]), Compare(left=Constant(value='分析文件:'), ops=[NotIn()], comparators=[Name(id='residual', ctx=Load())])])",
+          "identical_current_count": 0
+        },
+        {
+          "line": 166,
+          "test": "trace['inline'] and trace['host_binding']['proof']",
+          "ast": "BoolOp(op=And(), values=[Subscript(value=Name(id='trace', ctx=Load()), slice=Constant(value='inline'), ctx=Load()), Subscript(value=Subscript(value=Name(id='trace', ctx=Load()), slice=Constant(value='host_binding'), ctx=Load()), slice=Constant(value='proof'), ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 82,
+          "test": "len(candidates)==1",
+          "ast": "Compare(left=Call(func=Name(id='len', ctx=Load()), args=[Name(id='candidates', ctx=Load())]), ops=[Eq()], comparators=[Constant(value=1)])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 103,
+          "test": "all(not part.get('quantities') for part in q['parts'].values())",
+          "ast": "Call(func=Name(id='all', ctx=Load()), args=[GeneratorExp(elt=UnaryOp(op=Not(), operand=Call(func=Attribute(value=Name(id='part', ctx=Load()), attr='get', ctx=Load()), args=[Constant(value='quantities')])), generators=[comprehension(target=Name(id='part', ctx=Store()), iter=Call(func=Attribute(value=Subscript(value=Name(id='q', ctx=Load()), slice=Constant(value='parts'), ctx=Load()), attr='values', ctx=Load())), is_async=0)])])",
+          "identical_current_count": 1
+        }
+      ]
+    },
+    {
+      "old_file": "tests/test_n2_request_delivery.py",
+      "original_full_file_sha256": "ae72396b8fa3358c7ce7501fcd31675ad0fe679b10d9785372c451044ac6f7ff",
+      "old_function": "test_original_m01_windows_and_difference_only_share_live_and_saved_selection",
+      "new_file": "tests/test_n2_current_contract_journeys.py",
+      "new_function": "test_current_m01_windows_and_explicit_difference_share_live_and_saved_selection",
+      "old_assert_count": 15,
+      "new_assert_count": 17,
+      "unchanged_assert_count": 15,
+      "old_asserts": [
+        {
+          "line": 382,
+          "test": "selected",
+          "ast": "Name(id='selected', ctx=Load())",
+          "identical_current_count": 1
+        },
+        {
+          "line": 383,
+          "test": "{r['ref'] for r in main.offered.values() if r['included_by_default']} == selected",
+          "ast": "Compare(left=SetComp(elt=Subscript(value=Name(id='r', ctx=Load()), slice=Constant(value='ref'), ctx=Load()), generators=[comprehension(target=Name(id='r', ctx=Store()), iter=Call(func=Attribute(value=Attribute(value=Name(id='main', ctx=Load()), attr='offered', ctx=Load()), attr='values', ctx=Load())), ifs=[Subscript(value=Name(id='r', ctx=Load()), slice=Constant(value='included_by_default'), ctx=Load())], is_async=0)]), ops=[Eq()], comparators=[Name(id='selected', ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 414,
+          "test": "message['content'] == answer['body']",
+          "ast": "Compare(left=Subscript(value=Name(id='message', ctx=Load()), slice=Constant(value='content'), ctx=Load()), ops=[Eq()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 417,
+          "test": "not exported.get('error')",
+          "ast": "UnaryOp(op=Not(), operand=Call(func=Attribute(value=Name(id='exported', ctx=Load()), attr='get', ctx=Load()), args=[Constant(value='error')]))",
+          "identical_current_count": 1
+        },
+        {
+          "line": 399,
+          "test": "len(selected) == 1 and {quantities[c] for c in selected} == {'difference'}",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Call(func=Name(id='len', ctx=Load()), args=[Name(id='selected', ctx=Load())]), ops=[Eq()], comparators=[Constant(value=1)]), Compare(left=SetComp(elt=Subscript(value=Name(id='quantities', ctx=Load()), slice=Name(id='c', ctx=Load()), ctx=Load()), generators=[comprehension(target=Name(id='c', ctx=Store()), iter=Name(id='selected', ctx=Load()), is_async=0)]), ops=[Eq()], comparators=[Set(elts=[Constant(value='difference')])])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 400,
+          "test": "next(c['value'] for c in claims if c['id'] in selected) == 70",
+          "ast": "Compare(left=Call(func=Name(id='next', ctx=Load()), args=[GeneratorExp(elt=Subscript(value=Name(id='c', ctx=Load()), slice=Constant(value='value'), ctx=Load()), generators=[comprehension(target=Name(id='c', ctx=Store()), iter=Name(id='claims', ctx=Load()), ifs=[Compare(left=Subscript(value=Name(id='c', ctx=Load()), slice=Constant(value='id'), ctx=Load()), ops=[In()], comparators=[Name(id='selected', ctx=Load())])], is_async=0)])]), ops=[Eq()], comparators=[Constant(value=70)])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 403,
+          "test": "all(value in values for value in [700,770,140,175,560,595,70,77])",
+          "ast": "Call(func=Name(id='all', ctx=Load()), args=[GeneratorExp(elt=Compare(left=Name(id='value', ctx=Load()), ops=[In()], comparators=[Name(id='values', ctx=Load())]), generators=[comprehension(target=Name(id='value', ctx=Store()), iter=List(elts=[Constant(value=700), Constant(value=770), Constant(value=140), Constant(value=175), Constant(value=560), Constant(value=595), Constant(value=70), Constant(value=77)], ctx=Load()), is_async=0)])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 404,
+          "test": "'2026-09-07' in live and '2026-09-20' in live",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Constant(value='2026-09-07'), ops=[In()], comparators=[Name(id='live', ctx=Load())]), Compare(left=Constant(value='2026-09-20'), ops=[In()], comparators=[Name(id='live', ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 411,
+          "test": "all(r['status'] != 'answered' for r in answer['requirement_outcomes'])",
+          "ast": "Call(func=Name(id='all', ctx=Load()), args=[GeneratorExp(elt=Compare(left=Subscript(value=Name(id='r', ctx=Load()), slice=Constant(value='status'), ctx=Load()), ops=[NotEq()], comparators=[Constant(value='answered')]), generators=[comprehension(target=Name(id='r', ctx=Store()), iter=Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='requirement_outcomes'), ctx=Load()), is_async=0)])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 391,
+          "test": "len(traces) == 1 and traces[0]['rendered_text']",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Call(func=Name(id='len', ctx=Load()), args=[Name(id='traces', ctx=Load())]), ops=[Eq()], comparators=[Constant(value=1)]), Subscript(value=Subscript(value=Name(id='traces', ctx=Load()), slice=Constant(value=0), ctx=Load()), slice=Constant(value='rendered_text'), ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 392,
+          "test": "answer['body'][traces[0]['start']:traces[0]['end']] == traces[0]['rendered_text']",
+          "ast": "Compare(left=Subscript(value=Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load()), slice=Slice(lower=Subscript(value=Subscript(value=Name(id='traces', ctx=Load()), slice=Constant(value=0), ctx=Load()), slice=Constant(value='start'), ctx=Load()), upper=Subscript(value=Subscript(value=Name(id='traces', ctx=Load()), slice=Constant(value=0), ctx=Load()), slice=Constant(value='end'), ctx=Load())), ctx=Load()), ops=[Eq()], comparators=[Subscript(value=Subscript(value=Name(id='traces', ctx=Load()), slice=Constant(value=0), ctx=Load()), slice=Constant(value='rendered_text'), ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 396,
+          "test": "rendered not in live and rendered not in answer['body']",
+          "ast": "BoolOp(op=And(), values=[Compare(left=Name(id='rendered', ctx=Load()), ops=[NotIn()], comparators=[Name(id='live', ctx=Load())]), Compare(left=Name(id='rendered', ctx=Load()), ops=[NotIn()], comparators=[Subscript(value=Name(id='answer', ctx=Load()), slice=Constant(value='body'), ctx=Load())])])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 397,
+          "test": "str(claim['value']) in workbench",
+          "ast": "Compare(left=Call(func=Name(id='str', ctx=Load()), args=[Subscript(value=Name(id='claim', ctx=Load()), slice=Constant(value='value'), ctx=Load())]), ops=[In()], comparators=[Name(id='workbench', ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 409,
+          "test": "f'| {a}.0 | {b}.0 | {float(b-a)} |' in section",
+          "ast": "Compare(left=JoinedStr(values=[Constant(value='| '), FormattedValue(value=Name(id='a', ctx=Load()), conversion=-1), Constant(value='.0 | '), FormattedValue(value=Name(id='b', ctx=Load()), conversion=-1), Constant(value='.0 | '), FormattedValue(value=Call(func=Name(id='float', ctx=Load()), args=[BinOp(left=Name(id='b', ctx=Load()), op=Sub(), right=Name(id='a', ctx=Load()))]), conversion=-1), Constant(value=' |')]), ops=[In()], comparators=[Name(id='section', ctx=Load())])",
+          "identical_current_count": 1
+        },
+        {
+          "line": 394,
+          "test": "str(claim['value']) in live",
+          "ast": "Compare(left=Call(func=Name(id='str', ctx=Load()), args=[Subscript(value=Name(id='claim', ctx=Load()), slice=Constant(value='value'), ctx=Load())]), ops=[In()], comparators=[Name(id='live', ctx=Load())])",
+          "identical_current_count": 1
+        }
+      ],
+      "all_other_top_level_ast_identical": true
+    }
+  ]
+}
