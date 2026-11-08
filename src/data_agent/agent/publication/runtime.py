@@ -1276,7 +1276,7 @@ def publication_prompt(loop, *, base_prompt=""):
     from .products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in loop._tools_for_current_round()})
     context["reusable_products"] = []
-    context['reusable_answer_policy'] = '旧答先提供准确身份、原问和完成状态。改写前用read_file显式view=accepted_answer、source_answer本次槽、scope及answer_details准确路径/SHA，完整读取公开来源视图；宿主核完整私有原件与证明，再在本轮answer_references提供原量值。部分页不授完整读取权，旧槽不能跨轮使用。默认raw仍可精确读原文件。未读值不可猜测，已完成义务无需重算。'
+    context['reusable_answer_policy'] = '旧答先提供准确身份、原问和完成状态。改写新增正文前用read_file显式view=accepted_answer、source_answer本次槽、scope及answer_details准确路径/SHA，完整读取公开来源视图；宿主核完整私有原件与证明，再在本轮answer_references提供原量值。部分页不授完整读取权，旧槽不能跨轮使用。content为空且仅重排宿主原产品时，仍由宿主完整核原件，不要求模型读取私有证明。默认raw仍可精确读原文件。未读值不可猜测，已完成义务无需重算。'
     if carried:
         context['prior_deliveries'] = {
             rid: {'answer_id': row['answer_id'],

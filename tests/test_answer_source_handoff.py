@@ -232,3 +232,19 @@ def test_late_local_refusal_leaves_no_persisted_or_live_rewrite_relationship(eng
                    for r in loop.context.analysis_state.answer_requirements)
     assert loop.context.analysis_state.accepted_answers[-1] == ref
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
+
+
+def test_host_only_original_product_representation_keeps_the_existing_no_new_prose_path(engine):
+    from tests.support.publication_runtime import NativeRewriteModel
+    from data_agent.agent.publication.runtime import read_answer
+    loop, cfg = engine
+    _, _, ref, old, raw = completed_original(loop, cfg)
+    receipts = deepcopy(loop.context.analysis_state.tool_receipts)
+    model = NativeRewriteModel('plain')
+    loop.client = loop.auxiliary_llm_client = model
+    result = observed_turn(loop, '仅重述刚才原答的既有产品，不新增正文或计算。')
+    latest = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    assert latest['answer_id'] != old['answer_id'] and '180' in latest['body'], result
+    assert all(o['status'] == 'answered' for o in latest['requirement_outcomes'])
+    assert loop.context.analysis_state.tool_receipts == receipts
+    assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw

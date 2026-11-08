@@ -988,8 +988,10 @@ def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
         state = loop.context.analysis_state
         baseline, products = frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
         import json
-        if not any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
-                   for source in json.loads(frame.products_json).get('read_sources', [])):
+        # Preserve the existing no-new-prose mechanical product re-presentation.
+        # Authored rewriting must read its own exact source/scope completely.
+        if arguments['content'] and not any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
+                                            for source in json.loads(frame.products_json).get('read_sources', [])):
             raise ContractError('answer_source_read_required', '改写前须完整读取所选准确原答及对应范围，部分页或其他原答不能代替。')
         roots = [r for r in state.answer_requirements if r['id'] in baseline['source_requirement_ids']
                  and r.get('lifecycle_status') == 'active' and (r.get('request_root') or r['semantic_kind'] == 'result')]
