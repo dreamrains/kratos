@@ -24,6 +24,7 @@ from data_agent.agent.execution_authorization import (
     prompt_hint as _execution_permission_hint,
     validate_execution_budget as _validate_execution_budget,
 )
+from data_agent.agent.publication.turns import dispatch_guard_identity as _frame_guard_identity
 
 from data_agent.skills.loader import SkillLoader
 from data_agent.tools.registry import registry
@@ -3363,7 +3364,8 @@ class AgentLoop:
 
     def _invoke_tool_prepared(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
                      _require_permission=_require_execution_permission, *, on_input_preparation=None, _admission_error=None,
-                     _scope_code=_protected_scope_guard.__code__, _permission_code=_require_execution_permission.__code__):
+                     _scope_code=_protected_scope_guard.__code__, _permission_code=_require_execution_permission.__code__,
+                     _frame_guards=_frame_guard_identity, _frame_guards_code=_frame_guard_identity.__code__):
         """One admission/execution/receipt owner, independent of scheduling."""
         from copy import deepcopy
         from data_agent.agent.publication.contracts import ContractError
@@ -3379,7 +3381,9 @@ class AgentLoop:
         turn_state = getattr(self.context, "turn_state", None)
         try:
             with self._tool_lock:
-                if _scope_guard.__code__ is not _scope_code or _require_permission.__code__ is not _permission_code:
+                if (_scope_guard.__code__ is not _scope_code or _require_permission.__code__ is not _permission_code
+                        or _frame_guards.__code__ is not _frame_guards_code
+                        or _frame_guards(type(frame)) != frame.guards_json):
                     raise ContractError('execution_authorization_owner', '真实派发守卫或许可所有者已变化。')
                 if _admission_error is not None:
                     raise _admission_error
@@ -3582,7 +3586,8 @@ class AgentLoop:
                                "turn_id": self._publication_turn_id})
             return events
 
-    def _process_tool_calls(self, response, round_num):
+    def _process_tool_calls(self, response, round_num, *, _frame_guards=_frame_guard_identity,
+                            _frame_guards_code=_frame_guard_identity.__code__):
         """Scheduling only; every call passes through _invoke_tool."""
         from contextvars import copy_context
         from concurrent.futures import ThreadPoolExecutor
@@ -3596,6 +3601,9 @@ class AgentLoop:
         with self._tool_lock:
             for index, tc in enumerate(calls):
                 try:
+                    if (_frame_guards.__code__ is not _frame_guards_code
+                            or _frame_guards(type(response.request_frame)) != response.request_frame.guards_json):
+                        raise ContractError('execution_authorization_owner', '本帧真实派发守卫已变化。')
                     response.request_frame.require_offered_tool(self, registry, tc.name)
                 except ContractError as exc:
                     if exc.fault_scope == 'turn' or exc.recoverability == 'stop':
@@ -4271,3 +4279,4 @@ del _create_loop_context_dispatch_descriptor, _create_streaming_context_methods
 # Captured entries keep metadata aliases from becoming dispatch authority.
 del _authorization_needed, _authorize_once, _authorized_tool_names
 del _require_execution_permission, _execution_permission_hint
+del _frame_guard_identity

@@ -33,7 +33,7 @@ def test_stable_closed_nonpermission_reaches_original_answer_without_execution(e
 
 
 @pytest.mark.parametrize('fault', ['description', 'callable', 'code_filename', 'declare', 'input_fields',
-                                  'origin', 'requires', 'response_sha', 'source', 'history', 'rules', 'permission_owner', 'scope_guard', 'inspector'])
+                                  'origin', 'requires', 'response_sha', 'source', 'history', 'rules', 'permission_owner', 'scope_guard', 'frame_guard', 'inspector'])
 def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(engine, monkeypatch, fault):
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.turns import RequestFrame
@@ -72,6 +72,7 @@ def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(
             else:
                 fn = (loop._invoke_tool_prepared.__defaults__[1] if fault == 'permission_owner' else
                       loop._invoke_tool_prepared.__defaults__[0] if fault == 'scope_guard' else
+                      RequestFrame.require_offered_tool if fault == 'frame_guard' else
                       RequestFrame.require_offered_tool.__kwdefaults__['_inspect'])
                 monkeypatch.setattr(fn, '__code__', fn.__code__.replace(co_filename='changed-guard.py'))
         return response

@@ -15,6 +15,15 @@ _owner = ContextVar("main_response_owner", default=None)
 _baseline_metadata_owner = ContextVar("selected_baseline_metadata_owner", default=None)
 
 
+def dispatch_guard_identity(frame_type):
+    """In-process guard bindings of one frame, never a durable trust token."""
+    return encode({name: {'function': id(fn), 'code': id(fn.__code__),
+        'defaults': [id(v) for v in fn.__defaults__ or ()],
+        'keywords': {k: id(v) for k, v in (fn.__kwdefaults__ or {}).items()}}
+        for name in ('require_offered_tool', 'validate_admission', 'validate', '_validate_owner')
+        for fn in [getattr(frame_type, name)]})
+
+
 def current_baseline_metadata_selection(context=None):
     """Private metadata-only association, confined to one actual response."""
     binding = _baseline_metadata_owner.get()
@@ -472,9 +481,10 @@ class RequestFrame:
     rules_json: str = "{}"
     permission_json: str = "null"
     prerequisites_json: str = "{}"
+    guards_json: str = "{}"
 
     @classmethod
-    def capture(cls, loop, *, tools=None, _permission=_permission_identity):
+    def capture(cls, loop, *, tools=None, _permission=_permission_identity, _guards=dispatch_guard_identity):
         from data_agent.session.history import load_canonical_history
         from data_agent.tools.registry import registry
         history = load_canonical_history(loop.session_id)
@@ -495,7 +505,7 @@ class RequestFrame:
                    encode(getattr(loop, '_publication_terminal_requirements', [])),
                    encode(loop.context.analysis_state.analysis_plan or {}),
                    encode(getattr(loop,"_effective_rule_context",{})), encode(_permission(loop)),
-                   encode({name: list(registry.get(name).requires) for name in registry.tool_names}))
+                   encode({name: list(registry.get(name).requires) for name in registry.tool_names}), _guards(cls))
 
     def source_span(self, source_ref=None):
         import json
