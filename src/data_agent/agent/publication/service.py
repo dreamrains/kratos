@@ -239,10 +239,22 @@ class PublicationService:
             inherited = prior.get('inherited_answer')
             if (action.get('action') == 'continue_analysis' and inherited
                     and bare_continuation(req.get('source_request', ''))
-                    and action.get('arguments', {}).get('task_id') == prior.get('id')
+                    and action.get('arguments', {}).get('task_id') in (None, prior.get('id'))
                     and inherited['requirement_id'] == prior['id']
                     and inherited['outcome']['status'] == 'answered'):
                 inherited_continuations[rid] = inherited
+        # A bare continuation with an exact, current, completed AA has no new
+        # semantic task. The host reads back its completion; optional authored
+        # acknowledgements cannot reopen it or publish a contradictory gap.
+        readback_ids = {rid for rid in inherited_continuations if all(
+            not active[rid].get(key) for key in
+            ('open_purposes', 'gap', 'gap_context', 'pending_deliveries'))}
+        readback_parts = [node for node in nodes if node['kind'] in {'text', 'invalid'}
+            and node['requirement_ids'] and set(node['requirement_ids']).issubset(readback_ids)]
+        readback_pids = {node['part_id'] for node in readback_parts}
+        nodes = [node for node in nodes if node['part_id'] not in readback_pids]
+        open_parts = [node for node in open_parts if node['part_id'] not in readback_pids]
+        issues = [issue for issue in issues if issue.get('part_id') not in readback_pids]
         deferred = {cid for rid, req in active.items() if prior_refs[rid]
                     for cid in req.get('context_claim_ids', req['claim_ids'])}
         needed_now = {cid for part in open_parts for cid in part['claim_refs']}
@@ -460,6 +472,10 @@ class PublicationService:
         render_context_ids = {cid for r in active.values() for cid in r["claim_ids"] + r.get("context_claim_ids", [])}
         render_context = [c for cid, c in claims.items() if cid in render_context_ids]
         renderer = Renderer()
+        for part in readback_parts:
+            renderer.add(None, part_id=part['part_id'], kind='text',
+                requirement_ids=part['requirement_ids'], disposition='unassessed',
+                reason='无新增义务的准确正式答复回读由宿主结算；不发布可选作者确认文字。')
         renderer.bind_products([c for cid,c in claims.items() if ('claim',cid) in product_owners])
         published_claims, published_artifacts, published_effects = set(), set(), set()
         delivered_purposes = {rid:set() for rid in active}

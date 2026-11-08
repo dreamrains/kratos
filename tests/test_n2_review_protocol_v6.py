@@ -78,12 +78,14 @@ def test_accepted_d7_segment_cannot_settle_separate_d30_duty():
     assert [c['outcome'] for c in decisions['root']['obligation_checks']] == ['satisfied','missing']
 
 
-def test_scope_keeps_relevant_evidence_independently_of_the_reference_count():
+def test_scope_keeps_host_assigned_evidence_independently_of_prose_mentions_and_count():
     q = _scoped(' '.join(f'观测{i}值' for i in range(21)))
     q['claims'] = [{'id': f'c{i}', 'label': f'观测{i}值', 'value': i} for i in range(22)]
     q['parts'][0]['claim_refs'] = [c['id'] for c in q['claims']]
     view = live_review.review_view(live_review.scoped_request(q))
-    assert [claim['value'] for claim in view['claims']] == list(range(21))
+    # c21 is admitted current-task evidence. Not mentioning it in prose does
+    # not authorize the reviewer projection to erase a possible counterexample.
+    assert [claim['value'] for claim in view['claims']] == list(range(22))
 
 
 def test_host_numeric_gap_reaches_reviewer_and_one_fix_keeps_useful_prose():

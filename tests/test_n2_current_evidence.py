@@ -44,6 +44,8 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     old_bytes = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     producers = [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     follow = ContinueMain(bind=bind)
+    if bind:
+        follow.terminal_content = [{'purpose':'interpretation','text':'缺口说明：旧任务尚未核实，必须重新计算后才能完成。'}]
     loop.client = loop.auxiliary_llm_client = follow
     loop.run_turn_structured('好的，继续。')
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -51,11 +53,17 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     assert all(r['status'] == 'answered' for r in answer['requirement_outcomes']), answer['issues']
     assert follow.calls == (['continue_analysis'] if bind else [])
     assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == producers
-    assert len(follow.audit_requests) == 1
-    q, = follow.audit_requests
-    assert q['claims'] == []
-    assert set(q['duties'].values()) == {'好的，继续。'}
-    assert 'requests' not in q
+    if bind:
+        assert follow.audit_requests == []
+        assert answer['audit_status'] == 'not_applicable'
+        assert answer['body'] == '已保留上一答复的已核结果，本轮没有新增结果。'
+        assert any(t.get('answer_ref') == reference and t['kind'] == 'continuation' for t in answer['render_trace'])
+    else:
+        # Without a business binding the host has no exact inherited proof;
+        # optional prose still uses the existing once-review path.
+        q, = follow.audit_requests
+        assert q['claims'] == [] and set(q['duties'].values()) == {'好的，继续。'}
+        assert 'requests' not in q
     assert all(not v['claims'] and not v['reusable_products'] and not v['product_slots'] for v in follow.views)
     assert all('body' not in b and 'published_products' not in b
                for v in follow.views for b in v['reusable_answers'])
@@ -383,11 +391,12 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     loop.run_turn_structured(matrix['prompts'][1])
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
     assert all(r['status']=='answered' for r in latest['requirement_outcomes']), latest['issues']
-    assert follow.calls == ['continue_analysis'] and len(follow.audit_requests)==1
+    assert follow.calls == ['continue_analysis'] and not follow.audit_requests
     assert state.tool_receipts[:len(receipts)] == receipts
     assert [r['tool_name'] for r in state.tool_receipts[len(receipts):]] == ['continue_analysis']
     assert all(not v['claims'] and not v['product_slots'] and not v['reusable_products'] for v in follow.views)
-    assert follow.audit_requests[0]['claims']==[] and not follow.audit_requests[0].get('artifacts')
+    assert latest['audit_status']=='not_applicable'
+    assert latest['body']=='已保留上一答复的已核结果，本轮没有新增结果。'
     before = len(loop.messages)
     loop.messages[:] = loop.compact_context(loop.messages, loop._compact_state, token_threshold=0)
     assert loop._compact_state.has_compacted and len(loop.messages)<before

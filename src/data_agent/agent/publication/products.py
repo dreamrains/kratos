@@ -195,6 +195,10 @@ def current_results(state, *, current_request=None):
             visible = [c for c in claims if c['id'] not in accepted_claims]
             if not visible and not gaps:
                 continue
+            direct = set(presentation_products(current_request, catalogue(visible, state=state),
+                [receipt], business=business)[1]) if current_request and receipt.get('request_requirement_id') == current_request['id'] else set()
+            if receipt.get('tool_name') in {'read_file', 'list_files'} and not direct:
+                continue  # Supporting reads stay in receipts, not primary analysis output.
             from .renderer import verified_limit_text
             limits = [verified_limit_text(g['public_context']) for g in gaps if g.get('public_context')]
             def render_selected(selected):
@@ -210,7 +214,6 @@ def current_results(state, *, current_request=None):
                 'rendered_content': render_selected(visible),
                 'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))}
             if current_request and receipt.get('request_requirement_id') == current_request['id']:
-                direct = set(presentation_products(current_request, catalogue(visible, state=state), [receipt], business=business)[1])
                 if direct:
                     result['reply_content'] = render_selected([c for c in visible if c['id'] in direct])
             groups.append(result)

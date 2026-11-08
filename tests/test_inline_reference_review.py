@@ -161,6 +161,22 @@ def test_bound_value_does_not_exempt_an_unbound_quantity_in_the_same_text():
     assert q['parts'][0]['text'] == '0.55=55%。'
 
 
+def test_review_keeps_refuting_current_facts_without_a_statistic_keyword():
+    from data_agent.agent.publication.live_review import review_view
+    views = []
+    for spread in (0, 10):
+        q = request('当前数值列所有取值相同、无变异。', scalar=True)
+        q['claims'][0].update(label='amount：样本标准差', value=spread)
+        q['claims'][0]['target'].update(tool='describe_dataset', metric='amount', statistic='std')
+        scoped_q = scoped(q)
+        assert scoped_q['parts'][0]['review_claim_refs'] == ['value']
+        views.append(review_view(scoped_q))
+    assert views[0]['parts'] == views[1]['parts']
+    assert views[0]['claims'][0]['value'] == 0
+    assert views[1]['claims'][0]['value'] == 10
+    assert views[0] != views[1]
+
+
 def test_current_review_does_not_accept_the_retired_numeric_return_field():
     q = scoped(request('无需新增数值。'))
     raw = {'command': 'submit_review', 'decisions': {'part_0': {

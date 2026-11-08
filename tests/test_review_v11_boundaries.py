@@ -62,9 +62,8 @@ def test_cyclic_original_parent_is_a_contract_refusal(cycle):
 def test_complete_current_identifier_with_numeric_suffix_is_not_a_scientific_claim(typed):
     """The atom walker keeps sku1e an identifier, never a numeric claim.
 
-    Live scoping note: a bare dataset-name mention does not describe its
-    measurement claim (_describes_claim), so the segment's evidence scope
-    drops the claim; the walker-level guarantee is the owner contract here.
+    The host-assigned current fact remains available to review. Its dataset
+    label grants no extra quantity or semantic authority.
     """
     from data_agent.agent.publication.answer_references import compile_runs, literal_roles
     from data_agent.agent.publication.review_contract import quantity_atoms

@@ -49,33 +49,11 @@ def scoped_request(request):
             continue
         refs = [ref for ref in part['claim_refs'] if ref in claims]
         if part['kind'] == 'text':
-            from .answer_references import literal_roles
-            # A complete source-date label may require its original scope
-            # context even when the prose does not quote that claim's scalar
-            # day count. Keep only explicitly cited current origins;
-            # labels still grant no quantity, result or coverage authority.
+            # The service has already bound these facts to this part's current
+            # task and scope. Prose cannot select away evidence that could
+            # refute it (e.g. "no variation" needs the actual source spread).
+            # Numeric and label admission still consume their exact proofs.
             bound = mechanical_source_refs(active, part, [], part.get('host_bindings', []))
-            label_context = []
-            for role in literal_roles(active, part):
-                origins = set(role['proof'].get('source_claim_refs', ())) & set(refs)
-                groups = {}
-                for cid in sorted(origins):
-                    claim = claims[cid]
-                    parameters = claim.get('target', {}).get('business_product', {}).get('parameters', {})
-                    key = encode([claim.get('scope'), active.get('claim_source_labels', {}).get(cid, []),
-                        claim.get('target', {}).get('tool'),
-                        {k:v for k,v in parameters.items() if k != 'comparison_output'}])
-                    groups.setdefault(key, []).append(cid)
-                # Source/date proof stays complete in the host catalogue. A
-                # repeated scalar is not extra semantic context for that same
-                # source, range and method. Keep each distinct scope, prefer a
-                # value already discussed, and never grant a new quantity.
-                for group in groups.values():
-                    label_context.append(next((cid for cid in group if cid in bound['claims']), group[0]))
-            context = part['text'].casefold()
-            refs = list(dict.fromkeys(bound['claims'] + label_context + [
-                ref for ref in refs if _describes_claim(context, claims[ref])
-            ]))
             if bound['rules']:
                 part['review_rule_ids'] = bound['rules']
         part['review_claim_refs'] = refs
@@ -96,39 +74,6 @@ def _request_duty_bindings(request):
         return list(_duty_bindings(request))
     return [(parts[row['part_id']], row['duty'], row['groups'])
             for row in stored if row['part_id'] in parts]
-
-
-def _describes_claim(context, claim):
-    """Use a named measure or an explicitly discussed structured result."""
-    from .presentation_scope import QUANTITY_WORDS
-
-    target = claim.get('target', {})
-    product = target.get('business_product', {})
-    value = claim.get('value')
-    if (target.get('tool')=='curve_fitting' and product.get('kind')=='series'
-            and (_COORDINATE.search(context) or any(word in context for word in ('原观测','观测区间','观测窗口')))):
-        # A boundary claim needs its explicitly cited observed series, even
-        # when it quotes no y value. Scope context is not a new observation or
-        # a source-unit grant, and never selects another part's products.
-        return True
-    if product.get('kind') == 'scenario' and isinstance(value, list):
-        return any(isinstance(row, dict) and type(row.get('x')) in (int, float)
-                   and (re.search(rf'(?<![a-z0-9])d\s*{row["x"]:g}(?!\d)', context)
-                        or row.get('family') and row['family'].casefold() in context)
-                   for row in value)
-    if (product.get('parameters', {}).get('comparison_output') == 'comparison'
-            and re.search(r'两(?:期|个窗口)|(?:both|two) (?:periods|windows)', context)):
-        return any(term in context for kind in ('sum', 'mean') for term in QUANTITY_WORDS[kind]) or '日均' in context
-    label = claim.get('label', '')
-    if label and len(label) > 1 and label.casefold() in context:
-        return True
-    metric = target.get('metric')
-    terms = QUANTITY_WORDS.get(target.get('statistic'), ())
-    if not metric:
-        return any(term.casefold() in context for term in terms)
-    metric_name = re.escape(metric.casefold())
-    return any(re.search(rf'(?<![a-z0-9_]){metric_name}(?![a-z0-9_])\s*(?:的|[：:])?\s*{re.escape(term.casefold())}', context)
-               for term in terms)
 
 
 def _obligations(request, part):

@@ -392,6 +392,7 @@ def _curve_product_table(claim, context, *, include_context=True):
     pieces=[title, _structured_tables(value, labels=_CURVE_LABELS, fit_vectors=path == ["fits"])]
     if _curve_declared_note(claim):pieces.append(_curve_declared_note(claim))
     if include_context:pieces += [_scope_caption(claim, context),unit,"；".join(_cell(v) for v in dict.fromkeys(claim["limitations"]))]
+    elif claim['unit'] is not None: pieces.append(unit)
     return "\n\n".join(pieces)
 
 
@@ -419,11 +420,11 @@ def claim_text(claim, *, context=(), include_context=True):
     path=claim["basis_refs"][0]["result_path"]
     if target.get("tool")=="curve_fitting" and path==["sensitivity"]:
         value=claim["value"]
-        return _table(["日龄","普通均值（原值）","人数加权均值（原值）","绝对差（原值）"],[[p[k] for k in ("x","ordinary_mean","weighted_mean","absolute_difference")] for p in value["points"]])+"\n\n最大绝对口径敏感性差："+_cell(value["max_absolute_difference"])+"；对应日龄："+_cell(value["max_difference_x"])+"。\n\n"+"；".join(_cell(x) for x in claim["limitations"])
+        return _table(["日龄","普通均值（原值）","人数加权均值（原值）","绝对差（原值）"],[[p[k] for k in ("x","ordinary_mean","weighted_mean","absolute_difference")] for p in value["points"]])+"\n\n最大绝对口径敏感性差："+_cell(value["max_absolute_difference"])+"；对应日龄："+_cell(value["max_difference_x"])+"。"+("\n\n"+"；".join(_cell(x) for x in claim["limitations"]) if include_context else "")
     if target.get("tool")=="curve_fitting" and _curve_declared_note(claim):
-        return _cell(claim["label"])+"："+_shown_claim_value(claim)+"；单位未知。\n\n"+_curve_declared_note(claim)+"；"+"；".join(_cell(x) for x in claim["limitations"])
+        return _cell(claim["label"])+"："+_shown_claim_value(claim)+"；单位未知。\n\n"+_curve_declared_note(claim)+("；"+"；".join(_cell(x) for x in claim["limitations"]) if include_context else "")
     if target.get("tool")=="curve_fitting" and len(path)==3 and path[0]=="points" and path[-1]=="y" and scale in {"fraction","percentage_points"}:
-        return _cell(claim["label"])+"："+_cell(_declared_curve_number(claim["value"],scale))+"；"+"；".join(_cell(x) for x in claim["limitations"])
+        return _cell(claim["label"])+"："+_cell(_declared_curve_number(claim["value"],scale))+("；"+"；".join(_cell(x) for x in claim["limitations"]) if include_context else "")
     table = _business_table(claim, context)
     if table is not None:
         details = [claim["scope"]["dataset"], claim["scope"]["population"], "单位未知" if claim["unit"] is None else claim["unit"]] + claim["limitations"]
@@ -542,8 +543,6 @@ class Renderer:
         self.trace = []
         self._pending_claims = []
         self._reviewed_text_spans = {}
-        self._curve_bundles = {}
-        self._curve_spans = {}
         self._receipt_bundles = {}
         self._receipt_spans = {}
         self._last_text_origin = None
@@ -559,63 +558,74 @@ class Renderer:
                        {k:target.get(k) for k in ("curve_display","source_unit_proof","source_unit_proofs")}])
 
     def bind_curve_products(self, claims):
-        """One display for active, already verified products, across section owners."""
-        groups={}
-        for claim in claims:
-            if _curve_product_table(claim,()) is None:continue
-            identity=self._curve_identity(claim)
-            if identity is None:continue
-            key=encode([identity,claim["scope"]["time_scope"]])
-            groups.setdefault(key,[]).append(claim)
-        for claim in claims:
-            if _curve_product_table(claim,()) is not None:continue
-            matches=[]
-            for key,products in groups.items():
-                first=products[0]
-                identity = self._curve_identity(claim)
-                expected = self._curve_identity(first)
-                # Receipt-wide metadata, such as effective_n, has no metric.
-                # It can share context only with one unambiguous current bundle.
-                if identity != expected:
-                    local = dict(claim, target={**claim.get('target', {}),
-                        'metric':first.get('target', {}).get('metric')})
-                    if claim.get('target', {}).get('metric') is not None or self._curve_identity(local) != expected:
-                        continue
-                if claim["scope"]["time_scope"] not in ("",first["scope"]["time_scope"]):continue
-                path=claim["basis_refs"][0]["result_path"]
-                if path and path[0] not in ('points','fits','scenarios'):
-                    matches.append(key)
-                    continue
-                for product in products:
-                    prefix=product["basis_refs"][0]["result_path"]
-                    if len(path)<=len(prefix) or path[:len(prefix)]!=prefix:continue
-                    value=product["value"]
-                    try:
-                        for part in path[len(prefix):]:value=value[part]
-                    except (KeyError,IndexError,TypeError):continue
-                    if encode(value)==encode(claim["value"]):matches.append(key);break
-            if len(matches)==1:groups[matches[0]].append(claim)
-        for key,group in groups.items():
-            for claim in group:self._curve_bundles[claim["id"]]=(key,group)
+        # Historical internal caller; the compositor has one implementation.
+        self.bind_products(claims)
 
     def bind_products(self, claims):
-        """Share presentation only; each selected product keeps its own trace."""
-        self.bind_curve_products(claims)
+        """Compose exact receipt/scope peers, including metadata-only views.
+
+        This never infers equality from rendered text. A leaf shares a curve
+        table only when its full proof, method, unit and exact path/value match.
+        """
         groups = {}
         for claim in claims:
-            if claim.get('target', {}).get('tool') not in {'compare_periods', 'preview_data'}:
+            tool = claim.get('target', {}).get('tool')
+            if tool not in {'compare_periods', 'preview_data', 'curve_fitting'}:
                 continue
             proofs = [{k:v for k,v in proof.items() if k != 'result_path'}
                       for proof in claim.get('basis_refs', [])]
             if len(proofs) != 1:
                 continue
-            key = encode([proofs, claim['scope'],
-                          claim['limitations'] if claim['target']['tool'] == 'preview_data' else []])
+            identity = self._curve_identity(claim) if tool == 'curve_fitting' else None
+            key = encode([tool, proofs, claim['scope'], identity,
+                          claim['limitations'] if tool == 'preview_data' else []])
             groups.setdefault(key, []).append(claim)
+        # A curve table's exact leaf may omit its table's time caption. This
+        # exception does not merge arbitrary windows or mismatched values.
+        for key, group in list(groups.items()):
+            if key not in groups or not group or group[0]['target'].get('tool') != 'curve_fitting':
+                continue
+            matches = []
+            for other_key, other in groups.items():
+                if other_key == key:
+                    continue
+                if all(self._curve_cell_covered(c, other) for c in group):
+                    matches.append(other_key)
+                elif (all(c['target'].get('metric') is None and not c['scope']['time_scope']
+                          and c['basis_refs'][0]['result_path'][0] not in ('points','fits','scenarios')
+                          for c in group)
+                      and any(_curve_product_table(c, ()) is not None for c in other)
+                      and all(self._curve_identity(dict(c,target={**c['target'],
+                          'metric':other[0]['target'].get('metric')})) == self._curve_identity(other[0])
+                          for c in group)):
+                    matches.append(other_key)
+            if len(matches) == 1:
+                groups[matches[0]].extend(groups.pop(key))
         for key, group in groups.items():
             if len(group) > 1:
                 for claim in group:
                     self._receipt_bundles[claim['id']] = (key, group)
+
+    @classmethod
+    def _curve_cell_covered(cls, claim, group):
+        if claim.get('target', {}).get('tool') != 'curve_fitting':
+            return False
+        for table in group:
+            if _curve_product_table(table, ()) is None or cls._curve_identity(claim) != cls._curve_identity(table):
+                continue
+            if claim['scope']['time_scope'] not in ('', table['scope']['time_scope']):
+                continue
+            path, prefix = claim['basis_refs'][0]['result_path'], table['basis_refs'][0]['result_path']
+            if len(path) <= len(prefix) or path[:len(prefix)] != prefix:
+                continue
+            try:
+                value = table['value']
+                for part in path[len(prefix):]: value = value[part]
+            except (KeyError, IndexError, TypeError):
+                continue
+            if encode(value) == encode(claim['value']):
+                return True
+        return False
 
     @staticmethod
     def _comparison_cell_covered(claim, group):
@@ -652,7 +662,7 @@ class Renderer:
         if key not in self._receipt_spans:
             pieces, scalars = [], []
             for item in group:
-                if self._comparison_cell_covered(item, group):
+                if self._comparison_cell_covered(item, group) or self._curve_cell_covered(item, group):
                     continue
                 if type(item['value']) in (int, float, type(None)):
                     scalars.append([item['label'], _shown_claim_value(item, for_table=True)])
@@ -661,7 +671,15 @@ class Renderer:
             if scalars:
                 pieces.append(_table(['指标','已核值与单位'], scalars))
             first = group[0]
-            limits = list(dict.fromkeys(note for item in group for note in item['limitations']))
+            limits = [note for note in dict.fromkeys(first['limitations'])
+                      if all(note in item['limitations'] for item in group)]
+            # Only common boundaries belong to the shared footer. Keep each
+            # differing prerequisite attached to its actual product, including
+            # an exact leaf whose value is already visible in a whole table.
+            specific = list(dict.fromkeys(note for item in group for note in item['limitations'] if note not in limits))
+            for note in specific:
+                owners = list(dict.fromkeys(item['label'] for item in group if note in item['limitations']))
+                pieces.append('、'.join(_cell(label) for label in owners) + '：' + _cell(note))
             pieces += [_scope_caption(first, context), '未声明的单位保持未知。',
                        '；'.join(_cell(note) for note in limits)]
             value = '\n\n'.join(piece for piece in pieces if piece)
@@ -673,30 +691,6 @@ class Renderer:
         start,end,value = self._receipt_spans[key]
         self.trace.append(dict(part_id=part_id,kind='claim',ref=ref,requirement_ids=list(requirement_ids),
             disposition='accepted',reason='',start=start,end=end,rendered_text=value))
-
-    def _add_curve_product(self,claim,context,part_id,ref,requirement_ids):
-        key,group=self._curve_bundles[claim["id"]]
-        self._flush_claims()
-        if key not in self._curve_spans:
-            products=[c for c in group if _curve_product_table(c,()) is not None]
-            first=products[0]
-            pieces=[_curve_product_table(c,context,include_context=False) for c in products]
-            for item in group:
-                if item in products: continue
-                path = item['basis_refs'][0]['result_path']
-                if not any(path[:len(p['basis_refs'][0]['result_path'])] == p['basis_refs'][0]['result_path']
-                           for p in products):
-                    pieces.append(claim_text(item, context=context, include_context=False))
-            limits=list(dict.fromkeys(note for c in group for note in c["limitations"]))
-            pieces += [_scope_caption(first,context),"单位未知" if first["unit"] is None else _cell(first["unit"]),
-                       "；".join(_cell(note) for note in limits)]
-            value="\n\n".join(p for p in pieces if p)
-            start=self._length+(2 if self._pieces else 0);end=start+len(value)
-            self._pieces.append(value);self._length=end
-            self._curve_spans[key]=(start,end,value)
-        start,end,value=self._curve_spans[key]
-        self.trace.append(dict(part_id=part_id,kind="claim",ref=ref,requirement_ids=list(requirement_ids),
-            disposition="accepted",reason="",start=start,end=end,rendered_text=value))
 
     def add(self, value, *, part_id, kind, ref=None, requirement_ids=(), disposition="accepted", reason="",
             purpose=None, claim_refs=(), semantic_reviewed=False, source_turns=(), text_origin=None):
@@ -757,9 +751,6 @@ class Renderer:
     def add_claim(self, claim, *, context=(), part_id, ref, requirement_ids=()):
         if claim['id'] in self._receipt_bundles:
             self._add_receipt_product(claim,context,part_id,ref,requirement_ids)
-            return
-        if claim["id"] in self._curve_bundles:
-            self._add_curve_product(claim,context,part_id,ref,requirement_ids)
             return
         key = _scalar_group_key(claim, requirement_ids)
         if key is None:

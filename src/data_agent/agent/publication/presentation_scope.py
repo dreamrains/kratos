@@ -150,9 +150,9 @@ def presentation_products(root, rows, receipts, *, business=None):
             allowed.extend(refs)
         # A preview/metadata read or arbitrary code is available as context,
         # not automatically a requested formal result.
-        preview = any(r.get('tool_name') == 'preview_data' for r in owners)
+        context_only = any(r.get('tool_name') in {'preview_data', 'read_file', 'list_files'} for r in owners)
         same_request = all(r.get('request_requirement_id') == root['id'] for r in owners)
-        if exact or (same_request and allowed_here and not full_scope and not preview and not row.get('requires_execution_binding')
+        if exact or (same_request and allowed_here and not full_scope and not context_only and not row.get('requires_execution_binding')
                      and row_allowed(scope, row)):
             direct.extend(refs)
     return list(dict.fromkeys(allowed)), list(dict.fromkeys(direct))

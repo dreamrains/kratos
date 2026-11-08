@@ -52,6 +52,67 @@ class RemainingReview(_NativeProductModel):
         return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions}))
 
 
+@pytest.mark.parametrize('constant', [True, False])
+def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(engine, constant):
+    from data_agent.agent.publication.live_review import INSTRUCTIONS
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.llm.client import Response
+    loop, _ = engine
+    if constant:
+        frame = loop.context.workspace.get('orders').copy()
+        frame['amount'] = 15
+        loop.context.workspace.add('orders', frame)
+    seed(loop)
+    class SpreadReview(RemainingReview):
+        def chat(self, messages, system='', **kwargs):
+            if system != INSTRUCTIONS:
+                return super().chat(messages, system=system, **kwargs)
+            q = json.loads(messages[-1]['content'])
+            self.wire.append(q)
+            std, = [c['value'] for c in q['claims'] if c['label']=='amount：std']
+            assert (std == 0) is constant
+            choices = {slot:{'disposition':'accept','reason':'Source spread checked.'}
+                       for slot in q['parts']}
+            if not constant:
+                for choice in choices.values():
+                    choice.update(disposition='fix', fixed_text='当前数值列存在变异，应保留观测分布。')
+            return Response(text=json.dumps({'command':'submit_review','decisions':choices}))
+    main = DirectMain('describe_dataset', {'name':'orders'}, content=[
+        {'purpose':'interpretation','text':'amount列所有取值相同、无变异。'}])
+    reviewer = SpreadReview()
+    loop.client, loop.auxiliary_llm_client = main, reviewer
+    loop.run_turn_structured('描述orders的amount分布并解释当前数据变异。')
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    assert len(reviewer.wire)==1 and answer['audit_status']=='reviewed', answer['issues']
+    assert ('amount列所有取值相同、无变异。' in answer['body']) is constant
+    if not constant:
+        assert '当前数值列存在变异，应保留观测分布。' in answer['body']
+
+
+@pytest.mark.parametrize('tool', ['read_file', 'list_files'])
+def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_reply(engine, tool):
+    from data_agent.agent.publication.runtime import read_answer
+    loop, cfg = engine
+    cfg.project_resolved.mkdir(parents=True, exist_ok=True)
+    original = b'{"internal_diagnostic_marker":"not_an_analysis_delivery","status":"ok"}'
+    path = cfg.project_resolved/'internal-diagnostic.json'
+    path.write_bytes(original)
+    seed(loop)
+    main = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
+    main.actions.insert(0, (tool, {'path':path.name} if tool=='read_file' else {'pattern':'*.json'}))
+    loop.client = loop.auxiliary_llm_client = main
+    loop.run_turn_structured('分析orders并报告记录数和amount合计，保留来源。')
+    state = loop.context.analysis_state
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    supporting = [c for c in answer['source_snapshot']['claims'] if c['target'].get('tool')==tool]
+    assert supporting and any(r['tool_name']==tool for r in state.tool_receipts)
+    assert not set(published_refs(answer,'claim')).intersection(c['id'] for c in supporting)
+    assert not {r['ref'] for r in main.offered.values() if r['included_by_default']}.intersection(c['id'] for c in supporting)
+    for body in [answer['body'], *[g['rendered_content'] for g in main.live]]:
+        assert 'internal_diagnostic_marker' not in body and path.name not in body
+    assert '180' in answer['body'] and path.read_bytes()==original
+
+
 def test_actual_preview_workbench_shares_context_and_keeps_every_original_field(engine):
     loop, _ = engine
     seed(loop)
@@ -69,7 +130,7 @@ def test_actual_preview_workbench_shares_context_and_keeps_every_original_field(
     assert '| 12 |' in body and '| 50 |' in body
 
 
-def test_normal_version_and_date_proofs_survive_one_claim_review(engine):
+def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
     from data_agent.agent.publication.runtime import read_answer
     loop, _ = engine
     seed(loop)
@@ -94,7 +155,8 @@ def test_normal_version_and_date_proofs_survive_one_claim_review(engine):
     result = loop.run_turn_structured('请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['audit_status']=='reviewed' and not answer['issues'], (result,answer['issues'])
-    assert len(reviewer.wire)==1 and len(reviewer.wire[0]['claims'])==1
+    assert len(reviewer.wire)==1
+    assert len(reviewer.wire[0]['claims'])==len(answer['source_snapshot']['claims'])
     text, = [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
     assert {b['kind'] for b in text['host_bindings']} == {'identifier','date','quantity'}
 

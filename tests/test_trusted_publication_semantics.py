@@ -635,6 +635,81 @@ def test_curve_leaf_reuses_only_its_exact_original_product(fault):
     assert all(body[t['start']:t['end']]==t['rendered_text'] for t in renderer.trace)
 
 
+@pytest.mark.parametrize('different_scope', [False, True])
+def test_curve_metadata_only_display_composes_context_without_parent_tables(different_scope):
+    from tests.test_trusted_publication_pipeline import claim
+    from data_agent.agent.publication.renderer import Renderer
+    products = []
+    for label, value in [('status', 'fitted'), ('claim_ceiling', {'causal':False}),
+                         ('zero_value_semantics', 'observed'), ('effective_n', 7)]:
+        item = claim(label, value)
+        item['basis_refs'][0]['tool_name'] = 'curve_fitting'
+        item['basis_refs'][0]['result_path'] = [label]
+        item['target'] = {'tool':'curve_fitting','metric':None,'parameters':{'zero_values':'keep'}}
+        item['limitations'] += ['拟合情景未经外推验证。']
+        products.append(item)
+    if different_scope:
+        products[-1]['scope']['population'] = 'different population'
+    renderer = Renderer()
+    renderer.bind_products(products)
+    for item in products:
+        renderer.add_claim(item, part_id=item['id'], ref=item['id'], requirement_ids=['r'])
+    body = renderer.body
+    assert body.count('来源与口径：') == 1
+    assert ('different population' in body) is different_scope
+    assert body.count('拟合情景未经外推验证。') == (2 if different_scope else 1)
+    assert all(label in body.replace('\\_', '_') for label in ('status','claim_ceiling','zero_value_semantics','effective_n'))
+    assert 'fitted' in body and 'false' in body and 'observed' in body and '7' in body
+    assert {t['ref'] for t in renderer.trace} == {c['id'] for c in products}
+    assert all(body[t['start']:t['end']] == t['rendered_text'] for t in renderer.trace)
+
+
+def test_actual_curve_metadata_only_view_keeps_receipt_values_and_one_context(engine):
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.publication.renderer import Renderer
+    loop, _ = engine
+    loop.context.workspace.add('retention',pd.DataFrame({'day':range(1,8),
+        'value':[.55,.42,.31,.24,.18,.13,.10]}))
+    rid, _ = execute(loop,'curve_fitting',{'name':'retention','x_col':'day','y_col':'value',
+                                         'scenario_points':[30]})
+    products = resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    metadata = [c for c in products if c['basis_refs'][0]['result_path'][0]
+                not in ('points','fits','scenarios')]
+    assert {c['basis_refs'][0]['result_path'][0] for c in metadata} >= {
+        'effective_n','parameters','zero_value_semantics','claim_ceiling','status'}
+    original = deepcopy(metadata)
+    renderer = Renderer()
+    renderer.bind_products(metadata)
+    for c in metadata:
+        renderer.add_claim(c, context=products, part_id=c['id'], ref=c['id'])
+    body = renderer.body
+    assert metadata == original
+    assert body.count('来源与口径：retention；') == 1
+    assert all(body.count(note)==1 for note in metadata[0]['limitations'])
+    assert {t['ref'] for t in renderer.trace} == {c['id'] for c in metadata}
+    assert len({(t['start'],t['end']) for t in renderer.trace})==1
+    for c in metadata:
+        assert c['label'] in body.replace('\\_', '_')
+
+
+def test_shared_curve_context_keeps_each_product_specific_prerequisite():
+    from tests.test_trusted_publication_pipeline import claim
+    from data_agent.agent.publication.renderer import Renderer
+    products = [claim('first','fitted'), claim('second',7)]
+    for c in products:
+        c['target'] = {'tool':'curve_fitting','metric':None,'parameters':{}}
+    products[0]['limitations'].append('此状态不代表样本量足够。')
+    products[1]['limitations'].append('此计数未作业务实体去重。')
+    renderer = Renderer()
+    renderer.bind_products(products)
+    for c in products:
+        renderer.add_claim(c, part_id=c['id'], ref=c['id'])
+    body = renderer.body
+    assert body.count('来源与口径：')==1 and body.count('仅描述当前文件')==1
+    assert 'first：此状态不代表样本量足够。' in body
+    assert 'second：此计数未作业务实体去重。' in body
+
+
 @pytest.mark.parametrize('a,b', [(1e-06, 2e-06), (0.123456, 0.234567), (0, 20), (-10, -20)])
 def test_native_comparison_uses_original_precision_not_display_rounding(engine,a,b):
     from data_agent.agent.publication.native import resolve_native_products
