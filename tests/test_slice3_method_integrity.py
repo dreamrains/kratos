@@ -6879,3 +6879,97 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
         extra_numerical_tool_calls=0,original_main_calls_preserved=main_calls,original_once_review_count=audit_count,
         final_actual_host_budget={'tool_calls':loop.context.turn_state.tool_calls,'max_tool_calls':loop.context.turn_state.budget.max_tool_calls},
         legacy_metadata_component=legacy)
+
+
+@pytest.mark.parametrize("format,fault",[("markdown",""),("html",""),("markdown","export"),("markdown","receipt"),("markdown","save"),("markdown","budget"),("markdown","python"),("markdown","queued")])
+def test_original_i02_normal_export_uses_current_display_author_and_preserves_all_effect_witnesses(engine,tmp_path,monkeypatch,format,fault,no_retired_intent_decision):
+    import io
+    from tests.test_trusted_publication_runtime import _NativeProductModel
+    from data_agent.agent.publication.native import operation_spec,resolve_operation_effect
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.tools import report
+    from data_agent.agent.loop import AgentLoop
+    _,cfg=engine;args={"title":"Current report","format":format,"include_charts":False,"reply_target":"current_answer"}
+    specs=[{"kind":"measurement","scope":{"datasets":["sales"],"metrics":["amount"],"quantity":"sum"}},{"kind":"operation","scope":{"operation":operation_spec("export_conversation",args)}}]
+    content="加载附件将其命名为sales；导出报告并完整分析：报告amount合计并自动导出本次已保存原答案，不能用此前会话代替。"
+    # The actual selected operation queues its effect. Producer declarations
+    # no longer create an implicit export obligation or an unrequested action.
+    actions=[('describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']})]
+    if fault=='python':actions.insert(0,('run_python',{'code':"result={'amount合计':float(get_dataset('sales')['amount'].sum())}",'inputs':['sales'],'outputs':[{'key':'amount合计','kind':'measurement'}]}))
+    # Author the current model-visible presentation contract separately from
+    # actual data availability and from the queued export's mechanical effect.
+    # A pending export is not a rejection of an already verified sum.
+    model=_NativeProductModel(content,'sales','export_conversation',args,[],actions,
+        product_filters=[{'kind':'claim','dataset':'sales','metric':'amount','statistic':'sum'}])
+    factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    manager=factory();app=create_app();app.config["agent_manager"]=manager;sid="original_i02_"+format+"_"+fault;observed=[]
+    original_export=report.export_assistant_reply
+    def export(*args,**kw):
+        saved=load_session(sid);msg=next(m for m in reversed(saved["messages"]) if m.get("answer_ref"));original=read_answer(sid,msg["answer_ref"])
+        observed.append({"reply_id":kw["reply_id"],"answer":original,"answer_file_hex":(cfg.sessions_resolved/sid/msg["answer_ref"]["path"]).read_bytes().hex()})
+        assert kw["reply_id"]==msg["reply_id"]
+        if fault=="export":raise OSError("frozen reply export failure")
+        return original_export(*args,**kw)
+    monkeypatch.setattr(report,"export_assistant_reply",export)
+    original_prepare=AgentLoop._prepare_analysis_turn;budget_witness=[];budget_origin=[]
+    def prepare(self,user_input):
+        result=original_prepare(self,user_input)
+        if fault=='budget':
+            from dataclasses import replace
+            turn=self.context.turn_state
+            assert turn.tool_calls==0
+            # Original start + describe + actual discovery + deferred export.
+            # This is the original I02 cap=4 negative, not original B06=200.
+            turn.budget=replace(turn.budget,max_tool_calls=4)
+            budget_origin.append((turn,turn.started_at))
+        return result
+    if fault=='budget':monkeypatch.setattr(AgentLoop,'_prepare_analysis_turn',prepare)
+
+    original_record=AgentLoop._record_turn_tool_result
+    def record(self,*a,**kw):
+        if fault=="receipt" and a[0]=="export_conversation" and a[3].startswith("post_commit_") and not a[4].get("error"):raise OSError("frozen receipt save failure")
+        result=original_record(self,*a,**kw)
+        if fault=="budget" and a[0]=="export_conversation" and a[4].get("status")=="deferred":
+            turn=self.context.turn_state
+            budget_witness.append((turn,turn.tool_calls,turn.budget.max_tool_calls,turn.started_at))
+        return result
+    monkeypatch.setattr(AgentLoop,"_record_turn_tool_result",record)
+    if fault=="save":monkeypatch.setattr("data_agent.session.history.commit_accepted_answer",lambda *a,**kw:(_ for _ in ()).throw(OSError("frozen original answer save failure")))
+    with app.test_client() as http:
+        ticket=http.post("/api/upload",data={"file":(io.BytesIO(b"amount\n10\n20\n30\n"),"sales.csv")},content_type="multipart/form-data").get_json();model.ticket=ticket
+        response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]});events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")];refreshed=http.get("/api/sessions/"+sid).get_json()
+    saved=load_session(sid);ends=[d for e,d in events if e=="turn_end"];owners=[m for m in saved["messages"] if m.get("answer_ref")];loop=manager.get(sid)
+    (tmp_path/"i02-normal.json").write_text(json.dumps({"format":format,"fault":fault,"events":events,"saved":saved,"refreshed":refreshed,"observed":observed,"state":loop.context.analysis_state.to_dict(),"Provider":0,"remote_MCP":0},ensure_ascii=False,indent=2),encoding="utf-8")
+    assert len(ends)==1 and ends[0]["status"]==("failed" if fault in {"export","receipt","save","budget"} else "completed"),events
+    if fault=="save":assert not owners and not observed;return
+    if fault=="budget":
+        assert len(budget_origin)==len(budget_witness)==1
+        turn,started_at=budget_origin[0]
+        assert budget_witness==[(turn,4,4,started_at)] and loop.context.turn_state is turn
+        assert turn.tool_calls==4 and turn.started_at==started_at and turn.budget.max_tool_calls==4
+        root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+        assert root['execution_authorization']['budget_selection']['max_tool_calls']==4
+        assert len(model.authorization_requests)==1
+        assert len(owners)==1 and not observed and any("Tool call budget reached" in f["details"]["error"] for r in loop.context.analysis_state.answer_requirements for f in r.get("source_binding",{}).get("operation_failures",{}).values()) and "Tool call budget reached" not in ends[0]["execution_notice"]
+        assert "60" in owners[0]["content"] and not list((cfg.sessions_resolved/sid/"reports").glob("*"))
+        return
+    assert len(owners)==1 and len(observed)==1 and observed[0]["answer"]==read_answer(sid,owners[0]["answer_ref"])
+    assert observed[0]["answer_file_hex"]==(cfg.sessions_resolved/sid/owners[0]["answer_ref"]["path"]).read_bytes().hex()
+    assert ends[0]["reply_id"]==owners[0]["reply_id"] and ends[0]["reply_content"]==owners[0]["content"] and "60" in owners[0]["content"]
+    with use_agent_context(loop.context):
+        effects=[resolve_operation_effect(session_id=sid,receipt_id=r["id"]) for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="export_conversation"]
+        effects=[e for e in effects if e]
+    if fault in {"export","receipt"}:assert not effects and not list((cfg.sessions_resolved/sid/"reports").glob("*")) and "原分析答案已保存" in ends[0]["execution_notice"]
+    else:
+        assert len(effects)==1 and effects[0]["details"]["source_reply"]["reply_id"]==owners[0]["reply_id"]
+        raw=(cfg.sessions_resolved.parent/effects[0]["object"]["name"]).read_text(encoding="utf-8");assert "60" in raw and "已导出" in ends[0]["execution_notice"]
+    app.config["agent_manager"]=factory()
+    with app.test_client() as http:cold=http.get("/api/sessions/"+sid).get_json();durable=http.get("/api/sessions/"+sid+"/run-state").get_json()
+    assert any(m.get("answer_ref")==owners[0]["answer_ref"] for m in cold["messages"]) and durable["status"]==ends[0]["status"]
+    expected=['start_analysis']+(['run_python'] if fault=='python' else [])+['describe_dataset','export_conversation']
+    assert [n for n in model.calls if n not in {'tool_search','load_data'}]==expected
+    assert len(loop.context.analysis_state.answer_requirements)==1 and not loop.context.analysis_state.answer_requirements[0].get('necessary_deliveries')
