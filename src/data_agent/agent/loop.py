@@ -3552,10 +3552,12 @@ class AgentLoop:
                                 *turn_state.discovered_tools, *(tool['name'] for tool in data.get('tools', [])),
                             ]))
             message = {"role": "tool", "tool_call_id": tc.id, "name": tc.name, "content": content}
+            public_result = result.to_web()
             if denial_proof:
                 message['permission_refusal'] = denial_proof
+                public_result['summary'] = '本次动作未获许可，未执行；继续处理原获准内容。'
             if failed:
-                message["public_summary"] = result.to_web()["summary"]
+                message["public_summary"] = public_result["summary"]
                 message["tool_issue"] = {"code": data.get("code") or data.get("error_type") or "execution_failed",
                     "phase": data.get("phase", "execution"), "fault_scope": data.get("fault_scope", "call"),
                     "recoverability": data.get("recoverability", "stop"),
@@ -3575,7 +3577,7 @@ class AgentLoop:
                 events.append({"type": "tool_issue", "tool_call_id": tc.id, "name": tc.name,
                                "issue": message["tool_issue"]})
             events.append({"type": "tool_result", "tool_call_id": tc.id, "name": tc.name,
-                "web": result.to_web(), "duration_ms": int((time.monotonic() - started) * 1000)})
+                "web": public_result, "duration_ms": int((time.monotonic() - started) * 1000)})
             if failed and data.get("recoverability", "stop") == "stop":
                 events.append({"type": "error", "code": data.get("code") or data.get("error_type"), "message": data.get("error", "工具执行未完成。")})
             if failed and data.get("recoverability") == "finalize" and not getattr(self, "_turn_budget_exhaustion", None):

@@ -24,11 +24,13 @@ def test_stable_closed_nonpermission_reaches_original_answer_without_execution(e
     proof = message['permission_refusal']
     assert proof['status'] == 'closed_nonpermission' and proof['tool_name'] == 'describe_dataset'
     assert message['tool_issue']['fault_scope'] == 'call' and message['tool_issue']['recoverability'] == 'correct_proposal'
+    assert '未获许可' in message['public_summary'] and '参数' not in message['public_summary']
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert answer['body'] == body and not answer['source_snapshot']['claims']
     assert answer['requirement_outcomes'][0]['status'] == 'answered'
     if streaming:
         assert not any(e['type'] in {'error', 'suspended'} for e in events)
+        assert '未获许可' in next(e['web']['summary'] for e in events if e['type'] == 'tool_result')
     assert loop.context.turn_state.tool_calls == 0
 
 
