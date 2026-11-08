@@ -389,44 +389,8 @@ def test_golden_savings_card_effect_evaluation(tmp_path):
     assert_final_boundary(result, ["limitation", "confidence"])
 
 
-@patch("data_agent.agent.intent._try_llm_classify", lambda *a, **k: None)
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", lambda *a, **k: None)
-def test_feature_effect_goal_selects_business_playbook_stack():
-    from data_agent.agent.intent import plan_turn_intent
-    from data_agent.agent.method_playbooks import select_playbooks
-
-    ctx = (
-        "- orders: 7206 rows x 8 cols, columns: user_id, payment, pay_time, user_type\n"
-        "- feature_orders: 71 rows x 5 cols, columns: user_id, product_name, price, pay_time"
-    )
-    user_input = "分析某个产品功能对用户付费行为的影响，包含收益、付费前后变化，并告诉我还能分析哪些维度"
-    intent = plan_turn_intent(user_input, ctx)
-
-    selection = select_playbooks(user_input, intent, dataset_profile=ctx)
-    ids = [selection.primary_playbook_id] + selection.supporting_playbook_ids
-
-    assert "product_feature_analysis" in ids or "effect_evaluation" in ids
-    assert "revenue_profitability" in ids
-    assert "user_behavior_analysis" in ids
 
 
-@patch("data_agent.agent.intent._try_llm_classify", lambda *a, **k: None)
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", lambda *a, **k: None)
-def test_marketing_campaign_goal_selects_business_playbook_stack():
-    from data_agent.agent.intent import plan_turn_intent
-    from data_agent.agent.method_playbooks import select_playbooks
-
-    ctx = "- campaign_orders: 5000 rows x 9 cols, columns: user_id, campaign_id, revenue, cost, order_time, channel, is_exposed"
-    user_input = "分析这次营销活动是否有效，包含收入、成本、用户行为变化，并给出还能继续分析的方向"
-    intent = plan_turn_intent(user_input, ctx)
-
-    selection = select_playbooks(user_input, intent, dataset_profile=ctx)
-    ids = [selection.primary_playbook_id] + selection.supporting_playbook_ids
-
-    assert "effect_evaluation" in ids
-    assert "revenue_profitability" in ids
-    assert "user_behavior_analysis" in ids
-    assert "growth_opportunity" in ids
 
 
 def test_golden_revenue_decline_attribution(tmp_path):
@@ -502,3 +466,72 @@ def test_campaign_method_templates_from_explicit_author_input(no_retired_intent_
     assert "revenue_profitability" in ids
     assert "user_behavior_analysis" in ids
     assert "growth_opportunity" in ids
+
+
+@patch("data_agent.agent.llm_playbook.select_playbook_llm",lambda *a,**kw: None)
+def assert_method_templates(case: ScenarioCase):
+    # Display-only library selection receives an explicit author input. The
+    # real AgentLoop below retains the original question and its own authority.
+    from tests.support.method_author_input import method_author_input
+    context = "\n".join(
+        f"- {name}: {len(df)} rows x {len(df.columns)} cols, columns: {', '.join(map(str, df.columns))}"
+        for name, df in case.datasets.items())
+    intent = method_author_input(has_data=bool(case.datasets))
+    if case.expected_playbook:
+        assert select_playbooks(case.user_input, intent, None, context).primary_playbook_id == case.expected_playbook
+
+
+def test_golden_savings_card_effect_evaluation_current_author(tmp_path,no_retired_intent_decision):
+    case = savings_card_case()
+    assert_method_templates(case)
+    result = run_scenario(case, tmp_path)
+
+    assert_state(result, has_requirement=True)
+    assert_task_workflow(result, min_tasks=1, node_types={"analysis"})
+    assert not result.state.pending_confirmations
+    assert not any(t.get("node_type")=="confirmation" for t in result.tasks)
+    assert_tool_trace(result, includes={"record_data_requirement", "task_create"})
+    assert {t.name for t in result.traces}<={'record_data_requirement','task_create','tool_search'}
+    assert not result.state.active_business_requirement_id and not result.state.analysis_plan
+    assert all(not t.get('dataset_inputs') and not t.get('analysis_plan_id') and not t.get('step_id') for t in result.tasks)
+    requirement_text = json.dumps(result.state.data_requirements, ensure_ascii=False).lower()
+    for term in ("control", "cost", "retention", "causal"):
+        assert term in requirement_text
+    assert_final_boundary(result, ["limitation", "confidence"])
+
+
+def test_golden_revenue_decline_attribution_current_author(tmp_path,no_retired_intent_decision):
+    case = revenue_decline_case()
+    assert_method_templates(case)
+    result = run_scenario(case, tmp_path)
+
+    assert_state(result, has_spec=True, min_evidence=1)
+    assert_legacy_spec_is_display_only(result)
+    assert_tool_trace(result, includes={"record_analysis_spec", "record_evidence_record"})
+    assert_evidence_contains(result, ["paid channel", "descriptive attribution"], confidence="medium")
+    task_text = json.dumps(result.state.analysis_spec, ensure_ascii=False).lower()
+    for term in ("compare", "decompose", "exclude"):
+        assert term in task_text
+    claims = result.answer["source_snapshot"]["claims"]
+    assert {c["label"]:c["value"] for c in claims if c["label"].startswith("revenue / paid")} == {
+        "revenue / paid：前期":1750, "revenue / paid：后期":1320,
+        "revenue / paid：差值":-430, "revenue / paid：相对变化":-24.57,
+    }
+    assert {c["value"] for c in claims if c["unit"]=="天" and c["basis_refs"][0]["result_path"][0] in {"period_a","period_b"}} == {59,61}
+    assert [c["value"] for c in claims if c["basis_refs"][0]["result_path"]==["combined","day_count"]] == [120]
+    assert "descriptive attribution" in result.final_text and "paid" in result.final_text
+    assert result.answer["audit_status"]=="reviewed"
+
+
+def test_golden_funnel_conversion_analysis_current_author(tmp_path,no_retired_intent_decision):
+    case = funnel_case()
+    assert_method_templates(case)
+    result = run_scenario(case, tmp_path)
+
+    assert_state(result, has_spec=True, min_evidence=1)
+    assert_legacy_spec_is_display_only(result)
+    assert_tool_trace(result, includes={"record_analysis_spec", "record_evidence_record"})
+    assert_evidence_contains(result, ["signup to trial", "aggregate"], confidence="medium")
+    task_text = json.dumps(result.state.analysis_spec, ensure_ascii=False).lower()
+    assert "analysis.funnel" in task_text
+    assert_final_boundary(result, ["limitation", "confidence"])

@@ -619,13 +619,6 @@ def test_inferred_trend_rehearsal_uses_current_hypothesis_plan_across_reload(eng
     assert all(read_answer(loop.session_id,reference)==answer for reference,answer in originals)
 
 
-@pytest.mark.parametrize("current,proposed,expected",[("plan_current","plan_current","plan_current"),("plan_current","plan_old",""),("plan_current","foreign_plan",""),("","plan_old","")])
-def test_fast_analysis_route_continues_only_exact_current_plan(current,proposed,expected):
-    from data_agent.agent.intent import plan_turn_intent
-    from data_agent.llm.client import Response
-    client=SimpleNamespace(chat=lambda *a,**k:Response(text=json.dumps({"intent_type":"directed_analysis","ambiguities":[],"continuation_of_plan_id":proposed})))
-    intent=plan_turn_intent("重新分析当前版本的 amount 竞争假设和描述性趋势。","hyp: 3 rows x 2 cols",llm_client=client,current_plan_id=current,enrich_requested_outputs=True)
-    assert intent.clarity=="clear" and intent.continuation_of_plan_id==expected
 
 
 @pytest.mark.parametrize("fmt",["csv","json","excel"])

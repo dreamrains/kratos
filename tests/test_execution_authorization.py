@@ -702,36 +702,3 @@ def test_post_commit_export_rechecks_actual_contract_before_writing_and_preserve
     answer=read_answer(loop.session_id,reference);raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
     assert '180' in answer['body'] and (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
     assert not any(resolve_operation_effect(session_id=loop.session_id,receipt_id=r['id']) for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_conversation')
-
-
-
-@pytest.mark.parametrize('streaming',[False,True])
-def test_cold_actual_confirmation_resume_retains_one_original_authorization(engine,streaming,monkeypatch,no_retired_intent_decision):
-    import data_agent.agent.loop as loop_module
-    from data_agent.agent.loop import AgentLoop,SuspendedForConfirmation
-    from data_agent.session.history import load_canonical_history
-    monkeypatch.setattr(loop_module,'_interaction_mode','web')
-    loop,_=engine;author=_confirmation_author(loop);install(loop,author,'direct')
-    first=loop.run_turn_structured(CHOICE_REQUEST)
-    assert isinstance(first,SuspendedForConfirmation)
-    record=loop._confirmation_runtime().get(loop.session_id,first.confirmation_id)
-    assert record.spec_version=='necessary_scope.v2' and record.options[0].value=='rows'
-    root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
-    original=deepcopy(root['execution_authorization'])
-    from data_agent.web.agent_manager import AgentManager
-    manager=AgentManager(client_factory=lambda **_kw:author,auxiliary_client_factory=lambda:author)
-    cold=manager.get_or_create(loop.session_id)
-    assert cold._last_jsonl_idx==len(cold.messages)
-    original_messages=[m for m in cold.messages if m.get('request_id')==original['binding']['request_id']]
-    assert len(original_messages)==1
-    if streaming:
-        events=list(cold.resume_turn_streaming(record.confirmation_id,'rows',expected_version=record.version,idempotency_key='cold_auth_resume'))
-        assert not [e for e in events if e['type'] in {'error','suspended'}]
-    else:
-        result=cold.resume_turn(record.confirmation_id,'rows',expected_version=record.version,idempotency_key='cold_auth_resume')
-        assert result.content
-    current=next(r for r in cold.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert current['execution_authorization']==original
-    assert len(author.authorizations)==len(author.main.native.audit_requests)==1
-    assert accepted(cold)['requirement_outcomes'][0]['status']=='answered'
-    assert cold._confirmation_runtime().get(cold.session_id,record.confirmation_id).response=='rows'

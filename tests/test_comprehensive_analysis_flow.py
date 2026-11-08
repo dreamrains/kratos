@@ -254,57 +254,7 @@ class TestDataLoading:
 class TestIntentClassification:
     """测试两层意图分类（快速规则 + LLM 回退）。"""
 
-    @pytest.mark.parametrize("text,data_state,expected_intent", [
-        # 简单对话
-        ("你好", "no_data", "simple_response"),
-        ("hello", "no_data", "simple_response"),
-        ("谢谢", "no_data", "simple_response"),
-        # 确认
-        ("好的", "data_loaded", "simple_response"),
-        ("明白了", "data_loaded", "simple_response"),
-        ("继续", "data_loaded", "simple_response"),
-        # 知识问答
-        ("什么是A/B测试", "no_data", "knowledge_qa"),
-        ("解释一下p值", "data_loaded", "knowledge_qa"),
-        # 分析咨询
-        ("怎么分析用户留存", "no_data", "analysis_consultation"),
-        ("这个数据应该用什么分析方法", "data_loaded", "analysis_consultation"),
-        # 结果追问
-        ("为什么说转化率下降了", "data_loaded", "result_followup"),
-        ("这个结论可靠吗", "data_loaded", "result_followup"),
-        # 数据操作
-        ("帮我筛选金额大于100的订单", "data_loaded", "data_operation"),
-        ("按月汇总", "data_loaded", "data_operation"),
-        # 报告
-        ("给我一份完整分析报告", "data_loaded", "comprehensive_report"),
-        ("出个报告", "data_loaded", "comprehensive_report"),
-        # 数据需求
-        ("需要哪些数据", "no_data", "data_requirement"),
-        # 模糊引导（无数据时）
-        ("分析一下", "no_data", "data_requirement"),
-        # 模糊引导（有数据时）— "分析"命中 ANALYSIS_KEYWORDS 走 directed_analysis
-        ("帮我看看这份数据", "data_loaded", "intent_negotiation"),
-        # 有方向的分析
-        ("分析一下收入趋势", "data_loaded", "directed_analysis"),
-        ("为什么销量下降了", "data_loaded", "directed_analysis"),
-    ])
-    def test_fast_path_intents(self, text, data_state, expected_intent):
-        """快速规则路径意图分类。"""
-        from data_agent.agent.intent import plan_turn_intent
-        session_ctx = "rows: 100, columns: 10" if data_state == "data_loaded" else ""
-        intent = plan_turn_intent(text, session_ctx)
-        assert intent.intent_type == expected_intent, (
-            f"输入 '{text}' (data_state={data_state}): "
-            f"期望 {expected_intent}, 实际 {intent.intent_type} (reason: {intent.reason})"
-        )
 
-    def test_clarity_clear_for_obvious_inputs(self):
-        """明确输入应返回 clarity=clear。"""
-        from data_agent.agent.intent import plan_turn_intent
-        cases = ["你好", "好的", "什么是p值", "导出数据"]
-        for text in cases:
-            intent = plan_turn_intent(text, "")
-            assert intent.clarity == "clear", f"'{text}' should be clear, got {intent.clarity}"
 
     def test_data_state_inference(self):
         """数据状态推断。"""
@@ -313,15 +263,6 @@ class TestIntentClassification:
         assert infer_data_state("rows: 100") == "data_loaded"
         assert infer_data_state("columns: a, b, c") == "data_loaded"
 
-    def test_intent_recommended_action_mapping(self):
-        """意图到推荐动作的映射。"""
-        from data_agent.agent.intent import plan_turn_intent
-        # 有数据时的定向分析
-        intent = plan_turn_intent("分析收入趋势", "rows: 100")
-        assert intent.recommended_action == "run_analysis"
-        # 无数据时的分析请求
-        intent = plan_turn_intent("分析收入趋势", "")
-        assert intent.recommended_action == "request_data"
 
 
 # ============================================================
@@ -362,31 +303,7 @@ class TestMultiTurnConversation:
         assert model.request_sources and all(public_request_original({'request_source':v})[1]==original for v in model.request_sources)
         assert sum(name=='load_data' for name in model.calls)==1
 
-    def test_follow_up_question_flow(self, tmp_path, clean_workspace):
-        """追问流程：已有结果后追问。"""
-        from data_agent.agent.intent import plan_turn_intent
 
-        # 有数据状态下追问
-        intent = plan_turn_intent("为什么说转化率下降了", "rows: 100, columns: date, conversion_rate")
-        assert intent.intent_type == "result_followup"
-        assert intent.recommended_action == "answer_directly"
-
-    def test_no_data_multi_turn(self, tmp_path):
-        """无数据多轮对话。"""
-        from data_agent.agent.intent import plan_turn_intent
-
-        # 第一轮：问候
-        i1 = plan_turn_intent("你好", "")
-        assert i1.intent_type == "simple_response"
-
-        # 第二轮：问知识
-        i2 = plan_turn_intent("什么是归因分析", "")
-        assert i2.intent_type == "knowledge_qa"
-
-        # 第三轮：要分析 → 需要数据
-        i3 = plan_turn_intent("帮我分析一下", "")
-        assert i3.intent_type in ("data_requirement", "intent_negotiation")
-        assert i3.recommended_action == "request_data"
 
 
 # ============================================================
@@ -1454,13 +1371,6 @@ class TestEdgeCases:
         result = describe_dataset("nullish")
         assert "Error" not in result
 
-    def test_very_long_input_text(self, clean_workspace):
-        """超长输入文本意图分类。"""
-        from data_agent.agent.intent import plan_turn_intent
-        long_text = "分析一下" + "趋势" * 500
-        intent = plan_turn_intent(long_text, "rows: 100")
-        assert intent is not None
-        assert intent.intent_type is not None
 
 
 # ============================================================

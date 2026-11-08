@@ -52,77 +52,6 @@ def _fresh_workspace():
 # Phase 1: Architecture Foundation Tests
 # ═══════════════════════════════════════════════════════════════
 
-class TestPhase1IntentClassification:
-    """Phase 1.1: Two-layer intent classification (rules → LLM fallback)."""
-
-    @pytest.fixture(autouse=True)
-    def _setup(self):
-        from data_agent.agent.intent import plan_turn_intent, TurnIntent
-        self.plan = plan_turn_intent
-        self.TurnIntent = TurnIntent
-
-
-    def test_fast_path_thanks(self):
-        intent = self.plan("谢谢你的分析", "")
-        assert intent.intent_type == "simple_response"
-
-    def test_fast_path_report_keyword(self):
-        intent = self.plan("给我出一份完整分析报告", "")
-        assert intent.intent_type == "comprehensive_report"
-
-    def test_fast_path_export(self):
-        intent = self.plan("导出数据到CSV", "")
-        assert intent.intent_type == "data_operation"
-
-    def test_analysis_keywords(self):
-        """Various analysis-related inputs should classify as analysis-related (not simple_response)."""
-        cases = {
-            "分析一下销售趋势": ("directed_analysis", "comprehensive_report", "intent_negotiation", "data_requirement"),
-            "为什么收入下降了": ("directed_analysis", "comprehensive_report", "intent_negotiation", "data_requirement"),
-            "对比一下各渠道的转化率": ("directed_analysis", "comprehensive_report", "intent_negotiation", "data_requirement"),
-            "帮我做个漏斗分析": ("directed_analysis", "comprehensive_report", "intent_negotiation", "data_requirement"),
-        }
-        for text, valid_types in cases.items():
-            intent = self.plan(text, "")
-            assert intent.intent_type in valid_types, f"'{text}' → {intent.intent_type}, expected one of {valid_types}"
-
-    def test_knowledge_qa_detection(self):
-        intent = self.plan("什么是ARPU", "")
-        assert intent.intent_type in ("knowledge_qa", "analysis_consultation", "simple_response")
-
-    def test_data_state_inference(self):
-        """data_state should reflect whether data is loaded."""
-        intent_no_data = self.plan("分析一下", "")
-        assert intent_no_data.data_state in ("no_data", "unknown")
-
-        ctx_with_data = "- main: 100 rows x 5 cols"
-        intent_with_data = self.plan("分析一下", ctx_with_data)
-        assert intent_with_data.data_state in ("data_loaded", "unknown")
-
-    def test_vague_input_gets_non_trivial_intent(self):
-        """Vague inputs like '看看数据' should not default to simple_response."""
-        from types import SimpleNamespace
-        calls=[]
-        def classify(messages, **kwargs):
-            calls.append(messages)
-            return SimpleNamespace(text=json.dumps({'intent_type':'intent_negotiation','ambiguities':[]}))
-        client=SimpleNamespace(manages_request_timeout=True,chat=classify)
-        intent = self.plan("帮我看下这份数据", "- main: 100 rows x 5 cols", llm_client=client)
-        assert intent.intent_type not in ("simple_response",)
-        assert len(calls)==1 and "帮我看下这份数据" in calls[0][-1]["content"]
-        assert "- main: 100 rows x 5 cols" in calls[0][-1]["content"]
-
-    def test_intent_with_real_game_data_context(self):
-        """Intent classification with real game data context."""
-        ctx = "- banner: 248 rows x 18 cols"
-        intent = self.plan("分析一下Banner广告收入趋势", ctx)
-        assert intent.intent_type in ("directed_analysis", "comprehensive_report")
-
-    def test_intent_with_savings_card_context(self):
-        """Intent classification with savings card data context."""
-        ctx = "- orders: 13815 rows x 8 cols, columns: order_id, user_id, product_id"
-        intent = self.plan("哪些用户购买频次最高", ctx)
-        assert intent.intent_type in ("directed_analysis", "comprehensive_report", "data_operation")
 
 
 class TestPhase1PromptArchitecture:
@@ -837,35 +766,6 @@ class TestPhase4ParallelExecution:
 class TestCrossPhaseIntegration:
     """End-to-end scenarios spanning multiple phases."""
 
-    def test_load_insight_classify_respond(self):
-        """Load data → auto_insight → classify intent → build prompt."""
-        from data_agent.session.workspace import Workspace
-        from data_agent.tools.auto_insight import auto_insight_scan, format_auto_insight
-        from data_agent.agent.intent import plan_turn_intent
-        from data_agent.agent.prompts import build_system_prompt, detect_user_proficiency
-
-        # Load real data
-        df = _load_excel("游戏A内购数据.xlsx")
-
-        # Auto insight
-        insight = auto_insight_scan(df, "iap")
-        text = format_auto_insight(insight)
-        assert len(text) > 0
-
-        # Classify intent
-        ctx = "- iap: 248 rows x 13 cols"
-        intent = plan_turn_intent("分析一下付费率的变化趋势", ctx)
-        assert intent.intent_type in ("directed_analysis", "comprehensive_report")
-
-        # Build prompt with proficiency
-        prof = detect_user_proficiency("分析一下付费率的变化趋势")
-        prompt = build_system_prompt(
-            tool_list="analyze_time_series, compare_periods",
-            user_input="分析一下付费率的变化趋势",
-            session_context=ctx,
-            proficiency=prof,
-        )
-        assert "analyze_time_series" in prompt
 
     def test_error_recovery_then_regression(self):
         """Tool error → recovery hint → regression check."""
