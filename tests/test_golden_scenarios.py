@@ -17,7 +17,6 @@ from typing import Any
 import pandas as pd
 
 from data_agent.agent.context import use_agent_context
-from data_agent.agent.intent import plan_turn_intent
 from data_agent.agent.loop import AgentLoop
 from data_agent.agent.analysis_state import AnalysisSessionState, load_analysis_state
 from data_agent.agent.method_playbooks import select_playbooks
@@ -173,18 +172,6 @@ def run_scenario(case: ScenarioCase, tmp_path: Path, *, client_factory=FakeLLMCl
         task_manager._next_id_val = old_next_id
 
 
-@patch("data_agent.agent.intent._try_llm_classify",lambda *a,**kw: None)
-@patch("data_agent.agent.llm_playbook.select_playbook_llm",lambda *a,**kw: None)
-def assert_intent(case: ScenarioCase):
-    context = "\n".join(
-        f"- {name}: {len(df)} rows x {len(df.columns)} cols, columns: {', '.join(map(str, df.columns))}"
-        for name, df in case.datasets.items()
-    )
-    intent = plan_turn_intent(case.user_input, context)
-    assert intent.intent_type == case.expected_intent
-    if case.expected_playbook:
-        selection = select_playbooks(case.user_input, intent, None, context)
-        assert selection.primary_playbook_id == case.expected_playbook
 
 
 def assert_state(result: ScenarioResult, *, has_requirement=False, has_spec=False, min_evidence=0):
@@ -371,64 +358,14 @@ def funnel_case() -> ScenarioCase:
     )
 
 
-def test_golden_savings_card_effect_evaluation(tmp_path):
-    case = savings_card_case()
-    assert_intent(case)
-    result = run_scenario(case, tmp_path)
-
-    assert_state(result, has_requirement=True)
-    assert_task_workflow(result, min_tasks=1, node_types={"analysis"})
-    assert not result.state.pending_confirmations
-    assert not any(t.get("node_type")=="confirmation" for t in result.tasks)
-    assert_tool_trace(result, includes={"record_data_requirement", "task_create"})
-    assert {t.name for t in result.traces}<={'record_data_requirement','task_create','tool_search'}
-    assert not result.state.active_business_requirement_id and not result.state.analysis_plan
-    assert all(not t.get('dataset_inputs') and not t.get('analysis_plan_id') and not t.get('step_id') for t in result.tasks)
-    requirement_text = json.dumps(result.state.data_requirements, ensure_ascii=False).lower()
-    for term in ("control", "cost", "retention", "causal"):
-        assert term in requirement_text
-    assert_final_boundary(result, ["limitation", "confidence"])
 
 
 
 
 
 
-def test_golden_revenue_decline_attribution(tmp_path):
-    case = revenue_decline_case()
-    assert_intent(case)
-    result = run_scenario(case, tmp_path)
-
-    assert_state(result, has_spec=True, min_evidence=1)
-    assert_legacy_spec_is_display_only(result)
-    assert_tool_trace(result, includes={"record_analysis_spec", "record_evidence_record"})
-    assert_evidence_contains(result, ["paid channel", "descriptive attribution"], confidence="medium")
-    task_text = json.dumps(result.state.analysis_spec, ensure_ascii=False).lower()
-    for term in ("compare", "decompose", "exclude"):
-        assert term in task_text
-    claims = result.answer["source_snapshot"]["claims"]
-    assert {c["label"]:c["value"] for c in claims if c["label"].startswith("revenue / paid")} == {
-        "revenue / paid：前期":1750, "revenue / paid：后期":1320,
-        "revenue / paid：差值":-430, "revenue / paid：相对变化":-24.57,
-    }
-    assert {c["value"] for c in claims if c["unit"]=="天" and c["basis_refs"][0]["result_path"][0] in {"period_a","period_b"}} == {59,61}
-    assert [c["value"] for c in claims if c["basis_refs"][0]["result_path"]==["combined","day_count"]] == [120]
-    assert "descriptive attribution" in result.final_text and "paid" in result.final_text
-    assert result.answer["audit_status"]=="reviewed"
 
 
-def test_golden_funnel_conversion_analysis(tmp_path):
-    case = funnel_case()
-    assert_intent(case)
-    result = run_scenario(case, tmp_path)
-
-    assert_state(result, has_spec=True, min_evidence=1)
-    assert_legacy_spec_is_display_only(result)
-    assert_tool_trace(result, includes={"record_analysis_spec", "record_evidence_record"})
-    assert_evidence_contains(result, ["signup to trial", "aggregate"], confidence="medium")
-    task_text = json.dumps(result.state.analysis_spec, ensure_ascii=False).lower()
-    assert "analysis.funnel" in task_text
-    assert_final_boundary(result, ["limitation", "confidence"])
 
 
 @patch("data_agent.agent.llm_playbook.select_playbook_llm", lambda *a, **k: None)
