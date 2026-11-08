@@ -6,7 +6,10 @@ from data_agent.agent.compact import micro_compact
 
 
 def _tool_message(tool_call_id: str, content: str) -> dict:
-    return {"role": "tool", "tool_call_id": tool_call_id, "content": content}
+    # These persistence/collision witnesses represent already supplied results;
+    # unseen legal batches have an independent normal-delivery witness.
+    return {"role": "tool", "tool_call_id": tool_call_id, "content": content,
+            '_provided_content_sha256': hashlib.sha256(content.encode('utf-8')).hexdigest()}
 
 
 def _recent_filler(index: int) -> dict:

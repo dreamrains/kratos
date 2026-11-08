@@ -49,10 +49,10 @@ class ContentOnlyContinuation(_NativeProductModel):
             view=self.main_views[-1]
             slot = original_completion_slot(view)
             messages=kwargs.get('messages',args[0] if args else None)
-            response,original=read_selected_answer(self,messages,view,slot,kwargs.get('tools'))
+            response,original=read_selected_answer(self,messages,view,slot,kwargs.get('tools'),source_view=True)
             if response:return response
             assert any(c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount' and c['value']==180
-                       for c in original['source_snapshot']['claims'])
+                       for c in original['claims'])
             self.read_original=original
         response = super().chat(*args, **kwargs)
         for call in response.tool_calls:
@@ -63,8 +63,8 @@ class ContentOnlyContinuation(_NativeProductModel):
                 prose=content[0]['text']
                 if '180' in prose:
                     view=self.main_views[-1]
-                    ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
-                        and row.get('target',{}).get('statistic')=='sum' and row['target'].get('metric')=='amount'}
+                    ids={row['id'] for row in self.read_original['claims']
+                        if row.get('target',{}).get('statistic')=='sum' and row['target'].get('metric')=='amount'}
                     ref,=[ref for ref,row in view['answer_references'].items() if row.get('claim_id') in ids and row.get('path')==[]]
                     assert view['answer_references'][ref]['value']==180
                     before,after=prose.split('180')
@@ -72,8 +72,8 @@ class ContentOnlyContinuation(_NativeProductModel):
                     if self.deliver_median:
                         # Select the actual original median field, separately
                         # from same-valued mean and every optional statistic.
-                        median_ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
-                            and row.get('target',{}).get('statistic')=='50%' and row['target'].get('metric')=='amount'}
+                        median_ids={row['id'] for row in self.read_original['claims']
+                            if row.get('target',{}).get('statistic')=='50%' and row['target'].get('metric')=='amount'}
                         median_ref,=[key for key,row in view['answer_references'].items() if row.get('claim_id') in median_ids and row.get('path')==[]]
                         assert view['answer_references'][median_ref]['value']==15
                         prefix,suffix=after.split('15')
@@ -310,18 +310,17 @@ class ExactContinuationRewrite(_NativeProductModel):
         view = json.loads(system.split(marker,1)[1])
         slots = [slot for slot, aid in view['answer_slots'].items() if aid == self.answer['answer_id']]
         assert len(slots) == 1
-        # The scalar's source is the exact original completion anchor, not the
-        # later presentation object that includes prior file-read products.
-        anchor_slot = original_completion_slot(view)
-        response, original = read_selected_answer(self, messages, view, anchor_slot, tools, page_batch=48)
+        # Read the exact selected presentation through its complete public view;
+        # the host owns its original completion anchor and private proof graph.
+        response, original = read_selected_answer(self, messages, view, slots[0], tools, page_batch=48, source_view=True)
         if response:
             return response
-        sum_ids = {row['id'] for row in original['source_snapshot']['claims']
+        sum_ids = {row['id'] for row in original['claims']
                    if row['target'].get('statistic') == 'sum' and row['target'].get('metric') == 'amount'}
         ref, = [key for key, row in view['answer_references'].items()
                 if row.get('claim_id') in sum_ids and row.get('path') == []]
         assert view['answer_references'][ref]['value'] == 180
-        text = self.answer['body']  # Finite authored original prose, never proof authority.
+        text = original['body']  # actual complete public source, not the fixture's private body
         assert text.count('180') == 1
         start = text.index('180')
         return Response(tool_calls=[ToolCall('rewrite_exact_continuation','rewrite_answer',{

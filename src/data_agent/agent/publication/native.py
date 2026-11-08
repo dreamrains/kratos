@@ -905,6 +905,8 @@ def resolve_native_products(*,session_id,receipt_id,result_paths=()):
     def add(path,value,label,unit=None,scope="",derivation=None):
         facts.append(_claim(receipt,binding,path,value,label,unit,scope,derivation=derivation))
     if receipt["tool_name"] in {"read_file","list_files"}:
+        if receipt['tool_name'] == 'read_file' and receipt['arguments'].get('view') == 'accepted_answer':
+            return [], []  # source handoff never becomes an extra analysis result
         fb=binding["file_binding"]
         key="content" if receipt["tool_name"]=="read_file" else "entries"
         add([key],result[key],"文件原文片段" if key=="content" else "文件目录快照")

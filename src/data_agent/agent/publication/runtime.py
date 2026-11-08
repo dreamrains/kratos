@@ -791,9 +791,12 @@ def _legacy_hypothesis_pending(loop, requirements, gaps, history):
     return result
 
 
-def snapshot_for_turn(loop, *, consultation_only=False):
+def snapshot_for_turn(loop, *, consultation_only=False, _save=True):
     state=loop.context.analysis_state
     if consultation_only:
+        loop._publication_read_sources = []
+        loop._publication_source_catalog = {}
+        loop._publication_complete_read_paths = set()
         from .turns import current_request_root
         history = load_canonical_history(loop.session_id)
         root = current_request_root(state, history.messages)
@@ -810,7 +813,8 @@ def snapshot_for_turn(loop, *, consultation_only=False):
                 'claim_ids':[], 'artifact_ids':[], 'open_purposes':['knowledge'], 'withdrawn':False,
                 'gap':getattr(loop, '_consultation_gap', None)}],
             claims=[], artifacts=[], data_identities={})
-    loop._auto_save()
+    if _save:
+        loop._auto_save()
     history=load_canonical_history(loop.session_id)
     from .requirements import load_confirmed_scope_requirements
     effective_requirements=load_confirmed_scope_requirements(state,history)
@@ -1078,6 +1082,25 @@ def snapshot_for_turn(loop, *, consultation_only=False):
     for req in projected:
         if req['id'] in prior_deliveries:
             req['prior_delivery'] = prior_deliveries[req['id']]
+    # Explicit old-answer reads provide expression context, never new business
+    # products, required scope or a completion vote. The terminal frame repeats
+    # the full selected-baseline freshness fence before accepting these refs.
+    from .answer_source import source_context
+    read_sources, source_products, source_catalog, read_paths = source_context(loop, last_request, canonical_products)
+    loop._publication_read_sources = read_sources
+    loop._publication_source_catalog = source_catalog
+    loop._publication_complete_read_paths = read_paths
+    known_claims = {c['id']: c for c in claims}
+    for cid, claim in source_products['claim'].items():
+        if cid in known_claims and known_claims[cid] != claim:
+            raise ContractError('answer_source_conflict', '当前与原答数量视图冲突。')
+        if cid not in known_claims:
+            claims.append(claim)
+        identities.update({n: i for p in claim['basis_refs'] for n, i in p['data_identities'].items()})
+    for req in projected:
+        if req.get('request_root') and req['source_turn'] == last_request and source_products['claim']:
+            req['context_claim_ids'] = list(dict.fromkeys(req.get('context_claim_ids', req['claim_ids'])
+                                                       + list(source_products['claim'])))
     snapshot=HostSnapshot.freeze(session_id=loop.session_id,turn_id=getattr(loop,"_publication_turn_id","turn"),
         history_revision=history.revision,requirement_revision=state.requirement_revision,mode=mode,
         requirements=projected,claims=claims,artifacts=artifacts,effects=effects,data_identities=identities,
@@ -1230,7 +1253,10 @@ def publication_prompt(loop, *, base_prompt=""):
     context = model_publication_context(snapshot, loop.context.analysis_state, request_id=source['request_id'],
                                         budget=policy.input_allowance, measure=measure,
                                         soft_budget=cfg.publication_soft_tokens, product_gaps=loop._publication_runtime[3],
-                                        reusable_answers=baselines)
+                                        reusable_answers=baselines,
+                                        source_claim_ids={row['claim_id'] for row in getattr(loop, '_publication_source_catalog', {}).values()
+                                                          if row.get('claim_id')},
+                                        read_paths=getattr(loop, '_publication_complete_read_paths', ()))
     loop._publication_model_view_issue = context.get("model_view_issue")
     context.pop("snapshot_digest", None)
     original_snapshot = snapshot.as_dict()
@@ -1250,7 +1276,7 @@ def publication_prompt(loop, *, base_prompt=""):
     from .products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in loop._tools_for_current_round()})
     context["reusable_products"] = []
-    context['reusable_answer_policy'] = '旧答仅提供准确身份、原问和完成状态；不重新铺开旧正文或事实。改写新增文字前先读取需要的原正文；rewrite_answer选择source_answer后宿主核定完整原对象。本轮确需旧细节时先以answer_details或deferred_details的路径与摘要read_file。未读值不可猜测，已完成义务无需重算。'
+    context['reusable_answer_policy'] = '旧答先提供准确身份、原问和完成状态。改写前用read_file显式view=accepted_answer、source_answer本次槽、scope及answer_details准确路径/SHA，完整读取公开来源视图；宿主核完整私有原件与证明，再在本轮answer_references提供原量值。部分页不授完整读取权，旧槽不能跨轮使用。默认raw仍可精确读原文件。未读值不可猜测，已完成义务无需重算。'
     if carried:
         context['prior_deliveries'] = {
             rid: {'answer_id': row['answer_id'],
@@ -1302,12 +1328,17 @@ def publication_prompt(loop, *, base_prompt=""):
             eligible[kind].update(ref for ref in req.get(key, []) + req.get('product_'+key, [])
                 if kind == 'effect' or 'display_product_refs' not in req or ref in req['display_product_refs'])
     from .continuation_view import deferred_completed_refs
-    deferred = deferred_completed_refs(original_snapshot, loop.context.analysis_state, source['request_id'], baselines)
+    deferred = deferred_completed_refs(original_snapshot, loop.context.analysis_state, source['request_id'], baselines,
+                                       read_paths=getattr(loop, '_publication_complete_read_paths', ()))
+    deferred['claim'].difference_update(row['claim_id'] for row in getattr(loop, '_publication_source_catalog', {}).values()
+                                        if row.get('claim_id'))
     for kind in eligible:
         eligible[kind].difference_update(deferred[kind])
     context['answer_details'] = {'answer_'+str(i): {'path':baseline_views[b['answer_id']]['answer_ref']['path'],
-        'expected_sha256':baseline_views[b['answer_id']]['answer_ref']['sha256'].removeprefix('sha256:')}
+        'expected_sha256':baseline_views[b['answer_id']]['answer_ref']['sha256'].removeprefix('sha256:'),
+        'source_view': {'view': 'accepted_answer', 'source_answer': 'answer_'+str(i), 'scopes': ['turn', 'session']}}
         for i,b in enumerate(baselines)}
+    context['read_answer_sources'] = deepcopy(getattr(loop, '_publication_read_sources', []))
     context['product_slots'] = {}
     from .contracts import claim_is_result_product, public_claim_target
     for kind in eligible:
@@ -1342,6 +1373,13 @@ def publication_prompt(loop, *, base_prompt=""):
     reference_catalog = build_reference_catalog([p for cid,p in available['claim'].items() if cid in reference_claim_ids],
         product_slots=context['product_slots'], requirements=[owner],
         rule_context=getattr(loop, '_effective_rule_context', {}))
+    # Source-specific operands are restricted to saved rendered products/paths;
+    # a supporting claim does not expose every unrendered leaf in its receipt.
+    source_catalog = getattr(loop, '_publication_source_catalog', {})
+    source_ids = {r['claim_id'] for r in source_catalog.values() if r.get('claim_id')}
+    reference_catalog = {ref: row for ref, row in reference_catalog.items()
+                         if row.get('claim_id') not in source_ids or ref in source_catalog}
+    reference_catalog.update(source_catalog)
     operands = terminal_reference_catalog(reference_catalog)
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
@@ -1415,6 +1453,7 @@ def publication_prompt(loop, *, base_prompt=""):
     loop._publication_model_view_issue=context.get('model_view_issue')
     loop._publication_request_view = context
     loop._publication_terminal_products = {**available, 'baseline_views': baseline_views,
+        'read_sources': deepcopy(getattr(loop, '_publication_read_sources', [])),
         'terminal_references': {slot: {'ref': ref, 'operand': reference_catalog[ref]}
                                 for slot, ref in operand_slots.items()
                                 if slot in context['answer_references']}}
@@ -1431,7 +1470,7 @@ def _share_slot_claim_metadata(context):
     }
 
 
-def model_publication_context(snapshot, state, *, budget,product_gaps=(),measure=None,soft_budget=None,request_id=None,reusable_answers=None):
+def model_publication_context(snapshot, state, *, budget,product_gaps=(),measure=None,soft_budget=None,request_id=None,reusable_answers=None,source_claim_ids=(),read_paths=()):
     """Project the same immutable authority; proofs never occupy model slots.
 
     Necessary products and explanation context keep complete values and limits.
@@ -1461,7 +1500,8 @@ def model_publication_context(snapshot, state, *, budget,product_gaps=(),measure
             reusable[row["id"]]=ids
             visible.update(row["claim_ids"])
     from .continuation_view import answer_summary, deferred_completed_refs
-    completed_detail = deferred_completed_refs(host, state, request_id, reusable_answers or [])
+    completed_detail = deferred_completed_refs(host, state, request_id, reusable_answers or [], read_paths=read_paths)
+    completed_detail['claim'].difference_update(source_claim_ids)
     visible.difference_update(completed_detail['claim'])
     deferred = [c for c in host["claims"] if c["id"] not in visible]
     view_host = deepcopy(host)
@@ -1951,7 +1991,15 @@ def _commit(loop,assistant_msg,final_text):
         loop._last_jsonl_idx=len(loop.messages)
         return None
     except Exception as exc:
-        return "最终回答未能可靠保存，未发布成功结果："+type(exc).__name__+"。"
+        # Preserve the first real fence failure, without embedding a traceback
+        # into public prose or replacing it with the generic exception class.
+        code = getattr(exc, 'code', type(exc).__name__)
+        try:
+            _archive_candidate(loop, locals().get('snapshot'), encode(answer),
+                [{'code': code, 'reason': str(exc)}], diagnostic={'stage': 'commit'})
+        except (ValueError, OSError, TypeError, KeyError):
+            pass
+        return "最终回答未能可靠保存，未发布成功结果："+code+"。"
 
 
 def export_current_answer_deliveries(loop, _require_permission=_require_execution_permission):

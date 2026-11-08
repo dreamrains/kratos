@@ -182,6 +182,10 @@ def micro_compact(session_id: str, messages: list[dict]) -> None:
 
     for _, msg in tool_blocks[:-KEEP_RECENT]:
         content = msg.get("content", "")
+        # Never replace a result before its first actual, closed main request.
+        # Unknown legacy delivery remains conservatively uncompressed here.
+        if msg.get('_provided_content_sha256') != hashlib.sha256(str(content).encode('utf-8')).hexdigest():
+            continue
         if not isinstance(content, str) or len(content) <= 120:
             continue
         if content.startswith(_COMPACTED_MARKER):

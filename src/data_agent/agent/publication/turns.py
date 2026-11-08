@@ -254,7 +254,7 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
     limit = getattr(getattr(turn, 'budget', None), 'max_elapsed_seconds', None)
     if limit is not None and turn.elapsed_seconds >= limit:
         return  # Existing publisher retains facts with no new author allowance.
-    frame.validate(loop)
+    _validate_terminal_origin(loop, frame)
     from .contracts import digest
     parts = list(dict.fromkeys(issue['part_id'] for issue in issues))
     frozen = {key: getattr(frame, key) for key in
@@ -771,6 +771,14 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     if tool.name in {'record_evidence_record','propose_hypotheses'} and current_business_owner(loop) is None:
         raise ContractError('business_binding_required', '注解或候选须属于本次已明确选择的真实业务；不能从工具错误创建业务。',
                             fault_scope='call', recoverability='correct_proposal')
+    if tool.name == 'read_file' and arguments.get('view') == 'accepted_answer':
+        from .answer_source import qualify_read
+        qualify_read(loop, frame, arguments, fresh=True)
+        root = ensure_request_root(loop)
+        # Exact expression-source access belongs to the current canonical
+        # request, never to the previous calculation's active execution cursor.
+        return {'requirement_ids': [root['id']], 'required_delivery_ids': [],
+                'execution_deliveries': [], 'input_data_identities': {}}
     if tool.declare is None:
         return False
     declarations = tool.declare(loop.context, arguments)
@@ -966,7 +974,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     return True
 
 
-def accept_rewrite(loop, frame, arguments):
+def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
     """Fresh qualify first, then apply one staged original-owner transition."""
     from data_agent.agent.intent import TurnIntent
     from data_agent.session.history import load_canonical_history
@@ -979,6 +987,10 @@ def accept_rewrite(loop, frame, arguments):
         frame.validate(loop)
         state = loop.context.analysis_state
         baseline, products = frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
+        import json
+        if not any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
+                   for source in json.loads(frame.products_json).get('read_sources', [])):
+            raise ContractError('answer_source_read_required', '改写前须完整读取所选准确原答及对应范围，部分页或其他原答不能代替。')
         roots = [r for r in state.answer_requirements if r['id'] in baseline['source_requirement_ids']
                  and r.get('lifecycle_status') == 'active' and (r.get('request_root') or r['semantic_kind'] == 'result')]
         if not roots:
@@ -1008,10 +1020,15 @@ def accept_rewrite(loop, frame, arguments):
         frame.validate(loop)
         old_requirements, old_revision, old_updated = state.answer_requirements, state.requirement_revision, state.updated_at
         try:
-            with rollback_atomic_writes():
+            if defer_commit:
                 state.answer_requirements = staged.answer_requirements
                 state.requirement_revision = staged.requirement_revision
-                state.save()
+                loop._terminal_rewrite_staged = True
+            else:
+                with rollback_atomic_writes():
+                    state.answer_requirements = staged.answer_requirements
+                    state.requirement_revision = staged.requirement_revision
+                    state.save()
         except BaseException:
             state.answer_requirements, state.requirement_revision, state.updated_at = old_requirements, old_revision, old_updated
             raise
@@ -1023,6 +1040,101 @@ def accept_rewrite(loop, frame, arguments):
 
 
 def prepare_terminal_draft(loop, response):
+    with loop._tool_lock:
+        return _prepare_terminal_transition(loop, response)
+
+
+def _prepare_terminal_transition(loop, response):
+    """Keep source/style transitions atomic with complete local admission."""
+    from data_agent.utils.atomic_files import rollback_atomic_writes
+    state = loop.context.analysis_state
+    before = deepcopy(state.__dict__)
+    context_before = {key: deepcopy(getattr(loop.context, key)) for key in
+                      ('turn_requirement_ids', 'turn_intent', 'requirement_revision')}
+    last_index = loop._last_jsonl_idx
+    runtime = getattr(loop, '_publication_runtime', None)
+    loop._terminal_rewrite_staged = False
+    loop._terminal_origin_state = before
+    try:
+        prepared = _prepare_terminal_draft(loop, response)
+        if loop._terminal_rewrite_staged:
+            # The staged view was never saved. Repeat the original frame CAS,
+            # then commit the already admitted relationship in one disk write.
+            _validate_terminal_origin(loop, response.request_frame)
+            prepared = _checkpoint_terminal_delivery(loop, prepared, before, context_before)
+            with rollback_atomic_writes():
+                state.save()
+        return prepared
+    except BaseException:
+        state.__dict__.clear()
+        state.__dict__.update(before)
+        for key, value in context_before.items():
+            setattr(loop.context, key, value)
+        loop._last_jsonl_idx = last_index
+        loop._publication_runtime = runtime
+        loop._prompt_cache_dirty = True
+        raise
+    finally:
+        loop._terminal_origin_state = None
+        loop._terminal_rewrite_staged = False
+
+
+def _validate_terminal_origin(loop, frame):
+    original = getattr(loop, '_terminal_origin_state', None)
+    if original is None or not getattr(loop, '_terminal_rewrite_staged', False):
+        return frame.validate(loop)
+    state = loop.context.analysis_state
+    requirements, revision = state.answer_requirements, state.requirement_revision
+    try:
+        state.answer_requirements = original['answer_requirements']
+        state.requirement_revision = original['requirement_revision']
+        frame.validate(loop)
+    finally:
+        state.answer_requirements, state.requirement_revision = requirements, revision
+
+
+def _checkpoint_terminal_delivery(loop, prepared, original_state, original_context):
+    """Flush closed-request metadata before the staged relationship commits.
+
+    This is not a model-frame rebase. The original frame already passed CAS;
+    only the two host delivery metadata fields may differ in canonical history.
+    A user/tool/body change still refuses the complete transaction.
+    """
+    from data_agent.session.history import load_canonical_history
+    from .contracts import HostSnapshot, PreparedDraft
+    previous = load_canonical_history(loop.session_id)
+    state = loop.context.analysis_state
+    staged_requirements, staged_revision = state.answer_requirements, state.requirement_revision
+    staged_context = {key: getattr(loop.context, key) for key in original_context}
+    try:
+        state.answer_requirements = original_state['answer_requirements']
+        state.requirement_revision = original_state['requirement_revision']
+        for key, value in original_context.items():
+            setattr(loop.context, key, value)
+        loop._auto_save()
+    finally:
+        state.answer_requirements, state.requirement_revision = staged_requirements, staged_revision
+        for key, value in staged_context.items():
+            setattr(loop.context, key, value)
+    current = load_canonical_history(loop.session_id)
+    def content(messages):
+        return [{k: v for k, v in m.items() if k not in {'_source_provided', '_provided_content_sha256'}}
+                for m in messages]
+    if content(previous.messages) != content(current.messages):
+        raise ContractError('stale_terminal_history', '提交前规范正文、工具或原问发生变化。')
+    payload = prepared.snapshot.as_dict()
+    payload['history_revision'] = current.revision
+    keys = ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'mode',
+            'requirements', 'claims', 'artifacts', 'data_identities', 'plan_id',
+            'uses_result_context', 'confirmation_refs', 'effects', 'hypotheses',
+            'current_use_views', 'current_use_requirements')
+    snapshot = HostSnapshot.freeze(**{key: payload[key] for key in keys if key in payload})
+    runtime = loop._publication_runtime
+    loop._publication_runtime = (runtime[0], snapshot, current, runtime[3])
+    return PreparedDraft(prepared.encoded, snapshot.digest, snapshot=snapshot)
+
+
+def _prepare_terminal_draft(loop, response):
     """Admit one typed main response; original owners bind verified products.
 
     There is no free-text JSON fallback, tool execution, second ledger, or
@@ -1033,6 +1145,15 @@ def prepare_terminal_draft(loop, response):
     from .runtime import snapshot_for_turn
     frame = response.request_frame
     frame.validate(loop)
+    # Recheck every exact source that supplied this frame's expression operands.
+    # A completed read and an old value never bypass current source/method proof.
+    source_views = json.loads(frame.products_json).get('read_sources', [])
+    for source in source_views:
+        slots = json.loads(frame.view_json).get('answer_slots', {})
+        matches = [slot for slot, aid in slots.items() if aid == source['answer_id']]
+        if len(matches) != 1:
+            raise ContractError('stale_answer_source', '来源已不属于本次准确原答目录。')
+        frame.answer_baseline(loop, matches[0], with_products=True)
     loop._publication_rule_context = json.loads(frame.rules_json)
     calls = getattr(response, 'tool_calls', [])
     if not calls:
@@ -1117,13 +1238,18 @@ def prepare_terminal_draft(loop, response):
             if len(compiled['text']) > 12000:
                 raise ContractError('typed_terminal_schema', '引用渲染后的正文超过原长度上限。')
             inline_content[index] = compiled
+            if 'text_units' in item:
+                from .contracts import text_unit_spans
+                from .answer_references import slice_host_bindings
+                for span in text_unit_spans(compiled['text'], item['text_units']):
+                    slice_host_bindings(compiled['text'], compiled['host_bindings'], span['start'], span['end'])
         except ContractError as exc:
             local_errors[index] = exc
             local_diagnostics.append({'code': exc.code, 'reason': str(exc),
                 'path': ['content', index] + exc.path, 'part_id': f'content:{index}'})
     if channel == 'rewrite_answer':
         _request_part_repair(loop, frame, raw, channel, original, local_diagnostics)
-        baseline, rewrite_products = accept_rewrite(loop, frame, raw)
+        baseline, rewrite_products = accept_rewrite(loop, frame, raw, defer_commit=True)
         selected = {(p['kind'],p['ref']) for p in baseline['published_products']}
         for kind, rows in rewrite_products.items():
             visible[kind].extend(rows)
@@ -1137,7 +1263,7 @@ def prepare_terminal_draft(loop, response):
             row = slots[slot]
             selected.add((row['kind'],row['ref']))
     introduced = channel == 'rewrite_answer'
-    fresh_snapshot = snapshot_for_turn(loop)
+    fresh_snapshot = snapshot_for_turn(loop, _save=not introduced)
     snapshot = fresh_snapshot.as_dict()
     requirements = [r for r in snapshot['requirements'] if not r['withdrawn'] and not r.get('answer_constraint')]
     previous = json.loads(frame.bindings_json)

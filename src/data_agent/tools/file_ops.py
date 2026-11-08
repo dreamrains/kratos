@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Literal
 
 from data_agent.utils.atomic_files import rollback_atomic_writes, write_bytes_atomic
 from data_agent.config import get_config
@@ -67,6 +67,9 @@ def file_operation_deliveries(context, arguments, action):
 
 def file_deliveries(context, tool, arguments):
     args=_file_arguments(tool,arguments)
+    if tool == 'read_file' and args.get('view') == 'accepted_answer':
+        # An exact source handoff is not a newly computed file table.
+        return []
     parameters=_file_parameters(tool,args)
     return [{'kind':'table','scope':{'datasets':[],'parameters':parameters}}]
 
@@ -76,13 +79,24 @@ def file_deliveries(context, tool, arguments):
     declare=lambda context, arguments:file_deliveries(context,'read_file',arguments),
     capability={"capability_id":"system.read_file","category":"data_read"},
     output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"]},
-    description="读取工作空间文件或当前会话工具产物，长短文件统一返回file_page.v1。offset为规范化文本的字符位置；max_chars为每页正文字符数（1—2000），limit可选正整数，限制每页最多行数，两者先到者为准。返回原文件SHA、实际字符范围及next_offset；使用同一path、next_offset和expected_sha256续读以核原件未变。文本保留UTF-8及换行规范化视图，SHA绑定原始字节。直接使用tool_outputs/...或sessions/<当前会话ID>/...；禁止跨会话和路径穿越。",
+    description="读取工作空间文件或当前会话工具产物。默认view=raw返回file_page.v1，保UTF-8及换行规范化文本，SHA绑定原始字节。准确旧答改写可显式view=accepted_answer，必须给本次answer_slots的source_answer、answer_details准确path/expected_sha256及scope=turn或session，返回accepted_answer_source_page.v1。宿主完整核私有原答证明；模型完整读取公开来源视图后才提供其原量值引用，不能凭部分页授信。视图有独立view_sha256，不能冒充原文件。offset按字符，max_chars为1—2000，limit可选正行数；同path/SHA及next_offset续读。禁止跨会话和路径穿越。",
     schema_overrides={"limit":{"minimum":1},"offset":{"minimum":0},"max_chars":{"minimum":1,"maximum":2000}},
 )
 def read_file(path: str, limit: Optional[int] = None, offset: int = 0, max_chars: int = 2000,
-              expected_sha256: str = "") -> str:
+              expected_sha256: str = "", view: Literal['raw', 'accepted_answer'] = 'raw',
+              source_answer: str = '', scope: Literal['turn', 'session'] = 'turn') -> str:
     fp = _safe_path(path)
     try:
+        if view == 'accepted_answer':
+            from data_agent.agent.publication.turns import current_turn_owner
+            from data_agent.agent.publication.answer_source import qualify_read
+            loop, frame = current_turn_owner()
+            args = dict(path=path, limit=limit, offset=offset, max_chars=max_chars,
+                        expected_sha256=expected_sha256, view=view, source_answer=source_answer, scope=scope)
+            qualify_read(loop, frame, args)
+            return json.dumps(_file_result('read_file', args), ensure_ascii=False)
+        if view != 'raw' or source_answer or scope != 'turn':
+            raise ValueError('raw读取不能夹带旧答选择或其他scope')
         return json.dumps(_read_file_page(fp,path,limit=limit,offset=offset,max_chars=max_chars,expected_sha256=expected_sha256),ensure_ascii=False)
     except Exception as e:
         return f"Error: {e}"
@@ -154,6 +168,12 @@ def edit_file(path: str, old_text: str, new_text: str) -> str | ToolResult:
 
 def _file_arguments(tool, arguments):
     defaults={"path":None,"limit":None,"offset":0,"max_chars":2000,"expected_sha256":""} if tool=="read_file" else {"pattern":"**/*"}
+    if tool == 'read_file' and arguments.get('view', 'raw') != 'raw':
+        defaults.update(view='accepted_answer', source_answer='', scope='turn')
+    elif tool == 'read_file' and any(k in arguments for k in ('view', 'source_answer', 'scope')):
+        if arguments.get('view', 'raw') != 'raw' or arguments.get('source_answer') or arguments.get('scope', 'turn') != 'turn':
+            raise ValueError('Invalid raw source selection')
+        arguments = {k: v for k, v in arguments.items() if k not in {'view', 'source_answer', 'scope'}}
     if tool not in {"read_file","list_files"} or set(arguments)-set(defaults):raise ValueError("Unknown file invocation")
     return dict(defaults,**arguments)
 
@@ -202,7 +222,17 @@ def _file_catalog(pattern):
 
 
 def _file_result(tool,args):
-    return _read_file_page(_safe_path(args["path"]),**args) if tool=="read_file" else _file_catalog(args["pattern"])
+    if tool != 'read_file':
+        return _file_catalog(args['pattern'])
+    if args.get('view', 'raw') == 'accepted_answer':
+        from data_agent.agent.context import get_current_context
+        from data_agent.agent.publication.answer_source import source_page
+        _safe_path(args['path'])  # same current-session/path boundary as raw
+        return source_page(get_current_context(), **{k: v for k, v in args.items() if k != 'view'})
+    if args.get('view', 'raw') != 'raw' or args.get('source_answer') or args.get('scope', 'turn') != 'turn':
+        raise ValueError('Invalid raw source selection')
+    return _read_file_page(_safe_path(args['path']), **{k: v for k, v in args.items()
+                                                    if k not in {'view', 'source_answer', 'scope'}})
 
 
 def _file_permissions(session_id):

@@ -455,10 +455,19 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
         from data_agent.agent.publication.runtime import CONSULTATION_INTENTS, current_request_uses_data
         from data_agent.tools.registry import CONSULTATION_TOOLS
         kind = getattr(getattr(loop.context, "turn_intent", None), "intent_type", "")
-        if kind in CONSULTATION_INTENTS and not current_request_uses_data(loop) and tool_name not in CONSULTATION_TOOLS:
+        source_read = tool_name == 'read_file' and arguments.get('view') == 'accepted_answer'
+        if source_read:
+            # D permits exact presentation-source access, not data execution.
+            # C14/offered-contract checks precede this original scope guard.
+            from data_agent.agent.publication.answer_source import qualify_read
+            try:
+                qualify_read(loop, loop._active_request_frame, arguments)
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                return json_dumps({'error': str(exc), 'error_type': getattr(exc, 'code', 'answer_source_identity')}, ensure_ascii=False)
+        if kind in CONSULTATION_INTENTS and not current_request_uses_data(loop) and tool_name not in CONSULTATION_TOOLS and not source_read:
             return json_dumps({"error": "当前只交付咨询，未授权执行数据分析；请直接回答当前知识或方案需求。",
                                "error_type": "consultation_execution_not_requested"}, ensure_ascii=False)
-        if kind=="result_followup" and tool_name not in CONSULTATION_TOOLS:
+        if kind=="result_followup" and tool_name not in CONSULTATION_TOOLS and not source_read:
             from data_agent.agent.publication.requirements import target_datasets
             from data_agent.agent.publication.runtime import collect_products
             from data_agent.agent.publication.deliveries import project_deliveries
@@ -1457,7 +1466,7 @@ class AgentLoop:
 
         # Persist the receipt, but deliver the bounded page itself unchanged.
         # A summary of this page would recursively replace the requested bytes.
-        if getattr(tc, "name", "") == "read_file" and isinstance(tool_result.data, dict) and tool_result.data.get("schema_version") == "file_page.v1":
+        if getattr(tc, "name", "") == "read_file" and isinstance(tool_result.data, dict) and tool_result.data.get("schema_version") in {"file_page.v1", "accepted_answer_source_page.v1"}:
             return summary
         if getattr(tc, 'name', '') == 'tool_search' and isinstance(tool_result.data, dict):
             # Preserve all ranked summaries for this round; execution owns discovery.
@@ -3208,6 +3217,8 @@ class AgentLoop:
             if response is None or response.request_frame is not frame:
                 raise ValueError("missing_or_wrong_request_frame")
             frame.validate(self)
+            from data_agent.agent.publication.answer_source import record_provided
+            record_provided(self, frame, request)
             yield {"type": "_response", "response": response, "streamed_text": ""}
         except Exception as exc:
             code = ("acceptance_stopped" if getattr(exc, "error_domain", "") == "acceptance"

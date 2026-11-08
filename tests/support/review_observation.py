@@ -48,7 +48,7 @@ def observed_turn(loop, *args, **kwargs):
         return loop.run_turn_structured(*args, **kwargs)
 
 
-def read_selected_answer(author, messages, view, slot, tools, *, page_batch=2):
+def read_selected_answer(author, messages, view, slot, tools, *, page_batch=2, source_view=False, scope='turn', page_chars=2000):
     """Explicit fixed primary author: read one offered original through read_file.
 
     All bytes arrive in normal tool messages. No state, filesystem or private
@@ -59,14 +59,17 @@ def read_selected_answer(author, messages, view, slot, tools, *, page_batch=2):
     detail=view['answer_details'][slot]
     path,sha=detail['path'],detail['expected_sha256']
     if not hasattr(author,'read_original_pages'):author.read_original_pages={}
-    pages=author.read_original_pages.setdefault((path,sha),{})
+    mode = 'accepted_answer' if source_view else 'raw'
+    pages=author.read_original_pages.setdefault((path,sha,mode,scope),{})
     readers={call['id'] for message in messages if message.get('role')=='assistant'
         for call in message.get('tool_calls',[]) if call.get('function',{}).get('name')=='read_file'}
     for message in messages:
         if message.get('role')!='tool' or not (message.get('name')=='read_file' or message.get('tool_call_id') in readers):continue
         try:page=json.JSONDecoder().raw_decode(message['content'])[0]
         except (ValueError,TypeError):continue
-        if page.get('schema_version')=='file_page.v1' and page.get('path')==path and page.get('sha256')==sha:
+        expected_page = 'accepted_answer_source_page.v1' if source_view else 'file_page.v1'
+        if page.get('schema_version')==expected_page and page.get('path')==path and page.get('sha256')==sha:
+            if source_view and (page.get('scope') != scope or page.get('answer_id') != view['answer_slots'][slot]):continue
             assert page['end_offset']-page['offset']==len(page['content'])
             pages[page['offset']]=page
     text='';end=0
@@ -79,20 +82,24 @@ def read_selected_answer(author, messages, view, slot, tools, *, page_batch=2):
         return None,original
     offered={(tool.get('function') or tool)['name'] for tool in tools or []}
     if 'read_file' not in offered:
-        assert 'tool_search' in offered
+        if 'tool_search' not in offered:
+            author.closed_source_unavailable = True
+            return Response(tool_calls=[ToolCall('source_unavailable', 'submit_answer',
+                {'content':[{'purpose':'limitation','text':'原答尚未完整读取，本轮表达任务未完成。'}]})]),None
         author.calls.append('tool_search')
         return Response(tool_calls=[ToolCall('discover_original_answer','tool_search',{'keyword':'read_file'})]),None
-    total=next(iter(pages.values()))['total_chars'] if pages else 2000
+    total=next(iter(pages.values()))['total_chars'] if pages else page_chars
     # The producer still executes every bounded page, sequentially, with the
     # ordinary request/permission/physical budget. No hidden local read.
     assert type(page_batch) is int and 1 <= page_batch <= 48
-    offsets=list(range(end,total,2000))[:page_batch]
+    offsets=[offset for offset in range(end,total,page_chars) if offset not in pages][:page_batch]
     assert 0<len(offsets)<=48,'Original read exceeds the existing finite fixture budget.'
     calls=[]
     for offset in offsets:
         author.calls.append('read_file')
-        calls.append(ToolCall('read_original_'+str(offset),'read_file',
-            {'path':path,'expected_sha256':sha,'offset':offset,'max_chars':2000}))
+        calls.append(ToolCall('read_original_'+sha[:8]+'_'+mode+'_'+scope+'_'+str(offset),'read_file',
+            {'path':path,'expected_sha256':sha,'offset':offset,'max_chars':page_chars,
+             **({'view':mode,'source_answer':slot,'scope':scope} if source_view else {})}))
     return Response(tool_calls=calls),None
 
 

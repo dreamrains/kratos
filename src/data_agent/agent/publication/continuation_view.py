@@ -195,38 +195,7 @@ def completed_requirement_ids(host, request_id, baselines):
     return completed
 
 
-def _complete_reads(state, receipts):
-    from .facts import load_receipt_result
-    pages = {}
-    for receipt in receipts:
-        args = receipt.get('arguments', {})
-        if receipt['tool_name'] != 'read_file' or not args.get('expected_sha256'):
-            continue
-        try:
-            _, _, result, _ = load_receipt_result(session_id=state.session_id, receipt_id=receipt['id'])
-            sha = args['expected_sha256'].removeprefix('sha256:')
-            if result['sha256'].removeprefix('sha256:') != sha:
-                continue
-            pages.setdefault((args['path'], sha), []).append(
-                (result['offset'], result['end_offset'], result['total_chars']))
-        except (ValueError, OSError, KeyError, TypeError):
-            continue
-    complete = set()
-    for key, spans in pages.items():
-        totals = {row[2] for row in spans}
-        if len(totals) != 1:
-            continue
-        end = 0
-        for start, stop, _ in sorted(spans):
-            if start > end:
-                break
-            end = max(end, stop)
-        if end == next(iter(totals)):
-            complete.add(key)
-    return complete
-
-
-def deferred_completed_refs(host, state, request_id, baselines):
+def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()):
     """Omit completed old detail unless a current duty or actual read needs it.
 
     This changes no requirement/outcome. Exact old-duty identity is used only
@@ -266,7 +235,9 @@ def deferred_completed_refs(host, state, request_id, baselines):
     roots = {r['id'] for r in state.answer_requirements if r.get('source_message_ref') == request_id}
     current = [r for r in state.tool_receipts if r.get('request_requirement_id') in roots]
     receipt_ids = {r['id'] for r in current}
-    read_paths = _complete_reads(state, current)
+    # Only the normal request owner can supply actual outgoing/closed-page
+    # coverage. Physical tool execution alone never opens old products.
+    read_paths = set(read_paths)
     read_receipts = {r['id'] for r in state.tool_receipts if
         (r.get('detail_ref', {}).get('path'), str(r.get('detail_ref', {}).get('sha256', '')).removeprefix('sha256:'))
         in read_paths}
