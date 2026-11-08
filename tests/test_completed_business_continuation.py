@@ -14,6 +14,20 @@ from tests.support.publication_runtime import _NativeProductModel
 from tests.support.review_observation import observed_turn, read_selected_answer
 
 
+def original_completion_slot(view):
+    """Finite author selects the original anchor through public identities."""
+    completion = view.get('business_completion')
+    if completion:
+        anchors = {row['answer_id'] for row in completion['inherited_prior']
+                   if row['requirement_id'] == completion['business_requirement_id']}
+    else:
+        anchors = {row['answer_id'] for row in view['reusable_answers']
+                   if row['original_requests'] == ['请报告 orders 的 amount 合计，并保留原来源。']}
+    slots = [slot for slot, aid in view['answer_slots'].items() if aid in anchors]
+    assert len(slots) == 1, 'Original completion must have one explicit current public anchor.'
+    return slots[0]
+
+
 class ContentOnlyContinuation(_NativeProductModel):
     def __init__(self, content, *, missing_result=False, reject_text=False, deliver_median=False):
         super().__init__('', None, None, None, [], [('continue_analysis', {})],
@@ -33,7 +47,7 @@ class ContentOnlyContinuation(_NativeProductModel):
             self.main_views.append(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
         if '</accepted_answer_contract>\n' in system and not self.actions and any(value in self.terminal_content[0]['text'] for value in ('180','999')):
             view=self.main_views[-1]
-            slot,=view['answer_slots']
+            slot = original_completion_slot(view)
             messages=kwargs.get('messages',args[0] if args else None)
             response,original=read_selected_answer(self,messages,view,slot,kwargs.get('tools'))
             if response:return response
@@ -298,9 +312,7 @@ class ExactContinuationRewrite(_NativeProductModel):
         assert len(slots) == 1
         # The scalar's source is the exact original completion anchor, not the
         # later presentation object that includes prior file-read products.
-        anchors = {row['answer_id'] for row in view['reusable_answers']
-                   if row['original_requests'] == ['请报告 orders 的 amount 合计，并保留原来源。']}
-        anchor_slot, = [slot for slot, aid in view['answer_slots'].items() if aid in anchors]
+        anchor_slot = original_completion_slot(view)
         response, original = read_selected_answer(self, messages, view, anchor_slot, tools, page_batch=48)
         if response:
             return response
