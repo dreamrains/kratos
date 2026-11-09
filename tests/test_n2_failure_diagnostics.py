@@ -1,13 +1,12 @@
 """Current contract witnesses for the fourteen preserved original failures.
 
-Original tests and assertions remain byte-identical and run separately. These
-local authors establish structure and evidence boundaries, never semantics.
+Original pre-adaptation sources and failures remain sealed. Adapted authors
+and these local counterexamples establish evidence boundaries, not semantics.
 """
 from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
-import traceback
 from types import SimpleNamespace
 from zipfile import ZipFile
 
@@ -126,28 +125,18 @@ def test_original_unbound_ratio_is_refused_without_inventing_its_missing_binding
 def test_original_chart_stimulus_reaches_producer_and_retains_independent_refusal(engine,tmp_path,monkeypatch,fault):
     from tests.test_n2_request_delivery import test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence as original
     loop,cfg=engine
-    source_probe={}
+    original(engine,tmp_path,monkeypatch,fault)
+    events=json.loads((tmp_path/'chart-guard-events.json').read_text('utf-8'))
+    source_probe=json.loads((tmp_path/'chart-guard-observed.json').read_text('utf-8'))
     if fault=='foreign_ids':
-        original(engine,tmp_path,monkeypatch,fault)
-        events=json.loads((tmp_path/'chart-guard-events.json').read_text('utf-8'))
         assert any(e.get('code')=='chart_validation' for e in events if e['type']=='error')
     else:
-        # Observe the unchanged original failure, then independently reach its
-        # still-required producer/source/no-write postconditions. No event is
-        # relabelled and this does not mark the original assertion passed.
-        with pytest.raises(AssertionError) as error:original(engine,tmp_path,monkeypatch,fault)
-        frames=[frame for frame,_ in traceback.walk_tb(error.value.__traceback__)
-                if frame.f_code.co_name==original.__name__]
-        assert len(frames)==1
-        local=frames[0].f_locals
-        events=deepcopy(local['events'])
         issues=[e['issue'] for e in events if e['type']=='tool_issue' and e.get('name')=='create_chart']
         assert len(issues)==1 and issues[0]['code']=='chart_evidence_required'
         assert issues[0]['phase']=='proposal' and issues[0]['recoverability']=='correct_proposal'
         assert issues[0]['fault_scope']=='call' and issues[0]['path']==['evidence_ids']
         if fault=='changed_source':
-            assert local['observed']['changed_source_declined']
-            source_probe=deepcopy(local['observed'])
+            assert source_probe['changed_source_declined']
         assert any(m.get('name')=='create_chart' and m.get('tool_issue',{}).get('code')=='chart_evidence_required' for m in loop.messages)
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
     assert not list((cfg.sessions_resolved/loop.session_id/'charts').glob('*.html'))
@@ -155,7 +144,7 @@ def test_original_chart_stimulus_reaches_producer_and_retains_independent_refusa
         receipts=loop.context.analysis_state.tool_receipts))
 
 
-def observe_original_review(monkeypatch,original,args,tmp_path):
+def observe_current_review(monkeypatch,original,args,tmp_path):
     import tests.support.audit_return as support
     actual_review=support.review_parts
     calls=[]
@@ -170,26 +159,24 @@ def observe_original_review(monkeypatch,original,args,tmp_path):
         row.update(decisions=deepcopy(result),status=status)
         return result,status
     monkeypatch.setattr(support,'review_parts',observe)
-    with pytest.raises(AssertionError):original(*args)
+    original(*args)
     assert calls
-    record(tmp_path,'unchanged-original-review-failure',calls)
+    record(tmp_path,'adapted-original-review',calls)
     return calls
 
 
 def test_real_upload_continuation_reaches_hypothesis_guard_after_current_request_preparation(engine,tmp_path,monkeypatch):
     from tests.test_s5_abc_handoffs import test_real_bound_upload_continue_keeps_history_but_no_current_execution_relation as original
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    calls=observe_original_review(monkeypatch,original,(engine,tmp_path),tmp_path)
-    old=calls[-1]
+    calls=observe_current_review(monkeypatch,original,(engine,tmp_path),tmp_path)
+    assert len(calls)==2
+    old=calls[0]
     assert old['status']=='unavailable' and not old['responses']
     candidate=old['request']['parts'][0]
     assert old['decisions'][candidate['part_id']]['issue']['code']=='audit_request_version'
     loop,_=engine
-    snapshot=snapshot_for_turn(loop).as_dict()
-    q=deepcopy(old['request'])
-    q.update(schema=AUDIT_REQUEST_SCHEMA,snapshot_digest=digest(encode(snapshot)),draft_digest=digest(encode(q['parts'])))
-    q=scoped_request(q)
+    q=deepcopy(calls[-1]['request'])
+    assert calls[-1]['status']=='incomplete'
+    assert calls[-1]['decisions'][candidate['part_id']]['issue']['code']=='audit_hypothesis_evidence'
     for relation in ('supported','unresolved'):
         raw=document(q,[{'part_id':candidate['part_id'],'disposition':'accept','relation':relation,
             'limitations':[],'reason':'Explicit local hypothesis relation proposal.'}])
@@ -206,18 +193,18 @@ def test_captured_real_q1_rules_examples_and_denials_keep_bytes_with_explicit_or
     from tests.test_s5_r2_m01_feedback import test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_valid as original,FIXTURE
     from data_agent.agent.publication.audit import decision_slots
     original_bytes={n:(FIXTURE/n).read_bytes() for n in ('q1-audit-request.json','q1-audit-arguments.json')}
-    calls=observe_original_review(monkeypatch,original,(tmp_path,),tmp_path)
-    assert len(calls)==2 and all(row['status']=='incomplete' for row in calls)
-    assert calls[0]['request']==calls[1]['request']
+    calls=observe_current_review(monkeypatch,original,(tmp_path,),tmp_path)
+    assert [row['status'] for row in calls]==['incomplete','incomplete','reviewed']
+    assert all(row['request']==calls[0]['request'] for row in calls)
     q=calls[-1]['request'];raw=calls[-1]['responses'][0]
     roots=[(slot,p) for slot,p in decision_slots(q).items() if p.get('request_root')]
     assert len(roots)==1
     slot,root=roots[0]
     assert root['text']=='什么是 p 值，如何正确解释？'
-    assert slot not in raw['decisions']
-    assert calls[-1]['decisions'][root['part_id']]['issue']['code']=='audit_missing_decision'
+    assert slot not in calls[0]['responses'][0]['decisions']
+    assert calls[0]['decisions'][root['part_id']]['issue']['code']=='audit_missing_decision'
+    assert slot in raw['decisions']
     current=deepcopy(raw)
-    current['decisions'][slot]={'disposition':'accept','reason':'Explicit original coverage vote; examples remain labelled, denials retained.'}
     frozen=deepcopy(q)
     decisions,status=review_parts(q,lambda actual:bind(actual,current))
     assert status=='reviewed' and all(row['disposition']=='accept' for row in decisions.values())

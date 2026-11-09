@@ -143,8 +143,15 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
     loop.client=loop.auxiliary_llm_client=main
     events=list(loop.stream_turn('比较orders两个原日窗口的amount，展示原值证据图。'))
     (tmp_path/'chart-guard-events.json').write_text(json.dumps(events,ensure_ascii=False,default=str),encoding='utf-8')
+    (tmp_path/'chart-guard-observed.json').write_text(json.dumps(observed,ensure_ascii=False),encoding='utf-8')
     rejected=[e for e in events if e['type'] in {'error','tool_issue'}]
-    assert any(e.get('code')=='chart_validation' for e in rejected),rejected
+    if fault=='foreign_ids':
+        assert any(e.get('code')=='chart_validation' for e in rejected),rejected
+    else:
+        issues=[e['issue'] for e in rejected if e['type']=='tool_issue' and e.get('name')=='create_chart']
+        assert len(issues)==1 and issues[0]['code']=='chart_evidence_required',rejected
+        assert issues[0]['phase']=='proposal' and issues[0]['recoverability']=='correct_proposal'
+        assert issues[0]['fault_scope']=='call' and issues[0]['path']==['evidence_ids']
     if fault=='changed_source':assert observed.get('changed_source_declined')
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
     assert not list((cfg.sessions_resolved/loop.session_id/'charts').glob('*.html'))

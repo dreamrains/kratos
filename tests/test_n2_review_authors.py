@@ -35,10 +35,17 @@ def test_current_fixed_author_envelope_is_verdicts_only_and_coverage_is_host_set
     before = deepcopy(raw)
     assert set(raw) == {'command', 'decisions'} and set(raw['decisions']) == {'part_0'}
     assert set(raw['decisions']['part_0']) <= {'disposition', 'reason'}
-    result, status = review_parts(q, lambda actual: bind(actual, raw))
-    # The root's coverage is settled by the host from the retained segment,
-    # never authored or echoed on the wire.
+    old_result, old_status = review_parts(q, lambda actual: bind(actual, raw))
+    assert old_status == 'incomplete' and old_result['p']['disposition'] == 'accept'
+    assert old_result['root']['issue']['code'] == 'audit_missing_decision'
+    # The semantic original vote is explicit; member binding and settlement
+    # remain host-owned. The old text-only envelope above stays a negative.
+    current = document(q, [_decision(q), {'part_id': 'root', 'disposition': 'accept',
+        'reason': 'Explicit fixed vote on the complete original and retained text.'}])
+    current_before = deepcopy(current)
+    result, status = review_parts(q, lambda actual: bind(actual, current))
     assert status == 'reviewed' and result['root']['disposition'] == result['p']['disposition'] == 'accept'
+    assert current == current_before
     assert raw == before and q['parts'][0]['text'] == '完整解释原问题并保留限制。'
 
 
@@ -55,7 +62,8 @@ def test_current_fixed_author_does_not_reprove_compiled_host_quantities():
     assert compiled['text'] == q['parts'][0]['text'] == 'D7/D1约为18.2%。'
     q['parts'][0]['host_bindings'] = deepcopy(compiled['host_bindings'])
     before = deepcopy(q)
-    q = _scoped(q['parts'][0]['text'])
+    from data_agent.agent.publication.live_review import scoped_request
+    q = scoped_request(q)  # Carry the actual compiled host bindings, not just their text.
     raw = document(q, [_decision(q)])
     assert 'quantity_bindings' not in raw['decisions']['part_0']
     assert 'numeric_bindings' not in raw['decisions']['part_0']
@@ -79,15 +87,20 @@ def test_current_fixed_author_never_converts_a_stale_numeric_response():
 
 @pytest.mark.parametrize('fault', ['none', 'source_map', 'invented_kind', 'old_proof'])
 def test_live_review_anchors_semantic_verdict_without_model_proofs(fault):
-    from data_agent.agent.publication.audit import reference_slots
+    from data_agent.agent.publication.audit import reference_slots, decision_slots
     from data_agent.agent.publication.live_review import PROTOCOL, scoped_request, review_view
 
     q = request('比较之前应先核对分组和观察口径。', curve=False, root=True)
     q = scoped_request(dict(q, answer_context={'nodes': []}))
-    assert review_view(q)['duties'] == {'d0': '说明所需字段和限制。'}
+    view = review_view(q)
+    root_slot = next(slot for slot, part in decision_slots(q).items() if part.get('request_root'))
+    assert 'duties' not in view  # Retired view shape is not an online authority.
+    assert view['parts'][root_slot]['text'] == '说明所需字段和限制。'
+    assert view['parts'][root_slot]['segments'] == ['part_0']
     refs = {identity: slot for slot, identity in reference_slots(q).items()}
     row = {'disposition': 'accept', 'reason': '固定作者核对本段原义务。'}
-    raw = {'command': 'submit_review', 'decisions': {'part_0': row}}
+    raw = {'command': 'submit_review', 'decisions': {'part_0': row,
+        root_slot: {'disposition': 'accept', 'reason': 'Explicit original semantic coverage vote.'}}}
     if fault == 'source_map':
         row['semantic_sources'] = {refs['r']: True}
     elif fault == 'old_proof':
@@ -119,6 +132,15 @@ def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(f
         part['text'] = part['text'].replace('18.2%', '19.2%')
         part['host_bindings'][0]['text_sha256'] = digest(part['text'])
     from data_agent.agent.publication.live_review import scoped_request
+    if fault == 'unbound':
+        incomplete = scoped_request(q)
+        old_raw = {'command': 'submit_review', 'decisions': {'part_0': {'disposition': 'accept'}}}
+        refused, old_status = review_parts(incomplete, lambda actual: bind(actual, old_raw))
+        assert old_status == 'incomplete' and refused['p']['issue']['code'] == 'audit_numeric_coverage'
+        assert len(incomplete['parts'][0]['host_bindings']) == 1
+        # Separate legal author input: reuse its already-compiled explicit
+        # expression. Never infer a ratio from the unbound literal on review.
+        part['host_bindings'] = deepcopy(compiled['host_bindings'])
     q = scoped_request(q)
     view = review_view(q)
     assert not {'reference_catalog', 'quantity_binding_examples', 'response_contract'} & view.keys()

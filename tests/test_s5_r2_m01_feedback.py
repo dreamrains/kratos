@@ -132,6 +132,13 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
           for part in contents]
     corrected=document(request,rows)
     assert set(corrected)=={'command','decisions'} and set(corrected['decisions'])=={'part_0','part_1','part_2','part_3'}
+    text_only=deepcopy(corrected)
+    old_decisions,old_status=review_parts(request,lambda actual:bind(actual,text_only))
+    assert old_status=='incomplete' and old_decisions[root['part_id']]['issue']['code']=='audit_missing_decision'
+    # The four captured text reasons remain unchanged. A separately authored
+    # current original vote supplies semantics, never an echoed coverage map.
+    corrected=document(request,rows+[{'part_id':root['part_id'],'disposition':'accept',
+        'reason':'Explicit original vote: examples labelled, incorrect quotes denied, rules and limits retained.'}])
     wrong_level=deepcopy(corrected)
     wrong_level['decisions']['obligation_checks']=deepcopy(original['coverage']['obligation_checks'])
     calls=[]

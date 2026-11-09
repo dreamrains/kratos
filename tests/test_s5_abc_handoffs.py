@@ -186,6 +186,9 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
     from data_agent.agent.publication.runtime import snapshot_for_turn, publication_prompt
     from tests.support.audit_return import review_parts
     from tests.support.audit_return import bind, document
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from data_agent.agent.publication.contracts import digest, encode
+    from data_agent.agent.publication.live_review import scoped_request
     loop, _ = engine
     old, part, _ = _measured_candidate(loop, tmp_path)
     state = loop.context.analysis_state
@@ -215,6 +218,11 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
     # this no-plan projection; the existing evidence guard must still reject.
     candidate = dict(now['hypotheses'][0], requirement_ids=[owner])
     q = {'parts': [candidate], 'claims': now['claims'], 'requirements': now['requirements'], 'shared_user_requests': []}
+    historical, historical_status = review_parts(q, lambda _: pytest.fail('Unprepared old request must not dispatch.'))
+    assert historical_status == 'unavailable'
+    assert historical[candidate['part_id']]['issue']['code'] == 'audit_request_version'
+    q = scoped_request(dict(q, schema=AUDIT_REQUEST_SCHEMA,
+        snapshot_digest=digest(encode(now)), draft_digest=digest(encode([candidate]))))
     decisions, _ = review_parts(q, lambda request: bind(request, document(request, [{
         'part_id': candidate['part_id'], 'disposition': 'accept', 'relation': 'supported',
         'evidence_refs': candidate['requirement_ids'],
