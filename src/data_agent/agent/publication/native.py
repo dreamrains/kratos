@@ -210,8 +210,6 @@ def operation_spec(action,arguments):
         bound=inspect.signature(tool.func).bind(**arguments);bound.apply_defaults()
     except TypeError as exc:raise ContractError("operation_arguments",str(exc)) from exc
     args=dict(bound.arguments)
-    if action in {'start_analysis', 'continue_analysis'} and args.get('response_projection') is None:
-        args.pop('response_projection', None)  # Preserve exact historical no-proposal identities.
     if action in CONVERSATION_OPERATIONS and args.get("reply_target")=="conversation":
         args.pop("reply_target")  # Preserve historical normalized operation identities.
     if not operation_requested(action,args):raise ContractError("operation_arguments","TopN 操作交付须指定 save_as 新对象。")
@@ -224,6 +222,29 @@ def operation_spec(action,arguments):
         from data_agent.tools.report import _conversation_format
         args["format"]=_conversation_format(args["format"])
     result={"action":action,"arguments":args};encode(result);return result
+
+
+def historical_receipt_operation_spec(receipt):
+    """Decode a saved operation identity; never admit old arguments to execution.
+
+    The receipt reader verifies the original result bytes before this decoder,
+    and compares the decoded identity with its original pre-dispatch binding.
+    Retired proposal bytes remain identity provenance only, with no selection
+    or completion authority. Live operation_spec and tool dispatch stay strict.
+    """
+    action, arguments = receipt['tool_name'], deepcopy(receipt['arguments'])
+    if action not in {'start_analysis', 'continue_analysis'} or 'response_projection' not in arguments:
+        return operation_spec(action, arguments)
+    from jsonschema import Draft7Validator
+    from .presentation_scope import historical_response_projection_schema
+    proposal = arguments.pop('response_projection')
+    errors = list(Draft7Validator(historical_response_projection_schema()).iter_errors(proposal))
+    if errors:
+        raise ContractError('operation_arguments', errors[0].message)
+    spec = operation_spec(action, arguments)
+    spec['arguments']['response_projection'] = proposal
+    encode(spec)
+    return spec
 
 
 def operation_sources(action,arguments):
@@ -459,7 +480,7 @@ def resolve_operation_effect(*,session_id,receipt_id):
     action=receipt["tool_name"]
     if not operation_requested(action,receipt["arguments"]):return None
     before=receipt.get("operation_binding")
-    spec=operation_spec(action,receipt["arguments"])
+    spec=historical_receipt_operation_spec(receipt)
     domain_only=direct_operation(action,receipt['arguments'])
     from .facts import load_execution_plan
     plan = load_execution_plan(context, receipt)

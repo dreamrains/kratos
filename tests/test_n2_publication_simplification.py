@@ -629,3 +629,32 @@ def test_original_1109_illegal_audit_aggregate_slots_are_not_translated_into_cur
     decisions,status=review_parts(q,lambda actual:bind(actual,deepcopy(original)))
     assert status!='reviewed' and decisions['root']['disposition']!='accept'
     assert original==frozen
+
+
+@pytest.mark.parametrize('member,receipt_id',[
+    ('sessions/05f5d3d03443/analysis_state.json','tr_0d53b73ece27'),
+    ('sessions/5d1aac98dfd1/analysis_state.json','tr_316b13fe3b98'),
+    ('sessions/f4d3df0dd73f/analysis_state.json','tr_243653d25385'),
+    ('sessions/f4d3df0dd73f/analysis_state.json','tr_dd35d9088c81'),
+])
+def test_saved_proposal_receipt_keeps_exact_identity_without_live_admission(member,receipt_id,tmp_path):
+    from data_agent.tools import analysis_flow  # register current live contracts
+    from data_agent.agent.publication.native import historical_receipt_operation_spec,operation_spec
+    from data_agent.agent.publication.contracts import ContractError
+    manifest=json.loads((SEALED/'run-members.json').read_text('utf-8'))[member]
+    with ZipFile(SEALED/'run-originals.zip') as archive:raw=archive.read(member)
+    assert hashlib.sha256(raw).hexdigest()==manifest['sha256'] and len(raw)==manifest['bytes']
+    (tmp_path/'original-analysis-state.json').write_bytes(raw)
+    receipt=next(r for r in json.loads(raw)['tool_receipts'] if r['id']==receipt_id)
+    frozen=deepcopy(receipt)
+    assert historical_receipt_operation_spec(receipt)==receipt['operation_binding']['operation']
+    with pytest.raises(ContractError) as error:
+        operation_spec(receipt['tool_name'],receipt['arguments'])
+    assert error.value.code=='operation_arguments'
+    invalid=deepcopy(receipt)
+    invalid['arguments']['response_projection']['source_ref']=42
+    with pytest.raises(ContractError):historical_receipt_operation_spec(invalid)
+    invalid=deepcopy(receipt)
+    invalid['arguments']['foreign_execution_grant']=True
+    with pytest.raises(ContractError):historical_receipt_operation_spec(invalid)
+    assert receipt==frozen
