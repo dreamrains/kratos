@@ -23,7 +23,7 @@ INSTRUCTIONS = (
     '观测不产生行动规则，硬门槛须有原用户规则或明确适用的规范。'
     'host_issues是确定的准入缺口，accept不能抹除；unbound数量须用fix删除或保留已有标记，不能补造证明。'
     'hypothesis沿原relation/limitations合同裁决。constraint只判真实既定约束，不选择或删除产品。'
-    'products是宿主已固定的实际拟发布产品；其rendered_text及segments才是交付组成。'
+    'products是宿主已固定的产品身份；rendered_candidate是同一编译器形成的实际拟发布全文，segments定位本轮开放文字。'
     'claims只是必要辅助证据；unselected_evidence中的事实未发表，不能据目录值给原问完成。'
     '本轮候选current_candidate、适用历史正式交付historical_delivery、未发表辅助证据unselected_evidence分开提供；'
     '历史正式产品及已审文字已经交付，和本轮补交一起核整问；不要把旧partial整体视为完成，也不要把其合法成员当未发表目录。'
@@ -176,7 +176,7 @@ def review_view(request):
     parts = {}
     for slot, part in decision_slots(request).items():
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
-                                         'limitations', 'measurement_scope', 'submission_issues') if key in part}
+                                         'limitations', 'measurement_scope') if key in part}
         row['sources'] = part.get('_model_claim_refs', part.get('review_claim_refs', part['claim_refs']))
         row['return_contract'] = {disposition: {'required':sorted(required),'optional':sorted(optional)}
             for disposition in (('accept','fix','gap') if part['kind']=='text' else ('accept','gap'))
@@ -236,12 +236,6 @@ def review_view(request):
                     **{k: deepcopy(target[k]) for k in ('dataset', 'parameters') if k in target}}
     product_slots = {ref: 'p' + str(i) for i, ref in enumerate(products)}
     result['products'] = {product_slots[ref]: product for ref, product in products.items()}
-    # Render exactly the selected receipt identities, separately from evidence.
-    from .renderer import claim_text
-    canonical = {claim['id']:claim for claim in request['claims']}
-    for ref, product in products.items():
-        if product['kind'] == 'claim' and canonical[ref].get('basis_refs'):
-            result['products'][product_slots[ref]]['rendered_text'] = claim_text(canonical[ref], context=request['claims'])
     selected_sources = {product['source'] for product in products.values() if product['kind'] == 'claim'}
     result['unselected_evidence'] = [claim['id'] for claim in claims if claim['id'] not in selected_sources]
     history = request.get('answer_context', {}).get('historical_delivery', [])
@@ -254,6 +248,9 @@ def review_view(request):
     result['current_candidate'] = {
         'segments': [slot for slot, part in decision_slots(request).items() if part['kind']=='text'],
         'products': [product_slots[ref] for ref, p in products.items() if (p['kind'],ref) not in historical_refs]}
+    from .renderer import candidate_text
+    context = request.get('answer_context', {})
+    result['rendered_candidate'] = candidate_text(context, context['composition_claims']) if 'composition_claims' in context else None
     for slot, part in decision_slots(request).items():
         if part['kind'] == 'request':
             parts[slot]['products'] = [product_slots[ref] for ref in part.get('support_refs', ()) if ref in product_slots]

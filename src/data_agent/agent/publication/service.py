@@ -397,6 +397,7 @@ class PublicationService:
                                               "selected_products":[{'kind':kind,'ref':ref} for kind,ref in product_owners],
                                               "historical_delivery":[dict(deepcopy(req['prior_delivery']),requirement_id=rid)
                                                   for rid,req in active.items() if req.get('prior_delivery')],
+                                              "composition_claims":[c for cid,c in claims.items() if any(cid in r.get('context_claim_ids',r['claim_ids']) or cid in r['claim_ids'] for r in active.values())],
                                               "nodes":[n for n in nodes if selected_node(n)]}}
                 decisions, audit_status = self._evaluate_review(request)
             else:
@@ -630,8 +631,7 @@ class PublicationService:
                 continue  # Whole-answer fulfilment follows the source outcomes.
             if req.get("answer_constraint") and not req["withdrawn"]:
                 decision = decisions["constraint:"+rid]
-                accepted = decision["disposition"] == "accept" and bool(retained_body) and not (
-                    prepared and any(not i.get('requirement_ids') for i in issues))
+                accepted = decision["disposition"] == "accept" and bool(retained_body)
                 reason = decision["reason"] if not accepted or not requires_review else ""
                 if not accepted and decision["disposition"] == "accept": reason = "完整答复尚未形成，约束未核。"
                 outcomes.append({"requirement_id":rid,"source_turn":req["source_turn"],
@@ -670,8 +670,7 @@ class PublicationService:
                 if gap is None and reviewed_source_gaps[rid]:
                     gap={'status':'evidence_insufficient',
                          'reason':'原请求所需结果的当前来源证明不可核，不能以未核产品代替该结果。'}
-                unbound_issue = bool(prepared) and any(not i.get('requirement_ids') for i in issues)
-                complete = bool(fulfilled) and not (gap or missing_claims or missing_artifacts or missing_effects or missing_purposes or coverage_gaps[rid] or unbound_issue)
+                complete = bool(fulfilled) and not (gap or missing_claims or missing_artifacts or missing_effects or missing_purposes or coverage_gaps[rid])
                 if complete:
                     status,reason = "answered",""
                     if rid in inherited_continuations and not renderer.body:
@@ -685,7 +684,6 @@ class PublicationService:
                         renderer.trace[-1]['answer_ref'] = deepcopy(inherited['answer_ref'])
                 else:
                     reasons = [gap["reason"]] if gap else []
-                    if unbound_issue: reasons.extend(i['reason'] for i in issues if not i.get('requirement_ids'))
                     reasons.extend(coverage_gaps[rid])
                     if missing_claims: reasons.append("缺少当前可核结果："+", ".join(sorted(missing_claims))+"。")
                     if missing_effects:reasons.append("缺少当前已核操作效果。")
@@ -719,7 +717,7 @@ class PublicationService:
             content_ready = not authored or any(trace['kind']=='text' and trace['disposition']=='accepted'
                 and rid in trace['requirement_ids'] and trace.get('rendered_text') for trace in renderer.trace)
             accepted=(decision['disposition']=='accept' and bool(renderer.body) and not req['gap']
-                and sources_ready and content_ready and not (prepared and any(not i.get('requirement_ids') for i in issues)))
+                and sources_ready and content_ready)
             reason='' if accepted else req['gap']['reason'] if req['gap'] else decision['reason'] if decision['disposition']!='accept' else '原答案或完整改写尚未满足，风格要求未兑现。'
             outcomes.append({'requirement_id':rid,'source_turn':req['source_turn'],
                 'status':'answered' if accepted else 'failed','reason':reason})

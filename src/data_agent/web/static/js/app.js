@@ -2030,7 +2030,7 @@ function chatApp() {
                 activeTurn.isResponding = state.isLoading;
                 activeTurn.isThinking = state.isLoading;
                 activeTurn.thinkingText = state.runStatus === 'cancelling'
-                    ? '正在停止，请等待后台请求退出…' : '后台任务正在运行…';
+                    ? '正在停止，请等待后台请求退出…' : (run.progress_message || '正在处理本轮问题…');
             }
             const notice = run.notice || ({
                 failed: '**执行失败：** 本轮分析未完成。',
@@ -2900,8 +2900,8 @@ function chatApp() {
                         this._stopThinkingCycle();
                         turn.thinkingText = '正在核对本次允许的操作';
                     } else {
-                        turn.thinkingText = this._thinkingStates[0];
-                        this._startThinkingCycle(turn);
+                        this._stopThinkingCycle();
+                        turn.thinkingText = data.purpose === 'publication_review' ? '正在复核本轮答复…' : '正在分析本轮问题…';
                     }
                     if (data.pct !== undefined) {
                         state.tokenPct = data.pct;
@@ -2920,9 +2920,9 @@ function chatApp() {
                 case 'tool_call':
                     turn.isResponding = true;
                     turn.isThinking = true;
-                    turn.thinkingText = `正在执行 ${data.name}...`;
+                    turn.thinkingText = `正在处理：${data.progress_label || data.name}`;
                     state.activeSteps.push({
-                        tool_call_id: data.tool_call_id, name: data.name,
+                        tool_call_id: data.tool_call_id, name: data.name, progress_label: data.progress_label || data.name,
                         arguments: data.arguments, duration_ms: 0,
                         result_summary: '', status: 'running', _expanded: false,
                     });
@@ -2944,6 +2944,7 @@ function chatApp() {
                         step.duration_ms = data.duration_ms || 0;
                         const web = data.web || {};
                         step.status = web.status === 'failed' ? 'failed' : 'done';
+                        turn.thinkingText = `${step.status === 'failed' ? '未完成' : '已处理'}：${step.progress_label}；正在整理已取得的结果。`;
                         step.result_summary = web.summary || web.content || '';
                         if (web.artifacts) {
                             for (const art of web.artifacts) {

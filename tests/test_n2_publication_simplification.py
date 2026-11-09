@@ -236,7 +236,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     assert [p['text'] for p in reviewer.wire[0]['parts'].values() if p['kind'] == 'request'] == [prompt]
     assert not any(p.get('request') for p in reviewer.wire[0]['parts'].values())
     assert all('basis_refs' not in c and 'target' not in c for c in reviewer.wire[0]['claims'])
-    assert all(p.get('rendered_text') for p in reviewer.wire[0]['products'].values() if p['kind']=='claim')
+    assert reviewer.wire[0]['rendered_candidate']
     assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (not omit_points and not unavailable and not reduced)
     cold = _cold_refresh_export(cfg, sid, saved, answer)
     required = {'M01':['700.0','770.0','560.0','595.0','2.2727'],

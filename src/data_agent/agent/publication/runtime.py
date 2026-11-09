@@ -561,7 +561,8 @@ def _inherit_completed_requirements(loop, get_origins, projected, *, request_id,
                         or outcomes[0]['source_turn'] != requirement['source_turn']):
                     continue
                 retained = [t for t in answer['render_trace'] if requirement['id'] in t.get('requirement_ids', [])
-                    and t.get('disposition') == 'accepted' and t.get('kind') != 'inherited_requirement']
+                    and t.get('disposition') == 'accepted' and t.get('kind') in {
+                        'request','text','claim','artifact','effect','hypothesis','constraint','style'}]
                 if (not retained or requirement.get('request_root') and not any(
                         t['kind'] == 'request' and (t.get('semantic_reviewed') is True
                             or _host_settlement_current(prior, answer, t))
@@ -947,7 +948,7 @@ def snapshot_for_turn(loop, *, consultation_only=False, _save=True):
         original=next(r for r in scoped.answer_requirements if r['id']==req['id'])
         aid = original.get('source_answer_id')
         if aid and aid in baselines:
-            req['answer_baseline'] = baselines[aid]
+            req['answer_baseline'] = {k:v for k,v in baselines[aid].items() if k not in {'claims','published_text'}}
         elif aid:
             req['gap'] = {'status':'evidence_insufficient', 'reason':'原接受答案正文、归属或来源版本不可核；不能以当前产品替代改写基线。'}
         if req.get('request_root') and req['source_turn']==last_request:
@@ -1084,7 +1085,8 @@ def snapshot_for_turn(loop, *, consultation_only=False, _save=True):
         canonical_products=_product_maps(claims, artifacts, effects))
     from .continuation_view import partial_delivery_refs
     prior_deliveries = partial_delivery_refs({'requirements': projected, 'claims': claims,
-        'artifacts': artifacts, 'effects': effects}, last_request, list(baselines.values()))
+        'artifacts': artifacts, 'effects': effects}, last_request, list(baselines.values()),
+        rule_context=getattr(loop,'_effective_rule_context',{}))
     for req in projected:
         if req['id'] in prior_deliveries:
             req['prior_delivery'] = prior_deliveries[req['id']]

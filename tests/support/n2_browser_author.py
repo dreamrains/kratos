@@ -1,0 +1,85 @@
+"""Finite public authors for the existing Provider-disabled browser runner."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import time
+
+from tests.test_n2_publication_simplification import ReceiptAuthor, ACTION
+
+
+class N2BrowserAuthor(ReceiptAuthor):
+    def __init__(self, trace):
+        super().__init__([],lambda row:False)
+        self.trace=trace
+        self.configured=set()
+        self.matrix=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']
+
+    def _configure(self, view):
+        from data_agent.agent.publication.turns import answer_request_text
+        rid=view['request_source']['message_ref']
+        if rid in self.configured:return
+        self.configured.add(rid)
+        q=answer_request_text(view)
+        self.actions=[];self.terminal_content=[]
+        self.choose=lambda row:bool(row.get('members')) or row['kind']=='artifact'
+        m=self.matrix
+        if q==m['M01']['prompts'][2]:
+            self.actions=[('start_analysis',{'datasets':['M01-sales']}),('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']})]
+            self.choose=lambda row:row.get('target',{}).get('statistic') in {'rows','sum'}
+            self.terminal_content=[{'purpose':'interpretation','text':'合计、均值、离散程度与分位数是不同统计量，不能称为完全一致。当前结果仅描述观测范围；先核业务标识与同口径后续数据，不由关联推断因果。'}]
+        elif q==m['M01']['prompts'][3]:
+            metrics=['amount','campaign_cost','net_contribution','orders',{'name':'cost_per_order','formula':{'operator':'ratio_of_sums','numerator':'campaign_cost','denominator':'orders'}}]
+            self.actions=[('start_analysis',{'datasets':['M01-action']}),('compare_periods',{'name':'M01-action','date_col':'date','metrics':metrics,'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'})]
+            self.terminal_content=[{'purpose':'interpretation','text':'净贡献随销售增加，但成本每单也上升；销售增长不能单独证明投放有效。'}, {'purpose':'conditional_action','text':ACTION}]
+        elif q==m['M02']['prompts'][0]:
+            self.actions=[('start_analysis',{'datasets':['M02-retention']}),('curve_fitting',{'name':'M02-retention','x_col':'day','y_col':'retention','scenario_points':[30],'value_scale':'unknown'})]
+            self.terminal_content=[{'purpose':'interpretation','text':'观测留存持续下降，后段绝对降幅收窄。各拟合族在观测区间外的情景分歧明显；样本内拟合优度不能证明外推可靠。'}, {'purpose':'limitation','text':'未来真实留存未知；各族仅为拟合情景，未做留出验证、回测或外部验证，不能当作已验证预测。原始尺度与单位未知。'}]
+        elif q==m['M03']['prompts'][0]:
+            names=['M03-source-'+str(i) for i in range(1,7)]
+            self.actions=[('start_analysis',{'datasets':names})]
+            self.actions += [('compare_periods',{'name':n,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for n in names]
+            self.actions += [('create_chart',{'data':n,'chart_type':'line','x_col':'date','y_col':'amount','purpose':'evidence','scale_mode':'raw','title':n}) for n in names]
+            self.choose=lambda row:row['kind']=='artifact' or row.get('target',{}).get('tool')=='compare_periods' and row['target']['business_product']['kind']=='measurement' and not self._missing(row)
+            self.terminal_content=[{'purpose':'interpretation','text':'各来源后期金额均高于前期；这里只比较各源自身变化，不作跨源合计。相邻两日观测不足以判断长期趋势或干预效果。'}]
+        elif q==m['M03']['prompts'][1]:
+            self.actions=[('continue_analysis',{})]
+            self.choose=self._missing
+            self.terminal_content=[{'purpose':'interpretation','text':'本轮补齐旧答缺失的原值与变化率，完整保留各源原比较和正式图，未重复计算。'}]
+        else:raise AssertionError('N2 fixed browser input is outside the frozen original questions')
+        self.trace.append('n2_author_configured',request_id=rid,original=q,actions=deepcopy(self.actions))
+
+    @staticmethod
+    def _missing(row):
+        return (row.get('target',{}).get('dataset'),row.get('label')) in {
+            ('M03-source-2','amount：前期'),('M03-source-4','amount：相对变化')}
+
+    def review_live(self, view):
+        from data_agent.llm.client import Response
+        self.audit_requests.append(deepcopy(view))
+        selected={p['source'] for p in view['products'].values() if p['kind']=='claim'}
+        delivered=[c for c in view['claims'] if c['id'] in selected]
+        missing=any(not any(c.get('dataset')==dataset and c['label']==label for c in delivered)
+            for dataset,label in [('M03-source-2','amount：前期'),('M03-source-4','amount：相对变化')])
+        reason=('本次原问与实际产品、来源和边界均已核对。'*100 if any(c.get('dataset')=='M02-retention' for c in delivered) else '固定本地作者核对保留组成；不签自然语义。')
+        decisions={slot:{'disposition':'gap' if part['kind']=='request' and part['text']==self.matrix['M03']['prompts'][0] and missing else 'accept','reason':reason}
+            for slot,part in view['parts'].items()}
+        self.trace.append('n2_review',view=view,returned=decisions,provider_calls=0,provider_usage=None)
+        return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
+
+    def chat(self,messages,system='',tools=None,**kw):
+        from data_agent.llm.client import Response
+        if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
+            q=messages[-1]['content']
+            answers=[
+                'p值是在零假设和模型前提成立时，观察到当前或更极端数据的概率；不是零假设为真的概率，也不是结论正确率。显著不等于效应大，应结合效应量、区间和设计；未拒绝零假设不证明没有差异，关联不证明因果。',
+                '留存方案需用户标识、首购日期、返访或复购日期、观察截止日期和一致时区。按首购期划队列，先确定达到目标日龄的成熟用户，再统计返访比例。区分未成熟、缺失与真实零值，核去重、观察覆盖、分母和渠道口径；数据不足保留未知。']
+            index=self.matrix['M01']['prompts'][:2].index(q)
+            return Response(text=json.dumps({'answer':answers[index],'needs_analysis':False},ensure_ascii=False))
+        if '</accepted_answer_contract>\n' in system:
+            self._configure(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
+        started=time.monotonic()
+        response=super().chat(messages,system=system,tools=tools,**kw)
+        self.trace.append('n2_fixed_wire',system=system,messages=messages,tools=tools,
+            response={'text':response.text,'tool_calls':[{'name':c.name,'arguments':c.arguments} for c in response.tool_calls]},
+            local_author_seconds=time.monotonic()-started,provider_calls=0,provider_usage=None)
+        return response

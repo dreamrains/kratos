@@ -61,5 +61,8 @@ def test_sealed_comparison_keeps_current_original_fences(engine, monkeypatch, fa
         assert path.exists()
         path.write_bytes(path.read_bytes()+b' ')
         state.analysis_plan = {}
-    with pytest.raises((ContractError, ValueError)):
+    # A different verifier cannot reuse the seal. Its real reconstruction is
+    # deliberately blocked by no_reaggregation here; the paired positive
+    # consumer witness verifies reconstruction without executing another tool.
+    with pytest.raises(AssertionError if fault=='method' else (ContractError, ValueError)):
         read_products(state, receipt)

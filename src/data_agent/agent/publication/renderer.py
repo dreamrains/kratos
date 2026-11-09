@@ -546,6 +546,10 @@ class Renderer:
         self._receipt_bundles = {}
         self._receipt_spans = {}
         self._last_text_origin = None
+        self._presentation_claims = {}
+        self._common_limits = []
+        self._limits_added = False
+        self._unknown_unit_shared = False
 
     @staticmethod
     def _curve_identity(claim):
@@ -567,6 +571,32 @@ class Renderer:
         This never infers equality from rendered text. A leaf shares a curve
         table only when its full proof, method, unit and exact path/value match.
         """
+        from copy import deepcopy
+        claims = list(claims)
+        methods = {}
+        for claim in claims:
+            methods.setdefault(claim.get('target', {}).get('tool'), []).append(claim)
+        shared = {}
+        unknown = [c for c in claims if c.get('unit') is None and c['scope'].get('dataset')]
+        if len({c['scope']['dataset'] for c in unknown})>1:
+            self._unknown_unit_shared = True
+            self._common_limits.append({'text':'未声明的单位保持未知。',
+                'scopes':[c['scope'] for c in unknown],'claims':[c['id'] for c in unknown]})
+        for method, members in methods.items():
+            scopes = list(dict.fromkeys(encode(c['scope']) for c in members))
+            if method is None or len(scopes)<2:
+                continue
+            common = set(members[0]['limitations']).intersection(*(set(c['limitations']) for c in members[1:]))
+            shared[method] = common
+            for note in members[0]['limitations']:
+                if note in common:
+                    self._common_limits.append({'text':note,'scopes':[json.loads(s) for s in scopes],
+                        'claims':[c['id'] for c in members]})
+        # Exact producer notes shared by every selected object of this method
+        # become one scoped disclosure. Source-specific notes stay attached.
+        self._presentation_claims = {c['id']:dict(deepcopy(c), limitations=[note for note in c['limitations']
+            if note not in shared.get(c.get('target',{}).get('tool'),set())]) for c in claims}
+        claims = list(self._presentation_claims.values())
         groups = {}
         for claim in claims:
             tool = claim.get('target', {}).get('tool')
@@ -692,7 +722,7 @@ class Renderer:
             for owners, notes in applicability.items():
                 content = _cell(notes[0]) if len(notes)==1 else '\n'+'\n'.join('- '+_cell(note) for note in notes)
                 pieces.append('、'.join(_cell(label) for label in owners) + '：' + content)
-            pieces += [_scope_caption(first, context), '未声明的单位保持未知。',
+            pieces += [_scope_caption(first, context), '' if self._unknown_unit_shared else '未声明的单位保持未知。',
                        '；'.join(_cell(note) for note in limits)]
             value = '\n\n'.join(piece for piece in pieces if piece)
             start = self._length + (2 if self._pieces else 0)
@@ -761,6 +791,7 @@ class Renderer:
             self.trace[-1].update(purpose=purpose, claim_refs=list(claim_refs), semantic_reviewed=semantic_reviewed)
 
     def add_claim(self, claim, *, context=(), part_id, ref, requirement_ids=()):
+        claim = self._presentation_claims.get(claim['id'], claim)
         if claim['id'] in self._receipt_bundles:
             self._add_receipt_product(claim,context,part_id,ref,requirement_ids)
             return
@@ -860,4 +891,41 @@ class Renderer:
     @property
     def body(self):
         self._flush_claims()
+        if not self._limits_added:
+            self._limits_added = True
+            for i, note in enumerate(self._common_limits):
+                scopes = list(dict.fromkeys(scope.get('dataset') or '当前范围' for scope in note['scopes']))
+                owners = list(dict.fromkeys(rid for t in self.trace if t.get('ref') in note['claims']
+                    and t['disposition']=='accepted' for rid in t['requirement_ids']))
+                self.add('共同限制（适用于：'+'、'.join(_cell(s) for s in scopes)+'）：'+_cell(note['text']),
+                    part_id='host:limit:'+str(i),kind='limitation',requirement_ids=owners)
+                self.trace[-1]['limitation_scope'] = note
         return "\n\n".join(self._pieces)
+
+
+def candidate_text(context, claims):
+    """Compile the review candidate with the same product/text renderer as AA."""
+    renderer = Renderer()
+    maps = {'claim':{c['id']:c for c in claims},
+        'artifact':{p['id']:p for p in context.get('artifacts',())},
+        'effect':{p['id']:p for p in context.get('effects',())}}
+    selected = {(p['kind'],p['ref']) for p in context.get('selected_products',())}
+    renderer.bind_products([c for c in claims if ('claim',c['id']) in selected])
+    for old in context.get('historical_delivery',()):
+        for part in old.get('text_parts',()):
+            renderer.add(part['rendered_text'],part_id='prior:'+old['answer_id']+':'+part['part_id'],kind='text',
+                requirement_ids=[old['requirement_id']],purpose=part['purpose'],semantic_reviewed=True,
+                claim_refs=part.get('claim_refs',()),source_turns=part.get('source_turns',()))
+    emitted=set()
+    def product(kind,ref,pid,rids=()):
+        if (kind,ref) in emitted or (kind,ref) not in selected:return
+        emitted.add((kind,ref));p=maps[kind][ref]
+        if kind=='claim':renderer.add_claim(p,context=claims,part_id=pid,ref=ref,requirement_ids=rids)
+        else:renderer.add(artifact_text(p) if kind=='artifact' else effect_text(p),part_id=pid,kind=kind,ref=ref,requirement_ids=rids)
+    for node in context.get('nodes',()):
+        if 'error' in node:continue
+        if node['kind'] in maps:product(node['kind'],node['ref'],node['part_id'],node['requirement_ids'])
+        elif node['kind']=='text':renderer.add(node['text'],part_id=node['part_id'],kind='text',requirement_ids=node['requirement_ids'])
+    for kind,rows in maps.items():
+        for ref in rows:product(kind,ref,'host:'+ref)
+    return renderer.body

@@ -3597,6 +3597,13 @@ class AgentLoop:
                                "turn_id": self._publication_turn_id})
             return events
 
+    def _tool_progress_event(self, call, round_num):
+        from copy import deepcopy
+        definition=registry.get(call.name)
+        label=(definition.description.split('。',1)[0].split('\n',1)[0] if definition else call.name)
+        return {'type':'tool_call','tool_call_id':call.id,'name':call.name,
+            'arguments':deepcopy(call.arguments),'round':round_num,'progress_label':label}
+
     def _process_tool_calls(self, response, round_num, *, _frame_guards=_frame_guard_identity,
                             _frame_guards_code=_frame_guard_identity.__code__):
         """Scheduling only; every call passes through _invoke_tool."""
@@ -3660,11 +3667,13 @@ class AgentLoop:
         # Admission mutates the original domain state even for read-only data tools.
         parallel = not denied_calls and len(calls) > 1 and all(tc.name in get_read_only_tools(registry,for_parallel=True) for tc in calls)
         if parallel:
+            for tc in calls:
+                yield self._tool_progress_event(tc, round_num)
             with ThreadPoolExecutor(max_workers=min(3, len(calls))) as pool:
                 futures = [pool.submit(copy_context().run, self._invoke_tool, tc, round_num, response.request_frame) for tc in calls]
                 # Executor exit joins all workers before any run can terminate.
                 for future in futures:
-                    yield from future.result()
+                    yield from (event for event in future.result() if event['type']!='tool_call')
         else:
             for index, tc in enumerate(calls):
                 definition = registry.get(tc.name)
@@ -3673,6 +3682,7 @@ class AgentLoop:
                            and name not in self.context.executed_tools]
                 dependency = (ContractError('tool_dependency_unavailable', '本提案依赖的本批动作未执行，本提案未派发。',
                     phase='dependency', fault_scope='call', recoverability='correct_proposal') if blocked else None)
+                yield self._tool_progress_event(tc, round_num)
                 events = self._invoke_tool(tc, round_num, response.request_frame, _admission_error=dependency)
                 exhausted = bool(getattr(self, '_turn_budget_exhaustion', None))
                 stopped = any(e['type'] in {'suspended', 'error'} for e in events) or self._interrupt_event.is_set()
@@ -3681,7 +3691,7 @@ class AgentLoop:
                 if exhausted or stopped:
                     self._fill_remaining_tool_responses(calls, index + 1,
                         'Tool execution budget exhausted' if exhausted else 'Turn suspended or cancelled')
-                yield from events
+                yield from (event for event in events if event['type']!='tool_call')
                 if exhausted or stopped:
                     return
         self._auto_save()

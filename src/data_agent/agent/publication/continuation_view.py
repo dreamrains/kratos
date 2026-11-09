@@ -42,7 +42,7 @@ def readback_only(host, state, request_id, completed):
     return True
 
 
-def partial_delivery_refs(host, request_id, baselines):
+def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
     """Find previously rendered products with the exact current proof.
 
     A partial disposition remains partial. Only products that actually appear
@@ -91,6 +91,17 @@ def partial_delivery_refs(host, request_id, baselines):
                     if rid in t['requirement_ids'] and all(
                         ref in product_maps['claim'] and prior_claims.get(ref) == product_maps['claim'][ref]
                         for ref in t.get('claim_refs', ()))]
+                from .answer_references import validate_host_bindings
+                valid_texts = []
+                for part in texts:
+                    try:
+                        validate_host_bindings({'claims':list(product_maps['claim'].values()),
+                            'requirements':list(current.values()),'rule_context':rule_context or {}},
+                            dict(part,text=part['rendered_text']))
+                        valid_texts.append(part)
+                    except ContractError:
+                        pass  # A changed rule invalidates only its dependent prose.
+                texts = valid_texts
                 result[rid] = {'answer_id': baseline['answer_id'],
                                'products': {kind: sorted(values) for kind, values in refs.items()},
                                **({'text_parts': texts} if texts else {})}

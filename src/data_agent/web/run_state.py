@@ -66,6 +66,12 @@ class RunStates:
             if state and state.get('turn_id') == turn_id and state.get('status') == 'running':
                 state['product_revision'] = state.get('product_revision', 0) + 1
 
+    def progress(self, sid, turn_id, message):
+        with self._lock:
+            state = self._active.get(sid)
+            if state and state.get('turn_id')==turn_id and state.get('status')=='running':
+                state['progress_message'] = message
+
     def finish(self, sid, turn_id, status, **details):
         with self._lock:
             state = self._active.get(sid)

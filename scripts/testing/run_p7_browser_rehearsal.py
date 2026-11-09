@@ -2353,9 +2353,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--run-dir", type=Path, required=True)
-    parser.add_argument("--model-replay", choices=("native", "m05-prefix"), default="native",
+    parser.add_argument("--model-replay", choices=("native", "m05-prefix", "n2-composition"), default="native",
                         help="Fixed external decisions; never natural-model acceptance")
     args = parser.parse_args()
+    n2_replay = args.model_replay == 'n2-composition'
     run_dir = args.run_dir.resolve()
     if run_dir.exists():
         raise SystemExit(f"run directory must not exist: {run_dir}")
@@ -2425,6 +2426,8 @@ def main() -> None:
         first_main=False
         try:
             for event in original_stream_turn(loop, *args, **kwargs):
+            if n2_replay:
+                trace.append('n2_stream_event',session_id=loop.session_id,event_data=deepcopy(event))
                 if isinstance(event,dict):
                     if event.get('type')=='llm_call_start' and event.get('purpose')=='main' and not first_main:
                         # _model_round emits main only after the original C14
@@ -2476,6 +2479,10 @@ def main() -> None:
         def p7_preview_observed():
             preview_observed.set()
             return {"ok": True, "provider_enabled": False}
+    elif args.model_replay == 'n2-composition':
+        from tests.support.n2_browser_author import N2BrowserAuthor
+        app.config['agent_manager']=AgentManager(client_factory=lambda **_:N2BrowserAuthor(trace),
+            auxiliary_client_factory=lambda:N2BrowserAuthor(trace))
     else:
         app.config["agent_manager"] = AgentManager(
             client_factory=lambda **_: ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE),

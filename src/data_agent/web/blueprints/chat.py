@@ -99,19 +99,29 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             "status": terminal_status, "run_state": state, "execution_notice": notice, **_pct_payload(),
         }))
 
+    labels = {}
     try:
         for event in gen:
             etype = event["type"]
             if etype == "llm_call_start":
                 eq.put(SSEEvent("llm_call_start", {"round": event["round"], "purpose": event.get("purpose", "main"), **_pct_payload()}))
             elif etype == "tool_call":
+                label = event.get('progress_label', event['name'])
+                labels[event['tool_call_id']] = label
+                if runs is not None:
+                    runs.progress(loop.session_id,turn_id,'正在处理：'+label)
                 eq.put(SSEEvent("tool_call", {
                     "tool_call_id": event["tool_call_id"],
                     "name": event["name"],
                     "arguments": event["arguments"],
                     "round": event["round"],
+                    "progress_label": label,
                 }))
             elif etype == "tool_result":
+                if runs is not None:
+                    failed = (event.get('web') or {}).get('status')=='failed'
+                    runs.progress(loop.session_id,turn_id,('未完成：' if failed else '已处理：')+
+                        labels.get(event['tool_call_id'],event['name'])+'；正在整理已取得的结果。')
                 eq.put(SSEEvent("tool_result", {
                     "tool_call_id": event["tool_call_id"],
                     "name": event["name"],

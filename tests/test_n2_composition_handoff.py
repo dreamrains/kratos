@@ -45,7 +45,8 @@ def test_one_complete_slot_delivers_original_objects_and_useful_analysis(engine,
             super().__init__(actions, (lambda row: bool(row.get('members')) or row['kind']=='artifact') if grouped else choose,
                 ([{'purpose':'interpretation', 'text':analyses[scenario]}, *content] if grouped else content))
     monkeypatch.setattr(original, 'ReceiptAuthor', Groups)
-    _, _, answer, main, _ = run_original(engine, tmp_path, scenario)
+    _, _, answer, main, review = run_original(engine, tmp_path, scenario)
+    assert review.wire[-1]['rendered_candidate']==answer['body']
     assert analyses[scenario] in answer['body']
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
     assert len(main.submissions[0]['products']) == {'M01':1, 'M02':1, 'M03':12}[scenario]
@@ -129,6 +130,7 @@ def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(
         assert history['answer_id']==old['answer_id'] and history['text']==[note]
         assert len(history['products'])==len(published_refs(old,'claim'))+6
         assert len(wire['current_candidate']['products'])==2
+        assert wire['rendered_candidate']==answer['body']
         assert set(wire['unselected_evidence']).isdisjoint(p['source'] for p in wire['products'].values() if p['kind']=='claim')
         assert read_answer(sid,ref)==old and (engine[1].sessions_resolved/sid/ref['path']).read_bytes()==old_bytes
         _cold_refresh_export(engine[1],sid,current_saved,answer)

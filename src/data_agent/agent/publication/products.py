@@ -163,8 +163,13 @@ def read_products(state, receipt):
     sealed = json.loads(raw)
     original = {k: v for k, v in receipt.items() if k != "product_ref"}
     if (sealed.get("schema") != CONTRACT or sealed.get("session_id") != state.session_id
-            or sealed.get("receipt") != original or sealed.get("implementation") != _implementation()):
+            or sealed.get("receipt") != original):
         raise ContractError("product_contract", "原回执、归属或核验合同变化。")
+    if sealed.get('implementation') != _implementation():
+        # An old seal no longer reuses verification. Rebuild from its original
+        # receipt with today's verifier and source/permission fences; never run
+        # a tool or trust the sealed payload's historical admission decision.
+        return resolve_native_products(session_id=state.session_id,receipt_id=receipt['id'],result_paths=())
     from .facts import artifact_identity_matches
     if not artifact_identity_matches(state.session_id, {"session_id": state.session_id, **receipt["detail_ref"]}):
         raise ContractError("product_result_original", "原计算结果字节不可核。")

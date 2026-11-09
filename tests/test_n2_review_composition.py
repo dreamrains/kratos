@@ -13,6 +13,12 @@ def source():
     return scoped_request(q)
 
 
+def test_excluded_draft_diagnostics_never_enter_the_dispatched_review_view():
+    q=source();before=review_view(q)
+    q['parts'][1]['submission_issues']=[{'code':'foreign','reason':'已剔除的可选段。'}]
+    assert review_view(scoped_request(q))==before
+
+
 def verdict(q, reason='完整原问的字段、方法和边界均在本轮实际正文中。'):
     return {'command':'submit_review','decisions':{
         slot:{'disposition':'accept','reason':reason} for slot in review_view(q)['parts']}}

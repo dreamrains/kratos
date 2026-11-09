@@ -6,7 +6,25 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 from tests.test_native_business_contracts import seed
 from tests.support.publication_runtime import _NativeProductModel
-from tests.test_n2_request_delivery import DirectMain
+from tests.test_n2_request_delivery import DirectMain as LegacyDirectMain
+
+
+class DirectMain(LegacyDirectMain):
+    """Current public product selection; original numerical duties unchanged."""
+    def __init__(self, tool, arguments, **kw):
+        super().__init__(tool, arguments, **kw)
+        self.selection_tool,self.selection_arguments=tool,deepcopy(arguments)
+
+    def chat(self,messages,system='',**kw):
+        response=super().chat(messages,system=system,**kw)
+        for call in response.tool_calls:
+            if call.name=='submit_answer':
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                    if row.get('target',{}).get('tool')==self.selection_tool and (
+                        row['target'].get('statistic')=='rows' and self.selection_arguments.get('record_count')
+                        or row['target'].get('statistic')=='sum' and row['target'].get('metric') in self.selection_arguments.get('sum_columns',[]))]
+        return response
 
 
 class ContinueMain(_NativeProductModel):
@@ -39,13 +57,13 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     state = loop.context.analysis_state
     reference = deepcopy(state.accepted_answers[-1])
     old = read_answer(loop.session_id, reference)
-    assert old['audit_status'] == 'not_applicable'
+    assert old['audit_status'] == 'reviewed' and len(first.audit_requests)==1
     assert all(r['status'] == 'answered' for r in old['requirement_outcomes'])
     old_bytes = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     producers = [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     follow = ContinueMain(bind=bind)
     if bind:
-        follow.terminal_content = [{'purpose':'interpretation','text':'缺口说明：旧任务尚未核实，必须重新计算后才能完成。'}]
+        follow.terminal_content = []  # Exact readback exemption has no new prose.
     loop.client = loop.auxiliary_llm_client = follow
     loop.run_turn_structured('好的，继续。')
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -62,7 +80,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
         # Without a business binding the host has no exact inherited proof;
         # optional prose still uses the existing once-review path.
         q, = follow.audit_requests
-        assert q['claims'] == [] and set(q['duties'].values()) == {'好的，继续。'}
+        assert q['claims'] == [] and {p['text'] for p in q['parts'].values() if p['kind']=='request'} == {'好的，继续。'}
         assert 'requests' not in q
     assert all(not v['claims'] and not v['reusable_products'] and not v['product_slots'] for v in follow.views)
     assert all('body' not in b and 'published_products' not in b
@@ -108,11 +126,14 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
     assert latest['answer_id'] != original['answer_id'], result
     assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == receipts
-    assert any(v.get('prior_deliveries') and not v['claims'] for v in follow.views)
-    assert all(not q['claims'] for q in follow.audit_requests)
+    assert any(v.get('prior_deliveries') for v in follow.views)
+    assert follow.audit_requests
+    assert all(q['historical_delivery'][0]['answer_id']==original['answer_id'] for q in follow.audit_requests)
+    assert any(c['value']==12 for q in follow.audit_requests for c in q['claims'])
     prior, = [r['prior_delivery'] for r in latest['source_snapshot']['requirements'] if r.get('prior_delivery')]
     assert prior['answer_id'] == original['answer_id'] and prior['products']['claim'] == [product]
-    assert not any(t.get('ref') == product and t.get('rendered_text') for t in latest['render_trace'])
+    assert any(t.get('ref') == product and t.get('rendered_text') for t in latest['render_trace'])
+    assert all(r['status']=='answered' for r in latest['requirement_outcomes'])
     assert read_answer(loop.session_id, reference) == original
 
 
@@ -130,7 +151,28 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     old = read_answer(loop.session_id, reference)
     receipts = deepcopy(state.tool_receipts)
     class Rewrite(NativeRewriteModel):
+        read=False
+        pages=[]
         def chat(self, messages, system='', **kwargs):
+            if '</accepted_answer_contract>\n' in system and not self.read:
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                page=None
+                for message in reversed(messages):
+                    if message.get('role')=='tool' and message.get('name')=='read_file':
+                        try:page=json.JSONDecoder().raw_decode(message['content'])[0]
+                        except ValueError:pass
+                        break
+                offset=0
+                if page and page.get('schema_version')=='accepted_answer_source_page.v1':
+                    if not self.pages or self.pages[-1]['offset']!=page['offset']:self.pages.append(page)
+                    offset=page['next_offset']
+                    self.read=offset is None
+                if not self.read and view.get('answer_details'):
+                    slot,detail=next(iter(view['answer_details'].items()))
+                    from data_agent.llm.client import ToolCall
+                    return Response(tool_calls=[ToolCall('read_exact_answer','read_file',{
+                        'path':detail['path'],'expected_sha256':detail['expected_sha256'],
+                        'view':'accepted_answer','source_answer':slot,'scope':'turn','max_chars':2000,'offset':offset})])
             response = super().chat(messages, system=system, **kwargs)
             for call in response.tool_calls:
                 if call.name=='rewrite_answer':
@@ -148,13 +190,16 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
                 for slot,part in view['parts'].items()}
             return Response(text=json.dumps({'command':'submit_review','decisions':decisions}))
     model = Rewrite()
+    model.authorization_permissions=('read_file',)
     loop.client = loop.auxiliary_llm_client = model
     loop.run_turn_structured('以简明方式保留原结果、单位和来源。')
     current = read_answer(loop.session_id, state.accepted_answers[-1])
     assert current['answer_id'] != old['answer_id']
     assert all(o['status']=='answered' for o in current['requirement_outcomes']), current['issues']
     assert set(published_refs(current,'claim')) == set(published_refs(old,'claim'))
-    assert state.tool_receipts == receipts and len(model.audit_requests)==1
+    assert state.tool_receipts[:len(receipts)] == receipts and len(model.audit_requests)==1
+    assert model.pages and model.pages[-1]['next_offset'] is None
+    assert [r['tool_name'] for r in state.tool_receipts[len(receipts):]]==['read_file']*len(model.pages)
     assert read_answer(loop.session_id, reference) == old
 
 
@@ -184,6 +229,14 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
                 expected_root_kind='explanation',authorization_permissions=('continue_analysis','read_file'))
             self.views=[]
         def chat(self,messages,system='',**kwargs):
+            repair=next((t for t in kwargs.get('tools',[]) if 'repair_of' in t['parameters'].get('properties',{})),None)
+            if repair is not None and not complete:
+                from data_agent.llm.client import Response, ToolCall
+                p=repair['parameters']['properties']
+                return Response(tool_calls=[ToolCall('one_local_repair','submit_answer',{
+                    'repair_of':p['repair_of']['const'],'replacements':[
+                        {'part_id':pid,'content':{'purpose':'limitation','text':'原证据未完整读取，本轮不发布原合计的数值说明。'}}
+                        for pid in p['replacements']['items']['properties']['part_id']['enum']]})])
             response=super().chat(messages,system=system,**kwargs)
             if '</accepted_answer_contract>\n' not in system:
                 return response
@@ -203,13 +256,15 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
                         {'text':'，来自原数据全表的描述性求和，不表示因果。'}]}]}
             return response
     model=ReadMain()
+    model.expected_result_available=complete
     loop.client=loop.auxiliary_llm_client=model
     loop.run_turn_structured('请解释原amount合计的来源，不重新计算。')
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert answer['answer_id'] != old['answer_id']
     assert len([r for r in state.tool_receipts if r['tool_name']=='read_file']) == (2 if complete else 1)
     assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==1
-    assert len(model.audit_requests) == int(complete)
+    assert len(model.audit_requests) == 1
+    if not complete:assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
     original_ids={c['id'] for c in old['source_snapshot']['claims']}
     viewed=[{c[0] for c in v['claims']} & original_ids for v in model.views]
     assert not viewed[0] and not viewed[1]
@@ -269,17 +324,10 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
                     charts, self.actions = self.actions[start:], self.actions[:start]
             response = super().chat(messages, system=system, **kwargs)
             for call in response.tool_calls:
-                if call.name == 'start_analysis':
+                if call.name == 'submit_answer':
                     offered = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                    call.arguments['response_projection'] = {
-                        'source_ref': offered['request_source']['message_ref'],
-                        'results': [entry for name in names for entry in (
-                            {'kind':'table', 'scope': {'datasets':[name], 'metrics':['amount'], 'parameters': {
-                                'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02',
-                                'comparison_output':'comparison'}}},
-                            {'kind':'chart', 'scope': {'datasets':[name], 'metrics':['amount'], 'parameters': {'chart_type':'bar'}}})]}
-            # Evidence selection belongs to the production host. The fixed
-            # author no longer fills this missing responsibility for it.
+                    call.arguments['products']=[slot for slot,row in offered['product_slots'].items()
+                        if row.get('members') or row['kind']=='artifact']
             self.actions.extend(charts)
             return response
     first = SixSourceMain('', None, None, None, [], actions, terminal_content=[],
@@ -305,7 +353,9 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             state = loop.context.analysis_state
             root = current_request_root(state, loop.messages)
             results = current_results(state, current_request=root)
-            running_charts.extend(a for row in results for a in row.get('reply_artifacts', []))
+            assert not any(row.get('reply_artifacts') for row in results)
+            from data_agent.agent.publication.runtime import collect_products
+            running_charts.extend(collect_products(state,loop.session_id)[1])
             assert len(running_charts)==6 and not state.accepted_answers
         return original_prepare()
     monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
