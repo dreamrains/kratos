@@ -141,6 +141,18 @@ def tools_for_scope(tools, scope, registry):
             # Pure program arithmetic is still valid; no raw input can be read.
             definition = deepcopy(definition)
             definition['parameters']['properties']['inputs'] = {'type': 'array', 'maxItems': 0}
+        elif name == 'create_chart':
+            # The existing scope guard permits independent JSON exploration.
+            # Keep that declared input mode; neither default raw-data lookup
+            # nor a result_ref can reopen a dataset at this boundary.
+            definition = deepcopy(definition)
+            parameters = definition['parameters']
+            properties = parameters['properties']
+            properties['data']['enum'] = ['']
+            properties['result_ref']['enum'] = ['']
+            properties['data_json']['minLength'] = 1
+            properties['purpose']['enum'] = ['exploratory']
+            parameters['required'] = list(dict.fromkeys(parameters.get('required', []) + ['data_json']))
         elif name in _LEGACY_DATASET_ARGUMENTS or capability_id.startswith(('data.', 'analysis.')):
             properties = definition['parameters'].get('properties', {})
             raw = _LEGACY_DATASET_ARGUMENTS.get(name, _DATASET_ARGUMENT_NAMES)

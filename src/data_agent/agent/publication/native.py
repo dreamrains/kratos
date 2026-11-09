@@ -238,6 +238,10 @@ def historical_receipt_operation_spec(receipt):
     from jsonschema import Draft7Validator
     from .presentation_scope import historical_response_projection_schema
     proposal = arguments.pop('response_projection')
+    if proposal is None:
+        # The retired nullable branch normalized exactly like omission. This
+        # receipt-only decoder never restores that argument to live admission.
+        return operation_spec(action, arguments)
     errors = list(Draft7Validator(historical_response_projection_schema()).iter_errors(proposal))
     if errors:
         raise ContractError('operation_arguments', errors[0].message)

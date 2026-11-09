@@ -15,17 +15,22 @@ def _scoped(text='比较之前应先核对分组和观察口径。'):
 
 def test_review_has_only_assigned_duties_and_no_coverage_slots():
     view = live_review.review_view(_scoped())
-    assert set(view) == {'protocol', 'parts', 'claims', 'duties'}
+    assert set(view) == {'protocol', 'parts', 'claims', 'products', 'unselected_evidence'}
     assert view['protocol'] == live_review.PROTOCOL
-    assert view['parts']['part_0']['duties'] == ['d0']
-    assert view['duties'] == {'d0': '说明所需字段和限制。'}
+    assert 'duties' not in view and 'coverage' not in view
+    assert view['parts']['part_1']['text'] == '说明所需字段和限制。'
+    assert view['parts']['part_1']['segments'] == ['part_0']
     assert view['claims'] == []
+    assert view['products'] == {} and view['unselected_evidence'] == []
 
 
 @pytest.mark.parametrize('verdict, expected', [('accept', 'accept'), ('gap', 'reject')])
 def test_only_retained_prose_settles_its_host_bound_duty(verdict, expected):
     q = _scoped()
     raw = {'command':'submit_review','decisions':{'part_0':{'disposition':verdict,'reason':'固定见证。'}}}
+    old, old_status = review_parts(q, lambda actual: bind(actual, raw))
+    assert old_status == 'incomplete' and old['root']['issue']['code'] == 'audit_missing_decision'
+    raw['decisions']['part_1'] = {'disposition':verdict,'reason':'明确核对本次完整原问及实际保留正文。'}
     decisions, status = review_parts(q, lambda actual: bind(actual, raw))
     assert status == 'reviewed'
     assert decisions['root']['disposition'] == expected
@@ -70,12 +75,28 @@ def test_accepted_d7_segment_cannot_settle_separate_d30_duty():
     q['parts'][1]['text'] = '说明 D7。说明 D30。'
     q = live_review.scoped_request(q)
     view = live_review.review_view(q)
-    assert list(view['duties'].values()) == ['说明 D7。']
-    raw = {'command':'submit_review','decisions':{'part_0':{'disposition':'accept','reason':'D7 描述有效。'}}}
+    # The complete original stays visible. Accepting the D7 segment cannot
+    # implicitly settle the still-open D30 part of that same original.
+    assert 'duties' not in view
+    assert view['parts']['part_1']['text'] == '说明 D7。说明 D30。'
+    assert view['parts']['part_1']['segments'] == ['part_0']
+    raw = {'command':'submit_review','decisions':{
+        'part_0':{'disposition':'accept','reason':'D7 描述有效。'},
+        'part_1':{'disposition':'gap','reason':'保留D7观测说明；D30证据边界仍未交付。'}}}
+    text_only = {'command':'submit_review','decisions':{'part_0':dict(raw['decisions']['part_0'])}}
+    old, old_status = review_parts(q, lambda actual: bind(actual, text_only))
+    assert old_status == 'incomplete' and old['p']['disposition'] == 'accept'
+    assert old['root']['issue']['code'] == 'audit_missing_decision'
     decisions, _ = review_parts(q, lambda actual: bind(actual, raw))
     assert decisions['p']['disposition'] == 'accept'
     assert decisions['root']['disposition'] == 'reject'
-    assert [c['outcome'] for c in decisions['root']['obligation_checks']] == ['satisfied','missing']
+    # Current one-original semantics does not return the retired per-span
+    # coverage matrix. The accepted segment and unresolved original are both
+    # checked, rather than inventing a second completed result from its text.
+    check, = decisions['root']['obligation_checks']
+    assert check['outcome'] == 'missing'
+    assert check['source'] == {'start':0,'end':len(q['parts'][1]['text'])}
+    assert 'D30' in decisions['root']['reason']
 
 
 def test_scope_keeps_host_assigned_evidence_independently_of_prose_mentions_and_count():
@@ -98,7 +119,8 @@ def test_host_numeric_gap_reaches_reviewer_and_one_fix_keeps_useful_prose():
     assert result['p']['disposition'] != 'accept'
     fixed = {'command':'submit_review','decisions':{'part_0':{'disposition':'fix',
         'fixed_text':'建议：先核对所需字段、粒度与适用限制；口径不一致时停止直接比较。',
-        'reason':'保留字段和限制说明，去除无据的硬时长门槛。'}}}
+        'reason':'保留字段和限制说明，去除无据的硬时长门槛。'},
+        'part_1':{'disposition':'accept','reason':'纠偏后实际正文完整保留原字段方案及适用限制。'}}}
     result, status = review_parts(q, lambda actual:bind(actual, fixed))
     assert status == 'reviewed' and result['p']['disposition'] == 'accept'
     assert '先核对所需字段' in result['p']['correction']['text']
