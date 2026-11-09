@@ -199,7 +199,7 @@ def terminal_tool_definition(loop=None, *, rewrite=False):
     if not rewrite:
         properties['products'] = {'type':'array','uniqueItems':True,'maxItems':2048,
             'items':{'type':'string','pattern':r'^product_[0-9]+$'},
-            'description':'选择本次product_slots实际需要的产品。只有included_by_default=true的产品已由宿主按真实确认或响应投影与实际产出选定，可省略；其他需展示产品须显式选。投影及选择都不能缩小原问分母或改变方法、权限。'}
+            'description':'选择本次product_slots实际需要的真实产品身份；宿主从回执绑定值、类型、指标、窗口、单位与来源。只有included_by_default=true的产品已按真实确认选定，可省略；其他需展示产品须显式选。选择不能缩小原问分母或改变方法、权限。'}
     if rewrite:
         properties.update(source_answer={'type':'string','pattern':r'^answer_[0-9]+$'}, audience={'enum':['business','analyst','manager','plain','technical']},
                           scope={'enum':['turn','session']})
@@ -283,7 +283,10 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
         {'part_id': part_id, 'submitted_part': deepcopy(raw['content'][int(part_id.split(':')[1])]),
          'errors': [{key: issue[key] for key in ('code', 'reason', 'path')}
                     for issue in issues if issue['part_id'] == part_id]} for part_id in parts],
-        'instruction': '只替换具名坏部件；其余正文、产品、原问及顺序由宿主保留。使用本次实际提供的引用。'}
+        'instruction': '只替换具名坏部件；其余正文、产品、原问及顺序由宿主保留。使用本次实际提供的引用。',
+        'return_contract': terminal_tool_definition(loop)['parameters'],
+        'available_products': list(__import__('json').loads(frame.view_json).get('product_slots', {})),
+        'available_references': list(__import__('json').loads(frame.view_json).get('answer_references', {}))}
     raise exc
 
 
@@ -1186,8 +1189,14 @@ def _prepare_terminal_draft(loop, response):
     errors = list(Draft7Validator(parameters).iter_errors(raw))
     local_errors = {}
     local_diagnostics = []
+    envelope_diagnostics = []
     for error in errors:
         path = list(error.absolute_path)
+        paths = [path]
+        if error.validator == 'additionalProperties' and isinstance(error.instance, dict):
+            paths = [path + [key] for key in error.instance if key not in error.schema.get('properties', {})]
+        elif error.validator == 'required' and isinstance(error.instance, dict):
+            paths = [path + [key] for key in error.validator_value if key not in error.instance]
         if len(path) >= 2 and path[0] == 'content' and isinstance(path[1], int):
             # jsonschema.message embeds repr(instance), including arbitrary
             # model text and tool tracebacks. Keep originals in submitted_part,
@@ -1195,11 +1204,20 @@ def _prepare_terminal_draft(loop, response):
             expected = ('，需要'+str(error.validator_value) if error.validator == 'type' else '')
             local_errors.setdefault(path[1], ContractError('typed_terminal_schema',
                 '终稿字段不符合'+str(error.validator)+'结构合同'+expected+'。', path=path))
-            local_diagnostics.append({'code': 'typed_terminal_schema',
+            local_diagnostics.extend({'code': 'typed_terminal_schema',
                 'reason': '终稿字段不符合'+str(error.validator)+'结构合同'+expected+'。',
-                'path': path, 'part_id': f'content:{path[1]}'})
+                'path': actual_path, 'part_id': f'content:{path[1]}'} for actual_path in paths)
         else:
-            raise ContractError('typed_terminal_schema', '终稿参数不符合本次提供的结构合同。', path=path)
+            envelope_diagnostics.extend({'code':'typed_terminal_schema',
+                'reason':'终稿字段不符合'+str(error.validator)+'结构合同。', 'path':actual_path}
+                for actual_path in paths)
+    if envelope_diagnostics:
+        exc = ContractError('typed_terminal_schema', '终稿参数不符合本次提供的结构合同。',
+                            path=envelope_diagnostics[0]['path'])
+        exc.feedback = {'errors': envelope_diagnostics + local_diagnostics,
+            'return_contract': offered['parameters'],
+            'instruction': '按本次完整合同重交；外壳与局部部件共用原一次额度。'}
+        raise exc
     view = json.loads(frame.view_json)
     visible = frame.visible_refs()
     selected = set()

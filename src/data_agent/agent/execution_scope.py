@@ -119,6 +119,37 @@ _LEGACY_DATASET_ARGUMENTS: dict[str, frozenset[str]] = {
 }
 
 
+def tools_for_scope(tools, scope, registry):
+    """Expose only contracts usable at the existing raw-data boundary.
+
+    This is a projection of declared tool inputs, not a new execution grant.
+    Dispatch and Workspace still enforce the original scope independently.
+    Business control tools remain available to resume execution explicitly.
+    """
+    if scope is None or scope.phase not in {'synthesis', 'error'}:
+        return tools
+    from copy import deepcopy
+    projected = []
+    for definition in tools:
+        name = definition['name']
+        tool = registry.get(name)
+        capability = getattr(tool, 'capability', None)
+        capability_id = getattr(capability, 'capability_id', '')
+        if name in {'load_data', 'reload_data', 'load_sql', 'list_data'}:
+            continue
+        if name == 'run_python':
+            # Pure program arithmetic is still valid; no raw input can be read.
+            definition = deepcopy(definition)
+            definition['parameters']['properties']['inputs'] = {'type': 'array', 'maxItems': 0}
+        elif name in _LEGACY_DATASET_ARGUMENTS or capability_id.startswith(('data.', 'analysis.')):
+            properties = definition['parameters'].get('properties', {})
+            raw = _LEGACY_DATASET_ARGUMENTS.get(name, _DATASET_ARGUMENT_NAMES)
+            if set(properties).intersection(raw):
+                continue
+        projected.append(definition)
+    return projected
+
+
 def _text(value: Any) -> str:
     if value is None:
         return ""

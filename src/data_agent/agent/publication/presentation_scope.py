@@ -1,4 +1,4 @@
-"""Request-owned presentation from explicit proposals and confirmed scopes.
+"""Receipt-owned candidates and defaults from genuinely confirmed scopes.
 
 No prose classifier selects products, grants an exemption or settles meaning.
 The original request remains the denominator for the one semantic review.
@@ -22,27 +22,6 @@ def response_projection_schema():
                         'scope': business_scope_schema()}}}}}
 
 
-def bind_response_projection(loop, frame, root, proposal):
-    """Validate a display proposal; never confirm needs or authorize execution."""
-    if proposal is None:
-        return
-    import json
-    from jsonschema import Draft7Validator
-    error = next(Draft7Validator(response_projection_schema()).iter_errors(proposal), None)
-    if error is not None:
-        raise ContractError('response_projection_schema', '响应投影不符合本次正式合同。',
-            path=['response_projection', *error.absolute_path], fault_scope='call', recoverability='correct_proposal')
-    if proposal['source_ref'] != json.loads(frame.request_source_json)['message_ref']:
-        raise ContractError('response_projection_origin', '响应投影须归属本次完整原问。')
-    identities = root.get('source_data_identities', {})
-    if any(not set(row['scope'].get('datasets', ())) <= identities.keys() for row in proposal['results']):
-        raise ContractError('response_projection_source', '响应投影不能授予未绑定来源。')
-    root['response_projection'] = {'proposal': deepcopy(proposal),
-        'source_message_ref': frame.request_id,
-        'source_request_sha256': digest(root['original_text']),
-        'data_identities': deepcopy(identities)}
-
-
 def row_quantity(row):
     return 'rows' if row.get('quantity') == 'count' else row.get('quantity')
 
@@ -50,21 +29,15 @@ def row_quantity(row):
 def presentation_products(root, rows, receipts, *, business=None):
     """One projection for live, author, final and cold readers.
 
-    An absent proposal keeps candidates available for explicit terminal choice,
-    but cannot turn any producer output into a default or completion proof.
+    Unconfirmed descriptions, including saved historical response_projection,
+    cannot filter receipt identities or select defaults. Only confirmed closed
+    scope can supply defaults; the main author selects other actual products.
     """
     if not root:
         return [], []
     from .deliveries import matches
     business = business or root
     expected = business.get('source_data_identities', {})
-    projection = root.get('response_projection')
-    if projection and (projection['source_request_sha256'] != digest(root.get('original_text', root.get('source_request', '')))
-                       or projection['data_identities'] != expected
-                       or projection['source_message_ref'] != root.get('source_message_ref', root.get('source_turn'))
-                       or root.get('business_request', {}).get('arguments', {}).get('response_projection') != projection['proposal']):
-        projection = None  # Old-version proposal grants no current defaults.
-    proposed = projection['proposal']['results'] if projection else []
     confirmed = bool(root.get('confirmed_necessary_scope') or root.get('necessary_scope'))
     obligations = root.get('necessary_deliveries', []) if confirmed else []
     current = {row['id']: row for row in receipts if not row.get('exploration_only')}
@@ -89,14 +62,11 @@ def presentation_products(root, rows, receipts, *, business=None):
                                for entry in changed for scope in entry['effective_after']):
             continue
         exact = any(matches(item, row, expected, explicit=True) for item in obligations)
-        proposed_here = any(matches({'id': '', **item}, row, expected, explicit=True) for item in proposed)
-        if not (exact or not confirmed and (not proposed or proposed_here)):
+        if confirmed and not exact:
             continue
         refs = row['claim_ids'] + row['artifact_ids']
         allowed.extend(refs)
-        context_only = any(owner.get('tool_name') in {'preview_data', 'read_file', 'list_files'} for owner in owners)
-        same_request = all(owner.get('request_requirement_id') == root['id'] for owner in owners)
-        if exact or (same_request and proposed_here and not context_only and not row.get('requires_execution_binding')):
+        if exact:
             direct.extend(refs)
     return list(dict.fromkeys(allowed)), list(dict.fromkeys(direct))
 

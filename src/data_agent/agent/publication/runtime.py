@@ -1214,7 +1214,7 @@ def publication_prompt(loop, *, base_prompt=""):
 选择实际提供的业务工具并给出其真实参数；宿主在执行前登记正式步骤，返回真实结果、来源与限制。工具发现不授予执行权限。
 描述、比较、拟合和制图的正式结果由原问及有效修订确定展示范围，再用真实回执证明产出。研究备注只用于用户需要的记录或实际竞争假设；同一个计算结果无需另登记一次才能交付。
 完成计算后调用submit_answer提交终稿，解释、限制和条件建议放入content的原purpose/text项；直接散文不会进入审核、保存或正式答案。rewrite_answer选择本次answer_slots提供的source_answer、audience和scope。同一响应只提交一个终稿，不与执行工具混批。
-只有product_slots中included_by_default=true的产品由宿主按真实确认或本次响应投影及实际回执直接交付；其他需要展示的合法产品须在submit_answer.products显式选择。原问词语不自动产生默认选择。槽位可见不等于已发表，content复述结果不能替代产品交付。额外完整产品保留工作台。纯咨询、合法未知或无合格产品仍可省略并给有用说明，原必需结果未取得仍保留缺口。不得造槽、自动全选或放宽来源/版本/方法/范围。rewrite_answer保留所选原答案实际交付的产品。
+只有product_slots中included_by_default=true的产品由宿主按真实确认及实际回执直接交付；其他需要展示的合法产品须在submit_answer.products显式选择真实身份。类型、指标、窗口、单位与来源由宿主从该回执绑定，不重复描述以取得发表资格。原问词语不自动产生默认选择。槽位可见不等于已发表，content复述结果不能替代产品交付。额外完整产品保留工作台。纯咨询、合法未知或无合格产品仍可省略并给有用说明，原必需结果未取得仍保留缺口。不得造槽、自动全选或放宽来源/版本/方法/范围。rewrite_answer保留所选原答案实际交付的产品。
 展示选择不改变原请求义务、必要效果或完成标准。解释和条件建议沿原一次审核；保持单位、范围和证据强度，建议不表示已经执行。无需生成内部ID、SHA或revision。
 </accepted_answer_contract>
 """
@@ -1410,8 +1410,7 @@ def publication_prompt(loop, *, base_prompt=""):
         '若给出remaining_answer_obligations，它们是尚未闭合的原文；不能假定全是解释，按完整原问保留必要结果、操作及开放内容，'
         '同一义务只交付一次。保留完整条件和反例边界，无需另写事实摘要。')
     context['model_view_instruction'] += (
-        ' start_analysis/continue_analysis可同时用response_projection给完整原问source_ref及明确kind/scope展示提议；'
-        '提议不确认必要范围、不改变原问或权限。省略时不按词语自动选默认产品，须显式选择实际需要的products。'
+        ' start_analysis/continue_analysis只登记真实业务和来源；计算后显式选择本次实际需要的products。'
         '需要保原句时可用text配literal_references，每项含Unicode的start/end和value引用；不提交host_bindings。')
     quantity_example = next((key for key,row in context['answer_references'].items()
         if row['kind'] == 'quantity' and row.get('path') == []), None)

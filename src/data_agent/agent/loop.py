@@ -1696,6 +1696,15 @@ class AgentLoop:
         if root and root.get('local_analysis_sources'):
             from data_agent.agent.local_analysis_permission import project_analysis_tools
             project_analysis_tools(self, tools, root['local_analysis_sources'])
+        from data_agent.agent.execution_scope import tools_for_scope
+        # Native admission starts an execution step for each current-business
+        # call. A completed step can leave Workspace in synthesis between
+        # calls of that same authorized request, including one frozen batch.
+        # A new followup has no such relation until explicit start/continue.
+        current_execution = bool(root and root.get('business_requirement_id')
+            and root.get('business_request', {}).get('source_message_ref') == root['source_message_ref']
+            and root['source_message_ref'] != getattr(self, '_publication_readback_request', None))
+        tools = tools_for_scope(tools, None if current_execution else self.context.workspace_scope, registry)
         return tools + terminal
 
     def _tool_source_version(self, tool_name: str, args: dict) -> str:
