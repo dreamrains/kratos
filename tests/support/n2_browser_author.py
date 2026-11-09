@@ -26,7 +26,7 @@ class N2BrowserAuthor(ReceiptAuthor):
         if q==m['M01']['prompts'][2]:
             self.actions=[('start_analysis',{'datasets':['M01-sales']}),('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']})]
             self.choose=lambda row:row.get('target',{}).get('statistic') in {'rows','sum'}
-            self.terminal_content=[{'purpose':'interpretation','text':'合计、均值、离散程度与分位数是不同统计量，不能称为完全一致。当前结果仅描述观测范围；先核业务标识与同口径后续数据，不由关联推断因果。'}]
+            self.terminal_content=[{'purpose':'interpretation','text':'合计、均值、离散程度与分位数是不同统计量，不能称为完全一致。当前结果仅描述观测范围，不由关联推断因果。建议先核订单标识和业务口径，再收集同口径后续数据；只有口径可复核时才继续比较，口径改变或无法复核时停止。'}]
         elif q==m['M01']['prompts'][3]:
             metrics=['amount','campaign_cost','net_contribution','orders',{'name':'cost_per_order','formula':{'operator':'ratio_of_sums','numerator':'campaign_cost','denominator':'orders'}}]
             self.actions=[('start_analysis',{'datasets':['M01-action']}),('compare_periods',{'name':'M01-action','date_col':'date','metrics':metrics,'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'})]

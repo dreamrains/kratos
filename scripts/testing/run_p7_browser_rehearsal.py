@@ -2426,8 +2426,8 @@ def main() -> None:
         first_main=False
         try:
             for event in original_stream_turn(loop, *args, **kwargs):
-            if n2_replay:
-                trace.append('n2_stream_event',session_id=loop.session_id,event_data=deepcopy(event))
+                if n2_replay:
+                    trace.append('n2_stream_event',session_id=loop.session_id,event_data=deepcopy(event))
                 if isinstance(event,dict):
                     if event.get('type')=='llm_call_start' and event.get('purpose')=='main' and not first_main:
                         # _model_round emits main only after the original C14
