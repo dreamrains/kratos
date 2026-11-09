@@ -375,6 +375,7 @@ class PublicationService:
                 # The host verifies receipt proofs; review consumes immutable values,
                 # units, scope and limits without repeating the proof graph per cell.
                 context_ids=referenced | {cid for r in active.values() for cid in r["claim_ids"] if cid not in deferred}
+                context_ids.update(ref for kind, ref in product_owners if kind == 'claim')
                 from .contracts import public_claim_target
                 review_claims={cid:{k:(public_claim_target(c[k]) if k=='target' else deepcopy(c[k]))
                                    for k in ("id","label","value","unit","scope","limitations","target","derivation","basis_refs") if k in c}
@@ -460,6 +461,16 @@ class PublicationService:
                 issues.append({'code':exc.code,'reason':str(exc),'requirement_ids':[rid]})
         open_reasons = {rid:[] for rid in active}
         unreviewed_purposes = {rid:set() for rid in active}
+        for rid, req in active.items():
+            previous = req.get('prior_delivery', {})
+            for part in previous.get('text_parts', ()):
+                renderer.add(part['rendered_text'], part_id='prior:'+previous['answer_id']+':'+part['part_id'],
+                    kind='text', requirement_ids=[rid], purpose=part['purpose'],
+                    claim_refs=part.get('claim_refs', []), semantic_reviewed=True,
+                    source_turns=[req['source_turn']])
+                renderer.trace[-1].update(host_bindings=deepcopy(part.get('host_bindings', [])),
+                    prior_answer_id=previous['answer_id'], prior_part_id=part['part_id'])
+                delivered_purposes[rid].add(part['purpose'])
         semantic_coverage = {rid for part in review_requests if decisions[part['part_id']]['disposition'] == 'accept'
                              for rid in part['requirement_ids']}
         for part in request_parts:

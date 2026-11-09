@@ -159,6 +159,14 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref):
 TERMINAL_CHANNEL = 'submit_answer'
 
 
+def _replacement_schema(content_item, parts=None):
+    return {'type': 'array', 'minItems': 1, 'maxItems': len(parts) if parts is not None else 256,
+        'items': {'type': 'object', 'additionalProperties': False,
+            'required': ['part_id', 'content'], 'properties': {
+                'part_id': {'enum': list(parts)} if parts is not None else {'type':'string'},
+                'content': content_item}}}
+
+
 def terminal_tool_definition(loop=None, *, rewrite=False):
     """The actual terminal business contract, independent of plan stages."""
     string = {'type':'string','minLength':1,'maxLength':12000}
@@ -207,10 +215,7 @@ def terminal_tool_definition(loop=None, *, rewrite=False):
     repair = getattr(loop, '_terminal_repair', None)
     if repair is not None and not rewrite:
         properties = {'repair_of': {'const': repair['token']},
-            'replacements': {'type': 'array', 'minItems': 1, 'maxItems': len(repair['parts']),
-                'items': {'type': 'object', 'additionalProperties': False,
-                    'required': ['part_id', 'content'], 'properties': {
-                        'part_id': {'enum': list(repair['parts'])}, 'content': content_item}}}}
+            'replacements': _replacement_schema(content_item, repair['parts'])}
         required = ['repair_of', 'replacements']
     return {'name':'rewrite_answer' if rewrite else TERMINAL_CHANNEL,
             'description':('同源改写明确提供的原接受答案，保留事实、范围与限制。' if rewrite else '提交解释、额外限制和条件建议。默认产品由宿主发布，可用products或{product:产品槽}附加需要展示的原产品。每个文字节点只有一个purpose和一种文字形态。') + '终稿独立提交，开放内容沿原一次审核。',
@@ -1187,6 +1192,13 @@ def _prepare_terminal_draft(loop, response):
         repair_failure = {'code': exc.code, 'reason': str(exc), 'path': exc.path}
     parameters = terminal_tool_definition(None, rewrite=channel == 'rewrite_answer')['parameters']
     errors = list(Draft7Validator(parameters).iter_errors(raw))
+    if repair is None and 'replacements' in raw:
+        # An unsolicited replacement is still illegal. Diagnose its existing
+        # structure in the first feedback, without admitting it or creating an
+        # extra allowance. The actual return contract remains the offered one.
+        schema = {'type':'object','properties':{'replacements':_replacement_schema(
+            parameters['properties']['content']['items'])}}
+        errors.extend(Draft7Validator(schema).iter_errors(raw))
     local_errors = {}
     local_diagnostics = []
     envelope_diagnostics = []
@@ -1275,6 +1287,7 @@ def _prepare_terminal_draft(loop, response):
                 raise ContractError('request_product_slot', '展示产品未在本次实际请求提供。', path=['products',slot])
             row = slots[slot]
             selected.add((row['kind'],row['ref']))
+            selected.update((row['kind'], ref) for ref in row.get('members', ()))
     introduced = channel == 'rewrite_answer'
     fresh_snapshot = snapshot_for_turn(loop, _save=not introduced)
     snapshot = fresh_snapshot.as_dict()

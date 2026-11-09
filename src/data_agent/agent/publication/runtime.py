@@ -295,6 +295,8 @@ def _baseline_expected_views(loop, registered_answer_ref):
         declared = {(kind, ref) for kind, ids in previous['products'].items() for ref in ids}
         if not declared <= actual:
             raise ContractError('prior_delivery', '较早原答未实际交付本轮沿用的产品。')
+        if any(part not in origin['render_trace'] for part in previous.get('text_parts', ())):
+            raise ContractError('prior_delivery', '沿用文字不属于准确较早原答的实际组成。')
         supported.update(declared)
     products = {kind: {} for kind in expected}
     manifest = {'answer_ref': deepcopy(registered_answer_ref), 'content_sha256': answer['content_sha256'], 'products': []}
@@ -433,6 +435,10 @@ def answer_baselines(loop, history=None):
                 'turn_id': answer['turn_id'], 'content_sha256': answer['content_sha256'], 'body': answer['body'],
                  'source_requirement_ids': ids, 'requirement_outcomes':deepcopy(answer['requirement_outcomes']),
                 'published_products': published, 'obligation_origins': origins,
+                'published_text': [deepcopy(t) for t in answer['render_trace']
+                    if t['kind'] == 'text' and t['disposition'] == 'accepted'
+                    and t.get('semantic_reviewed') is True and t.get('rendered_text')],
+                'claims': deepcopy(source['claims']),
                 'requirements': [{k:v for k,v in r.items() if k not in {'answer_baseline','business_answer_baselines'}} for r in source['requirements']],
                 'data_identities': source['data_identities']})
         except (ValueError, OSError, KeyError, TypeError):
@@ -1114,7 +1120,7 @@ def snapshot_for_turn(loop, *, consultation_only=False, _save=True):
 _REUSABLE_REQUIREMENT_REF = 'same_payload_requirement_v1'
 _REUSABLE_BASELINE_FIELDS = frozenset({'answer_id','session_id','turn_id','content_sha256',
     'body','source_requirement_ids','requirement_outcomes','published_products','requirements','data_identities'})
-_REUSABLE_BASELINE_OPTIONAL = frozenset({'obligation_origins'})
+_REUSABLE_BASELINE_OPTIONAL = frozenset({'obligation_origins', 'published_text', 'claims'})
 # Compression eligibility only: existing HostSnapshot.freeze requirement fields,
 # with the two nested baseline fields removed by answer_baselines' original projection.
 _REUSABLE_REQUIREMENT_REQUIRED = frozenset({'id','text','source_turn','claim_ids',
@@ -1340,6 +1346,8 @@ def publication_prompt(loop, *, base_prompt=""):
         for i,b in enumerate(baselines)}
     context['read_answer_sources'] = deepcopy(getattr(loop, '_publication_read_sources', []))
     context['product_slots'] = {}
+    from .products import complete_product_groups
+    complete_groups = complete_product_groups(available['claim'].values())
     from .contracts import claim_is_result_product, public_claim_target
     for kind in eligible:
         for ref in sorted(eligible[kind]):
@@ -1353,6 +1361,12 @@ def publication_prompt(loop, *, base_prompt=""):
                 'kind':kind, 'ref':ref,
                 'included_by_default': (kind, ref) in default_products,
                 **metadata}
+            members = complete_groups.get(ref) if kind == 'claim' else None
+            if members and set(members) <= eligible['claim']:
+                context['product_slots']['product_'+str(len(context['product_slots'])-1)]['members'] = members
+    context['model_view_instruction'] += ('带members的产品槽是原生产者的完整组，选择该槽即选择组内真实产品；'
+        '完整比较或拟合分析优先选择完整组，再用行内引用解释重点，无需逐叶拼表或复述全部数值。'
+        '范围明确只要求部分时仍只选相应产品；不得全选无关候选。')
     # Read handles project the same receipt originals; they grant no new
     # filesystem authority and never replace the immutable publication proof.
     receipts={r['id']:r for r in loop.context.analysis_state.tool_receipts}

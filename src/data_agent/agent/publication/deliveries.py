@@ -347,14 +347,14 @@ def formal_product_owners(requirements, available, *, selected=None):
         prior = req.get('prior_delivery', {}).get('products', {})
         for kind, products in available.items():
             key = kind + '_ids'
-            required = set(req.get(key, [])) | direct
+            required = set(req.get(key, [])) | direct | set(prior.get(kind, ()))
             if kind == 'effect' and products and not inherits:
                 required.update(request_effect_refs(req, products.values()))
-            for ref in dict.fromkeys(req.get(key, []) + req.get('product_' + key, [])):
-                if kind != 'effect' and 'display_product_refs' in req and ref not in req['display_product_refs']:
+            for ref in dict.fromkeys(req.get(key, []) + req.get('product_' + key, []) + list(prior.get(kind, ()))):
+                if kind != 'effect' and 'display_product_refs' in req and ref not in req['display_product_refs'] and ref not in prior.get(kind, ()):
                     continue
                 chosen = rid in selected.get((kind, ref), ())
-                if not chosen and (inherits or ref in prior.get(kind, ()) or ref not in required
+                if not chosen and (inherits or ref not in required
                         or kind == 'claim' and ref in withdrawn_only):
                     continue
                 if ref not in products or kind == 'claim' and not claim_is_result_product(products[ref], req):

@@ -423,7 +423,12 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
     assert terminal_recovery_checkpoint(loop)['used'] is True
     trace = answer['submission_trace']
     assert bool(trace['recovery_failure']) is (outcome != 'fixed')
-    if outcome != 'fixed': assert any(r['status'] != 'answered' for r in answer['requirement_outcomes'])
+    if outcome != 'fixed':
+        # The illegal proposal remains rejected and B remains spent. Only the
+        # retained composition and this local author's whole-request vote can
+        # settle completion; rejected optional drafts have no separate veto.
+        assert all(r['status'] == 'answered' for r in answer['requirement_outcomes'])
+        assert not any(i['code']=='audit_unadmitted_submission' for i in answer['issues'])
     else:
         assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
         assert answer['body'].index(good) < answer['body'].index(repaired)

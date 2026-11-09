@@ -355,8 +355,6 @@ def settle_reviewed_duties(request, verdicts, parts):
                 for ref in unit['members'])
             if row['disposition'] == 'accept' and changed:
                 raise ContractError('audit_unit_composition', '宿主准入改变了审核预期保留的正文，原问尚未闭合。')
-            if row['disposition'] == 'accept' and part.get('submission_issues'):
-                raise ContractError('audit_unadmitted_submission', '终稿局部部件仍未准入，保留有效内容并部分交付。')
             supports = [ref for ref in unit['members'] if verdicts[ref]['disposition'] == 'accept'
                         and not verdicts[ref].get('coverage_excluded')]
             supports += [ref for ref in part.get('support_refs', ()) if ref in products]

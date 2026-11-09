@@ -50,14 +50,20 @@ def partial_delivery_refs(host, request_id, baselines):
     """
     current = {r['id']: r for r in host['requirements'] if not r['withdrawn']}
     turn = next((r for r in current.values() if r.get('request_root') and r['source_turn'] == request_id), {})
-    if not bare_continuation(turn.get('source_request', '')):
-        return {}
     owner = turn.get('business_context', {}).get('owner_id')
     if not owner:
         return {}
     product_maps = {kind: {row['id']: row for row in host.get(key, [])} for kind, key in
                     (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
     result = {}
+    def duty_identity(requirement):
+        identity = continuation_requirement_identity(requirement)
+        business = identity.get('business_context', {})
+        # A replacement invalidates each dependent product below, rather than
+        # discarding unchanged products from every other source in the task.
+        for key in ('source_data_identities', 'source_changes'):
+            business.pop(key, None)
+        return identity
     for baseline in reversed(baselines):
         old = {r['id']: r for r in baseline['requirements']}
         for outcome in baseline['requirement_outcomes']:
@@ -65,10 +71,9 @@ def partial_delivery_refs(host, request_id, baselines):
             requirement = current.get(rid)
             if (rid in result or outcome['status'] != 'partial' or rid not in old or requirement is None
                     or requirement['source_turn'] == request_id or not requirement.get('request_root')
-                    or requirement.get('gap') or requirement.get('gap_context') or requirement.get('pending_deliveries')
                     or requirement.get('inherited_answer')
                     or owner != requirement.get('business_context', {}).get('owner_id')
-                    or continuation_requirement_identity(old[rid]) != continuation_requirement_identity(requirement)):
+                    or duty_identity(old[rid]) != duty_identity(requirement)):
                 continue
             refs = {kind: set() for kind in product_maps}
             for row in baseline['published_products']:
@@ -77,10 +82,18 @@ def partial_delivery_refs(host, request_id, baselines):
                 if (rid in row.get('requirement_ids', []) and product is not None
                         and row.get('product_sha256') == digest(encode(product))):
                     refs[kind].add(ref)
-            direct = set(requirement.get('direct_product_refs', []))
-            if direct and direct <= refs['claim'] | refs['artifact'] | refs['effect']:
+            if any(refs.values()):
+                prior_claims = {c['id']: c for c in baseline.get('claims', [])}
+                # Baseline texts come only from actual accepted render spans.
+                # Supporting facts must still have the exact original proof;
+                # publishing an old explanation never grants a result vote.
+                texts = [deepcopy(t) for t in baseline.get('published_text', ())
+                    if rid in t['requirement_ids'] and all(
+                        ref in product_maps['claim'] and prior_claims.get(ref) == product_maps['claim'][ref]
+                        for ref in t.get('claim_refs', ()))]
                 result[rid] = {'answer_id': baseline['answer_id'],
-                               'products': {kind: sorted(values) for kind, values in refs.items()}}
+                               'products': {kind: sorted(values) for kind, values in refs.items()},
+                               **({'text_parts': texts} if texts else {})}
     return result
 
 
@@ -219,7 +232,6 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
     for rid, previous in partial.items():
         for kind, ids in previous['products'].items():
             refs[kind].update(ids)
-        refs['claim'].update(requirements[rid].get('context_claim_ids', []))
     # Unfinished old requirements and explicit current products remain fully
     # available. The new root's broad context is not itself a fresh obligation.
     for r in requirements.values():

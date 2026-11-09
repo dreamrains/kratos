@@ -15,6 +15,35 @@ CONTRACT = "receipt_products.v2"
 SEALABLE_TOOLS = frozenset({"describe_dataset", "compare_periods"})
 
 
+def complete_product_groups(claims):
+    """Producer-defined complete objects, using exact receipt/path identity.
+
+    These are choices in the existing product slots, not new author syntax or
+    permission. Callers intersect every member with the current eligible set.
+    Scalar references remain available for focused explanation or narrow scope.
+    """
+    receipts = {}
+    for claim in claims:
+        basis = claim.get('basis_refs', ())
+        if len(basis) == 1:
+            proof = basis[0]
+            key = encode({k: v for k, v in proof.items() if k != 'result_path'})
+            receipts.setdefault(key, []).append(claim)
+    groups = {}
+    for rows in receipts.values():
+        paths = {tuple(c['basis_refs'][0]['result_path']): c for c in rows}
+        for path, anchor in paths.items():
+            tool = anchor.get('target', {}).get('tool')
+            if tool == 'compare_periods' and path in {('metrics',), ('comparisons',)}:
+                # The canonical complete comparison already renders both
+                # windows, deltas, percentages and record/calendar coverage.
+                groups[anchor['id']] = [anchor['id']]
+            elif tool == 'curve_fitting' and path == ('points',):
+                members = [('points',), ('fits',), ('scenarios',), ('sensitivity',), ('effective_n',)]
+                groups[anchor['id']] = [paths[p]['id'] for p in members if p in paths]
+    return groups
+
+
 def public_product_contracts(names=None):
     """Describe produced values. Actual tool parameters are offered by the SDK."""
     from data_agent.tools.registry import registry

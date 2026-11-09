@@ -311,7 +311,7 @@ class HostSnapshot:
             fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","response_projection"})
             if 'prior_delivery' in req:
                 prior = req['prior_delivery']
-                fields(prior, {'answer_id', 'products'})
+                fields(prior, {'answer_id', 'products'}, {'text_parts'})
                 text(prior['answer_id'], limit=128)
                 fields(prior['products'], {'claim', 'artifact', 'effect'})
                 carried = set()
@@ -320,10 +320,17 @@ class HostSnapshot:
                     if not items <= {item['id'] for item in rows}:
                         raise ContractError('prior_delivery', '已交付引用没有当前同一产品。')
                     carried.update(items)
-                direct = set(req.get('direct_product_refs', []))
-                if (not req.get('request_root') or req['withdrawn'] or req['gap'] or req.get('inherited_answer')
-                        or not direct or not direct <= carried):
+                if (not req.get('request_root') or req['withdrawn'] or req.get('inherited_answer')
+                        or not carried):
                     raise ContractError('prior_delivery', '已交付产品不属于同一有效原请求。')
+                parts = prior.get('text_parts', [])
+                if not isinstance(parts, list) or len(parts) > 256:
+                    raise ContractError('prior_delivery', '旧实际文字须有界并绑定准确原答。')
+                for part in parts:
+                    if (part.get('kind') != 'text' or part.get('disposition') != 'accepted'
+                            or part.get('semantic_reviewed') is not True or req['id'] not in part.get('requirement_ids', ())):
+                        raise ContractError('prior_delivery', '旧文字不是同一原问的实际已审核交付。')
+                    text(part.get('rendered_text'), limit=16000)
             required = req.get('required_delivery_contracts', [])
             if not isinstance(required, list) or len(required) > 32:
                 raise ContractError('required_delivery_contracts', '原必要交付定义须为有界清单。')
