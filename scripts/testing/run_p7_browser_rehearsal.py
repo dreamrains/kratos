@@ -2362,6 +2362,15 @@ def main() -> None:
         raise SystemExit(f"run directory must not exist: {run_dir}")
     run_dir.mkdir(parents=True)
     _configure_environment(run_dir)
+    if n2_replay:
+        # Match the approved r2 input/output budget, not the small P7 default.
+        # Only these local capacity fields are read; endpoints and credentials
+        # stay replaced by the disabled transport configured above.
+        frozen = json.loads(Path('artifacts/n2-natural-20261109-r2/freeze.json').read_text('utf-8'))['agent_config']
+        budget_fields = {'model_context_tokens':'MODEL_CONTEXT_TOKENS',
+            'model_max_input_tokens':'MODEL_MAX_INPUT_TOKENS','model_max_output_tokens':'MODEL_MAX_OUTPUT_TOKENS',
+            'max_tokens':'MAX_TOKENS','publication_soft_tokens':'PUBLICATION_SOFT_TOKENS','token_threshold':'TOKEN_THRESHOLD'}
+        os.environ.update({env:str(frozen[key]) for key,env in budget_fields.items()})
     _write_fixtures(run_dir)
     _seed_legacy_confirmation_fixture()
     trace = RunTrace(run_dir)
@@ -2387,7 +2396,7 @@ def main() -> None:
     # never a completed turn or a durable final answer.
     original_auto_save = AgentLoop._auto_save
 
-    def p7_auto_save_with_failure(loop):
+    def p7_auto_save_with_failure(loop, *save_args, **save_kwargs):
         if any(
             "【B06-SAVE】" in str(message.get("content") or "")
             for message in getattr(loop, "messages", [])
@@ -2395,7 +2404,7 @@ def main() -> None:
         ):
             trace.append("injected_save_failure", session_id=loop.session_id)
             raise OSError("P7 injected session save failure")
-        return original_auto_save(loop)
+        return original_auto_save(loop, *save_args, **save_kwargs)
 
     AgentLoop._auto_save = p7_auto_save_with_failure
 
