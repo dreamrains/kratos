@@ -73,7 +73,7 @@ def curve(row):
                  or product.get('parameters', {}).get('curve_output') == 'sensitivity'))
 
 
-def run_original(engine, tmp_path, scenario, *, omit_points=False):
+def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     _, cfg = engine
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
@@ -107,11 +107,24 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False):
                     '相邻两日不是同比，不合并为跨来源业务总额，也不能证明因果。'}]
         prompt = matrix['prompts'][0]
     class Review(RemainingReview):
-        def review_live(self, view):
-            return super().review_live(view)
+        measurements = []
+        def chat_once(self, messages, system='', **kwargs):
+            started = time.monotonic()
+            row = {'request_bytes':len(json.dumps({'messages':messages,'system':system},ensure_ascii=False).encode('utf-8')),
+                   'provider_usage':None,'actual_provider_calls':0,'author_invocations':1,'response_bytes':None}
+            try:
+                response = super().chat_once(messages, system=system, **kwargs)
+                row.update(response_bytes=len(response.text.encode('utf-8')),response=response.text)
+                return response
+            finally:
+                row['local_author_elapsed_seconds'] = time.monotonic()-started
+                self.measurements.append(row)
         def chat(self, messages, system='', **kwargs):
             from data_agent.agent.publication.live_review import INSTRUCTIONS
-            from data_agent.llm.client import Response
+            from data_agent.llm.client import Response, HardRequestTimeout
+            if unavailable and system == INSTRUCTIONS:
+                self.wire.append(json.loads(messages[-1]['content']))
+                raise HardRequestTimeout('Controlled original single review unavailable.')
             if not omit_points or system != INSTRUCTIONS:
                 return super().chat(messages, system=system, **kwargs)
             view = json.loads(messages[-1]['content'])
@@ -133,6 +146,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False):
     app, manager = _app(main, reviewer)
     sid = 'simplification_'+scenario.lower()
     started = time.monotonic()
+    samples = []
     with app.test_client() as http:
         tickets = {}
         for name in names:
@@ -142,23 +156,50 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False):
             assert upload.status_code == 200
             tickets[name] = upload.get_json()
         main.tickets = tickets
-        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt,
-                                                     'uploads': list(tickets.values())}))
+        dispatched = time.monotonic()
+        response = http.post('/api/chat', json={'session_id': sid, 'message': prompt,
+                                                'uploads': list(tickets.values())})
+        stream = response.response
+        def observed_stream():
+            for chunk in stream:
+                samples.append({'elapsed_seconds':time.monotonic()-dispatched,
+                                'chunk':chunk.decode('utf-8') if isinstance(chunk,bytes) else chunk})
+                yield chunk
+        response.response = observed_stream()
+        events = _events(response)
         (tmp_path/'http-events.json').write_text(json.dumps(events,ensure_ascii=False),encoding='utf-8')
         assert not main.errors, main.errors
-        loop, saved, answer = _answer(http, manager, sid, events)
+        loop, saved, answer = _answer(http, manager, sid, events, audit_status='unavailable' if unavailable else 'reviewed')
     elapsed = time.monotonic()-started
     assert len(main.submissions) == len(reviewer.wire) == 1
     assert main.submissions[0]['products']
     assert not any(row['included_by_default'] for row in main.views[-1]['product_slots'].values())
     assert [p['text'] for p in reviewer.wire[0]['parts'].values() if p['kind'] == 'request'] == [prompt]
-    assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (not omit_points)
+    assert not any(p.get('request') for p in reviewer.wire[0]['parts'].values())
+    assert all('basis_refs' not in c and 'target' not in c for c in reviewer.wire[0]['claims'])
+    assert all(p.get('rendered_text') for p in reviewer.wire[0]['products'].values() if p['kind']=='claim')
+    assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (not omit_points and not unavailable)
     cold = _cold_refresh_export(cfg, sid, saved, answer)
+    required = {'M01':['700.0','770.0','560.0','595.0','2.2727'],
+                'M02':['实际观测\n\n','0.55','0.42','0.31','0.24','0.18','0.13','0.1'],
+                'M03':['M03-source-'+str(i) for i in range(1,7)]}[scenario]
+    first_useful, formal = None, None
+    for sample in samples:
+        for block in sample['chunk'].split('\n\n'):
+            if not block.startswith('event:') or '\ndata: ' not in block:continue
+            kind, data = block.split('\ndata: ',1)
+            value = json.loads(data)
+            if first_useful is None and all(marker in value.get('reply_content','') for marker in required):
+                first_useful = sample['elapsed_seconds']
+            if kind.strip()=='event: turn_end':formal = sample['elapsed_seconds']
     (tmp_path/'local-receipt.json').write_text(json.dumps({'scenario': scenario, 'original': prompt,
         'main_views': main.views, 'submissions': main.submissions, 'review_requests': reviewer.wire,
+        'review_measurements':reviewer.measurements,
         'answer': answer, 'export': cold['export'], 'elapsed_seconds': elapsed,
         'provider_calls': 0, 'provider_usage': None, 'natural_semantics': 'unassessed',
-        'first_useful_seconds': None}, ensure_ascii=False, default=str), encoding='utf-8')
+        'first_useful_seconds':first_useful,'formal_http_seconds':formal,
+        'timing_scope':'HTTP observed actual reply_content with independent required markers; fixed authors, no Provider timing',
+        'sse_samples':samples}, ensure_ascii=False, default=str), encoding='utf-8')
     return loop, saved, answer, main, reviewer
 
 
@@ -239,6 +280,23 @@ def test_unselected_seven_points_remain_a_named_gap_despite_available_receipts(e
     assert all('原七点没有进入拟发布产品' in r['reason'] for r in answer['requirement_outcomes'])
 
 
+@pytest.mark.parametrize('scenario', ['M01','M02','M03'])
+def test_unavailable_single_review_retains_only_chosen_products_with_visible_gap(engine,tmp_path,monkeypatch,scenario):
+    from plotly.graph_objects import Figure
+    def no_png(*args,**kwargs):raise OSError('Optional PNG only.')
+    monkeypatch.setattr(Figure,'to_image',no_png)
+    _,_,answer,main,review = run_original(engine,tmp_path,scenario,unavailable=True)
+    assert len(review.wire) == len(review.measurements) == 1
+    assert answer['audit_status'] == 'unavailable' and published_refs(answer,'claim')
+    assert not [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
+    assert '本轮发布前语义审核不可用' in answer['body']
+    assert '待审开放文字未发布' in answer['body']
+    assert all(r['status']=='partial' for r in answer['requirement_outcomes'])
+    if scenario == 'M03': assert len(answer['artifact_refs']) == 6
+    if scenario == 'M02': assert '实际观测\n\n' in answer['body']
+    if scenario == 'M01': assert ACTION not in answer['body']
+
+
 @pytest.mark.parametrize('outcome', ['fixed', 'illegal', 'change_good'])
 def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine, outcome, tmp_path):
     from data_agent.llm.client import Response, ToolCall
@@ -280,6 +338,7 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
     trace = answer['submission_trace']
     assert bool(trace['recovery_failure']) is (outcome != 'fixed')
     if outcome != 'fixed': assert any(r['status'] != 'answered' for r in answer['requirement_outcomes'])
+    else: assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
     (tmp_path/'b-receipt.json').write_text(json.dumps({'feedback':main.repairs,'answer':answer},ensure_ascii=False),encoding='utf-8')
 
 
@@ -341,3 +400,51 @@ def test_only_difference_and_negated_total_do_not_select_other_eligible_products
     assert selected[0]['target']['business_product']['quantity'] == 'difference'
     assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
     assert not any(p['included_by_default'] for p in main.views[-1]['product_slots'].values())
+
+
+@pytest.mark.parametrize('fault', [None,'source','unit','limit','value'])
+def test_review_groups_only_exact_receipt_children_without_erasing_distinctions(fault):
+    from data_agent.agent.publication.live_review import _group_evidence
+    parent = {'id':'parent','value':[{'x':1,'y':.1}],'unit':None,'limitations':['unverified'],
+              'basis_refs':[{'receipt_id':'r','data_identities':{'source':'v1'},'result_path':['points']}]}
+    child = {'id':'child','value':.1,'unit':None,'limitations':['unverified'],
+             'basis_refs':[{'receipt_id':'r','data_identities':{'source':'v1'},'result_path':['points',0,'y']}]}
+    if fault=='source':child['basis_refs'][0]['data_identities']={'other':'v1'}
+    if fault=='unit':child['unit']='ratio'
+    if fault=='limit':child['limitations'].append('independent counterevidence')
+    if fault=='value':child['value']=.2
+    claims={'parent':parent,'child':child}
+    assert _group_evidence(claims,['parent','child'],set()) == (['parent'] if fault is None else ['parent','child'])
+    assert _group_evidence(claims,['parent','child'],{'child'}) == ['parent','child']
+
+
+def test_unavailable_review_preserves_explicit_inline_product_without_open_text(engine):
+    from tests.test_native_business_contracts import seed
+    from data_agent.llm.client import HardRequestTimeout
+    loop,_ = engine
+    seed(loop)
+    class Main(ReceiptAuthor):
+        def chat(self,messages,system='',**kwargs):
+            response=super().chat(messages,system=system,**kwargs)
+            for call in response.tool_calls:
+                if call.name=='submit_answer':
+                    view=self.views[-1]
+                    product, = [p for p in view['product_slots'].values() if p.get('target',{}).get('statistic')=='rows']
+                    ref, = [key for key,row in view['answer_references'].items()
+                            if row.get('claim_id')==product['ref'] and row.get('path')==[] and row['kind']=='quantity']
+                    call.arguments['content']=[{'purpose':'interpretation','runs':[{'text':'当前记录数为'}, {'ref':ref},
+                        {'text':'；其业务含义仍应结合当前范围理解。'}]}]
+            return response
+    class Review(RemainingReview):
+        def chat_once(self,messages,system='',**kwargs):
+            self.wire.append(json.loads(messages[-1]['content']))
+            raise HardRequestTimeout('Single original review unavailable.')
+    main=Main([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True})],lambda p:False)
+    review=Review()
+    loop.client,loop.auxiliary_llm_client=main,review
+    loop.run_turn_structured('报告orders记录数并解释当前范围。')
+    answer=loop._accepted_answer
+    assert answer and answer['audit_status']=='unavailable' and len(review.wire)==1
+    assert any(c['value']==12 for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim'))
+    assert '其业务含义仍应' not in answer['body'] and '方法与结果解释未核' in answer['body']
+    assert all(r['status']=='partial' for r in answer['requirement_outcomes'])

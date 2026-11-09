@@ -206,6 +206,11 @@ class PublicationService:
         for node in nodes:
             if node['kind'] in available_products and 'error' not in node:
                 selections.setdefault((node['kind'], node['ref']), set()).update(node['requirement_ids'])
+            elif node['kind'] == 'text' and 'error' not in node:
+                # A compiled complete inline result is an explicit selection,
+                # independent of the surrounding open prose's review outcome.
+                for ref in node.get('inline_claim_refs', ()):
+                    selections.setdefault(('claim', ref), set()).update(node['requirement_ids'])
         product_owners = formal_product_owners(requirements.values(), available_products, selected=selections)
         products_by_owner = {rid: [] for rid in active}
         for (_, ref), owners in product_owners.items():
@@ -353,22 +358,6 @@ class PublicationService:
                 host_checks[part['part_id']] = settled
             if not settled or remainder:
                 review_requests.append(part)
-        # Each unconfirmed presentation is fixed by actual selected product
-        # identity. These votes judge scope only, never re-prove its facts.
-        presentation_parts = []
-        for part in review_requests:
-            owners = set(part['requirement_ids'])
-            for (kind, ref), selected_owners in product_owners.items():
-                affected = sorted(owners & set(selected_owners))
-                if not affected or any(active[rid].get('necessary_scope')
-                        and ref in active[rid].get(kind + '_ids', ()) for rid in affected):
-                    continue
-                presentation_parts.append({'part_id': 'presentation:' + part['part_id'] + ':' + str(len(presentation_parts)),
-                    'kind': 'constraint', 'purpose': 'constraint', 'text': part['text'],
-                    'requirement_ids': affected, 'claim_refs': [ref] if kind == 'claim' else [],
-                    'support_refs': [ref], 'projection_request': part['part_id'],
-                    'projection_product': {'kind': kind, 'ref': ref}})
-        constraint_parts.extend(presentation_parts)
         audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts
         # Every unresolved original request has its own vote in this same
         # review. Absence of prose/products is a gap, never a lexical exemption.
@@ -388,7 +377,7 @@ class PublicationService:
                 context_ids=referenced | {cid for r in active.values() for cid in r["claim_ids"] if cid not in deferred}
                 from .contracts import public_claim_target
                 review_claims={cid:{k:(public_claim_target(c[k]) if k=='target' else deepcopy(c[k]))
-                                   for k in ("id","label","value","unit","scope","limitations","target","derivation") if k in c}
+                                   for k in ("id","label","value","unit","scope","limitations","target","derivation","basis_refs") if k in c}
                                for cid,c in claims.items() if cid in context_ids}
                 from .answer_references import source_version_labels, build_reference_catalog
                 # Keep complete host label provenance outside the lean model
@@ -404,6 +393,7 @@ class PublicationService:
                            "reference_labels":labels,
                            "answer_context":{ "artifacts":[a for aid,a in artifacts.items() if ('artifact',aid) in product_owners],
                                               "effects":[e for eid,e in effects.items() if ('effect',eid) in product_owners],
+                                              "selected_products":[{'kind':kind,'ref':ref} for kind,ref in product_owners],
                                               "nodes":[n for n in nodes if selected_node(n)]}}
                 decisions, audit_status = self._evaluate_review(request)
             else:
@@ -431,15 +421,6 @@ class PublicationService:
             decision['evidence_refs'] = list(dict.fromkeys(decision.get('evidence_refs', [])
                 + [ref for check in settled for ref in check['support_refs']]))
         nodes = self._reviewed_nodes(nodes, decisions)
-        for part in presentation_parts:
-            if decisions[part['part_id']]['disposition'] == 'reject':
-                product = part['projection_product']
-                key = (product['kind'], product['ref'])
-                remaining = [rid for rid in product_owners.get(key, ()) if rid not in part['requirement_ids']]
-                if remaining:
-                    product_owners[key] = remaining
-                else:
-                    product_owners.pop(key, None)
         reviewed_parts = [node for node in nodes if node['kind'] == 'text' and node['part_id'] in decisions]
         reviewed_parts.extend(part for part in audit_parts if part['kind'] != 'text')
         for part in reviewed_parts:
@@ -462,13 +443,6 @@ class PublicationService:
         render_context_ids = {cid for r in active.values() for cid in r["claim_ids"] + r.get("context_claim_ids", [])}
         render_context = [c for cid, c in claims.items() if cid in render_context_ids]
         renderer = Renderer()
-        for part in presentation_parts:
-            decision = decisions[part['part_id']]
-            renderer.add(None, part_id=part['part_id'], kind='constraint',
-                requirement_ids=part['requirement_ids'],
-                disposition='accepted' if decision['disposition'] == 'accept' else decision['disposition'],
-                reason=decision['reason'], semantic_reviewed=bool(requires_review and decision['disposition'] == 'accept'))
-            renderer.trace[-1]['projection_product'] = deepcopy(part['projection_product'])
         renderer.bind_products([c for cid,c in claims.items() if ('claim',cid) in product_owners])
         published_claims, published_artifacts, published_effects = set(), set(), set()
         delivered_purposes = {rid:set() for rid in active}
@@ -619,14 +593,14 @@ class PublicationService:
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body
         for part in request_parts:
-            for check in host_checks.get(part['part_id'], []):
+            for check in decisions[part['part_id']].get('obligation_checks', []):
                 if any(not any(ref in prior_refs[rid] or any(entry['ref'] == ref
                            for entry in inherited_continuations.get(rid, {}).get('products', []))
                            for rid in part['requirement_ids'])
                     and not any(trace['disposition'] == 'accepted' and trace.get('ref') == ref
                     and set(trace['requirement_ids']).intersection(part['requirement_ids'])
                     and trace.get('rendered_text') for trace in renderer.trace)
-                       for ref in check['support_refs']):
+                       for ref in check['support_refs'] if ref in claims or ref in artifacts or ref in effects):
                     for rid in part['requirement_ids']:
                         coverage_gaps[rid].append('宿主已核产品未实际进入正式正文。')
         outcomes = []
@@ -742,7 +716,7 @@ class PublicationService:
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
             if not accepted:
                 public_gaps.append((req,'failed',set(),[],reason))
-        renderer.add_requirement_gaps(public_gaps)
+        renderer.add_requirement_gaps(public_gaps, audit_status=audit_status)
         payload = {"schema":SCHEMA,"session_id":host["session_id"],"turn_id":host["turn_id"],
                    "snapshot_digest":self.snapshot.digest,"draft_digest":raw_digest,"source_snapshot":host,
                    "body":renderer.body,"content_sha256":digest(renderer.body),"render_trace":renderer.trace,

@@ -22,8 +22,9 @@ INSTRUCTIONS = (
     'purpose只是表达元数据，词语和D标签出现不证明完整性。未知尺度不变百分比，拟合情景不是验证预测。'
     '观测不产生行动规则，硬门槛须有原用户规则或明确适用的规范。'
     'host_issues是确定的准入缺口，accept不能抹除；unbound数量须用fix删除或保留已有标记，不能补造证明。'
-    'hypothesis沿原relation/limitations合同裁决。constraint只判已固定展示是否符合原问，不选新产品。'
-    '带request/products的呈现constraint仅在需要退出该呈现时返回gap；无需逐项复证或肯定已核事实。'
+    'hypothesis沿原relation/limitations合同裁决。constraint只判真实既定约束，不选择或删除产品。'
+    'products是宿主已固定的实际拟发布产品；其rendered_text及segments才是交付组成。'
+    'claims只是必要辅助证据；unselected_evidence中的事实未发表，不能据目录值给原问完成。'
     '原问accept覆盖未被显式排除的全部既定产品与保留正文；审核不可用不抹除事实，也不能授予原问完成。'
 )
 
@@ -40,12 +41,15 @@ def scoped_request(request):
     active = deepcopy(request)
     active['wire_protocol'] = PROTOCOL
     claims = {claim['id']: claim for claim in active['claims']}
+    fixed_products = {p['ref'] for p in active.get('answer_context', {}).get('selected_products', ())
+                      if p['kind'] == 'claim'}
     for part in active['parts']:
         part['review_claim_refs'] = [ref for ref in part['claim_refs'] if ref in claims]
         if part['kind'] == 'text':
             bound = mechanical_source_refs(active, part, [], part.get('host_bindings', []))
             if bound['rules']:
                 part['review_rule_ids'] = bound['rules']
+        part['_model_claim_refs'] = _group_evidence(claims, part['review_claim_refs'], fixed_products)
     by_id = {part['part_id']: part for part in active['parts']}
     active['_request_units'] = []
     for part in active['parts']:
@@ -60,6 +64,44 @@ def scoped_request(request):
             'root_sha256': digest(encode(part)),
             'members_sha256': digest(encode([by_id[ref] for ref in members]))})
     return active
+
+
+def _group_evidence(claims, refs, fixed):
+    """Fold exact receipt children into an already offered complete parent.
+
+    Matching uses receipt identity and result paths, never equal-value source
+    guessing. The host retains the full graph for binding/admission. Unique
+    units, limits and all independent counterevidence remain in the model view.
+    """
+    def origin(claim):
+        basis = claim.get('basis_refs', ())
+        if len(basis) != 1:
+            return None
+        return {k:v for k,v in basis[0].items() if k != 'result_path'}, basis[0]['result_path']
+    retained = []
+    for ref in refs:
+        child = claims[ref]
+        source = origin(child)
+        covered = False
+        if ref not in fixed and source:
+            for other in refs:
+                parent = claims[other]
+                ancestor = origin(parent)
+                if (not ancestor or source[0] != ancestor[0] or len(ancestor[1]) >= len(source[1])
+                        or source[1][:len(ancestor[1])] != ancestor[1]
+                        or child.get('unit') != parent.get('unit')
+                        or not set(child.get('limitations', ())) <= set(parent.get('limitations', ()))):
+                    continue
+                value = parent.get('value')
+                try:
+                    for key in source[1][len(ancestor[1]):]: value = value[key]
+                except (KeyError, IndexError, TypeError):
+                    continue
+                if type(value) is type(child.get('value')) and value == child['value']:
+                    covered = True
+                    break
+        if not covered: retained.append(ref)
+    return retained
 
 
 def _obligations(request, part):
@@ -85,6 +127,8 @@ def _compact_value(value, depth=0):
 
 def _lean_claim(claim, slot, source_versions):
     row = {'id': slot, 'label': claim['label'], 'unit': claim.get('unit')}
+    if claim.get('limitations'):
+        row['limitations'] = deepcopy(claim['limitations'])
     value = claim.get('value')
     if (claim.get('target', {}).get('business_product', {}).get('kind') == 'scenario'
             and isinstance(value,list) and value):
@@ -120,7 +164,7 @@ def review_view(request):
     for slot, part in decision_slots(request).items():
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
                                          'limitations', 'measurement_scope', 'submission_issues') if key in part}
-        row['sources'] = part.get('review_claim_refs', part['claim_refs'])
+        row['sources'] = part.get('_model_claim_refs', part.get('review_claim_refs', part['claim_refs']))
         if part['kind'] == 'text':
             from .review_contract import quantity_atoms
             pending = quantity_atoms(request, part)
@@ -179,6 +223,14 @@ def review_view(request):
                     **{k: deepcopy(target[k]) for k in ('dataset', 'parameters') if k in target}}
     product_slots = {ref: 'p' + str(i) for i, ref in enumerate(products)}
     result['products'] = {product_slots[ref]: product for ref, product in products.items()}
+    # Render exactly the selected receipt identities, separately from evidence.
+    from .renderer import claim_text
+    canonical = {claim['id']:claim for claim in request['claims']}
+    for ref, product in products.items():
+        if product['kind'] == 'claim' and canonical[ref].get('basis_refs'):
+            result['products'][product_slots[ref]]['rendered_text'] = claim_text(canonical[ref], context=request['claims'])
+    selected_sources = {product['source'] for product in products.values() if product['kind'] == 'claim'}
+    result['unselected_evidence'] = [claim['id'] for claim in claims if claim['id'] not in selected_sources]
     for slot, part in decision_slots(request).items():
         if part['kind'] == 'request':
             parts[slot]['products'] = [product_slots[ref] for ref in part.get('support_refs', ()) if ref in product_slots]
@@ -284,7 +336,11 @@ def settle_reviewed_duties(request, verdicts, parts):
     original = {part['part_id']: part for part in request['parts']}
     slots = {part['part_id']: slot for slot, part in decision_slots(request).items()}
     expected = request.get('_expected_dispositions', {})
-    products = {claim['id'] for claim in request['claims'] if claim.get('value') is not None
+    actual = {p['ref'] for p in request.get('answer_context', {}).get('selected_products', ())}
+    if 'selected_products' not in request.get('answer_context', {}):
+        actual = {ref for unit in request.get('_request_units', ())
+                  for ref in original[unit['part_id']].get('support_refs', ()) if ref not in original}
+    products = {claim['id'] for claim in request['claims'] if claim['id'] in actual and claim.get('value') is not None
                 and not claim.get('target', {}).get('completion_gap')}
     products.update(row['id'] for key in ('artifacts', 'effects')
         for row in request.get('answer_context', {}).get(key, ())

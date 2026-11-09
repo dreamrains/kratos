@@ -770,7 +770,7 @@ class Renderer:
             return
         self._pending_claims.append((claim, context, part_id, ref, list(requirement_ids)))
 
-    def add_requirement_gaps(self, gaps):
+    def add_requirement_gaps(self, gaps, *, audit_status=None):
         """One public block per canonical request; every child keeps its trace."""
         groups={}
         for req,status,missing,coverage,reason in gaps:
@@ -780,6 +780,8 @@ class Renderer:
             first=group[0][0]
             details=list(dict.fromkeys(detail for req,status,missing,coverage,_ in group
                 for detail in _public_gap_details(req,status,missing,coverage)))
+            if audit_status == 'unavailable':
+                details.append('本轮发布前语义审核不可用，待审开放文字未发布')
             labels='、'.join(dict.fromkeys(STATUS_LABELS[status] for _,status,*_ in group))
             # Canonical input is preserved in the answer's source snapshot,
             # not copied as unaudited protocol/instruction text into its body.
