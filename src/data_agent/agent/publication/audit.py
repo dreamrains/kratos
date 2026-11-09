@@ -9,7 +9,9 @@ from .contracts import ContractError, digest, encode, fields, strict_loads, text
 # digest cannot bind the current publisher's request.
 AUDIT_REQUEST_SCHEMA = "publication_audit_request.v13"
 MAX_AUDIT_BYTES = 64_000  # Response parser bound; request capacity is enforced by LLMClient.
-MAX_REASON_CHARS = 500
+# The strict UTF-8 response decoder already bounds the entire document. A
+# display summary is not an additional validity condition on a legal verdict.
+MAX_REASON_CHARS = MAX_AUDIT_BYTES
 AUDIT_CHANNEL = 'submit_review'
 AGGREGATE_KINDS = frozenset({'request', 'style', 'constraint'})
 def source_gap_products(requirement):

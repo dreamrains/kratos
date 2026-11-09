@@ -395,6 +395,8 @@ class PublicationService:
                            "answer_context":{ "artifacts":[a for aid,a in artifacts.items() if ('artifact',aid) in product_owners],
                                               "effects":[e for eid,e in effects.items() if ('effect',eid) in product_owners],
                                               "selected_products":[{'kind':kind,'ref':ref} for kind,ref in product_owners],
+                                              "historical_delivery":[dict(deepcopy(req['prior_delivery']),requirement_id=rid)
+                                                  for rid,req in active.items() if req.get('prior_delivery')],
                                               "nodes":[n for n in nodes if selected_node(n)]}}
                 decisions, audit_status = self._evaluate_review(request)
             else:

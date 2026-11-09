@@ -15,7 +15,9 @@ def _scoped(text='比较之前应先核对分组和观察口径。'):
 
 def test_review_has_only_assigned_duties_and_no_coverage_slots():
     view = live_review.review_view(_scoped())
-    assert set(view) == {'protocol', 'parts', 'claims', 'products', 'unselected_evidence'}
+    assert set(view) == {'protocol', 'parts', 'claims', 'products', 'unselected_evidence', 'current_candidate', 'historical_delivery'}
+    assert view['historical_delivery']==[]
+    assert view['current_candidate']=={'segments':['part_0'],'products':[]}
     assert view['protocol'] == live_review.PROTOCOL
     assert 'duties' not in view and 'coverage' not in view
     assert view['parts']['part_1']['text'] == '说明所需字段和限制。'

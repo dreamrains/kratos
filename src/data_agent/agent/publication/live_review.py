@@ -25,6 +25,10 @@ INSTRUCTIONS = (
     'hypothesis沿原relation/limitations合同裁决。constraint只判真实既定约束，不选择或删除产品。'
     'products是宿主已固定的实际拟发布产品；其rendered_text及segments才是交付组成。'
     'claims只是必要辅助证据；unselected_evidence中的事实未发表，不能据目录值给原问完成。'
+    '本轮候选current_candidate、适用历史正式交付historical_delivery、未发表辅助证据unselected_evidence分开提供；'
+    '历史正式产品及已审文字已经交付，和本轮补交一起核整问；不要把旧partial整体视为完成，也不要把其合法成员当未发表目录。'
+    '合法叶值不证明整句关系正确；须核比较、等同、否定、AND、触发和停止是否符合证据，不猜作者本意。'
+    'reason完整保留，不因超过展示摘要长度否决合法裁决；整包仍受严格JSON与UTF-8容量上限约束。'
     '原问accept覆盖未被显式排除的全部既定产品与保留正文；审核不可用不抹除事实，也不能授予原问完成。'
 )
 
@@ -32,6 +36,18 @@ INSTRUCTIONS = (
 def _retained_bindings(request, part):
     from .answer_references import validate_host_bindings
     return {f'b{i}': row for i, row in enumerate(validate_host_bindings(request, part))}
+
+
+def _decision_fields(part, disposition):
+    required = {'disposition'} | ({'reason'} if part['kind']=='request' else set())
+    if part['kind']=='hypothesis':
+        required |= {'relation','limitations'}
+    optional = set() if part['kind']=='request' else {'reason'}
+    if disposition=='fix' and part['kind']=='text':
+        required.add('fixed_text')
+    if disposition=='gap' and part['kind']=='text':
+        optional.add('fixed_text')
+    return required, optional
 
 
 def scoped_request(request):
@@ -162,6 +178,9 @@ def review_view(request):
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
                                          'limitations', 'measurement_scope', 'submission_issues') if key in part}
         row['sources'] = part.get('_model_claim_refs', part.get('review_claim_refs', part['claim_refs']))
+        row['return_contract'] = {disposition: {'required':sorted(required),'optional':sorted(optional)}
+            for disposition in (('accept','fix','gap') if part['kind']=='text' else ('accept','gap'))
+            for required, optional in [_decision_fields(part, disposition)]}
         if part['kind'] == 'text':
             from .review_contract import quantity_atoms
             pending = quantity_atoms(request, part)
@@ -196,6 +215,7 @@ def review_view(request):
             parts[slot]['segments'] = [other for other, row in decision_slots(request).items()
                                        if row['part_id'] in part.get('support_refs', [])]
     allowed = {ref for part in parts.values() for ref in part['sources']}
+    allowed.update(p['ref'] for p in request.get('answer_context', {}).get('selected_products', ()) if p['kind']=='claim')
     selected = [claim for claim in request['claims'] if claim['id'] in allowed]
     slots = {claim['id']: f'c{index}' for index, claim in enumerate(selected)}
     for part in parts.values():
@@ -224,6 +244,16 @@ def review_view(request):
             result['products'][product_slots[ref]]['rendered_text'] = claim_text(canonical[ref], context=request['claims'])
     selected_sources = {product['source'] for product in products.values() if product['kind'] == 'claim'}
     result['unselected_evidence'] = [claim['id'] for claim in claims if claim['id'] not in selected_sources]
+    history = request.get('answer_context', {}).get('historical_delivery', [])
+    historical_refs = {(kind, ref) for row in history for kind, refs in row['products'].items() for ref in refs}
+    result['historical_delivery'] = [{
+        'answer_id': row['answer_id'], 'requirement_id': row['requirement_id'],
+        'products': [product_slots[ref] for kind, refs in row['products'].items() for ref in refs
+                     if ref in product_slots and products[ref]['kind']==kind],
+        'text': [p['rendered_text'] for p in row.get('text_parts', ())]} for row in history]
+    result['current_candidate'] = {
+        'segments': [slot for slot, part in decision_slots(request).items() if part['kind']=='text'],
+        'products': [product_slots[ref] for ref, p in products.items() if (p['kind'],ref) not in historical_refs]}
     for slot, part in decision_slots(request).items():
         if part['kind'] == 'request':
             parts[slot]['products'] = [product_slots[ref] for ref in part.get('support_refs', ()) if ref in product_slots]
@@ -272,14 +302,7 @@ def prepare_decisions(request, document):
         part_id = part['part_id']
         try:
             disposition = row.get('disposition')
-            required = {'disposition'} | ({'reason'} if part['kind'] == 'request' else set())
-            if part['kind'] == 'hypothesis':
-                required |= {'relation', 'limitations'}
-            if disposition == 'fix' and part['kind'] == 'text':
-                required.add('fixed_text')
-            optional = set() if part['kind'] == 'request' else {'reason'}
-            if disposition == 'gap' and part['kind'] == 'text':
-                optional.add('fixed_text')
+            required, optional = _decision_fields(part, disposition)
             fields(row, required, optional)
             if 'reason' in row:
                 text(row['reason'], limit=MAX_REASON_CHARS)

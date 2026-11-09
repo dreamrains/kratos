@@ -125,6 +125,11 @@ def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(
         assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts[len(before):]]==['continue_analysis']
         wire=review.wire[0]
         assert len(wire['products'])>=len(published_refs(old,'claim'))+8
+        history, = wire['historical_delivery']
+        assert history['answer_id']==old['answer_id'] and history['text']==[note]
+        assert len(history['products'])==len(published_refs(old,'claim'))+6
+        assert len(wire['current_candidate']['products'])==2
+        assert set(wire['unselected_evidence']).isdisjoint(p['source'] for p in wire['products'].values() if p['kind']=='claim')
         assert read_answer(sid,ref)==old and (engine[1].sessions_resolved/sid/ref['path']).read_bytes()==old_bytes
         _cold_refresh_export(engine[1],sid,current_saved,answer)
         (tmp_path/'partial-continuation.json').write_text(json.dumps({'old':old,'new':answer,'wire':wire,'old_bytes_sha256':hashlib.sha256(old_bytes).hexdigest()},ensure_ascii=False),encoding='utf-8')
