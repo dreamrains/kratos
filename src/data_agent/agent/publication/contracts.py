@@ -396,10 +396,10 @@ class HostSnapshot:
                     raise ContractError('execution_authorization_origin','执行边界不属于本规范原请求。')
             if 'response_projection' in req:
                 from jsonschema import Draft7Validator
-                from .presentation_scope import response_projection_schema
+                from .presentation_scope import historical_response_projection_schema
                 projection = req['response_projection']
                 fields(projection, {'proposal', 'source_request_sha256', 'source_message_ref', 'data_identities'})
-                if (not Draft7Validator(response_projection_schema()).is_valid(projection['proposal'])
+                if (not Draft7Validator(historical_response_projection_schema()).is_valid(projection['proposal'])
                         or projection['source_request_sha256'] != digest(req.get('source_request', ''))
                         or projection['source_message_ref'] != req['source_turn']
                         or req.get('business_request', {}).get('arguments', {}).get('response_projection') != projection['proposal']

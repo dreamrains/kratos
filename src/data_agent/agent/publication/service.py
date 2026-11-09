@@ -716,7 +716,8 @@ class PublicationService:
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
             if not accepted:
                 public_gaps.append((req,'failed',set(),[],reason))
-        renderer.add_requirement_gaps(public_gaps, audit_status=audit_status)
+        renderer.add_requirement_gaps(public_gaps, audit_status=audit_status,
+                                     issue_code=(self.model_view_issue or {}).get('code'))
         payload = {"schema":SCHEMA,"session_id":host["session_id"],"turn_id":host["turn_id"],
                    "snapshot_digest":self.snapshot.digest,"draft_digest":raw_digest,"source_snapshot":host,
                    "body":renderer.body,"content_sha256":digest(renderer.body),"render_trace":renderer.trace,

@@ -263,7 +263,7 @@ def review_parts(request, auditor):
         result[next(iter(result))]['issues'] = malformed
     # The typed response arrived; local proof/compilation rejection is an
     # incomplete review, not an unavailable transport. It never grants accept.
-    mandatory = {pid for pid, part in parts.items() if not part.get('projection_product')}
+    mandatory = set(parts)
     return result, ('reviewed' if mandatory <= seen and not malformed else 'incomplete')
 
 

@@ -46,6 +46,11 @@ class ReceiptAuthor(_NativeProductModel):
 
     def chat(self, messages, system='', tools=None, **kwargs):
         try:
+            if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
+                from data_agent.llm.client import Response
+                assert not tools and self.actions == [] and self.terminal_content
+                return Response(text=json.dumps({'answer':'\n\n'.join(p['text'] for p in self.terminal_content),
+                                                 'needs_analysis':False},ensure_ascii=False))
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -57,7 +62,9 @@ class ReceiptAuthor(_NativeProductModel):
                         self.submissions.append(deepcopy(call.arguments))
             return response
         except Exception as exc:
-            self.errors.append(repr(exc))
+            import traceback
+            self.errors.append({'exception':repr(exc),'traceback':traceback.format_exc(),
+                                'system':system,'messages':deepcopy(messages)})
             raise
 
 
@@ -73,7 +80,7 @@ def curve(row):
                  or product.get('parameters', {}).get('curve_output') == 'sensitivity'))
 
 
-def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False):
+def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     _, cfg = engine
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
@@ -147,7 +154,59 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     sid = 'simplification_'+scenario.lower()
     started = time.monotonic()
     samples = []
+    prior_turns = []
     with app.test_client() as http:
+        if scenario == 'M01':
+            # All four original prompts share this actual HTTP session. The
+            # earlier three are re-observed on this candidate, never borrowed
+            # from 4076's three natural passes.
+            answers = [
+                'p值是在零假设和模型前提成立时，观察到当前或更极端数据的概率；'
+                '不是零假设为真的概率，也不是结论正确率。显著不等于效应大，应结合效应量、区间和设计；'
+                '未拒绝零假设不证明没有差异，不能由关联直接推断因果。',
+                '留存方案需用户标识、首购日期、返访或复购日期、观察截止日期和一致时区。'
+                '按首购期划分队列，先确定哪些用户达到目标日龄，再统计成熟队列中发生返访的比例。'
+                '区分未成熟、缺失与真实零留存，检查去重、身份变化、观察覆盖及渠道分组口径。'
+                '比较保持同一分母和窗口，报告不确定性；描述性差异不证明干预因果。长期数据未取得时保留未知。',
+                '当前上传销售数据只作描述性观察，amount单位未声明，不能推出因果或总体趋势。'
+                '建议先核对订单标识和业务口径，再收集同口径后续数据；口径改变或无法复核时停止比较。']
+            for number in range(3):
+                early = ReceiptAuthor([] if number<2 else [('start_analysis',{'datasets':['M01-sales']}),
+                    ('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']})],
+                    lambda row: row.get('target',{}).get('statistic') in {'rows','sum'},
+                    [{'purpose':'knowledge' if number<2 else 'interpretation','text':answers[number]}])
+                early_review = RemainingReview()
+                early_review.authorization_permissions = 'none' if number<2 else 'all'
+                if number == 0:
+                    # The app factory resolves the current session lazily.
+                    manager._client_factory = lambda **_: early
+                    manager._auxiliary_client_factory = lambda: early_review
+                else:
+                    current_loop = manager.get(sid)
+                    current_loop.client,current_loop.auxiliary_llm_client = early,early_review
+                uploads=[]
+                if number==2:
+                    upload=http.post('/api/upload',data={'file':(io.BytesIO(sealed_file('M01-sales.csv')),'M01-sales.csv')},
+                                     content_type='multipart/form-data')
+                    assert upload.status_code==200
+                    early.tickets={'M01-sales':upload.get_json()};uploads=list(early.tickets.values())
+                ev=_events(http.post('/api/chat',json={'session_id':sid,'message':matrix['prompts'][number], 'uploads':uploads}))
+                (tmp_path/('early-'+str(number)+'.json')).write_text(json.dumps({'events':ev,'author_errors':early.errors,
+                    'main_views':early.views,'calls':early.calls,'review':early_review.wire},ensure_ascii=False),encoding='utf-8')
+                assert not early.errors,early.errors
+                _,old_saved,old_answer=_answer(http,manager,sid,ev,audit_status='not_applicable' if number<2 else 'reviewed')
+                assert all(r['status']=='answered' for r in old_answer['requirement_outcomes'])
+                assert len(early_review.wire)==(0 if number<2 else 1) and not early.errors
+                if number<2:
+                    assert not [r for r in manager.get(sid).context.analysis_state.tool_receipts]
+                    assert old_answer['source_snapshot']['mode']=='consultation'
+                    assert not old_answer['source_snapshot']['data_identities'] and not old_answer['source_snapshot']['uses_result_context']
+                else:
+                    products=[c for c in old_answer['source_snapshot']['claims'] if c['id'] in published_refs(old_answer,'claim')]
+                    assert {c['value'] for c in products} == {12,120}
+                prior_turns.append({'prompt':matrix['prompts'][number],'answer':old_answer,'events':ev})
+            current_loop=manager.get(sid)
+            current_loop.client,current_loop.auxiliary_llm_client = main,reviewer
         tickets = {}
         for name in names:
             raw = sealed_file(name+'.csv')
@@ -169,7 +228,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         events = _events(response)
         (tmp_path/'http-events.json').write_text(json.dumps(events,ensure_ascii=False),encoding='utf-8')
         assert not main.errors, main.errors
-        loop, saved, answer = _answer(http, manager, sid, events, audit_status='unavailable' if unavailable else 'reviewed')
+        loop, saved, answer = _answer(http, manager, sid, events, audit_status='unavailable' if unavailable or reduced else 'reviewed')
     elapsed = time.monotonic()-started
     assert len(main.submissions) == len(reviewer.wire) == 1
     assert main.submissions[0]['products']
@@ -178,7 +237,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     assert not any(p.get('request') for p in reviewer.wire[0]['parts'].values())
     assert all('basis_refs' not in c and 'target' not in c for c in reviewer.wire[0]['claims'])
     assert all(p.get('rendered_text') for p in reviewer.wire[0]['products'].values() if p['kind']=='claim')
-    assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (not omit_points and not unavailable)
+    assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (not omit_points and not unavailable and not reduced)
     cold = _cold_refresh_export(cfg, sid, saved, answer)
     required = {'M01':['700.0','770.0','560.0','595.0','2.2727'],
                 'M02':['实际观测\n\n','0.55','0.42','0.31','0.24','0.18','0.13','0.1'],
@@ -194,6 +253,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
             if kind.strip()=='event: turn_end':formal = sample['elapsed_seconds']
     (tmp_path/'local-receipt.json').write_text(json.dumps({'scenario': scenario, 'original': prompt,
         'main_views': main.views, 'submissions': main.submissions, 'review_requests': reviewer.wire,
+        'prior_original_turns':prior_turns,
         'review_measurements':reviewer.measurements,
         'answer': answer, 'export': cold['export'], 'elapsed_seconds': elapsed,
         'provider_calls': 0, 'provider_usage': None, 'natural_semantics': 'unassessed',
@@ -231,7 +291,22 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         fits = products[('fits',)]['value']
         assert {f['family'] for f in fits} == {'exponential', 'power', 'logarithmic'}
         assert all(f['parameters'] and isinstance(f['r_squared'], float) for f in fits)
-        assert len(products[('scenarios',)]['value']) == 3
+        import math
+        observed=[.55,.42,.31,.24,.18,.13,.1]
+        mean=sum(observed)/len(observed)
+        for fit in fits:
+            residual=sum((y-pred)**2 for y,pred in zip(observed,fit['predicted']))
+            assert fit['r_squared'] == pytest.approx(1-residual/sum((y-mean)**2 for y in observed),abs=1e-8)
+        scenarios=products[('scenarios',)]['value']
+        assert len(scenarios) == 3 and len({s['value'] for s in scenarios})==3
+        for scenario in scenarios:
+            a,b=scenario['parameters']['a'],scenario['parameters']['b']
+            expected=(a*math.exp(b*30) if scenario['family']=='exponential' else
+                      a*30**b if scenario['family']=='power' else a+b*math.log(30))
+            assert scenario['x']==30 and abs(scenario['value']-expected)<.0005
+            assert scenario['status']=='unvalidated' and scenario['validation']=='none'
+            assert scenario['observed_x_range']==[1.,7.]
+        assert min(s['value'] for s in scenarios)<0
         assert '实际观测' in answer['body'] and '0.1' in answer['body'] and points['unit'] is None
         assert '未做留出验证、回测或外部验证' in answer['body']
     else:
@@ -291,7 +366,9 @@ def test_unavailable_single_review_retains_only_chosen_products_with_visible_gap
     assert not [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
     assert '本轮发布前语义审核不可用' in answer['body']
     assert '待审开放文字未发布' in answer['body']
-    assert all(r['status']=='partial' for r in answer['requirement_outcomes'])
+    original = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]['prompts'][3 if scenario=='M01' else 0]
+    current_ids = {r['id'] for r in answer['source_snapshot']['requirements'] if r.get('source_request') == original}
+    assert current_ids and all(r['status']=='partial' for r in answer['requirement_outcomes'] if r['requirement_id'] in current_ids)
     if scenario == 'M03': assert len(answer['artifact_refs']) == 6
     if scenario == 'M02': assert '实际观测\n\n' in answer['body']
     if scenario == 'M01': assert ACTION not in answer['body']
@@ -318,15 +395,20 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
             assert feedback['repair']['available_products']
             paths = [err['path'] for p in feedback['repair']['parts'] for err in p['errors']]
             assert ['content', 1, 'runs'] in paths and ['content', 1, 'foreign'] in paths
+            assert ['content', 2, 'product'] in paths
+            assert {p['part_id'] for p in feedback['repair']['parts']} == {'content:1','content:2'}
             replacement = {'purpose': 'limitation', 'text': repaired}
             if outcome == 'illegal': replacement = {'purpose': 'limitation', 'runs': {}}
+            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+            chosen, = [slot for slot,row in view['product_slots'].items() if row.get('target',{}).get('statistic')=='rows']
             return Response(tool_calls=[ToolCall('repair', 'submit_answer', {
                 'repair_of': definition['parameters']['properties']['repair_of']['const'],
                 'replacements': [{'part_id': 'content:0' if outcome == 'change_good' else 'content:1',
-                                  'content': replacement}]})])
+                                  'content': replacement}, {'part_id':'content:2','content':{'product':chosen}}]})])
     main = Main([('start_analysis', {'datasets':['orders']}), ('describe_dataset', {'name':'orders','record_count':True})],
         lambda row: row.get('target', {}).get('statistic') == 'rows',
-        [{'purpose':'interpretation','text':good}, {'purpose':'limitation','runs':{},'foreign':True}])
+        [{'purpose':'interpretation','text':good}, {'purpose':'limitation','runs':{},'foreign':True},
+         {'product':'product_9999999'}])
     reviewer = RemainingReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
     loop.run_turn_structured('报告orders记录数并说明解释和限制。')
@@ -335,10 +417,18 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
     assert good in answer['body'] and (repaired in answer['body']) is (outcome == 'fixed')
     assert any(c['value'] == 12 for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim'))
     assert _read_meta_file(_session_dir(loop.session_id))['terminal_recovery']['used'] is True
+    from data_agent.agent.publication.turns import terminal_recovery_checkpoint
+    loop._turn_finalization_recovery_used=False
+    loop._terminal_repair=None
+    assert terminal_recovery_checkpoint(loop)['used'] is True
     trace = answer['submission_trace']
     assert bool(trace['recovery_failure']) is (outcome != 'fixed')
     if outcome != 'fixed': assert any(r['status'] != 'answered' for r in answer['requirement_outcomes'])
-    else: assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
+    else:
+        assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
+        assert answer['body'].index(good) < answer['body'].index(repaired)
+        accepted = [t for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
+        assert len(accepted)==1
     (tmp_path/'b-receipt.json').write_text(json.dumps({'feedback':main.repairs,'answer':answer},ensure_ascii=False),encoding='utf-8')
 
 
@@ -448,3 +538,94 @@ def test_unavailable_review_preserves_explicit_inline_product_without_open_text(
     assert any(c['value']==12 for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim'))
     assert '其业务含义仍应' not in answer['body'] and '方法与结果解释未核' in answer['body']
     assert all(r['status']=='partial' for r in answer['requirement_outcomes'])
+
+
+def test_commit_invalidation_preserves_actual_optional_selection_without_prior_delivery(engine,tmp_path,monkeypatch):
+    import data_agent.agent.publication.runtime as runtime
+    from data_agent.agent.publication.contracts import digest
+    from plotly.graph_objects import Figure
+    def no_png(*args,**kwargs):raise OSError('Optional PNG only.')
+    monkeypatch.setattr(Figure,'to_image',no_png)
+    original=runtime._commit
+    retain=runtime._retain_unchanged_deliveries
+    def observed_retention(*args,**kwargs):
+        try:return retain(*args,**kwargs)
+        except Exception:
+            import traceback
+            (tmp_path/'retention-failure.txt').write_text(traceback.format_exc(),encoding='utf-8')
+            raise
+    monkeypatch.setattr(runtime,'_retain_unchanged_deliveries',observed_retention)
+    changed=[]
+    def invalidate_one_actual_chart(loop,message,text):
+        answer=loop._accepted_answer
+        if answer and not changed:
+            assert not loop.context.analysis_state.accepted_answers
+            assert len(answer['artifact_refs']) == 6
+            artifact=answer['artifact_refs'][0]
+            path=engine[1].sessions_resolved/loop.session_id/artifact['path']
+            raw=path.read_bytes()
+            assert artifact['sha256'] == 'sha256:'+hashlib.sha256(raw).hexdigest()
+            (tmp_path/'invalidated-chart.original.html').write_bytes(raw)
+            path.write_bytes(raw+b'\n<!-- controlled late integrity fault -->')
+            changed.append(artifact['id'])
+        return original(loop,message,text)
+    monkeypatch.setattr(runtime,'_commit',invalidate_one_actual_chart)
+    _,_,answer,_,review=run_original(engine,tmp_path,'M03',reduced=True)
+    assert len(review.wire)==1 and len(changed)==1
+    assert len(answer['artifact_refs'])==5 and changed[0] not in {a['id'] for a in answer['artifact_refs']}
+    assert len(published_refs(answer,'claim'))==6
+    assert all(r['status']=='partial' for r in answer['requirement_outcomes'])
+    assert not any(r.get('prior_delivery') for r in answer['source_snapshot']['requirements'])
+    assert not [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
+    assert '提交前部分产物失效' in answer['body']
+
+
+def test_original_1109_illegal_repair_stays_rejected_without_mapping_foreign_identity(engine):
+    from tests.test_s5_typed_terminal import _computed,_submission
+    from data_agent.agent.publication.turns import prepare_terminal_draft
+    from data_agent.agent.publication.contracts import ContractError
+    raw=(SEALED/'M01-part-repair-actual.json').read_bytes()
+    frozen=hashlib.sha256(raw).hexdigest()
+    original=json.loads((SEALED/'manifest.json').read_text('utf-8'))['files']['M01-part-repair-actual.json']
+    assert frozen==original['sha256'] and len(raw)==original['bytes']
+    proposals=json.loads(raw)
+    assert proposals and 'repair_of' in proposals[0]
+    loop,_=engine
+    frame=_computed(loop)
+    before=deepcopy(loop.context.analysis_state.__dict__)
+    with pytest.raises(ContractError) as error:
+        prepare_terminal_draft(loop,_submission(frame,deepcopy(proposals[0])))
+    assert error.value.code=='typed_terminal_schema'
+    assert loop.context.analysis_state.__dict__==before
+    assert hashlib.sha256((SEALED/'M01-part-repair-actual.json').read_bytes()).hexdigest()==frozen
+
+
+def test_retired_product_votes_and_unconfirmed_proposal_have_no_live_producer():
+    import inspect
+    from data_agent.agent.publication import live_review,service,audit,presentation_scope
+    from data_agent.tools.registry import registry
+    assert not hasattr(presentation_scope,'bind_response_projection')
+    for owner in (live_review,service,audit):
+        text=inspect.getsource(owner)
+        assert 'projection_product' not in text and 'projection_request' not in text
+    for name in ('start_analysis','continue_analysis'):
+        assert 'response_projection' not in json.dumps(registry.get(name).to_llm_schema())
+
+
+def test_original_1109_illegal_audit_aggregate_slots_are_not_translated_into_current_votes():
+    from data_agent.agent.publication.live_review import scoped_request
+    from tests.test_single_review_v8 import request
+    from tests.support.audit_return import review_parts,bind
+    member='provider-requests/0011-response.json'
+    with ZipFile(SEALED/'run-originals.zip') as archive:raw=archive.read(member)
+    manifest=json.loads((SEALED/'run-members.json').read_text('utf-8'))[member]
+    assert hashlib.sha256(raw).hexdigest()==manifest['sha256'] and len(raw)==manifest['bytes']
+    captured=json.loads(raw)
+    assert isinstance(captured,dict)
+    original=json.loads(captured['choices'][0]['message']['content'])
+    frozen=deepcopy(original)
+    assert {'text','request'} <= set(original['decisions'])
+    q=scoped_request(request('说明当前证据边界。',curve=False,root=True))
+    decisions,status=review_parts(q,lambda actual:bind(actual,deepcopy(original)))
+    assert status!='reviewed' and decisions['root']['disposition']!='accept'
+    assert original==frozen

@@ -5,10 +5,10 @@ The original request remains the denominator for the one semantic review.
 """
 from copy import deepcopy
 
-from .contracts import ContractError, digest, encode
 
 
-def response_projection_schema():
+def historical_response_projection_schema():
+    """Validate stored historical bytes only; no live tool accepts this input."""
     from .deliveries import business_scope_schema
     from .native import MINIMAL_PRODUCT_CONTRACTS
     kinds = {'chart'} | {kind for contract in MINIMAL_PRODUCT_CONTRACTS.values() for kind in contract['kinds']}

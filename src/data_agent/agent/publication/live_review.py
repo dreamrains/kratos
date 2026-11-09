@@ -57,10 +57,7 @@ def scoped_request(request):
             continue
         members = [ref for ref in part.get('support_refs', ()) if ref in by_id
                    and by_id[ref]['kind'] in {'text', 'hypothesis'}]
-        presentations = [p['part_id'] for p in active['parts'] if p.get('projection_request') == part['part_id']]
         active['_request_units'].append({'part_id': part['part_id'], 'members': members,
-            'presentations': presentations,
-            'presentations_sha256': digest(encode([by_id[ref] for ref in presentations])),
             'root_sha256': digest(encode(part)),
             'members_sha256': digest(encode([by_id[ref] for ref in members]))})
     return active
@@ -192,16 +189,12 @@ def review_view(request):
         part = next(part for part in request['parts'] if part['part_id'] == unit['part_id'])
         row = parts[by_id[unit['part_id']]]
         row['segments'] = [by_id[ref] for ref in unit['members']]
-        row['presentations'] = [by_id[ref] for ref in unit['presentations']]
         row['membership_sha256'] = unit['members_sha256']
         row['scope'] = {key: deepcopy(part[key]) for key in ('necessary_scope', 'execution_boundary') if key in part}
     for slot, part in decision_slots(request).items():
         if part['kind'] in {'style', 'constraint'}:
             parts[slot]['segments'] = [other for other, row in decision_slots(request).items()
                                        if row['part_id'] in part.get('support_refs', [])]
-        if part.get('projection_request'):
-            parts[slot].pop('text', None)
-            parts[slot]['request'] = by_id[part['projection_request']]
     allowed = {ref for part in parts.values() for ref in part['sources']}
     selected = [claim for claim in request['claims'] if claim['id'] in allowed]
     slots = {claim['id']: f'c{index}' for index, claim in enumerate(selected)}
@@ -234,8 +227,6 @@ def review_view(request):
     for slot, part in decision_slots(request).items():
         if part['kind'] == 'request':
             parts[slot]['products'] = [product_slots[ref] for ref in part.get('support_refs', ()) if ref in product_slots]
-        if part.get('projection_product'):
-            parts[slot]['products'] = [product_slots[part['projection_product']['ref']]]
     if any(part.get('review_rule_ids') for part in request['parts']):
         from .review_rules import rule_catalog
         rules = rule_catalog(request)
@@ -356,26 +347,19 @@ def settle_reviewed_duties(request, verdicts, parts):
             continue  # Preserve missing/invalid vote as the first deviation.
         try:
             if (digest(encode(part)) != unit['root_sha256']
-                    or digest(encode([original[ref] for ref in unit['members']])) != unit['members_sha256']
-                    or digest(encode([original[ref] for ref in unit['presentations']])) != unit['presentations_sha256']):
+                    or digest(encode([original[ref] for ref in unit['members']])) != unit['members_sha256']):
                 raise ContractError('audit_unit_identity', '原问或宿主固定段归属在审核后发生变化。')
             changed = request.get('_review_malformed') or any(expected.get(slots[ref]) not in {'accept', 'fix', 'gap'}
                 or expected[slots[ref]] in {'accept', 'fix'}
                 and (verdicts[ref]['disposition'] != 'accept' or verdicts[ref].get('coverage_excluded'))
                 for ref in unit['members'])
-            changed = changed or any(expected[slots[ref]] not in {'accept', 'gap'}
-                or verdicts[ref].get('issue')
-                or expected[slots[ref]] == 'accept' and verdicts[ref]['disposition'] != 'accept'
-                for ref in unit['presentations'] if slots[ref] in expected)
             if row['disposition'] == 'accept' and changed:
                 raise ContractError('audit_unit_composition', '宿主准入改变了审核预期保留的正文，原问尚未闭合。')
             if row['disposition'] == 'accept' and part.get('submission_issues'):
                 raise ContractError('audit_unadmitted_submission', '终稿局部部件仍未准入，保留有效内容并部分交付。')
             supports = [ref for ref in unit['members'] if verdicts[ref]['disposition'] == 'accept'
                         and not verdicts[ref].get('coverage_excluded')]
-            excluded = {original[ref]['projection_product']['ref'] for ref in unit['presentations']
-                        if verdicts[ref]['disposition'] == 'reject'}
-            supports += [ref for ref in part.get('support_refs', ()) if ref in products and ref not in excluded]
+            supports += [ref for ref in part.get('support_refs', ()) if ref in products]
             supports = list(dict.fromkeys(supports))
             accepted = row['disposition'] == 'accept'
             row['obligation_checks'] = [{'source': duty['source'], 'kind': duty.get('kind', 'explanation'),

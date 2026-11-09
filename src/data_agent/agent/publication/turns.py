@@ -1235,6 +1235,8 @@ def _prepare_terminal_draft(loop, response):
         if index in local_errors:
             continue
         try:
+            if 'product' in item and item['product'] not in slots:
+                raise ContractError('request_product_slot', '展示产品未在本次实际请求提供。', path=['product'])
             if 'text_units' in item and 'text' in item:
                 from .contracts import text_unit_spans
                 text_unit_spans(item['text'], item['text_units'])

@@ -1832,12 +1832,6 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         lost = lost or originals.keys() != remaining.keys()
     if not lost:
         raise ContractError('publication_snapshot', '终局生成后当前交付快照已变化。')
-    fresh_ids = {'claim': {row['id'] for row in current.get('claims', [])},
-                 'artifact': {row['id'] for row in current.get('artifacts', [])},
-                 'effect': {row['id'] for row in current.get('effects', [])}}
-    seeded = seed_prior_delivery(current['requirements'], answer, fresh_ids)
-    if any(req.get('prior_delivery') for req in seeded):
-        fresh = fresh.with_requirements(seeded)
     return _publish_verified_results(loop, fresh,
         {'code': 'publication_product_invalidated', 'reason': '部分来源或产物在提交前失效，相关结果和解释未完成。'},
         answer.get('submission_trace', {}), retain_from=answer)
@@ -1856,11 +1850,10 @@ def _published_product_refs(answer):
 
 
 def seed_prior_delivery(requirements, answer, fresh_ids):
-    """Carry a not-yet-committed answer's still-valid products into a republish.
+    """Historical read-only reconstruction of the former direct-product seed.
 
-    The invalidation republish rebuilds from an empty draft; without seeding,
-    the previous answer's still-valid optional selections are lost because
-    snapshot prior_delivery only knows earlier committed answers.
+    New commit recovery uses the original retained composition below instead
+    of turning a not-yet-committed object into an alleged prior delivery.
     """
     published = _published_product_refs(answer)
     seeded = []
@@ -1881,7 +1874,23 @@ def seed_prior_delivery(requirements, answer, fresh_ids):
 
 def _publish_verified_results(loop, snapshot, issue, submission_trace, *, retain_from=None, require_product=False):
     service = PublicationService(snapshot, model_view_issue=issue)
-    draft = PreparedDraft(encode({'schema': SCHEMA, 'sections': [],
+    sections = []
+    if retain_from is not None:
+        from .deliveries import candidate_products
+        host = snapshot.as_dict()
+        available = {kind:{row['id']:row for row in host[key]} for kind,key in
+                     (('claim','claims'),('artifact','artifacts'),('effect','effects'))}
+        eligible = candidate_products(host['requirements'], available)
+        active = {r['id']: r for r in host['requirements'] if not r['withdrawn']}
+        for trace in retain_from['render_trace']:
+            kind, ref = trace['kind'], trace.get('ref')
+            if trace['disposition'] != 'accepted' or (kind,ref) not in eligible:
+                continue
+            owners = [rid for rid in trace['requirement_ids'] if rid in active
+                and ref in active[rid].get(kind+'_ids', []) + active[rid].get('product_'+kind+'_ids', [])]
+            if owners:
+                sections.append({'requirement_ids':owners,'parts':[{'kind':kind,'ref':ref}]})
+    draft = PreparedDraft(encode({'schema': SCHEMA, 'sections': sections,
         'submission_trace': submission_trace}), snapshot.digest)
     retained = service.publish(draft).as_dict()
     if require_product and not any(_published_product_refs(retained).values()):
