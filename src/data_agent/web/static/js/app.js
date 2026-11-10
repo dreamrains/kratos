@@ -17,6 +17,7 @@ function chatApp() {
         isUploading: false,
         uploadedFiles: [],
         connectionError: '',
+        replyNavigationError: '',
 
         // Projects
         projects: [],
@@ -175,7 +176,10 @@ function chatApp() {
 
         _syncSessionUrl(sessionId) {
             const url = new URL(window.location.href);
-            if (url.searchParams.get('session_id') !== sessionId) url.searchParams.delete('reply_id');
+            if (url.searchParams.get('session_id') !== sessionId) {
+                url.searchParams.delete('reply_id');
+                this.replyNavigationError = '';
+            }
             if (sessionId && sessionId !== '_pending_') {
                 url.searchParams.set('session_id', sessionId);
             } else {
@@ -3114,9 +3118,10 @@ function chatApp() {
         async _scrollToRequestedReply(sessionId) {
             const query = new URLSearchParams(window.location.search);
             const replyId = query.get('reply_id');
+            this.replyNavigationError = '';
             if (query.get('session_id') !== sessionId || !replyId) return;
             if (!this.turns.some(turn => turn.role === 'assistant' && turn.replyId === replyId)) {
-                this.connectionError = '原答定位未找到，请核对该会话的原答链接';
+                this.replyNavigationError = '原答定位未找到，请核对该会话的原答链接';
                 return;
             }
             await this.$nextTick();

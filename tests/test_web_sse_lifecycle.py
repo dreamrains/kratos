@@ -36,6 +36,7 @@ const context = {
   Blob,
   crypto: require('crypto').webcrypto,
   URL,
+  URLSearchParams,
   clearInterval,
   clearTimeout,
   document: documentStub,
@@ -485,6 +486,49 @@ async function keepalivePreventsFalseSilentStreamRecovery() {
   assert.strictEqual(app.turns[app.turns.length - 1].content, 'done');
 }
 
+async function exactReplyNavigationSurvivesSuccessfulSessionRefresh() {
+  const app = context.__chatApp();
+  app.currentSessionId = 'session-a';
+  app.turns = [{role:'assistant',replyId:'original'}, {role:'assistant',replyId:'latest'}];
+  app.$nextTick = async () => {};
+  const lookups = [], scrolled = [];
+  documentStub.getElementById = id => {
+    lookups.push(id);
+    return {scrollIntoView: options => scrolled.push([id,options.block])};
+  };
+  const query = reply => {
+    windowStub.location.href = `http://localhost/?session_id=session-a&reply_id=${reply}`;
+    windowStub.location.search = new URL(windowStub.location.href).search;
+  };
+  query('missing');
+  await app._scrollToRequestedReply('session-a');
+  const rejection = app.replyNavigationError;
+  assert.ok(rejection.includes('原答定位未找到'));
+  fetchImpl = async url => {
+    assert.strictEqual(url,'/api/sessions');
+    return jsonResponse([{session_id:'session-a'}]);
+  };
+  await app.loadSessions(); // A healthy connection must not erase a bad-link rejection.
+  assert.strictEqual(app.connectionError,'');
+  assert.strictEqual(app.replyNavigationError,rejection);
+  assert.deepStrictEqual(lookups,[]);
+  assert.deepStrictEqual(scrolled,[]);
+
+  query('original');
+  await app._scrollToRequestedReply('session-a');
+  assert.strictEqual(app.replyNavigationError,'');
+  assert.deepStrictEqual(scrolled,[['reply-original','start']]);
+  query('latest');
+  await app._scrollToRequestedReply('session-b');
+  assert.strictEqual(scrolled.length,1); // A foreign session cannot choose its latest reply.
+  app.replyNavigationError = rejection;
+  let replaced;
+  windowStub.history.replaceState = (_,__,url) => { replaced = url; };
+  app._syncSessionUrl('session-b');
+  assert.strictEqual(replaced.searchParams.get('reply_id'),null);
+  assert.strictEqual(app.replyNavigationError,'');
+}
+
 function r07OriginalReplyAndFailureNoticeRemainSeparate() {
   const app = makeApp();
   const turns = app._reconstructTurns([
@@ -846,6 +890,7 @@ async function localSSEKeepsItsOwnTurnAndIgnoresEventsAfterTerminal() {
 }
 
 const scenarios = {
+  exact_reply_navigation: exactReplyNavigationSurvivesSuccessfulSessionRefresh,
   observer_local_sse_owner: localSSEKeepsItsOwnTurnAndIgnoresEventsAfterTerminal,
   observer_skipped_terminal: observerSkipsTerminalButRetainsBothPublishedReplies,
   observer_idle_external: idleObserverDiscoversExternalRunWithoutReloadingHistoryEveryPoll,
@@ -907,6 +952,7 @@ const scenarios = {
 @pytest.mark.parametrize(
     "scenario",
     [
+        "exact_reply_navigation",
         "observer_local_sse_owner",
         "observer_skipped_terminal",
         "observer_idle_external",
@@ -969,5 +1015,7 @@ def test_workbench_header_and_page_shell_have_stable_session_boundaries() -> Non
     assert 'id="messages-container"' in index_html
     assert 'flex-1 min-h-0 overflow-y-auto overscroll-contain' in index_html
     assert index_html.count('flex-1 min-h-0 overflow-y-auto overscroll-contain') >= 2
+    assert 'x-show="connectionError || replyNavigationError"' in index_html
+    assert "replyNavigationError || connectionError" in index_html
     assert "('会话：' + currentSessionId)" in index_html
     assert "('会话：' + (sessionTitle || currentSessionId))" not in index_html
