@@ -194,9 +194,9 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
                 (tmp_path/('early-'+str(number)+'.json')).write_text(json.dumps({'events':ev,'author_errors':early.errors,
                     'main_views':early.views,'calls':early.calls,'review':early_review.wire},ensure_ascii=False),encoding='utf-8')
                 assert not early.errors,early.errors
-                _,old_saved,old_answer=_answer(http,manager,sid,ev,audit_status='not_applicable' if number<2 else 'reviewed')
+                _,old_saved,old_answer=_answer(http,manager,sid,ev,audit_status='reviewed')
                 assert all(r['status']=='answered' for r in old_answer['requirement_outcomes'])
-                assert len(early_review.wire)==(0 if number<2 else 1) and not early.errors
+                assert len(early_review.wire)==1 and not early.errors
                 if number<2:
                     assert not [r for r in manager.get(sid).context.analysis_state.tool_receipts]
                     assert old_answer['source_snapshot']['mode']=='consultation'
