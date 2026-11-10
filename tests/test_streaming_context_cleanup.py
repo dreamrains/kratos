@@ -21,7 +21,7 @@ def stream_loop(tmp_path,monkeypatch):
     intent_for_app(monkeypatch,"knowledge","什么是回归分析？")
     class ControlledResponseClient(AppClient):
         def chat_once(self, messages, system='', response_format=None, **kwargs):
-            if response_format == {'type': 'json_object'} and 'needs_analysis' in system:
+            if response_format == {'type': 'json_object'} and system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
                 from data_agent.llm.client import Response
                 return Response(text='{"answer":"","needs_analysis":true}', finish_reason='stop')
             return super().chat_once(messages, system=system, response_format=response_format, **kwargs)

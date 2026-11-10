@@ -1233,7 +1233,10 @@ class AgentLoop:
         from data_agent.agent.intent import TurnIntent
         self.context.turn_intent = TurnIntent("intent_negotiation", "clear", "unknown", "scope", "guide_analysis")
         self._last_turn_intent = self.context.turn_intent
-        self.context.turn_state = TurnExecutionState(ToolExecutionBudget(profile="analysis"))
+        current = next((m.get('request_id') for m in reversed(self.messages)
+                        if m.get('role')=='user' and m.get('request_id')),None)
+        if getattr(self.context.turn_state,'_budget_policy_origin',None)!=(self.session_id,current):
+            self.context.turn_state = TurnExecutionState(ToolExecutionBudget(profile='analysis'))
         self._turn_existing_pending_ids = {str(c.get("id") or c.get("suspension_id") or "")
             for c in self.context.analysis_state.pending_confirmations if self._is_actionable_pending_confirmation(c)}
         self._turn_question_need = None
@@ -3690,7 +3693,7 @@ class AgentLoop:
 
     def _answer_consultation(self, question, scope):
         from data_agent.agent.publication.contracts import ContractError, SCHEMA, encode, fields, strict_loads, text
-        from data_agent.agent.publication.runtime import commit, snapshot_for_turn
+        from data_agent.agent.publication.runtime import commit, snapshot_for_turn, _review_once
         from data_agent.agent.publication.service import PublicationService
         from data_agent.agent.publication.turns import ensure_request_root, finish_consultation_probe
         from data_agent.llm.client import bind_request_purpose
@@ -3703,6 +3706,10 @@ class AgentLoop:
         root = ensure_request_root(self)
         history = load_canonical_history(self.session_id)
         revision = self.context.analysis_state.requirement_revision
+        # Start this original request's existing budget before isolated generation.
+        # A needs_analysis fallback must retain its elapsed time and debits.
+        self.context.turn_state = TurnExecutionState(ToolExecutionBudget(profile='analysis'))
+        self.context.turn_state._budget_policy_origin = (self.session_id, root['source_message_ref'])
         messages = []
         if scope.previous_answer:
             messages.extend([{"role":"user", "content":scope.previous_question},
@@ -3734,7 +3741,8 @@ class AgentLoop:
             self._turn_consultation_isolated = False
             return None
         snapshot = snapshot_for_turn(self, consultation_only=True)
-        service = PublicationService(snapshot, consultation_only=True)
+        service = PublicationService(snapshot, auditor=lambda request: _review_once(self,request),
+            consultation_only=True,previous_consultation=scope.previous_answer_ref)
         draft = encode({"schema":SCHEMA, "sections":[{"requirement_ids":[root["id"]], "parts":[
             {"kind":"text", "purpose":"knowledge", "text":result["answer"]}]}]})
         self._publication_service = service

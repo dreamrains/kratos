@@ -26,6 +26,7 @@ _CONTINUATION = _CONSULTATION_FOLLOWUP + ("继续", "continue", "这个结果", 
 class ConsultationScope:
     previous_question: str = ""
     previous_answer: str = ""
+    previous_answer_ref: dict | None = None
 
 
 def _asks_for_explanation(text):
@@ -75,7 +76,8 @@ def conversation_scope(loop, text):
             return None
         accepted = read_answer(loop.session_id, current[0]["answer_ref"])
         snapshot = accepted["source_snapshot"]
-        if (snapshot["mode"] != "consultation" or snapshot["uses_result_context"]
+        if (accepted["audit_status"] != "reviewed"
+                or snapshot["mode"] != "consultation" or snapshot["uses_result_context"]
                 or snapshot["data_identities"] or snapshot["claims"] or snapshot["artifacts"]
                 or accepted["body"] != current[0].get("content")
                 or not any(row["requirement_id"] == root["id"] and row["status"] == "answered"
@@ -83,7 +85,7 @@ def conversation_scope(loop, text):
             return None
     except (ValueError, OSError, KeyError, TypeError):
         return None
-    return ConsultationScope(root["original_text"], accepted["body"])
+    return ConsultationScope(root["original_text"], accepted["body"],dict(current[0]["answer_ref"]))
 
 
 def consultation_scope(loop, question, *, has_uploads):

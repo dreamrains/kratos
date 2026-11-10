@@ -39,15 +39,39 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 consultation_only=False):
+                 consultation_only=False, previous_consultation=None):
         self.snapshot = snapshot
+        # This flag restricts inputs/commit, and cannot turn off review.
         self.consultation_only = consultation_only
+        self.previous_consultation = deepcopy(previous_consultation)
+        self.consultation_context = self._verified_consultation_context()
         self.auditor = auditor
         from .review_rules import validate_rule_context
         self.rule_context = validate_rule_context(rule_context or {})
         self.model_view_issue = model_view_issue
         self._review_used = False
         self._answer_cache = None
+
+    def _verified_consultation_context(self):
+        if self.previous_consultation is None:return None
+        from .runtime import read_answer
+        if not self.consultation_only:
+            raise ContractError('consultation_scope','旧咨询输入只供独立候选使用。')
+        prior=read_answer(self.snapshot.as_dict()['session_id'],self.previous_consultation)
+        source=prior['source_snapshot']
+        roots=[r for r in source['requirements'] if r.get('request_root')]
+        if (prior['audit_status']!='reviewed' or source['mode']!='consultation'
+                or source['uses_result_context'] or source['data_identities']
+                or source['claims'] or source['artifacts'] or len(roots)!=1
+                or not any(o['requirement_id']==roots[0]['id'] and o['status']=='answered'
+                           for o in prior['requirement_outcomes'])):
+            raise ContractError('consultation_scope','上一条输入没有已审核知识交付依据。')
+        return {'answer_ref':deepcopy(self.previous_consultation),
+                'question':roots[0]['source_request'],'answer':prior['body']}
+
+    def validate_consultation_context(self):
+        if self._verified_consultation_context()!=self.consultation_context:
+            raise ContractError('consultation_scope','上一条正式咨询在发布前已变化。')
 
     def _evaluate_review(self, request):
         from .live_review import scoped_request
@@ -77,6 +101,10 @@ class PublicationService:
         claims = {c["id"]:c for c in host["claims"]}
         artifacts = {a["id"]:a for a in host["artifacts"]}
         effects = {e["id"]:e for e in host.get("effects",[])}
+        # Actual empirical context, independent of needs_analysis/input routing.
+        from .review_contract import quantity_binding_context
+        numeric_context=quantity_binding_context(host,requirements=list(active.values()),
+            rule_context=self.rule_context)
         def inline_products(bindings, owners):
             from .answer_references import selected_inline_claim_refs
             allowed = set(owners)
@@ -195,15 +223,16 @@ class PublicationService:
                             except ContractError as exc:
                                 error = (exc.code, str(exc))
                         if error is None:
-                            # Mechanical evidence is settled before the once
-                            # semantic request, including fallback consumers.
-                            from .review_contract import quantity_atoms
+                            # Result quantities are mechanically bound before
+                            # review. Isolated knowledge is only a proposal for
+                            # that same mandatory review, never a proven exemption.
+                            from .review_contract import quantity_atoms,unmeasured_knowledge_candidate
                             try:
-                                # The existing isolated consultation owns general knowledge,
-                                # including constants; its scope is checked below and at commit.
-                                pending = [] if self.consultation_only else quantity_atoms({'claims':list(claims.values()),
-                                    'requirements':list(active.values()),'rule_context':self.rule_context}, node)
-                                if pending:
+                                # This input-scope check grants no acceptance.
+                                # Current typed review below must judge knowledge/data
+                                # obligations; unavailable review withholds this prose.
+                                pending = quantity_atoms(numeric_context,node)
+                                if pending and not unmeasured_knowledge_candidate(numeric_context,node):
                                     raise ContractError('unbound_text_quantity', '开放文字含未绑定数量，未进入语义审核。')
                             except ContractError as exc:
                                 error = (exc.code, str(exc))
@@ -263,7 +292,8 @@ class PublicationService:
         if self.consultation_only and (not pure_consultation or host['data_identities']
                 or len(active) != 1 or not next(iter(active.values())).get('request_root')):
             raise ContractError('consultation_scope', '仅咨询答复必须只对应本轮问题，且没有项目结果。')
-        requires_review = not self.consultation_only
+        # Input isolation is not an exemption or a knowledge/data verdict.
+        # New unresolved originals use the same once review as ordinary answers.
         # Coverage belongs to the original request, independently of the
         # model-selected deliveries. It uses the same single review dispatch.
         requests = {}
@@ -402,7 +432,7 @@ class PublicationService:
             decisions = {p['part_id']: {'disposition':'unassessed',
                 'reason':'原义务没有可审核的对应正文。'} for p in review_requests}
             audit_status = 'incomplete' if review_requests else 'not_applicable'
-        elif audit_parts and requires_review and not self.model_view_issue:
+        elif audit_parts and not self.model_view_issue:
             if not self._review_used:
                 self._review_used = True
                 referenced = {cid for part in audit_parts for cid in part["claim_refs"]}
@@ -436,6 +466,11 @@ class PublicationService:
                                                   for rid,req in active.items() if req.get('prior_delivery')],
                                               "composition_claims":[c for cid,c in claims.items() if any(cid in r.get('context_claim_ids',r['claim_ids']) or cid in r['claim_ids'] for r in active.values())],
                                               "nodes":[n for n in nodes if selected_node(n)]}}
+                request['_result_context'] = numeric_context['_result_context']
+                if self.consultation_only:
+                    request['_isolated_candidate'] = True
+                    if self.consultation_context:
+                        request['_previous_consultation'] = deepcopy(self.consultation_context)
                 decisions, audit_status = self._evaluate_review(request)
             else:
                 decisions = {p["part_id"]:{"disposition":"unassessed","reason":"本轮一次审核额度已使用，新片段未审核。"} for p in audit_parts}
@@ -444,9 +479,8 @@ class PublicationService:
             decisions={p['part_id']:{'disposition':'unassessed','reason':self.model_view_issue['reason']} for p in audit_parts}
             audit_status='unavailable'
         else:
-            decisions = {p["part_id"]:{"disposition":"accept","reason":"纯咨询无数据结果语义审核依赖。",
-                'evidence_refs':p.get('support_refs',p['requirement_ids']+p['claim_refs'])} for p in audit_parts}
-            audit_status = "not_applicable"
+            decisions = {p["part_id"]:{"disposition":"unassessed","reason":"开放内容没有本次有效审核。"} for p in audit_parts}
+            audit_status = "unavailable"
         # Host checks were never submitted for another semantic verdict.
         # They enter the same formal request trace and are fenced again by the
         # actual retained render trace below; there is no completion ledger.
@@ -524,7 +558,7 @@ class PublicationService:
                 for rid in owners:coverage_gaps[rid].append(decision['reason'])
             renderer.add(None,part_id=part['part_id'],kind='request',requirement_ids=part['requirement_ids'],
                 disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
-                reason=decision['reason'],semantic_reviewed=bool(part in review_requests and requires_review and decision['disposition']=='accept'))
+                reason=decision['reason'],semantic_reviewed=bool(part in review_requests and decision['disposition']=='accept'))
             if part['part_id'] in host_checks:
                 renderer.trace[-1]['host_obligation_checks'] = deepcopy(host_checks[part['part_id']])
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
@@ -558,7 +592,7 @@ class PublicationService:
                 if decision["disposition"] == "accept":
                     value = node["text"]
                     published_claims.update(node.get('inline_claim_refs', []))
-                    reason = decision['reason'] if requires_review else ''
+                    reason = decision['reason']
                     for rid in rids:
                         # Gap guidance explains a missing delivery; it does not
                         # supply the missing result or promote its host status.
@@ -573,7 +607,7 @@ class PublicationService:
                         open_reasons[rid].append(reason)
                         unreviewed_purposes[rid].add(node['purpose'])
             text_identity = ({"purpose": node["purpose"], "claim_refs": node["claim_refs"],
-                              "semantic_reviewed": bool(requires_review and disposition == "accepted"
+                              "semantic_reviewed": bool(disposition == "accepted"
                                   and decisions.get(pid, {}).get("disposition") == "accept"),
                               "source_turns":[active[r]["source_turn"] for r in rids]} if kind == "text" else {})
             origin = _assembly_origin(node) if kind == 'text' else None
@@ -661,13 +695,13 @@ class PublicationService:
             if req.get("answer_constraint") and not req["withdrawn"]:
                 decision = decisions["constraint:"+rid]
                 accepted = decision["disposition"] == "accept" and bool(retained_body)
-                reason = decision["reason"] if not accepted or not requires_review else ""
+                reason = decision["reason"] if not accepted else ""
                 if not accepted and decision["disposition"] == "accept": reason = "完整答复尚未形成，约束未核。"
                 outcomes.append({"requirement_id":rid,"source_turn":req["source_turn"],
                                  "status":"answered" if accepted else "failed","reason":reason})
                 renderer.add(None,part_id="constraint:"+rid,kind="constraint",ref=rid,requirement_ids=[rid],
                     disposition="accepted" if accepted else "unassessed" if decision["disposition"] == "unassessed" else "rejected",
-                    reason=reason,semantic_reviewed=bool(requires_review and accepted))
+                    reason=reason,semantic_reviewed=bool(accepted))
                 renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
                 continue
             status,reason = "withdrawn","用户已撤回。"
@@ -755,7 +789,7 @@ class PublicationService:
                 'status':'answered' if accepted else 'failed','reason':reason})
             renderer.add(None,part_id='style:'+rid,kind='style',ref=rid,requirement_ids=[rid],
                 disposition='accepted' if accepted else 'unassessed' if decision['disposition']=='unassessed' else 'rejected',
-                reason=reason,semantic_reviewed=bool(requires_review and accepted))
+                reason=reason,semantic_reviewed=bool(accepted))
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
             if not accepted:
                 public_gaps.append((req,'failed',set(),[],reason))

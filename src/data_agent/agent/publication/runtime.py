@@ -1749,6 +1749,63 @@ def _archive_product_failure(loop, frame, snapshot, raw, error, kind, ref, expec
         logging.getLogger(__name__).warning('Product-view rejection archive failed: %s', type(secondary).__name__)
 
 
+def _review_once(loop, request):
+    if getattr(loop,"_publication_audit_used",False):
+        raise ContractError("audit_budget","本轮审核额度已使用。")
+    loop._publication_audit_used=True
+    client=loop.auxiliary_llm_client or loop.client
+    from data_agent.llm.client import LLMClient
+    if isinstance(client, LLMClient):
+        turn = getattr(loop.context, 'turn_state', None)
+        limit = getattr(getattr(turn, 'budget', None), 'max_elapsed_seconds', None)
+        timeout = min(client.timeout,600)
+        if limit is not None:
+            timeout = min(timeout, limit - turn.elapsed_seconds)
+            if timeout <= 0:
+                raise ContractError('publication_review_deadline', '本轮运行时间额度已用完，开放内容待交付。')
+    from .audit import admit_review, review_frame
+    from .live_review import INSTRUCTIONS, review_view, output_reserve, fix_scope
+    from data_agent.llm.client import bind_request_purpose, bind_request_frame
+    frame = review_frame(request)
+    with _publication_phase(loop, 'review_view', draft_digest=request['draft_digest']):
+        view = review_view(request)
+    with _publication_phase(loop, 'wire_encode', draft_digest=request['draft_digest']):
+        encoded = encode(view)
+    if isinstance(client, LLMClient):
+        client = client.for_purpose(max_tokens=output_reserve(view,client),timeout=timeout)
+    started = monotonic()
+    # SDK/network/queue/service waiting is inclusive wall time, not model CPU.
+    with _publication_phase(loop, 'sdk_wait', draft_digest=request['draft_digest'], inclusive=True):
+        loop._publication_review_client = client
+        response = None
+        try:
+            interrupted = getattr(loop, '_interrupt_event', None)
+            if interrupted is not None and interrupted.is_set():
+                raise ContractError('cancelled', '本轮已停止。')
+            with bind_request_purpose("publication_review"), bind_request_frame(frame):
+                response=client.chat_once([{ "role":"user","content":encoded}],system=INSTRUCTIONS,response_format={"type":"json_object"})
+        finally:
+            loop._publication_review_client = None
+            if response is None:
+                loop._publication_review_metrics={'status':'no_response','purpose':'publication_review',
+                    'draft_digest':request['draft_digest'],'sdk_wall_seconds':monotonic()-started,
+                    'prompt_tokens':None,'completion_tokens':None,'reasoning_tokens':None,
+                    'fix_scope':None,'independent_quality':'unassessed'}
+                logging.getLogger(__name__).info('publication_review_baseline %s',encode(loop._publication_review_metrics))
+    with _publication_phase(loop, 'frame_admission', draft_digest=request['draft_digest']):
+        metrics={'request_digest':digest(encoded),'draft_digest':request['draft_digest'],
+            'sdk_wall_seconds':monotonic()-started,'request_bytes':len(encoded.encode('utf-8')),
+            'response_bytes':len(response.text.encode('utf-8')),
+            'purpose':'publication_review','model':getattr(client,'model_id',None),
+            'max_tokens':getattr(client,'max_tokens',None),'timeout':getattr(client,'timeout',None),
+            'prompt_tokens':getattr(response,'prompt_tokens',None),'completion_tokens':getattr(response,'completion_tokens',None),
+            'reasoning_tokens':getattr(response,'reasoning_tokens',None),'fix_scope':fix_scope(view,response),
+            'independent_quality':'unassessed','false_rejections':None,'missed_detections':None}
+        loop._publication_review_metrics=metrics
+        logging.getLogger(__name__).info('publication_review_baseline %s',encode(metrics))
+        return admit_review(request,response,expected_frame=frame)
+
+
 def publish(loop,raw):
     with _publication_phase(loop, 'publish_total', inclusive=True):
         return _publish(loop, raw)
@@ -1766,67 +1823,11 @@ def _publish(loop,raw):
         # The typed admission already built this draft. An invalid internal
         # document is a host contract fault, never a second model JSON task.
         raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path) from exc
-    def auditor(request):
-        client=loop.auxiliary_llm_client or loop.client
-        from data_agent.llm.client import LLMClient
-        if isinstance(client, LLMClient):
-            turn = getattr(loop.context, 'turn_state', None)
-            limit = getattr(getattr(turn, 'budget', None), 'max_elapsed_seconds', None)
-            timeout = min(client.timeout,600)
-            if limit is not None:
-                timeout = min(timeout, limit - turn.elapsed_seconds)
-                if timeout <= 0:
-                    raise ContractError('publication_review_deadline', '本轮运行时间额度已用完，开放内容待交付。')
-        from .audit import admit_review, review_frame
-        from .live_review import INSTRUCTIONS, review_view, output_reserve, fix_scope
-        from data_agent.llm.client import bind_request_purpose, bind_request_frame
-        frame = review_frame(request)
-        with _publication_phase(loop, 'review_view', draft_digest=request['draft_digest']):
-            view = review_view(request)
-        with _publication_phase(loop, 'wire_encode', draft_digest=request['draft_digest']):
-            encoded = encode(view)
-        if isinstance(client, LLMClient):
-            client = client.for_purpose(max_tokens=output_reserve(view,client),timeout=timeout)
-        started = monotonic()
-        # SDK/network/queue/service waiting is inclusive wall time, not model CPU.
-        with _publication_phase(loop, 'sdk_wait', draft_digest=request['draft_digest'], inclusive=True):
-            loop._publication_review_client = client
-            response = None
-            try:
-                interrupted = getattr(loop, '_interrupt_event', None)
-                if interrupted is not None and interrupted.is_set():
-                    raise ContractError('cancelled', '本轮已停止。')
-                with bind_request_purpose("publication_review"), bind_request_frame(frame):
-                    response=client.chat_once([{ "role":"user","content":encoded}],system=INSTRUCTIONS,response_format={"type":"json_object"})
-            finally:
-                loop._publication_review_client = None
-                if response is None:
-                    loop._publication_review_metrics={'status':'no_response','purpose':'publication_review',
-                        'draft_digest':request['draft_digest'],'sdk_wall_seconds':monotonic()-started,
-                        'prompt_tokens':None,'completion_tokens':None,'reasoning_tokens':None,
-                        'fix_scope':None,'independent_quality':'unassessed'}
-                    logging.getLogger(__name__).info('publication_review_baseline %s',encode(loop._publication_review_metrics))
-        with _publication_phase(loop, 'frame_admission', draft_digest=request['draft_digest']):
-            metrics={'request_digest':digest(encoded),'draft_digest':request['draft_digest'],
-                'sdk_wall_seconds':monotonic()-started,'request_bytes':len(encoded.encode('utf-8')),
-                'response_bytes':len(response.text.encode('utf-8')),
-                'purpose':'publication_review','model':getattr(client,'model_id',None),
-                'max_tokens':getattr(client,'max_tokens',None),'timeout':getattr(client,'timeout',None),
-                'prompt_tokens':getattr(response,'prompt_tokens',None),'completion_tokens':getattr(response,'completion_tokens',None),
-                'reasoning_tokens':getattr(response,'reasoning_tokens',None),'fix_scope':fix_scope(view,response),
-                'independent_quality':'unassessed','false_rejections':None,'missed_detections':None}
-            loop._publication_review_metrics=metrics
-            logging.getLogger(__name__).info('publication_review_baseline %s',encode(metrics))
-            return admit_review(request,response,expected_frame=frame)
     cache=getattr(loop,"_publication_service",None)
     if cache is None or cache.snapshot.digest!=snapshot.digest:
         # One audit budget belongs to this turn even if a late snapshot changed.
         used=getattr(loop,"_publication_audit_used",False)
-        def once(request):
-            if getattr(loop,"_publication_audit_used",False): raise ContractError("audit_budget","本轮审核额度已使用。")
-            loop._publication_audit_used=True
-            return auditor(request)
-        cache=PublicationService(snapshot,auditor=None if used else once,model_view_issue=getattr(loop,"_publication_model_view_issue",None),
+        cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             rule_context=getattr(loop,"_publication_rule_context",{}))
         loop._publication_service=cache
     with _publication_phase(loop, 'service_publish', inclusive=True):
@@ -2042,6 +2043,7 @@ def _commit(loop,assistant_msg,final_text):
                 raise ContractError('publication_hypothesis','终局生成后注册假设来源已变化。')
             resolve_artifact(session_id=loop.session_id,artifact_id=source['id'],path=source['path'],
                 kind=source['type'],description=source['description'],expected_sha256=source['sha256'])
+        service.validate_consultation_context()
         fresh = snapshot_for_turn(loop, consultation_only=service.consultation_only)
         if fresh.digest != snapshot.digest:
             if service.consultation_only:

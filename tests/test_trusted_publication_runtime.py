@@ -112,12 +112,12 @@ def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine,mo
     assert "answer_ref" in terminal,body
     accepted=read_answer(loop.session_id,terminal["answer_ref"])
     assert accepted["body"]==body and accepted["requirement_outcomes"][0]["status"]=="answered"
-    expected_audits=0 if kind=='knowledge' else 1
+    expected_audits=1
     expected_authorizations=0 if kind=='knowledge' else 1
     assert len(loop.client.native.audit_requests)==expected_audits
     assert len(loop.client.native.authorization_requests)==expected_authorizations
     assert loop.client.called==len(loop.client.native.calls)+1+expected_audits+len(loop.client.native.authorization_requests)
-    assert accepted["audit_status"]==("not_applicable" if kind=="knowledge" else "reviewed")
+    assert accepted["audit_status"]=="reviewed"
     replies=assistant_replies(stored["messages"],loop.session_id)
     result=export_assistant_reply(loop.session_id,body,reply_id=replies[-1]["reply_id"])
     assert result["status"]=="exported",result
@@ -464,8 +464,8 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
     assert accepted["source_snapshot"]["claims"]==[] and len(accepted["requirement_outcomes"])==1
     assert accepted["requirement_outcomes"][0]["status"]=="answered"
     assert loop.client.native.authorization_requests==[]
-    assert accepted["audit_status"]=="not_applicable" and loop.client.called==1
-    assert loop.client.native.audit_requests==[] and loop.client.native.calls==[]
+    assert accepted["audit_status"]=="reviewed" and loop.client.called==2
+    assert len(loop.client.native.audit_requests)==1 and loop.client.native.calls==[]
     assert loop.client.consultation_requests[0]["messages"]==[{"role":"user","content":current}]
     assert read_answer(loop.session_id,first_ref)["body"]==original
     assert first not in response and len(loop.context.analysis_state.answer_requirements)==2

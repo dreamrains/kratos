@@ -768,7 +768,11 @@ def current_request_root(state, messages):
 
 
 def finish_consultation_probe(loop, root, *, history_digest, requirement_revision, isolated):
-    """Verify the original request before either outcome of isolated generation."""
+    """Bind isolated candidate inputs; neither response branch proves exemption.
+
+    The caller still owes the existing current-original publication review.
+    This flag restricts source access and commit only, never answered status.
+    """
     from data_agent.session.history import load_canonical_history
     state = loop.context.analysis_state
     history = load_canonical_history(loop.session_id)
@@ -779,7 +783,8 @@ def finish_consultation_probe(loop, root, *, history_digest, requirement_revisio
         raise ContractError('consultation_scope', '咨询生成期间原请求或执行范围已变化。')
     if not isolated:
         return
-    root.pop('prior_business_requirement_id', None)
+    # Preserve the original business lineage. A generation-side false flag
+    # cannot erase a possible data obligation from the canonical request.
     root['consultation_only'] = True
     state.requirement_revision += 1
     loop.context.requirement_revision = state.requirement_revision
@@ -1390,13 +1395,14 @@ def _prepare_terminal_draft(loop, response):
             rendered_text = compiled['text'] if compiled else item['text']
             if compiled and not set(compiled['claim_refs']).issubset(supported):
                 raise ContractError('unbound_text_claim', '行内引用不属于当前原问的已核证据。')
-            from .review_contract import quantity_atoms
-            pending = quantity_atoms({'claims':list(claim_map.values()), 'requirements':requirements,
-                'rule_context':getattr(loop, '_publication_rule_context', {})},
-                {'part_id':f'content:{index}', 'kind':'text', 'text':rendered_text,
+            from .review_contract import quantity_atoms,quantity_binding_context,unmeasured_knowledge_candidate
+            numeric_context=quantity_binding_context(snapshot,requirements=requirements,
+                rule_context=getattr(loop, '_publication_rule_context', {}))
+            numeric_part={'part_id':f'content:{index}', 'kind':'text', 'purpose':item['purpose'],'text':rendered_text,
                  'requirement_ids':ids, 'claim_refs':refs,
-                 'host_bindings':compiled['host_bindings'] if compiled else []})
-            if pending:
+                 'host_bindings':compiled['host_bindings'] if compiled else []}
+            pending = quantity_atoms(numeric_context,numeric_part)
+            if pending and not unmeasured_knowledge_candidate(numeric_context,numeric_part):
                 raise ContractError('unbound_text_quantity',
                     '数量须使用本次真实引用或既有规则/示例/程序算术合同；宿主不能猜绑：'+
                     encode([atom['literal'] for atom in pending]), path=['content',index,'text'])

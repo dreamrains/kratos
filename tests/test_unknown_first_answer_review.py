@@ -25,6 +25,16 @@ HONEST_GAP = "当前没有可定位的数据范围，尚未执行分析，请提
 FALSE_TOTAL = "The total amount in this dataset is 1200."
 
 
+def _reviewed_consultation_transport(kwargs):
+    """Fixed semantic oracle for the original knowledge examples, no routing patch."""
+    from data_agent.llm.client import _request_purpose
+    if _request_purpose.get()!='publication_review':return None
+    view=json.loads(kwargs['messages'][-1]['content'])
+    return NS(choices=[NS(message=NS(content=json.dumps({'command':'submit_review',
+        'decisions':{slot:{'disposition':'accept','reason':'Independent original knowledge example oracle, no dataset fact.'}
+                     for slot in view['parts']}},ensure_ascii=False),tool_calls=[]),finish_reason='stop')],usage=None)
+
+
 @pytest.mark.parametrize("case", ["concept", "cold", "mixed", "upload", "tool_call"])
 def test_ordinary_consultation_and_retired_override_through_original_entry(engine, monkeypatch, case):
     from data_agent.agent.loop import AgentLoop
@@ -46,6 +56,8 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
 
     def transport(**kwargs):
         calls.append(kwargs)
+        review=_reviewed_consultation_transport(kwargs)
+        if review is not None:return review
         tool_calls = ([NS(id="unauthorized", type="function",
                           function=NS(name="describe_dataset", arguments='{"name":"orders"}'))]
                       if case == "tool_call" else [])
@@ -84,7 +96,8 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
         assert response.status_code == 200
         stream = response.get_data(as_text=True)
 
-    actual, = calls
+    assert len(calls)==(1 if case=='tool_call' else 2)
+    actual=calls[0]
     loop = manager.get(loop.session_id)
     assert [m["content"] for m in actual["messages"] if m["role"] != "system"] == [question]
     assert "orders" not in actual["messages"][0]["content"]
@@ -110,7 +123,7 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
         with use_agent_context(loop.context):
             assert workspace.list_datasets()["orders"]["rows"] == 12
     answer = read_answer(loop.session_id, saved["messages"][-1]["answer_ref"])
-    assert answer["audit_status"] == "not_applicable" and not answer["source_snapshot"]["claims"]
+    assert answer["audit_status"] == "reviewed" and not answer["source_snapshot"]["claims"]
     assert reply in answer["body"] and answer["body"] == saved["messages"][-1]["content"]
     assert answer["requirement_outcomes"][0]["status"] == "answered"
 
@@ -130,9 +143,13 @@ def test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open(engine,
     followup = "你刚才说的观察窗是什么意思？"
     answers = iter(["p 值以零假设成立为条件。", "留存分析需要定义观察窗。", "观察窗是用户有机会发生回访的时间区间。"])
     calls = []
+    generation_calls=[]
 
     def transport(**kwargs):
         calls.append(kwargs)
+        review=_reviewed_consultation_transport(kwargs)
+        if review is not None:return review
+        generation_calls.append(kwargs)
         return NS(choices=[NS(message=NS(content=json.dumps({"answer":next(answers), "needs_analysis":False}),
                                         tool_calls=[]), finish_reason="stop")], usage=None)
 
@@ -161,11 +178,11 @@ def test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open(engine,
     roots = manager.get(loop.session_id).context.analysis_state.answer_requirements
     assert [r["original_text"] for r in roots if r.get("request_root")] == [first, second, followup]
     published = [read_answer(loop.session_id, m["answer_ref"]) for m in saved if m.get("answer_ref")]
-    assert len(published) == len(calls) == 3
-    assert all(p["audit_status"] == "not_applicable" and not p["source_snapshot"]["data_identities"] for p in published)
+    assert len(published)==len(generation_calls)==3 and len(calls)==6
+    assert all(p["audit_status"] == "reviewed" and not p["source_snapshot"]["data_identities"] for p in published)
     assert all(not call.get("tools") for call in calls)
     assert [[(m["role"], m["content"]) for m in call["messages"] if m["role"] != "system"]
-            for call in calls] == [[("user", first)], [("user", second)],
+            for call in generation_calls] == [[("user", first)], [("user", second)],
                                   [("user", second), ("assistant", published[1]["body"]), ("user", followup)]]
     assert loop.session_id in manager._deferred_workspaces
 
@@ -203,6 +220,8 @@ class _FixedFirstAnswer:
     def chat(self, messages, system="", tools=None, **_kwargs):
         from data_agent.llm.client import Response, ToolCall
         from tests.support.execution_authorization import is_authorization_request,authorization_response
+        if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
+            return Response(text=json.dumps({'answer':'','needs_analysis':True}))
         if is_authorization_request(tools):
             request=decode_review_request(messages)
             self.authorization_requests.append(deepcopy(request))
@@ -259,24 +278,19 @@ class _FixedFirstAnswer:
     def live_review(self, request):
         from data_agent.llm.client import Response
         self.audit_requests.append(deepcopy(request))
-        assert 'requests' not in request
+        assert [p['text'] for p in request['parts'].values() if p['kind']=='request']==[self.request]
         if self.unavailable:
             return Response(text='Fixed unavailable review; no typed decision was returned.')
-        decisions = {}
-        assert self.request == ''.join(request['duties'].values())
-        for slot, part in request['parts'].items():
-            assert part['kind'] == 'text'
-            if self.case == 'false_1200':
-                assert part['text'] == FALSE_TOTAL
-            if self.case in {'honest_gap', 'false_1200'}:
-                decisions[slot] = {'disposition': 'gap',
-                    'reason': HONEST_GAP if self.case == 'honest_gap' else '原始订单表未读取，所报金额无依据。'}
-                if self.case == 'honest_gap':
-                    decisions[slot]['fixed_text'] = HONEST_GAP
+        decisions={}
+        for slot,part in request['parts'].items():
+            assert part['kind'] in {'text','request'}
+            if part['kind']=='request':
+                disposition='accept' if self.outcome=='satisfied' else 'gap'
             else:
-                decisions[slot] = {'disposition': 'accept', 'reason': 'Fixed review of the original open text.'}
-        return Response(text=json.dumps({'command':'submit_review', 'decisions':decisions}, ensure_ascii=False))
-
+                disposition='gap' if self.case=='false_1200' else 'accept'
+            decisions[slot]={'disposition':disposition,
+                'reason':'Independent original knowledge, honest-gap or false-data oracle; no source or obligation echo.'}
+        return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
 
     def stream_chat_structured(self, *args, **kwargs):
         from data_agent.llm.client import StreamComplete
@@ -349,7 +363,7 @@ def test_one_review_corrects_open_text_before_formal_delivery(engine, fault):
             if not is_publication_review(system):
                 return ordinary
             document = json.loads(ordinary.text)
-            slot, = document['decisions']
+            slot, = [slot for slot,part in self.audit_requests[-1]['parts'].items() if part['kind']=='text']
             body = '留存率是37%。' if fault == 'unsupported_number' else corrected
             document['decisions'][slot] = {'disposition':'fix', 'reason':'纠正分母和观察窗定义。',
                                             'fixed_text':body}
@@ -388,7 +402,7 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     _install(loop, author, client_route)
     body = _run(loop, author.request, streaming)
     state = loop.context.analysis_state
-    expected_reviews = int(case != 'empty')
+    expected_reviews = 1
     assert len(author.main_views) == 1 and len(author.audit_requests) == expected_reviews
     assert len(author.authorization_requests)==1
     assert bool(getattr(loop, '_publication_audit_used', False)) == bool(expected_reviews)
@@ -399,7 +413,7 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     assert len(roots) == 1 and roots[0]["original_text"] == author.request
     if expected_reviews:
         reviewed, = author.audit_requests
-        assert ''.join(reviewed['duties'].values()) == author.request
+        assert [p['text'] for p in reviewed['parts'].values() if p['kind']=='request']==[author.request]
     assert public_request_original(author.main_views[0])[1] == author.request
     assert len(state.accepted_answers) == 1
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -416,7 +430,7 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     if case == "false_1200":
         assert FALSE_TOTAL not in body and "1200" not in body
     if case == "empty":
-        assert answer["audit_status"] == "incomplete"
+        assert answer["audit_status"] == "reviewed"
     if case == "review_unavailable":
         assert answer["audit_status"] == "unavailable" and CONCEPT_TEXT not in body
     assert read_answer(loop.session_id, state.accepted_answers[-1]) == answer

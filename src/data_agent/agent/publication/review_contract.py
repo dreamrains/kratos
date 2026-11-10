@@ -92,7 +92,32 @@ def quantity_atoms(request, part):
         for span in spans)]
 
 
-def compile_correction(request, part, runs, *, retained=None):
+def quantity_binding_context(host, *, requirements=None, rule_context=None):
+    """Actual snapshot inputs; generation/intent flags grant no quantity role."""
+    return {'claims':host['claims'],
+            'requirements':host['requirements'] if requirements is None else requirements,
+            'rule_context':rule_context or {},
+            '_result_context':bool(host['data_identities'] or host.get('uses_result_context'))}
+
+
+def unmeasured_knowledge_candidate(request, part):
+    """Input provenance for the existing semantic review, never an exemption.
+
+    These numbers have no empirical authority. Only the current typed review
+    can retain the proposed knowledge and settle its original question; its
+    gap/unavailable paths never acquire a numeric binding or a data product.
+    Ordinary result-context prose keeps the strict receipt quantity contract.
+    """
+    return (request.get('_result_context') is False
+            and part.get('kind')=='text' and part.get('purpose')=='knowledge'
+            and not request['claims']
+            and not request.get('answer_context',{}).get('selected_products')
+            and not any(r.get('business_context') or r.get('necessary_scope')
+                        or r.get('claim_ids') or r.get('artifact_ids')
+                        for r in request['requirements']))
+
+
+def compile_correction(request, part, runs, *, retained=None, knowledge_review=False):
     """A correction may use verified references without choosing new products."""
     from .answer_references import (compile_runs, part_reference_catalog, selected_inline_claim_refs,
                                     validate_host_bindings)
@@ -104,8 +129,14 @@ def compile_correction(request, part, runs, *, retained=None):
     corrected = {**part, 'text': compiled['text'], 'host_bindings': compiled['host_bindings']}
     corrected.pop('text_origin', None)
     validate_host_bindings(request, corrected)
-    if quantity_atoms(request, corrected):
-        raise ContractError('audit_correction_quantity', '纠偏中的实际数量须用当前已核引用。')
+    unbound = quantity_atoms(request, corrected)
+    if unbound:
+        from collections import Counter
+        original_literals=Counter(a['literal'] for a in quantity_atoms(request,part))
+        retained_literals=Counter(a['literal'] for a in unbound)
+        if (not knowledge_review or not unmeasured_knowledge_candidate(request,part)
+                or retained_literals-original_literals):
+            raise ContractError('audit_correction_quantity', '纠偏中的实际数量须用当前已核引用；知识修订不得新增无据数字。')
     original = set(selected_inline_claim_refs(part.get('host_bindings', [])))
     corrected_products = set(selected_inline_claim_refs(corrected['host_bindings']))
     from .deliveries import declared_product_refs

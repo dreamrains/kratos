@@ -33,6 +33,8 @@ INSTRUCTIONS = (
     '本轮segments中来自旧答的文字仍是当前候选：旧事实引用或旧semantic_reviewed不证明整句现在适用。'
     '须按本轮实际产品审核其比较关系、完成叙述及交付依赖；图表等依赖失效时不能保留旧完整交付声明。'
     '合法叶值不证明整句关系正确；须核比较、等同、否定、AND、触发和停止是否符合证据，不猜作者本意。'
+    '未测量的knowledge候选仍须核原问与全文：通用知识数字不要求项目回执；数据或混合义务没有实际依据不得接受。'
+    'knowledge用途、输入隔离和needs_analysis均不是豁免或事实证明；局部知识修订只保已有数字，不新增无据数值。'
     'reason完整保留，不因超过展示摘要长度否决合法裁决；整包仍受严格JSON与UTF-8容量上限约束。'
     '原问accept覆盖未被显式排除的全部既定产品与保留正文；审核不可用不抹除事实，也不能授予原问完成。'
 )
@@ -323,12 +325,19 @@ def review_view(request):
             if part.get('review_rule_ids'):
                 parts[slot]['rules'] = [{name: rules[key][name] for name in ('kind', 'value', 'unit', 'authority')
                                          if name in rules[key]} for key in part['review_rule_ids']]
+    if request.get('_isolated_candidate'):
+        result['generation_context'] = ('作者仅见本轮原问及具证上一条咨询，没有项目数据、执行回执或数据事实依据。'
+            'needs_analysis=false只是一份未核候选，不证明原问纯知识。核原问是否要求真实数据或混合交付；'
+            '没有回执的数据数值/完整性断言须gap或仅删除/收紧，不能据作者knowledge用途或无文件当作知识事实。'
+            '合法通用数学/统计知识中的数字按知识语义核，不要求项目回执；不得据此新增事实产品或数据来源。')
+    if request.get('_previous_consultation'):
+        result['previous_consultation'] = deepcopy(request['_previous_consultation'])
     return result
 
 
 def _rewrite(request, part, replacement):
     from .contracts import text
-    from .review_contract import compile_correction
+    from .review_contract import compile_correction, unmeasured_knowledge_candidate
 
     replacement = text(replacement, limit=16000)
     runs = []
@@ -339,7 +348,8 @@ def _rewrite(request, part, replacement):
             if '{{' in piece or '}}' in piece:
                 raise ContractError('audit_correction', '修订文字引用了不存在的宿主绑定。')
             runs.append({'text': piece})
-    return compile_correction(request, part, runs, retained=_retained_bindings(request, part))
+    return compile_correction(request, part, runs, retained=_retained_bindings(request, part),
+                              knowledge_review=unmeasured_knowledge_candidate(request,part))
 
 
 
@@ -347,7 +357,7 @@ def prepare_decisions(request, document):
     """Translate segment verdicts into host-bound assembly decisions."""
     from .audit import decision_slots, MAX_REASON_CHARS
     from .contracts import text
-    from .review_contract import quantity_atoms
+    from .review_contract import quantity_atoms, unmeasured_knowledge_candidate
 
     request, decisions = deepcopy(request), deepcopy(document['decisions'])
     if not isinstance(decisions, dict):
@@ -384,7 +394,8 @@ def prepare_decisions(request, document):
                     else:
                         corrections[part_id] = _rewrite(request, part, replacement)
                     row.update(disposition='accept', coverage_excluded=True)
-            elif part['kind'] == 'text' and quantity_atoms(request, part):
+            elif (part['kind'] == 'text' and quantity_atoms(request, part)
+                    and not unmeasured_knowledge_candidate(request,part)):
                 raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
             owned = set(part.get('review_claim_refs', part['claim_refs']))
             if part['kind'] != 'hypothesis':

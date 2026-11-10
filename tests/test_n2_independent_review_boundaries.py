@@ -103,6 +103,6 @@ def test_isolated_consultation_preserves_general_numeric_knowledge(engine,stream
     assert body==author.native.content
     stored=load_session(loop.session_id)
     answer=read_answer(loop.session_id,stored['messages'][-1]['answer_ref'])
-    assert answer['body']==body and answer['audit_status']=='not_applicable'
+    assert answer['body']==body and answer['audit_status']=='reviewed'
     assert not answer['source_snapshot']['claims'] and not answer['source_snapshot']['data_identities']
-    assert author.called==1 and not author.native.audit_requests and not author.native.authorization_requests
+    assert author.called==2 and len(author.native.audit_requests)==1 and not author.native.authorization_requests
