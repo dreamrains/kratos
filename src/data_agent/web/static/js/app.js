@@ -251,9 +251,14 @@ function chatApp() {
                 this.loadTasks(),
             ]);
             const requestedSessionId = new URLSearchParams(window.location.search).get('session_id');
-            if (requestedSessionId && this.sessions.some(s => s.session_id === requestedSessionId)) {
-                await this.switchSession(requestedSessionId);
-                await this._scrollToRequestedReply(requestedSessionId);
+            if (requestedSessionId) {
+                // A recent-list entry is not an existence or permission proof.
+                // Resolve the exact target through the normal backend reader.
+                const loaded = await this.switchSession(requestedSessionId);
+                if (loaded !== false) await this._scrollToRequestedReply(requestedSessionId);
+                else if (new URLSearchParams(window.location.search).has('reply_id')) {
+                    this.replyNavigationError = '原答会话不存在或当前不可访问，请核对原答链接';
+                }
             }
             document.addEventListener('click', (e) => {
                 if (this.activePopover && !e.target.closest('[data-popover]')) {
@@ -1020,6 +1025,7 @@ function chatApp() {
                 catch {
                     if (this.currentSessionId === sessionId && this._sessionViewGeneration === viewGeneration)
                         this.connectionError = '加载会话失败';
+                    return false;
                 }
             }
             if (this.currentSessionId !== sessionId || this._sessionViewGeneration !== viewGeneration) return;

@@ -200,6 +200,27 @@ class PublicationService:
                     issues.append({"code":error[0],"reason":error[1],"part_id":pid,"requirement_ids":rids})
                     node["error"] = error[1]
                 nodes.append(node)
+        # Partial/revoked whole-answer prose has no independent current vote.
+        # It enters the same once-review as new prose, with its exact original
+        # identity. Facts are still carried independently through their owners.
+        prior_nodes = {}
+        for rid, req in active.items():
+            previous = req.get('prior_delivery', {})
+            for part in previous.get('text_parts', ()):
+                key = (previous['answer_id'], part['part_id'])
+                if key in prior_nodes:
+                    prior_nodes[key]['requirement_ids'].append(rid)
+                    continue
+                node = {'kind':'text', 'part_id':'prior:'+key[0]+':'+key[1],
+                        'requirement_ids':[rid], 'purpose':part['purpose'],
+                        'text':part['rendered_text'], 'claim_refs':list(part.get('claim_refs', [])),
+                        'host_bindings':deepcopy(part.get('host_bindings', [])),
+                        'prior_answer_id':key[0], 'prior_part_id':key[1]}
+                prior_nodes[key] = node
+                nodes.append(node)
+                open_parts.append(node)
+        if len(open_parts) > 256:
+            raise ContractError('parts_size', '当前开放文字与旧适用文字仍须遵守原256节点上限。')
         from .deliveries import formal_product_owners, chart_publication_gap
         available_products = {'claim': claims, 'artifact': artifacts, 'effect': effects}
         selections = {}
@@ -467,16 +488,6 @@ class PublicationService:
                 issues.append({'code':exc.code,'reason':str(exc),'requirement_ids':[rid]})
         open_reasons = {rid:[] for rid in active}
         unreviewed_purposes = {rid:set() for rid in active}
-        for rid, req in active.items():
-            previous = req.get('prior_delivery', {})
-            for part in previous.get('text_parts', ()):
-                renderer.add(part['rendered_text'], part_id='prior:'+previous['answer_id']+':'+part['part_id'],
-                    kind='text', requirement_ids=[rid], purpose=part['purpose'],
-                    claim_refs=part.get('claim_refs', []), semantic_reviewed=True,
-                    source_turns=[req['source_turn']])
-                renderer.trace[-1].update(host_bindings=deepcopy(part.get('host_bindings', [])),
-                    prior_answer_id=previous['answer_id'], prior_part_id=part['part_id'])
-                delivered_purposes[rid].add(part['purpose'])
         semantic_coverage = {rid for part in review_requests if decisions[part['part_id']]['disposition'] == 'accept'
                              for rid in part['requirement_ids']}
         for part in request_parts:
@@ -559,6 +570,8 @@ class PublicationService:
                 renderer.trace[-1]['host_bindings']=deepcopy(node.get('host_bindings', []))
                 renderer.trace[-1]['inline_claim_refs']=list(node.get('inline_claim_refs', []))
                 parent_trace=renderer.trace[-1]
+                if 'prior_answer_id' in node:
+                    parent_trace.update(prior_answer_id=node['prior_answer_id'], prior_part_id=node['prior_part_id'])
                 for binding in node.get('host_bindings', []) if disposition=='accepted' else []:
                     selected_inline=inline_products([binding],rids)
                     if not selected_inline or parent_trace['start'] is None:continue

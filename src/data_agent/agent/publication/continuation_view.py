@@ -94,10 +94,10 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
                     if rid in t['requirement_ids'] and all(
                         ref in product_maps['claim'] and prior_claims.get(ref) == product_maps['claim'][ref]
                         for ref in t.get('claim_refs', ()))]
-                if outcome['status'] == 'answered':
-                    # No old whole-answer prose can revive revoked current
-                    # completion; independently bound analysis stays usable.
-                    texts = [t for t in texts if t.get('claim_refs')]
+                # Contextual claim_refs prove the quoted facts, not the
+                # paragraph's complete semantic dependencies (charts, effects,
+                # missing work or completion). Retain exact old text as a
+                # candidate for the existing current review, never as a vote.
                 from .answer_references import validate_host_bindings
                 valid_texts = []
                 for part in texts:

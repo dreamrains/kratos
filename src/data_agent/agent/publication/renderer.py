@@ -100,7 +100,7 @@ def _period_heading(claim, context, *, dates_only=False):
     return "；".join(parts)
 
 
-def _business_table(claim, context):
+def _business_table(claim, context, *, shared_comparison_scope=False):
     target = claim.get("target", {})
     product = target.get("business_product", {})
     if product.get("kind") != "table":
@@ -154,7 +154,10 @@ def _business_table(claim, context):
     dimensions = params["comparison_dimensions"]
     grouped = isinstance(value, list)
     entries = value if grouped else [{"dimension_values":{}, **value}]
-    parts = [heading, "变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。"]
+    parts = (["记录数：前期" + _cell(_context_value(claim, context, ['period_a','rows']))
+              + "条；后期" + _cell(_context_value(claim, context, ['period_b','rows'])) + "条"]
+             if shared_comparison_scope else
+             [heading, "变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。"])
     for metric in product["metrics"]:
         items = [(row.get("dimension_values", {}), row[metric]) for row in entries if metric in row]
         if not items:
@@ -165,7 +168,10 @@ def _business_table(claim, context):
         daily = any("daily_avg_a" in item for _, item in items)
         if daily:
             columns += ["前期日均", "后期日均", "日均差值", "日均变化率"]
-        rows, audit_rows, operand_rows, notes = [], [], [], []
+        fold_daily = daily and all(_context_value(claim, context, [key,'day_count']) == 1
+                                    for key in ('period_a','period_b'))
+        if fold_daily: columns = columns[:-4]
+        rows, audit_rows, operand_rows, notes, daily_rows = [], [], [], [], []
         for groups, item in items:
             group = [groups.get(d) for d in dimensions]
             exact = item["exact_aggregates"]
@@ -176,7 +182,9 @@ def _business_table(claim, context):
             observation = item["observation"]
             row = group + [exact.get(a), exact.get(b), exact.get("diff"), percentage("change_pct"), observation[a].get("effective_rows"), observation[b].get("effective_rows")]
             if daily:
-                row += [item.get("daily_avg_a"), item.get("daily_avg_b"), item.get("daily_avg_diff"), percentage("daily_avg_change_pct")]
+                daily_values = [item.get("daily_avg_a"), item.get("daily_avg_b"), item.get("daily_avg_diff"), percentage("daily_avg_change_pct")]
+                if fold_daily: daily_rows.append(group + daily_values)
+                else: row += daily_values
             rows.append(row)
             for key, label in ((a, "前期"), (b, "后期")):
                 audit = observation[key]
@@ -189,8 +197,11 @@ def _business_table(claim, context):
             notes.extend(item.get("completion_gaps", []))
             if item.get("percentage_limitation"):
                 notes.append(item["percentage_limitation"])
-        parts += [_cell(metric) + ("（求和）" if is_sum else "（窗口比率）"), _table(columns, rows),
-                  _table(list(dimensions) + ["时段", "观测范围", "原始数", "有效数", "排除数", "缺失数", "非有限数"], audit_rows)]
+        parts += [_cell(metric) + ("（求和）" if is_sum else "（窗口比率）"), _table(columns, rows)]
+        detail = [_table(list(dimensions) + ["时段", "观测范围", "原始数", "有效数", "排除数", "缺失数", "非有限数"], audit_rows)]
+        if daily_rows:
+            detail.append(_table(list(dimensions) + ["前期日均", "后期日均", "日均差值", "日均变化率"], daily_rows))
+        parts.append('<details><summary>观测与日均详情</summary>\n\n' + '\n\n'.join(detail) + '\n\n</details>')
         if operand_rows:
             formula = params["comparison_formulas"][metric]
             parts += ["窗口比率：" + _cell(formula["numerator"]) + " 合计 ÷ " + _cell(formula["denominator"]) + " 合计；不累计逐行比率。",
@@ -341,7 +352,7 @@ def _observed_date_caption(scope):
     return "；".join((parts or ["日期列观测范围：未提供"]) + ["采集截止：未知"])
 
 
-def _scope_caption(claim, context):
+def _scope_caption(claim, context, *, include_time=True):
     scope = claim["scope"]
     details = [scope["dataset"], scope["population"], scope["grain"]]
     versions = dict.fromkeys((name, identity['version_id'])
@@ -373,7 +384,7 @@ def _scope_caption(claim, context):
             parameters = ""
     if claim.get("target", {}).get("tool") == "compare_periods":
         parameters = ""
-    return "来源与口径：" + "；".join(_cell(v) for v in details + [time_scope] if v) + ("\n\n" + parameters if parameters else "")
+    return "来源与口径：" + "；".join(_cell(v) for v in details + ([time_scope] if include_time else []) if v) + ("\n\n" + parameters if parameters else "")
 
 
 def _curve_product_table(claim, context, *, include_context=True):
@@ -408,7 +419,7 @@ def _scalar_group_key(claim, requirement_ids):
                    {k: target.get(k) for k in ("curve_display", "source_unit_proof", "source_unit_proofs")}])
 
 
-def claim_text(claim, *, context=(), include_context=True):
+def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=False, shared_comparison_scope=False):
     curve_table = _curve_product_table(claim, context, include_context=include_context)
     if curve_table is not None:
         return curve_table
@@ -425,9 +436,10 @@ def claim_text(claim, *, context=(), include_context=True):
         return _cell(claim["label"])+"："+_shown_claim_value(claim)+"；单位未知。\n\n"+_curve_declared_note(claim)+("；"+"；".join(_cell(x) for x in claim["limitations"]) if include_context else "")
     if target.get("tool")=="curve_fitting" and len(path)==3 and path[0]=="points" and path[-1]=="y" and scale in {"fraction","percentage_points"}:
         return _cell(claim["label"])+"："+_cell(_declared_curve_number(claim["value"],scale))+("；"+"；".join(_cell(x) for x in claim["limitations"]) if include_context else "")
-    table = _business_table(claim, context)
+    table = _business_table(claim, context, shared_comparison_scope=shared_comparison_scope)
     if table is not None:
-        details = [_scope_caption(claim, context), "单位未知" if claim["unit"] is None else claim["unit"]] + claim["limitations"]
+        details = [_scope_caption(claim, context, include_time=not shared_comparison_scope),
+                   ("" if shared_unknown_unit else "单位未知") if claim["unit"] is None else claim["unit"]] + claim["limitations"]
         common_count = len(details)
         if source_unit:details.append("核定源单位："+source_unit["units"][0])
         multiple=target.get("source_unit_proofs")
@@ -550,6 +562,9 @@ class Renderer:
         self._common_limits = []
         self._limits_added = False
         self._unknown_unit_shared = False
+        self._comparison_scopes = {}
+        self._comparison_headers = {}
+        self._shown_comparison_scopes = set()
 
     @staticmethod
     def _curve_identity(claim):
@@ -597,6 +612,19 @@ class Renderer:
         self._presentation_claims = {c['id']:dict(deepcopy(c), limitations=[note for note in c['limitations']
             if note not in shared.get(c.get('target',{}).get('tool'),set())]) for c in claims}
         claims = list(self._presentation_claims.values())
+        windows = {}
+        for claim in claims:
+            if claim.get('target', {}).get('tool') != 'compare_periods': continue
+            heading = _period_heading(claim, (), dates_only=True)
+            if heading is not None:
+                windows.setdefault(claim['scope']['time_scope'], []).append(claim)
+        for key, members in windows.items():
+            sources = list(dict.fromkeys(c['scope']['dataset'] for c in members))
+            if len(sources) < 2: continue
+            self._comparison_headers[key] = ('共同比较窗口（适用于：' + '、'.join(_cell(n) for n in sources)
+                + '）：' + _period_heading(members[0], (), dates_only=True)
+                + '\n\n变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。')
+            self._comparison_scopes.update((c['id'], key) for c in members)
         groups = {}
         for claim in claims:
             tool = claim.get('target', {}).get('tool')
@@ -697,7 +725,8 @@ class Renderer:
                 if type(item['value']) in (int, float, type(None)):
                     scalars.append([item['label'], _shown_claim_value(item, for_table=True)])
                 else:
-                    pieces.append(claim_text(item, context=context, include_context=False))
+                    pieces.append(claim_text(item, context=context, include_context=False,
+                        shared_comparison_scope=item['id'] in self._comparison_scopes))
             if scalars:
                 pieces.append(_table(['指标','已核值与单位'], scalars))
             first = group[0]
@@ -722,7 +751,7 @@ class Renderer:
             for owners, notes in applicability.items():
                 content = _cell(notes[0]) if len(notes)==1 else '\n'+'\n'.join('- '+_cell(note) for note in notes)
                 pieces.append('、'.join(_cell(label) for label in owners) + '：' + content)
-            pieces += [_scope_caption(first, context), '' if self._unknown_unit_shared else '未声明的单位保持未知。',
+            pieces += [_scope_caption(first, context, include_time=first['id'] not in self._comparison_scopes), '' if self._unknown_unit_shared else '未声明的单位保持未知。',
                        '；'.join(_cell(note) for note in limits)]
             value = '\n\n'.join(piece for piece in pieces if piece)
             start = self._length + (2 if self._pieces else 0)
@@ -792,12 +821,20 @@ class Renderer:
 
     def add_claim(self, claim, *, context=(), part_id, ref, requirement_ids=()):
         claim = self._presentation_claims.get(claim['id'], claim)
+        scope = self._comparison_scopes.get(claim['id'])
+        if scope is not None and scope not in self._shown_comparison_scopes:
+            self._flush_claims()
+            self.add(self._comparison_headers[scope],part_id='host:window:'+claim['id'],
+                     kind='limitation',requirement_ids=requirement_ids)
+            self._shown_comparison_scopes.add(scope)
         if claim['id'] in self._receipt_bundles:
             self._add_receipt_product(claim,context,part_id,ref,requirement_ids)
             return
         key = _scalar_group_key(claim, requirement_ids)
         if key is None:
-            self.add(claim_text(claim, context=context), part_id=part_id, kind="claim", ref=ref, requirement_ids=requirement_ids)
+            self.add(claim_text(claim, context=context, shared_unknown_unit=self._unknown_unit_shared,
+                                shared_comparison_scope=scope is not None),
+                     part_id=part_id, kind="claim", ref=ref, requirement_ids=requirement_ids)
             return
         self._pending_claims.append((claim, context, part_id, ref, list(requirement_ids)))
 
@@ -893,11 +930,16 @@ class Renderer:
         self._flush_claims()
         if not self._limits_added:
             self._limits_added = True
+            shown_scopes = set()
             for i, note in enumerate(self._common_limits):
                 scopes = list(dict.fromkeys(scope.get('dataset') or '当前范围' for scope in note['scopes']))
                 owners = list(dict.fromkeys(rid for t in self.trace if t.get('ref') in note['claims']
                     and t['disposition']=='accepted' for rid in t['requirement_ids']))
-                self.add('共同限制（适用于：'+'、'.join(_cell(s) for s in scopes)+'）：'+_cell(note['text']),
+                scope_key = encode(sorted(set(encode(s) for s in note['scopes'])))
+                prefix = ('共同限制（适用于：'+'、'.join(_cell(s) for s in scopes)+'）：'
+                          if scope_key not in shown_scopes else '- ')
+                shown_scopes.add(scope_key)
+                self.add(prefix+_cell(note['text']),
                     part_id='host:limit:'+str(i),kind='limitation',requirement_ids=owners)
                 self.trace[-1]['limitation_scope'] = note
         return "\n\n".join(self._pieces)
@@ -911,11 +953,6 @@ def candidate_text(context, claims):
         'effect':{p['id']:p for p in context.get('effects',())}}
     selected = {(p['kind'],p['ref']) for p in context.get('selected_products',())}
     renderer.bind_products([c for c in claims if ('claim',c['id']) in selected])
-    for old in context.get('historical_delivery',()):
-        for part in old.get('text_parts',()):
-            renderer.add(part['rendered_text'],part_id='prior:'+old['answer_id']+':'+part['part_id'],kind='text',
-                requirement_ids=[old['requirement_id']],purpose=part['purpose'],semantic_reviewed=True,
-                claim_refs=part.get('claim_refs',()),source_turns=part.get('source_turns',()))
     emitted=set()
     def product(kind,ref,pid,rids=()):
         if (kind,ref) in emitted or (kind,ref) not in selected:return

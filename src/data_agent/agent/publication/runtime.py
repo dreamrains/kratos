@@ -1456,6 +1456,14 @@ def publication_prompt(loop, *, base_prompt=""):
         '若给出remaining_answer_obligations，它们是尚未闭合的原文；不能假定全是解释，按完整原问保留必要结果、操作及开放内容，'
         '同一义务只交付一次。保留完整条件和反例边界，无需另写事实摘要。')
     from .contracts import METHOD_SCOPE_GUIDANCE
+    context['model_view_instruction'] += (
+        '连续对话须分别处理原任务已交付内容、本轮明确的新解释或未完工作；'
+        '旧任务完成不等于本轮新问题已回答。解释旧结果需要当前证据时，'
+        '先按answer_details准确读取accepted_answer公共来源视图，不猜来源、不重算。'
+        '只有没有新要求且原任务确已完整完成的回读才可仅给精确回链。'
+        '宿主已呈现完整产品和共同限制；文字应连接结果与本轮问题，'
+        '不要机械重述每个单元格、重复共同限制或用自称已完成代替解释。'
+    )
     context['model_view_instruction'] += METHOD_SCOPE_GUIDANCE + (
         '正式图使用现有create_chart的purpose=evidence/insight及原证据合同；'
         'exploratory只供探索查看，不是正式答案产品，不补足正式图义务。'

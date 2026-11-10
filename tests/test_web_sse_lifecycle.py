@@ -889,7 +889,43 @@ async function localSSEKeepsItsOwnTurnAndIgnoresEventsAfterTerminal() {
   assert.deepStrictEqual(updates,['session-a']);
 }
 
+async function exactSessionInitialization(available) {
+  const app = makeApp();
+  const target = 'not-in-recent-list', scrolled=[], watched=[], reads=[];
+  windowStub.location.href = `http://localhost/?session_id=${target}&reply_id=original`;
+  windowStub.location.search = `?session_id=${target}&reply_id=original`;
+  app.$nextTick=async()=>{};
+  app.loadSessions=async()=>{app.sessions=[];};
+  for (const name of ['loadProjects','loadCapabilities','loadModelInfo','loadTrustView']) app[name]=async()=>{};
+  app._setupRenderObserver=()=>{};app._updateTaskPollInterval=()=>{};
+  app._watchRunState=sid=>{watched.push(sid);};
+  documentStub.getElementById=id=>({scrollIntoView:()=>scrolled.push(id)});
+  fetchImpl=async (url,options) => {
+    assert.strictEqual(options?.method || 'GET','GET');
+    assert.strictEqual(url,`/api/sessions/${target}`);
+    reads.push(url);
+    if (!available) return {ok:false,status:404};
+    return jsonResponse({session_id:target,history_revision:1,messages:[{role:'user',content:'original question'},
+      {role:'assistant',reply_id:'original',content:'original answer'}],run_state:{status:'idle'}});
+  };
+  await app.init();
+  assert.deepStrictEqual(reads,[`/api/sessions/${target}`]);
+  if (available) {
+    assert.strictEqual(app.replyNavigationError,'');
+    assert.deepStrictEqual(scrolled,['reply-original']);
+    assert.strictEqual(app.currentSessionId,target);
+  } else {
+    assert.ok(app.replyNavigationError.includes('原答会话不存在或当前不可访问'));
+    assert.deepStrictEqual(scrolled,[]);
+    assert.deepStrictEqual(watched,[]);
+    app.connectionError=''; // Healthy list/network refresh cannot erase navigation failure.
+    assert.ok(app.replyNavigationError);
+  }
+}
+
 const scenarios = {
+  missing_session_link:()=>exactSessionInitialization(false),
+  unlisted_valid_session_link:()=>exactSessionInitialization(true),
   exact_reply_navigation: exactReplyNavigationSurvivesSuccessfulSessionRefresh,
   observer_local_sse_owner: localSSEKeepsItsOwnTurnAndIgnoresEventsAfterTerminal,
   observer_skipped_terminal: observerSkipsTerminalButRetainsBothPublishedReplies,
@@ -952,6 +988,8 @@ const scenarios = {
 @pytest.mark.parametrize(
     "scenario",
     [
+        "missing_session_link",
+        "unlisted_valid_session_link",
         "exact_reply_navigation",
         "observer_local_sse_owner",
         "observer_skipped_terminal",
