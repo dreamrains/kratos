@@ -729,6 +729,16 @@ def _create_execution_authorization_owner():
             return LOCAL_TOOLS | {name for name in discovered if _research_allowed(source, name)}
         return frozenset(name for name in _allowed_names(record) if _research_allowed(source, name))
 
+    def discoverable_tool_names(loop):
+        """Metadata domain; discovery cannot enlarge the action permission."""
+        from data_agent.tools.registry import registry
+        canonical = _canonical(loop)
+        record = _current_record(loop, canonical)
+        names = (registry.tool_names if canonical[1].get('local_analysis_sources')
+                 and (record is None or record['schema'] == SCOPED_SCHEMA)
+                 else _allowed_names(record))
+        return frozenset(name for name in names if _research_allowed(canonical[2], name))
+
 
     def require_tool_permission(loop, name, arguments=None):
         from data_agent.tools.registry import registry
@@ -863,8 +873,8 @@ def _create_execution_authorization_owner():
     permission_owner_codes = tuple((fn, fn.__code__) for fn in
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
          _canonical, _current_record, _read_original, _tool_contract, _parse_decisions, _allowed, _record_identity))
-    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission
+    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names
 
 
-(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

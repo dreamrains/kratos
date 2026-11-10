@@ -906,6 +906,13 @@ class ToolRegistry:
         self._ensure_discovered()
         return [t.to_llm_schema() for t in self._tools.values()]
 
+    def catalogue(self, names=None) -> list[dict]:
+        """Discovery metadata from the executable definitions, never a grant."""
+        self._ensure_discovered()
+        return [dict(name=t.name, description=t.description[:200],
+                     description_truncated=len(t.description)>200, origin=t.origin)
+                for t in self._tools.values() if names is None or t.name in names]
+
     def tool_names_by_origin(self, origin: str) -> list[str]:
         """按来源筛选工具名称。"""
         return [t.name for t in self._tools.values() if t.origin == origin]
@@ -945,6 +952,7 @@ def _tool_search_haystack(tool) -> str:
         "搜索可用工具。当当前工具列表中没有需要的工具时，"
         "用关键词搜索所有已注册工具的名称和描述，返回匹配结果。"
         "返回全部匹配工具、总数、返回数、至多200字符的说明及截短标记。"
+        "零匹配不表示能力不存在：先读能力目录，再以精确工具名称查询详情与当前阶段合同。"
         "下次请求可提供获准工具及其正式参数合同；搜索本身不授予执行权限。"
     ),
     schema_overrides={
@@ -961,6 +969,19 @@ def tool_search(keyword: str) -> str:
     # amputates those capabilities, so discovery belongs to the search contract.
     registry._ensure_discovered()
 
+    # In a normal invocation the request owner supplies the same permission
+    # domain and phase projection used by the SDK. Standalone inspection keeps
+    # its existing registry-only behavior; it never grants execution.
+    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.publication.contracts import ContractError
+    try:
+        loop, _ = current_turn_owner()
+    except ContractError as exc:
+        if exc.code != 'request_frame':
+            raise
+        loop = None
+    visible = loop._discoverable_tool_names() if loop is not None else set(registry.tool_names)
+
     kw = keyword.lower().strip()
     # A query contains independent search terms, not conjunctive execution
     # requirements. Rank exact names and token coverage; one missing synonym
@@ -970,6 +991,8 @@ def tool_search(keyword: str) -> str:
     tokens = [token.replace('_',' ') for token in re.split(r"[\s,;/]+", kw) if token]
     matches = []
     for tool in registry._tools.values():
+        if tool.name not in visible:
+            continue
         haystack = _tool_search_haystack(tool)
         if not haystack:
             continue
@@ -1001,4 +1024,11 @@ def tool_search(keyword: str) -> str:
         "returned": len(matches),
         "tools": matches,
     }
+    # An exact stable identity is a detail request, not another keyword game.
+    if keyword.strip() in visible:
+        name = keyword.strip()
+        definitions = (loop._project_tool_definitions({name}) if loop is not None
+                       else [registry.get(name).to_llm_schema()])
+        result['details'] = definitions
+        result['boundary'] = '当前阶段可提议合同；实际来源、参数、许可和预算仍须执行前核验。'
     return json.dumps(result, ensure_ascii=False, indent=2)

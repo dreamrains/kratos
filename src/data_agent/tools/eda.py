@@ -741,7 +741,8 @@ def _recommend_statistical_test(n_a: int, n_b: int, metric_cols: list, result: d
     output_contract=MINIMAL_PRODUCT_CONTRACTS["compare_periods"],
     declare=comparison_deliveries,
     description=(
-        "两期统计对比（compare periods）：比较两个时间段的真实有限数值合计、差值和变化率；公开每期/组有效与排除范围，无有效观测为未知，文本/错列/重复选择拒绝。结果不证明活动因果效果。"
+        "双窗口/两期分组汇总对比（compare periods / window aggregate）：按日期窗口比较金额、成本、订单等原列合计、差值和变化率；支持总量比值ratio_of_sums，例如窗口总成本/总订单，而非逐行比率累加。"
+        "比较两个时间段的真实有限数值合计，公开每期/组有效与排除范围，无有效观测为未知，文本/错列/重复选择拒绝。结果不证明活动因果效果。"
         "使用场景：环比/同比分析、活动前后效果对比、不同时期业务表现对比。"
         "不适用场景：无时间列的数据、单时间点快照。"
         "参数说明：period 格式为 'YYYY-MM-DD~YYYY-MM-DD' 或快捷词（last_month/this_month/last_week/this_week）。"

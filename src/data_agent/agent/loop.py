@@ -1211,6 +1211,9 @@ class AgentLoop:
             if hint:
                 prompt += f"\n\n<execution_control>\n{hint}\n</execution_control>"
             prompt += "\n\n<execution_permission>\n" + _permission_hint(self) + "\n</execution_permission>"
+            prompt += '\n\n<tool_catalogue>\n' + json.dumps(registry.catalogue(self._discoverable_tool_names()), ensure_ascii=False) + (
+                '\n仅为当前权限域的能力目录，不授执行权。搜索零命中时按目录中的精确名称调用tool_search取详情；'
+                '实际SDK合同以当前阶段工具面为准，继续执行仍走原许可/来源/方法/预算。\n</tool_catalogue>')
             return prompt + "\n\n" + publication_prompt(self, base_prompt=prompt)
 
     def _begin_turn_input(self, question, *, turn_context="", include_interrupt_context=True):
@@ -1691,8 +1694,17 @@ class AgentLoop:
         if state.accepted_answers or any(r.get('detail_ref') for r in state.tool_receipts):
             names.add('read_file')
         permitted = _allowed_tools(self)
-        tools = [registry.get(name).to_llm_schema() for name in registry.tool_names
-                 if name in names and name in permitted]
+        return self._project_tool_definitions(names & set(permitted)) + terminal
+
+    def _discoverable_tool_names(self):
+        from data_agent.agent.execution_authorization import discoverable_tool_names
+        return discoverable_tool_names(self)
+
+    def _project_tool_definitions(self, names):
+        """One Registry/phase view shared by detail discovery and actual SDK."""
+        from data_agent.agent.publication.turns import current_request_root
+        root = current_request_root(self.context.analysis_state, self.messages)
+        tools = [registry.get(name).to_llm_schema() for name in registry.tool_names if name in names]
         if root and root.get('local_analysis_sources'):
             from data_agent.agent.local_analysis_permission import project_analysis_tools
             project_analysis_tools(self, tools, root['local_analysis_sources'])
@@ -1705,7 +1717,7 @@ class AgentLoop:
             and root.get('business_request', {}).get('source_message_ref') == root['source_message_ref']
             and root['source_message_ref'] != getattr(self, '_publication_readback_request', None))
         tools = tools_for_scope(tools, None if current_execution else self.context.workspace_scope, registry)
-        return tools + terminal
+        return tools
 
     def _tool_source_version(self, tool_name: str, args: dict) -> str:
         """Duplicate identity includes source versions and predeclared products.
@@ -2802,6 +2814,7 @@ class AgentLoop:
         try:
             result = self._run_sync_turn(user_input)
         except Exception as e:
+            self._finish_execution('cancelled' if self._interrupt_event.is_set() else 'failed')
             # 原子性保证：即使失败也写入 assistant 消息，避免连续 user 消息
             import traceback
             tb = traceback.format_exc()
@@ -2845,6 +2858,7 @@ class AgentLoop:
         try:
             result = self._run_sync_turn(user_input, include_interrupt_context=False)
         except Exception as e:
+            self._finish_execution('cancelled' if self._interrupt_event.is_set() else 'failed')
             error_msg = f"⚠ 分析中断：{type(e).__name__}: {e}"
             self.messages.append({"role": "assistant", "content": error_msg})
             self._auto_save(persist_workspace=not self._turn_consultation_isolated)
@@ -4095,11 +4109,19 @@ class AgentLoop:
                     values.setdefault("snapshot", {"messages": self._serialize_messages()})
                     return SuspendedForConfirmation(**values)
                 elif event["type"] == "error":
+                    self._finish_execution('cancelled' if self._interrupt_event.is_set() else 'failed')
                     self.messages.append({'role':'system','content':'本轮执行失败，内部诊断已记录。',
                         'execution_internal':True,'execution_error':{'turn_id':self._publication_turn_id,
                             'messages':[event['message']]}})
                     return FinalResponse(content=event["message"])
+            if self._interrupt_event.is_set():
+                self._finish_execution('cancelled')
             return FinalResponse(content=text, execution_notice=getattr(self, "_post_commit_export_notice", ""))
+
+    def _finish_execution(self, status):
+        if not getattr(self, '_turn_consultation_isolated', False):
+            from data_agent.session.task_manager import task_manager
+            task_manager.finish_execution(self.session_id, self.context.project_name or '', status=status)
 
 
 

@@ -254,6 +254,11 @@ def python_deliveries(context, arguments):
         "允许显式导入 pandas、numpy、datetime、calendar、math、statistics、decimal、fractions；其他 import 以及 open、os、subprocess、exec、eval 不可用。"
         "timeout 仅接受 1—30 的整数秒，默认 30 秒；非法值在执行前拒绝。返回 stdout 和最后一个表达式的值。"
         "多语句请将结果赋给 result 字典（转换 np 标量为 int/float）；只有 print 的混合正文不会自动成为统计证据。"
+        "result须为不超过64,000 UTF-8字节的有限JSON；DataFrame请显式to_dict(orient='records')，未知对象不自动转换。"
+        "outputs的measurement仅有限int/float，排除bool；逻辑核验可保持布尔值放在table中，"
+        "例如result={'checks':[{'formula_row_consistent':True}]}，outputs=[{'key':'checks','kind':'table'}]。"
+        "table为JSON对象或记录数组，series为数组，fit为对象，forecast/scenario为对象或数组；"
+        "逻辑结果只证明这段代码的实际输出，不自动成为业务方法正确性或权限证明。"
         "配对用户前后比较优先用 ab_test(unit_col='user_id',unit_aggregation='sum'或'mean')，原生提供配对t及Wilcoxon；不要在沙盒手算p值。"
         "窗口、过滤或跨度使用本次 business_parameters 明确声明并随原调用冻结；参数声明不证明方法正确。"
         "适用于现有工具无法覆盖的自定义分析需求。"
@@ -264,7 +269,7 @@ def python_deliveries(context, arguments):
         'outputs':{'type':'array','minItems':1,'maxItems':32,'items':{'type':'object','additionalProperties':False,
             'required':['key','kind'],'properties':{'key':{'type':'string','minLength':1,'maxLength':128},
                 'kind':{'type':'string','enum':['measurement','table','series','fit','forecast','scenario']}}}}},
-    recovery_hint="请检查代码语法是否正确，确保只使用 pd/np/get_dataset 等安全接口。",
+    recovery_hint="按实际错误路径修正代码或输出声明；遵守原读取权限和预算，不能用发布B重试执行。",
 )
 def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int = 30, purpose: str = "", business_parameters: dict | None = None) -> str:
     from data_agent.agent.context import get_current_context
@@ -314,9 +319,27 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
                 # to the child or blocking an unrelated permitted read.
                 datasets[name] = PermissionError(str(exc))
         stdout, result, result_data, result_data_status, dataset_reads = _execute_isolated(code, timeout, datasets)
-        if not result.startswith('Error:') and (result_data_status!='available' or set(dataset_reads)!=set(inputs) or not isinstance(result_data,dict)
-                or any(item['key'] not in result_data or not _output_type_matches(result_data[item['key']],item['kind']) for item in outputs)):
-            return json.dumps({'error':'Python实际读取集合或声明结果键不符。','error_type':'sandbox_io_contract','local_execution_stopped':True},ensure_ascii=False)
+        if not result.startswith('Error:'):
+            issue = None
+            if set(dataset_reads)!=set(inputs):
+                issue = ('sandbox_read_set', 'Python实际读取集合与inputs不符，不能授予未声明读取。', ['inputs'], 'stop')
+            elif result_data_status!='available' or not isinstance(result_data,dict):
+                issue = ('sandbox_result_json',
+                    'result须为有界有限JSON字典；DataFrame显式to_dict(orient="records")，不自动转换未知类型。',
+                    ['result_data'], 'correct_proposal')
+            else:
+                for index,item in enumerate(outputs):
+                    if item['key'] not in result_data or not _output_type_matches(result_data[item['key']],item['kind']):
+                        issue = ('sandbox_output_type',
+                            '声明结果键缺失或类型不符；measurement仅有限int/float且排除bool。逻辑结果可保留为table内布尔值。',
+                            ['outputs', index], 'correct_proposal')
+                        break
+            if issue:
+                code,message,path,recoverability=issue
+                return json.dumps(dict(error=message,error_type='sandbox_io_contract',code=code,
+                    phase='result',fault_scope='call',recoverability=recoverability,path=path,
+                    local_execution_stopped=True,result_data_status=result_data_status,
+                    dataset_reads=dataset_reads,output=stdout,result=result),ensure_ascii=False)
         if any(not identities.get(name) or workspace.get_data_identity(name) != identities[name]
                for name in dataset_reads):
             return json.dumps({"error": "sandbox_source_version_changed",

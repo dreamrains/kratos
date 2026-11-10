@@ -72,6 +72,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                     terminal_status = "failed"
             else:
                 notice = "；".join(filter(None, [notice, post_notice]))
+        loop._finish_execution(terminal_status)
         if getattr(loop, "_turn_consultation_isolated", False):
             if terminal_status != "completed":
                 loop._auto_save(persist_workspace=False)

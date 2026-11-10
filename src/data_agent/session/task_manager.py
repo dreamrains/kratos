@@ -572,6 +572,21 @@ class TaskManager:
                 return True
         return False
 
+    def finish_execution(self, session_id: str, project_name: str = '', *, status: str) -> list[int]:
+        """Close interrupted host execution, without completing user tasks/results."""
+        if status not in {'failed', 'cancelled', 'unknown'}:
+            return []
+        with self._authority_lock:
+            plan_id = self.get_active_plan_id(session_id, project_name)
+            closed = []
+            for task in self._session_project_tasks(session_id=session_id, project_name=project_name, include_stale=True):
+                if (task.get('plan_id') == plan_id and self._is_stage3c0b_scoped_task(task)
+                        and task.get('status') in {'pending','blocked','in_progress'}):
+                    self._save(dict(task, status='failed', execution_terminal_status=status,
+                                    closure_reason='execution_'+status))
+                    closed.append(task['id'])
+            return closed
+
     def close_open_tasks_for_publication(
         self,
         session_id: str = "",
