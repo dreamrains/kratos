@@ -862,7 +862,7 @@ def test_incomplete_hypothesis_audit_fails_once_in_sync_loop(engine,monkeypatch)
     content="检验 H1 并显示当前状态"
     intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'hypothesis_ids': ['H1'], 'quantity': 'value'})
     from tests.support.publication_runtime import _NativeProductModel
-    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
+    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'该假设没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if False:
         events=list(loop.stream_turn(content))
         assert not [e for e in events if e["type"]=="error"]
@@ -885,7 +885,7 @@ def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatc
     content="检验 H1 并显示当前状态"
     intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'hypothesis_ids': ['H1'], 'quantity': 'value'})
     from tests.support.publication_runtime import _NativeProductModel
-    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
+    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'该假设没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if True:
         events=list(loop.stream_turn(content))
         assert not [e for e in events if e["type"]=="error"]
