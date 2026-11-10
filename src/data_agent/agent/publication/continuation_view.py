@@ -260,8 +260,9 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
                 needed = [ref for ref in r.get(key, []) if ref not in previous]
                 if r['id'] not in partial:
                     needed += r.get('direct_product_refs', [])
-                if r['source_turn'] != request_id and r['id'] not in partial:
-                    needed += r.get('context_claim_ids', [])
+                # Context supports explanation; it is not another delivery.
+                # An old readback with no own products must not reopen every
+                # completed product merely because its broad context persists.
                 refs[kind].difference_update(needed)
     roots = {r['id'] for r in state.answer_requirements if r.get('source_message_ref') == request_id}
     current = [r for r in state.tool_receipts if r.get('request_requirement_id') in roots]

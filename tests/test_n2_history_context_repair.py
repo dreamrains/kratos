@@ -73,7 +73,8 @@ def test_actual_whole_comparison_does_not_repeat_common_unit(engine,tmp_path):
 
 
 @pytest.mark.parametrize('history_part',['s18p0','s19p0'])
-def test_explicit_context_question_reads_exact_original_and_requires_real_analysis(engine,tmp_path,history_part):
+@pytest.mark.parametrize('readback',[False,True])
+def test_explicit_context_question_reads_exact_original_and_requires_real_analysis(engine,tmp_path,history_part,readback):
     """Original real prose is input; independent source arithmetic is the oracle.
 
     s18 is a correct base-effect explanation. s19 only asserts delivery, and
@@ -135,6 +136,14 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
     ref=deepcopy(loop.context.analysis_state.accepted_answers[-1]);old=read_answer(loop.session_id,ref)
     assert not first.errors and all(o['status']=='answered' for o in old['requirement_outcomes'])
     before=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
+    if readback:
+        bare=ReceiptAuthor([('continue_analysis',{})],lambda p:False)
+        bare.authorization_permissions=('continue_analysis',)
+        loop.client=bare
+        loop.run_turn_structured('好的，继续。')
+        inherited=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert all(o['status']=='answered' for o in inherited['requirement_outcomes'])
+        assert len(review.wire)==1  # Existing exact readback exemption, no new prose.
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     class ContextAuthor(ReceiptAuthor):
         read=False
@@ -145,26 +154,25 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
             self.expected_root_kind='explanation';self.pages=[]
         def chat(self,messages,system='',**kw):
             if '</accepted_answer_contract>\n' in system and not self.read:
-                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]);page=None
-                for m in reversed(messages):
-                    if m.get('role')=='tool' and m.get('name')=='read_file':
-                        try:page=json.JSONDecoder().raw_decode(m['content'])[0]
-                        except ValueError:pass
-                        break
-                offset=0
-                if page and page.get('schema_version')=='accepted_answer_source_page.v1':
-                    if not self.pages or self.pages[-1]['offset']!=page['offset']:self.pages.append(page)
-                    offset=page['next_offset'];self.read=offset is None
-                if not self.read and view.get('answer_details'):
-                    slot,detail=next(iter(view['answer_details'].items()))
-                    return Response(tool_calls=[ToolCall('read_original','read_file',{'path':detail['path'],
-                        'expected_sha256':detail['expected_sha256'],'view':'accepted_answer',
-                        'source_answer':slot,'scope':'turn','max_chars':2000,'offset':offset})])
+                from tests.support.review_observation import read_selected_answer
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                slot=next(s for s,aid in view['answer_slots'].items() if aid==old['answer_id'])
+                response,public=read_selected_answer(self,messages,view,slot,kw.get('tools'),
+                    page_batch=48,source_view=True,scope='turn')
+                self.pages=sorted([p for pages in self.read_original_pages.values() for p in pages.values()],key=lambda p:p['offset'])
+                if response:return response
+                assert public['body']==old['body']
+                self.read=True
             return super().chat(messages,system=system,**kw)
     follow=ContextAuthor();review.follow=True;loop.client=follow
     result=loop.run_turn_structured('基于刚才六来源结果，解释为什么相对变化一致而绝对变化不同，不要只回原答链接，也不要重复计算。')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert not follow.errors and follow.read and follow.pages, {'result':result,'errors':follow.errors}
+    assert not any(v.get('model_view_issue') for v in follow.views)
+    assert all(not v['product_slots'] for v in follow.views)
+    published={t['ref'] for t in old['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+    assert set(row[0] for row in follow.views[-1]['claims'])==published
+    assert {r['claim_id'] for r in follow.views[-1]['answer_references'].values() if r.get('claim_id')}==published
     assert follow.pages[-1]['next_offset'] is None
     new_receipts=loop.context.analysis_state.tool_receipts[len(receipts):]
     assert new_receipts and all(r['tool_name'] in {'read_file','continue_analysis'} for r in new_receipts)
@@ -180,3 +188,37 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
     assert not exported.get('error'),exported
     (tmp_path/'context-real-prose.json').write_text(json.dumps({'historical_part':history_part,
         'first':old,'follow':answer,'pages':follow.pages,'review':review.wire,'new_receipts':new_receipts},ensure_ascii=False),encoding='utf8')
+
+
+def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_slots(engine,monkeypatch,tmp_path):
+    """Replay the actual failing predispatch request, with no semantic author."""
+    from data_agent.agent.context import use_agent_context
+    import data_agent.agent.publication.runtime as runtime
+    from tests.test_shared_contract_normal_chains import _app
+    case=json.loads(Path('artifacts/n2-publication-simplification-20261110-r5/browser03-capacity-counterexample.json').read_bytes())
+    raw=Path(case['actual_source_frame']).read_bytes()
+    assert hashlib.sha256(raw).hexdigest()==case['frame_sha256']
+    captured=json.loads(raw)['request'];_,cfg=engine
+    base=Path('tmp/n2-r5-browser03')
+    monkeypatch.setattr(cfg,'sessions_dir',base/'sessions');monkeypatch.setattr(cfg,'workspace_dir',base/'workspace')
+    root=cfg.sessions_resolved/'n2_r5_live_m03'
+    before={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
+    app,manager=_app(object(),object());loop=manager.get_or_create(session_id=root.name)
+    loop.messages=captured['messages']
+    loop._publication_turn_id=case['actual_answer']['turn_id']
+    # Layout-only replay of the already observed physical tool envelope. A
+    # closed turn has no live execution budget; this neither reconstructs that
+    # budget nor proves new tool admission, and executes no tool/model call.
+    monkeypatch.setattr(loop,'_tools_for_current_round',lambda:captured['tools'])
+    snapshot=runtime.snapshot_for_turn
+    monkeypatch.setattr(runtime,'snapshot_for_turn',lambda l,**kw:snapshot(l,**dict(kw,_save=False)))
+    with use_agent_context(loop.context):
+        result=runtime.publication_prompt(loop)
+        view=json.loads(result.split('</accepted_answer_contract>\n',1)[1])
+    assert not view.get('model_view_issue'),view.get('model_view_issue')
+    assert view['product_slots']=={}
+    assert len(view['read_answer_sources'])==1 and len(view['claims'])==6
+    ids={row[0] for row in view['claims']}
+    assert {row['claim_id'] for row in view['answer_references'].values() if row.get('claim_id')}==ids
+    assert before=={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
+    (tmp_path/'actual-browser-frame-after.json').write_text(json.dumps(view,ensure_ascii=False),encoding='utf8')

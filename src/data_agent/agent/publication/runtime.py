@@ -1368,8 +1368,9 @@ def publication_prompt(loop, *, base_prompt=""):
     from .continuation_view import deferred_completed_refs
     deferred = deferred_completed_refs(original_snapshot, loop.context.analysis_state, source['request_id'], baselines,
                                        read_paths=getattr(loop, '_publication_complete_read_paths', ()))
-    deferred['claim'].difference_update(row['claim_id'] for row in getattr(loop, '_publication_source_catalog', {}).values()
-                                        if row.get('claim_id'))
+    # A deliberate old-answer read opens expression evidence below, not fresh
+    # product choices. Explicit current result duties still reopen their own
+    # products through deferred_completed_refs.
     for kind in eligible:
         eligible[kind].difference_update(deferred[kind])
     context['answer_details'] = {'answer_'+str(i): {'path':baseline_views[b['answer_id']]['answer_ref']['path'],
@@ -1416,6 +1417,7 @@ def publication_prompt(loop, *, base_prompt=""):
     from .turns import answer_owner
     owner = answer_owner(original_snapshot['requirements'], source['request_id'])
     reference_claim_ids = set(context['answer_request']['claim_refs'])
+    reference_claim_ids.intersection_update(row[0] for row in context['claims'])
     reference_catalog = build_reference_catalog([p for cid,p in available['claim'].items() if cid in reference_claim_ids],
         product_slots=context['product_slots'], requirements=[owner],
         rule_context=getattr(loop, '_effective_rule_context', {}))
