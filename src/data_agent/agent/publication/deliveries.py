@@ -266,7 +266,7 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None):
         rows.append({"id":artifact["id"],"kind":"chart" if target.get("tool") in {"create_chart","plot_chart"} or artifact["type"] in {"chart","plot"} else "artifact",
             "claim_ids":[],"artifact_ids":[artifact["id"]],"data_identities":deepcopy(target["data_identities"]),
             "metrics":sorted(set(metrics)),"quantity":None,"parameters":{k:deepcopy(v) for k,v in params.items() if k in BUSINESS_PARAMETERS},
-            "hypothesis_ids":[],"receipt_ids":[target["receipt_id"]],"completion_gap":deepcopy(target.get("completion_gap")),"declared_delivery_ids":producing_ids([target["receipt_id"]])})
+            "hypothesis_ids":[],"receipt_ids":[target["receipt_id"]],"completion_gap":deepcopy(chart_publication_gap(artifact) or target.get("completion_gap")),"declared_delivery_ids":producing_ids([target["receipt_id"]])})
     if len({r["id"] for r in rows})!=len(rows): raise ContractError("catalogue_identity", "交付目录身份重复。")
     return rows
 
@@ -323,8 +323,24 @@ def candidate_products(requirements, available):
                     owner_req = req if ref in declared else None
                     if ref in withdrawn_only or not claim_is_result_product(products[ref], owner_req):
                         continue
+                if kind == 'artifact' and chart_publication_gap(products[ref]):
+                    continue
                 pool.add((kind, ref))
     return pool
+
+
+def chart_publication_gap(artifact):
+    """Exact producer grade, never a title, model verdict or file existence.
+
+    Exploratory artifacts remain in the workbench/history. Missing historical
+    grade grants no new formal delivery, including through fallback/readback.
+    """
+    target = artifact.get('target', {})
+    if target.get('tool') != 'create_chart' and artifact.get('type') not in {'chart', 'plot'}:
+        return None
+    if target.get('chart_binding', {}).get('publication_level') == 'result_bound':
+        return target.get('completion_gap')
+    return {'status':'evidence_insufficient', 'reason':'该图仅为探索级或缺少可核的正式证据绑定，不能作为正式图表交付。'}
 
 
 def formal_product_owners(requirements, available, *, selected=None):
@@ -358,6 +374,8 @@ def formal_product_owners(requirements, available, *, selected=None):
                         or kind == 'claim' and ref in withdrawn_only):
                     continue
                 if ref not in products or kind == 'claim' and not claim_is_result_product(products[ref], req):
+                    continue
+                if kind == 'artifact' and chart_publication_gap(products[ref]):
                     continue
                 owners.setdefault((kind, ref), []).append(rid)
     return owners

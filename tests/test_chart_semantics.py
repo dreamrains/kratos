@@ -131,7 +131,7 @@ def test_low_cardinality_numeric_identifier_bar_uses_category_axis(tmp_path):
         title="Revenue by selected user",
     )
 
-    assert "Chart saved:" in result
+    assert "Chart saved:" in str(result)
     html = next(chart_dir.glob("*.html")).read_text(encoding="utf-8")
     metadata = json.loads(
         next(chart_dir.glob("*.json")).read_text(encoding="utf-8")
@@ -183,7 +183,7 @@ def test_scatter_drops_incomplete_pairs_and_records_plot_counts(tmp_path):
         title="Bounce count vs confirmation",
     )
 
-    assert "Chart saved:" in result
+    assert "Chart saved:" in str(result)
     metadata = json.loads(
         next(chart_dir.glob("*.json")).read_text(encoding="utf-8")
     )
@@ -445,7 +445,7 @@ def test_box_uses_x_as_category_and_y_as_measure(tmp_path):
         title="Value distribution",
     )
 
-    assert "Chart saved:" in result
+    assert "Chart saved:" in str(result)
     html = next(chart_dir.glob("*.html")).read_text(encoding="utf-8")
     assert '"x":["before","before","after","after"]' in html
     assert '"y":[10,20,12,18]' in html
@@ -467,7 +467,7 @@ def test_pie_uses_category_labels_and_supplied_measure(tmp_path):
         title="Revenue share",
     )
 
-    assert "Chart saved:" in result
+    assert "Chart saved:" in str(result)
     html = next(chart_dir.glob("*.html")).read_text(encoding="utf-8")
     assert '"labels":["A","B"]' in html
     assert '"values":[100,20]' in html

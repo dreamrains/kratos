@@ -50,7 +50,7 @@ def test_valid_chart_writes_metadata_artifact(tmp_path):
         with use_agent_context(ctx):
             result = create_chart("bar", data="pay", x_col="month", y_col="revenue", title="收入月度对比")
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         metadata_files = list((tmp_path / "sessions" / "chart_valid" / "charts").glob("*.json"))
         assert metadata_files, "expected chart metadata JSON"
         metadata = json.loads(metadata_files[0].read_text(encoding="utf-8"))
@@ -77,7 +77,7 @@ def test_multi_metric_chart_warns_on_missing_metric_by_group(tmp_path):
         with use_agent_context(ctx):
             result = create_chart("bar", data="pay", x_col="month", y_col="revenue,users", title="收入与用户数")
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         metadata_files = list((tmp_path / "sessions" / "chart_warn" / "charts").glob("*.json"))
         metadata = json.loads(metadata_files[0].read_text(encoding="utf-8"))
         assert metadata["validation_status"] == "warning"
@@ -99,7 +99,7 @@ def test_chart_metadata_records_exploratory_purpose_by_default(tmp_path):
         with use_agent_context(ctx):
             result = create_chart("bar", data="pay", x_col="month", y_col="revenue", title="收入对比")
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         metadata_files = list((tmp_path / "sessions" / "chart_purpose" / "charts").glob("*.json"))
         metadata = json.loads(metadata_files[0].read_text(encoding="utf-8"))
         assert metadata["purpose"] == "exploratory"
@@ -141,7 +141,7 @@ def test_chart_metadata_can_bind_evidence_ids(tmp_path):
                 evidence_ids="ev_1, ev_2",
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         metadata_files = list((tmp_path / "sessions" / "chart_evidence" / "charts").glob("*.json"))
         metadata = json.loads(metadata_files[0].read_text(encoding="utf-8"))
         assert metadata["purpose"] == "evidence"
@@ -198,7 +198,7 @@ def test_grouped_bar_chart_handles_interval_axis_and_color_grouping(tmp_path):
                 evidence_ids="ev_amount_distribution",
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         chart_dir = tmp_path / "sessions" / "chart_grouped_bar" / "charts"
         html = next(chart_dir.glob("*.html")).read_text(encoding="utf-8")
         assert '"name":"before"' in html
@@ -232,7 +232,7 @@ def test_line_chart_color_col_creates_grouped_traces(tmp_path):
                 title="Daily revenue trend",
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         html = next((tmp_path / "sessions" / "chart_grouped_line" / "charts").glob("*.html")).read_text(encoding="utf-8")
         assert '"name":"internal"' in html
         assert '"name":"external"' in html
@@ -264,7 +264,7 @@ def test_line_chart_preserves_hours_with_explicit_sum(tmp_path):
                 title="Daily revenue trend",
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         chart_dir = tmp_path / "sessions" / "chart_daily_sum" / "charts"
         html = next(chart_dir.glob("*.html")).read_text(encoding="utf-8")
         metadata = json.loads(next(chart_dir.glob("*.json")).read_text(encoding="utf-8"))
@@ -299,7 +299,7 @@ def test_bar_chart_aggregates_duplicate_x_groups_for_multi_metric_comparison(tmp
                 title="Before after active payment days",
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         chart_dir = tmp_path / "sessions" / "chart_bar_duplicate_x" / "charts"
         html = next(chart_dir.glob("*.html")).read_text(encoding="utf-8")
         metadata = json.loads(next(chart_dir.glob("*.json")).read_text(encoding="utf-8"))
@@ -323,7 +323,7 @@ def test_funnel_chart_uses_stage_value_labels(tmp_path):
                 data_json='[{"stage":"曝光次数","value":1000},{"stage":"有效点击次数","value":12}]',
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         html = next((tmp_path / "sessions" / "chart_funnel_stage" / "charts").glob("*.html")).read_text(encoding="utf-8")
         assert "曝光次数" in html
         assert "有效点击次数" in html
@@ -344,7 +344,7 @@ def test_funnel_chart_accepts_chinese_step_value_keys(tmp_path):
                 data_json='[{"步骤":"① 曝光次数","数值":430785712},{"步骤":"② 有效点击次数","数值":5217534}]',
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         html = next((tmp_path / "sessions" / "chart_funnel_chinese_keys" / "charts").glob("*.html")).read_text(encoding="utf-8")
         assert "① 曝光次数" in html
         assert "② 有效点击次数" in html
@@ -413,7 +413,7 @@ def test_multi_metric_bar_with_different_scales_uses_normalized_single_axis(tmp_
                 title="Metric total comparison",
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         chart_dir = tmp_path / "sessions" / "chart_normalized_bar" / "charts"
         html = next(chart_dir.glob("*.html")).read_text(encoding="utf-8")
         metadata = json.loads(next(chart_dir.glob("*.json")).read_text(encoding="utf-8"))
@@ -508,7 +508,7 @@ def test_scatter_observed_vs_fitted_supports_multiple_y_series(tmp_path):
                 title="Actual retention vs fitted curve",
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         html_path = next((tmp_path / "sessions" / "chart_scatter_comparison" / "charts").glob("*.html"))
         html = html_path.read_text(encoding="utf-8")
         assert '"name":"actual"' in html
@@ -552,7 +552,7 @@ def test_rate_title_warns_when_metric_is_count_column(tmp_path):
                 title="CTR trend",
             )
 
-        assert "Chart saved:" in result
+        assert "Chart saved:" in str(result)
         metadata = json.loads(next((tmp_path / "sessions" / "chart_rate_title_count_metric" / "charts").glob("*.json")).read_text(encoding="utf-8"))
         assert metadata["validation_status"] == "warning"
         assert any("rate" in w.lower() for w in metadata["validation_warnings"])

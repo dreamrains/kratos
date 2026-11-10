@@ -143,7 +143,8 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effec
             or requirement.get('pending_deliveries') or requirement.get('answer_style')):
         return [], spans
     required = {ref for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in requirement.get(key, ())}
-    valid = {row['id'] for row in list(claims) + list(artifacts) + list(effects)
+    from .deliveries import chart_publication_gap
+    valid = {row['id'] for row in list(claims) + [a for a in artifacts if not chart_publication_gap(a)] + list(effects)
              if not row.get('completion_gap') and not row.get('target', {}).get('completion_gap')
              and ('value' not in row or row['value'] is not None)}
     if not required or not required <= set(selected) & valid:

@@ -74,7 +74,8 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     if bind:
         assert follow.audit_requests == []
         assert answer['audit_status'] == 'not_applicable'
-        assert answer['body'] == '已保留上一答复的已核结果，本轮没有新增结果。'
+        original_reply = next(m['reply_id'] for m in loop.messages if m.get('answer_ref') == reference)
+        assert '/?session_id='+loop.session_id+'&reply_id='+original_reply in answer['body']
         assert any(t.get('answer_ref') == reference and t['kind'] == 'continuation' for t in answer['render_trace'])
     else:
         # Without a business binding the host has no exact inherited proof;
@@ -323,6 +324,19 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
                 if start is not None:
                     charts, self.actions = self.actions[start:], self.actions[:start]
             response = super().chat(messages, system=system, **kwargs)
+            from data_agent.agent.publication.live_review import INSTRUCTIONS
+            if system == INSTRUCTIONS and chart_purpose == 'exploratory':
+                # Original six-formal-chart oracle: a fixed accept is not a
+                # semantic witness. Keep the original negative in the same
+                # denominator and send its independent gap via the one review.
+                q=json.loads(messages[-1]['content'])
+                assert not any(p['kind']=='artifact' for p in q['products'].values())
+                assert len(q['unpublished_artifacts'])==6
+                raw=json.loads(response.text)
+                for slot,part in q['parts'].items():
+                    if part['kind']=='request':raw['decisions'][slot]={'disposition':'gap','reason':'缺少六个来源各自的正式图表；探索产物不抵正式交付。'}
+                from data_agent.llm.client import Response
+                return Response(text=json.dumps(raw,ensure_ascii=False))
             for call in response.tool_calls:
                 if call.name == 'submit_answer':
                     offered = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -364,10 +378,15 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     state = loop.context.analysis_state
     reference = deepcopy(state.accepted_answers[-1])
     old = read_answer(loop.session_id, reference)
-    assert all(r['status']=='answered' for r in old['requirement_outcomes']), old['issues']
+    assert (all(r['status']=='answered' for r in old['requirement_outcomes'])
+            if chart_purpose=='evidence' else any(r['status']!='answered' for r in old['requirement_outcomes'])), old['issues']
     assert old['audit_status']=='reviewed' and len(first.audit_requests)==1
-    assert compacted_search and len(old['artifact_refs']) == 6
-    assert {a['id']: a['sha256'] for a in running_charts} == {a['id']: a['sha256'] for a in old['artifact_refs']}
+    assert compacted_search and len(old['artifact_refs']) == (6 if chart_purpose=='evidence' else 0)
+    if chart_purpose=='evidence':
+        assert {a['id']: a['sha256'] for a in running_charts} == {a['id']: a['sha256'] for a in old['artifact_refs']}
+        assert all(a['target']['chart_binding']['publication_level']=='result_bound' for a in old['artifact_refs'])
+    else:
+        assert all(a['target']['chart_binding']['publication_level']=='exploratory' for a in running_charts)
     chart_searches = [r for r in state.tool_receipts if r['tool_name']=='tool_search'
                      and r['arguments'].get('keyword')=='create_chart']
     assert len(chart_searches)==1
@@ -431,11 +450,21 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
         def chat(self, messages, system='', **kwargs):
             if '</accepted_answer_contract>\n' in system:
                 offered = {tool['name'] for tool in kwargs.get('tools', [])}
-                assert not offered.intersection({'tool_search','compare_periods','describe_dataset','create_chart'})
+                if chart_purpose=='evidence':
+                    assert not offered.intersection({'tool_search','compare_periods','describe_dataset','create_chart'})
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 assert not any(row.get('text', '').endswith('.csv')
                                for row in view['answer_references'].values())
-            return super().chat(messages, system=system, **kwargs)
+            response=super().chat(messages, system=system, **kwargs)
+            from data_agent.agent.publication.live_review import INSTRUCTIONS
+            if system==INSTRUCTIONS and chart_purpose=='exploratory':
+                q=json.loads(messages[-1]['content']);raw=json.loads(response.text)
+                assert not any(p['kind']=='artifact' for p in q['products'].values())
+                for slot,p in q['parts'].items():
+                    if p['kind']=='request':raw['decisions'][slot]={'disposition':'gap','reason':'原问的六正式图仍未交付，不能沿旧部分事实升级完成。'}
+                from data_agent.llm.client import Response
+                return Response(text=json.dumps(raw,ensure_ascii=False))
+            return response
 
     follow = CoveredFollowup()
     # This original bare continuation asks for no newly authored explanation.
@@ -444,13 +473,20 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     loop.client = loop.auxiliary_llm_client = follow
     loop.run_turn_structured(matrix['prompts'][1])
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
-    assert all(r['status']=='answered' for r in latest['requirement_outcomes']), latest['issues']
-    assert follow.calls == ['continue_analysis'] and not follow.audit_requests
+    assert (all(r['status']=='answered' for r in latest['requirement_outcomes'])
+            if chart_purpose=='evidence' else any(r['status']!='answered' for r in latest['requirement_outcomes'])), latest['issues']
+    assert follow.calls == ['continue_analysis']
     assert state.tool_receipts[:len(receipts)] == receipts
     assert [r['tool_name'] for r in state.tool_receipts[len(receipts):]] == ['continue_analysis']
-    assert all(not v['claims'] and not v['product_slots'] and not v['reusable_products'] for v in follow.views)
-    assert latest['audit_status']=='not_applicable'
-    assert latest['body']=='已保留上一答复的已核结果，本轮没有新增结果。'
+    if chart_purpose=='evidence':
+        assert not follow.audit_requests
+        assert all(not v['claims'] and not v['product_slots'] and not v['reusable_products'] for v in follow.views)
+        assert latest['audit_status']=='not_applicable'
+        original_reply=next(m['reply_id'] for m in loop.messages if m.get('answer_ref')==reference)
+        assert '/?session_id='+loop.session_id+'&reply_id='+original_reply in latest['body']
+    else:
+        assert follow.audit_requests and latest['audit_status']=='reviewed'
+        assert not latest['artifact_refs']
     before = len(loop.messages)
     loop.messages[:] = loop.compact_context(loop.messages, loop._compact_state, token_threshold=0)
     assert loop._compact_state.has_compacted and len(loop.messages)<before

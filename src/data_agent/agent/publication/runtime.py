@@ -43,7 +43,12 @@ def current_request_uses_data(loop):
 
 
 def _chart_completion_binding(session_id, receipt, result, binding):
-    if receipt.get("tool_name") != "create_chart" or (receipt.get("arguments", {}).get("chart_type") != "heatmap" and not result.get("chart_metadata_ref")):
+    if receipt.get("tool_name") != "create_chart":
+        return {}
+    if not result.get('chart_metadata_ref'):
+        # Historical string-only receipts remain readable, with no formal
+        # chart authority. The shared delivery owner treats absent grade as
+        # unverified; neither normal publication nor recovery can promote it.
         return {}
     root = (get_config().sessions_resolved / session_id).resolve()
     ref = result.get("chart_metadata_ref", "")
@@ -64,10 +69,28 @@ def _chart_completion_binding(session_id, receipt, result, binding):
     identity = binding.get("data_identities", {}).get(metadata.get("dataset"), {})
     if identity and any(metadata.get("data_identity", {}).get(k) != identity.get(k) for k in ("version_id", "fingerprint")):
         raise ContractError("chart_metadata", "图表来源版本与回执不一致。")
-    if metadata.get('evidence_products'):
-        from data_agent.agent.context import get_current_context
-        from data_agent.tools.visualization import verify_chart_product_evidence
-        verify_chart_product_evidence(get_current_context(), metadata)
+    from data_agent.agent.context import get_current_context
+    from data_agent.tools.visualization import verify_chart_product_evidence, _chart_source_matches
+    context = get_current_context()
+    level = metadata.get('publication_level')
+    purpose = metadata.get('purpose')
+    if (level not in {'exploratory', 'result_bound'}
+            or 'publication_level' in result and result['publication_level'] != level
+            or level != ('exploratory' if purpose == 'exploratory' else 'result_bound')
+            or purpose not in {'exploratory', 'evidence', 'insight'}):
+        raise ContractError('chart_evidence_binding_mismatch', '图表证据等级与原用途失配。')
+    if level == 'result_bound':
+        ids = metadata.get('evidence_ids', [])
+        if not ids or context is None:
+            raise ContractError('chart_evidence_binding_mismatch', '正式图缺少原证据绑定。')
+        verify_chart_product_evidence(context, metadata)
+        native = metadata.get('evidence_products', {})
+        records = {r['id']: r for r in context.analysis_state.evidence_records}
+        receipts = {r['id']: r for r in context.analysis_state.tool_receipts}
+        if any(ref not in native and not any(_chart_source_matches(p, receipts.get(p.get('receipt_id'), {}),
+                metadata.get('dataset'), identity, metadata.get('result_binding'))
+                for p in records.get(ref, {}).get('result_bindings', [])) for ref in ids):
+            raise ContractError('chart_evidence_binding_mismatch', '正式图的原证据与当前来源或结果失配。')
     args=receipt.get('arguments',{})
     # Preserve the existing raw nonmissing-column count proof in the original
     # chart verifier. A generic quality flag must not decide whether it runs.
@@ -82,7 +105,8 @@ def _chart_completion_binding(session_id, receipt, result, binding):
                 or not context.workspace._publication_chart_count_matches(name,source,args,metadata)):
             raise ContractError('chart_count_contract','原计数图的分组、有效计数或实际图值与原输入不一致。')
     return {"completion_gap": deepcopy(metadata.get("completion_gap")),
-            "chart_binding": {"metadata_ref": ref, "metadata_sha256": sha, "result_sha256": binding["result_sha256"]}}
+            "chart_binding": {"metadata_ref": ref, "metadata_sha256": sha, "result_sha256": binding["result_sha256"],
+                              "publication_level": level}}
 
 
 def collect_products(state, session_id, *, receipt_ids=None, _read_attempt=0, _task_requirements=None):
@@ -108,6 +132,8 @@ def collect_products(state, session_id, *, receipt_ids=None, _read_attempt=0, _t
                 target.update(_chart_completion_binding(session_id, receipt, result, binding))
                 artifact_targets[result["artifact_path"]] = target
                 identities.update(binding["data_identities"])
+            if receipt.get('tool_name') == 'create_chart':
+                continue  # Its artifact owner, not a scalar adapter, proves chart delivery.
             from .products import read_products
             resolved, missing = read_products(state, receipt)
             claims.extend(resolved)
@@ -560,6 +586,12 @@ def _inherit_completed_requirements(loop, get_origins, projected, *, request_id,
                 if (len(outcomes) != 1 or outcomes[0]['status'] != 'answered'
                         or outcomes[0]['source_turn'] != requirement['source_turn']):
                     continue
+                from .deliveries import chart_publication_gap
+                if any(t.get('kind') == 'artifact' and t.get('disposition') == 'accepted'
+                        and requirement['id'] in t.get('requirement_ids', ())
+                        and chart_publication_gap(canonical_products['artifact'].get(t['ref'], {}))
+                        for t in answer['render_trace']):
+                    continue  # Historical answered grants no current grade or exemption.
                 retained = [t for t in answer['render_trace'] if requirement['id'] in t.get('requirement_ids', [])
                     and t.get('disposition') == 'accepted' and t.get('kind') in {
                         'request','text','claim','artifact','effect','hypothesis','constraint','style'}]
@@ -1329,12 +1361,10 @@ def publication_prompt(loop, *, base_prompt=""):
         if settled:
             context['remaining_answer_obligations'] = [span['text'] for span in pending]
         break
+    from .deliveries import candidate_products
     eligible = {kind:set() for kind in available}
-    for req in original_snapshot['requirements']:
-        if req['withdrawn']:continue
-        for kind,key in (('claim','claim_ids'),('artifact','artifact_ids'),('effect','effect_ids')):
-            eligible[kind].update(ref for ref in req.get(key, []) + req.get('product_'+key, [])
-                if kind == 'effect' or 'display_product_refs' not in req or ref in req['display_product_refs'])
+    for kind, ref in candidate_products(original_snapshot['requirements'], available):
+        eligible[kind].add(ref)
     from .continuation_view import deferred_completed_refs
     deferred = deferred_completed_refs(original_snapshot, loop.context.analysis_state, source['request_id'], baselines,
                                        read_paths=getattr(loop, '_publication_complete_read_paths', ()))
@@ -1425,6 +1455,11 @@ def publication_prompt(loop, *, base_prompt=""):
         '自然text用于解释、限制和完整条件，不重复抄录已交付事实。审核只判断新增解释、建议和原问剩余义务。'
         '若给出remaining_answer_obligations，它们是尚未闭合的原文；不能假定全是解释，按完整原问保留必要结果、操作及开放内容，'
         '同一义务只交付一次。保留完整条件和反例边界，无需另写事实摘要。')
+    from .contracts import METHOD_SCOPE_GUIDANCE
+    context['model_view_instruction'] += METHOD_SCOPE_GUIDANCE + (
+        '正式图使用现有create_chart的purpose=evidence/insight及原证据合同；'
+        'exploratory只供探索查看，不是正式答案产品，不补足正式图义务。'
+        '宿主仅在既有唯一来源/版本/结果绑定成立时承接证明，不从标题、同值或相近身份猜绑。')
     context['model_view_instruction'] += (
         ' start_analysis/continue_analysis只登记真实业务和来源；计算后显式选择本次实际需要的products。'
         '需要保原句时可用text配literal_references，每项含Unicode的start/end和value引用；不提交host_bindings。')

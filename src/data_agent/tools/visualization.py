@@ -102,13 +102,15 @@ def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = No
             register_artifact(session_id, artifact_path, "chart", title)
         warning = "\nWarning: 静态图不可用，首次失败已记录；HTML 可用。" if static_image and static_image["status"] == "failed" else ""
         summary = f"Chart saved: {artifact_path}{warning}"
-        if session_id and ("correlation_audit" in meta or meta.get("completion_gap") or meta.get("aggregation_audit",{}).get("method")=="count"):
+        if session_id:
+            summary += '\n证据等级：' + meta.get('publication_level', 'unverified')
             gap = meta.get("completion_gap")
             if gap:
                 summary += "\n范围：" + gap["reason"]
             return ToolResult(summary=summary, data={"artifact_path": artifact_path,
                 "chart_metadata_ref": f"charts/{meta_path.name}",
                 "chart_metadata_sha256": "sha256:" + hashlib.sha256(meta_path.read_bytes()).hexdigest(),
+                "publication_level": meta.get('publication_level', 'unverified'),
                 "completion_gap": gap, **{key: meta[key] for key in ("correlation_audit", "observation_audit", "aggregation_audit") if key in meta}},
                 artifacts=[ArtifactRef(path=artifact_path, type="chart", description=title)])
         return summary
@@ -980,7 +982,7 @@ def chart_input_fields(context, arguments):
         "data_json": {"description": "独立JSON探索数据；不得与data/result_ref并用，不绑定注册数据表事实。funnel也可直接使用注册表。"},
         "aggregation": {"description": "重复分组的聚合方式；pie显式sum/mean/median须单列y指标，缺指标写图前拒绝；仅x分类频数及等价count保留。scatter/box/histogram/heatmap/funnel不支持，显式指定会拒绝；sum全缺失组未知，count统计原指定列非缺失条数（非去重人数）；未知组饼图拒绝", "enum": ["", "sum", "mean", "median", "count"]},
         "scale_mode": {"description": "raw=原值；normalize=每序列绝对值最大值为100(折线/柱图)；index100=每序列首个观测值为100(仅折线，首值不可为0/缺失)。", "enum": ["", "raw", "normalize", "index100"]},
-        "purpose": {"description": "exploratory 为探索图；evidence/insight 须引用当前会话证据及注册数据集", "enum": ["exploratory", "evidence", "insight"]},
+        "purpose": {"description": "默认exploratory仅供探索查看，不能作为正式答案产品或补足正式图义务。正式图显式用evidence/insight，沿原合同绑定当前会话证据及注册数据集", "enum": ["exploratory", "evidence", "insight"]},
         "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。未提供ID时，仅唯一当前完整比较、两期各一条且与原始图点逐值一致、无额外聚合的raw图可由宿主绑定；其他情况仍需明确ID。普通图表无需另登记研究备注。"},
         "result_ref": {"description": "工具返回的 tool_outputs/..._detail.json 引用。须有唯一当前数据来源，直接绘制其chart_data；可附data作同源身份断言，不得与data_json并用。purpose=evidence/insight时所有evidence_ids须绑定本result_ref的同一生产者receipt、结果SHA及当前数据完整身份；仅同源同版不充分。curve_fitting 使用 x_col=x、y_col=actual,power_fit（或工具返回的最佳族）。"},
     },

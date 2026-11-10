@@ -7,7 +7,7 @@ from copy import deepcopy
 import json
 import re
 
-from .contracts import ContractError, encode, fields
+from .contracts import ContractError, encode, fields, METHOD_SCOPE_GUIDANCE
 
 
 PROTOCOL = 'open_content_review.verdict.v2'
@@ -21,6 +21,7 @@ INSTRUCTIONS = (
     '缺原结果、方法、操作或必要条件时对request给gap并具名缺项；解释不能代替真实执行。'
     'purpose只是表达元数据，词语和D标签出现不证明完整性。未知尺度不变百分比，拟合情景不是验证预测。'
     '观测不产生行动规则，硬门槛须有原用户规则或明确适用的规范。'
+    + METHOD_SCOPE_GUIDANCE +
     'host_issues是确定的准入缺口，accept不能抹除；unbound数量须用fix删除或保留已有标记，不能补造证明。'
     'hypothesis沿原relation/limitations合同裁决。constraint只判真实既定约束，不选择或删除产品。'
     'products是宿主已固定的产品身份；rendered_candidate是同一编译器形成的实际拟发布全文，segments定位本轮开放文字。'
@@ -233,11 +234,18 @@ def review_view(request):
                 target = product.get('target', {})
                 products[product['id']] = {'kind': kind, **{k: deepcopy(product[k]) for k in
                     ('type', 'description', 'action', 'arguments', 'object') if k in product},
-                    **{k: deepcopy(target[k]) for k in ('dataset', 'parameters') if k in target}}
+                    **{k: deepcopy(target[k]) for k in ('dataset', 'parameters') if k in target},
+                    **({'publication_level':target.get('chart_binding', {}).get('publication_level', 'unverified')}
+                       if kind=='artifact' and product.get('type') in {'chart','plot'} else {})}
     product_slots = {ref: 'p' + str(i) for i, ref in enumerate(products)}
     result['products'] = {product_slots[ref]: product for ref, product in products.items()}
     selected_sources = {product['source'] for product in products.values() if product['kind'] == 'claim'}
     result['unselected_evidence'] = [claim['id'] for claim in claims if claim['id'] not in selected_sources]
+    from .deliveries import chart_publication_gap
+    unpublished = [{'type':p['type'],'description':p['description'],
+        'dataset':p.get('target',{}).get('dataset'), 'gap':chart_publication_gap(p)}
+        for p in request.get('answer_context',{}).get('unpublished_artifacts',()) if chart_publication_gap(p)]
+    if unpublished:result['unpublished_artifacts']=unpublished
     history = request.get('answer_context', {}).get('historical_delivery', [])
     historical_refs = {(kind, ref) for row in history for kind, refs in row['products'].items() for ref in refs}
     result['historical_delivery'] = [{

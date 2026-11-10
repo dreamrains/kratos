@@ -200,7 +200,7 @@ class PublicationService:
                     issues.append({"code":error[0],"reason":error[1],"part_id":pid,"requirement_ids":rids})
                     node["error"] = error[1]
                 nodes.append(node)
-        from .deliveries import formal_product_owners
+        from .deliveries import formal_product_owners, chart_publication_gap
         available_products = {'claim': claims, 'artifact': artifacts, 'effect': effects}
         selections = {}
         for node in nodes:
@@ -393,6 +393,9 @@ class PublicationService:
                            "claim_source_labels":{cid: sorted(source_version_labels(claim)) for cid,claim in claims.items()},
                            "reference_labels":labels,
                            "answer_context":{ "artifacts":[a for aid,a in artifacts.items() if ('artifact',aid) in product_owners],
+                               'unpublished_artifacts':[a for aid,a in artifacts.items()
+                                   if chart_publication_gap(a)
+                                   and any(aid in req.get('product_artifact_ids',[]) + req.get('artifact_ids',[]) for req in active.values())],
                                               "effects":[e for eid,e in effects.items() if ('effect',eid) in product_owners],
                                               "selected_products":[{'kind':kind,'ref':ref} for kind,ref in product_owners],
                                               "historical_delivery":[dict(deepcopy(req['prior_delivery']),requirement_id=rid)
@@ -678,7 +681,10 @@ class PublicationService:
                         # reply to persist/export. Do not republish old detail
                         # or imply any new calculation or product was made.
                         inherited = inherited_continuations[rid]
-                        renderer.add('已保留上一答复的已核结果，本轮没有新增结果。',
+                        from urllib.parse import urlencode
+                        original_url = '/?' + urlencode({'session_id':host['session_id'],
+                            'reply_id':inherited['reply_id']})
+                        renderer.add('本轮没有新增结果。[查看原答的完整结果与图表]('+original_url+')。',
                             part_id='continuation:'+rid, kind='continuation', ref=rid,
                             requirement_ids=[rid], reason='准确原接受对象已通过当前继承核验。')
                         renderer.trace[-1]['answer_ref'] = deepcopy(inherited['answer_ref'])

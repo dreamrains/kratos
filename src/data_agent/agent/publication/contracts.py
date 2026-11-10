@@ -15,6 +15,12 @@ READABLE_SCHEMAS = frozenset({SCHEMA, "answer_bindings.v3", "answer_bindings.v2"
 PURPOSES = frozenset({"knowledge", "interpretation", "limitation", "conditional_action"})
 GAP_STATUSES = frozenset({"not_computed", "evidence_insufficient", "needs_confirmation", "failed"})
 MAX_DRAFT_BYTES = 128_000
+METHOD_SCOPE_GUIDANCE = (
+    '方法可计算性、统计推断前提和业务行动条件分别判断；'
+    '一种方法或一个推断量退化/未知，不代表其他描述性计算不成立，也不能扩成全部方法禁用。'
+    '未执行与不可计算不同；可计算不等于推断、因果或外推有效。'
+    '建议的前提和停止条件须对应具体方法及用途，不能凭空取消合法计算。'
+)
 
 
 class ContractError(ValueError):
@@ -816,8 +822,10 @@ class HostSnapshot:
                     if gap["status"] not in GAP_STATUSES:raise ContractError("invalid_gap","未知图表范围缺口。")
                     text(gap["reason"])
                 if "chart_binding" in artifact["target"]:
-                    proof=artifact["target"]["chart_binding"];fields(proof,{"metadata_ref","metadata_sha256","result_sha256"})
+                    proof=artifact["target"]["chart_binding"];fields(proof,{"metadata_ref","metadata_sha256","result_sha256"},{"publication_level"})
                     for value in proof.values():text(value)
+                    if proof.get('publication_level', 'exploratory') not in {'exploratory', 'result_bound'}:
+                        raise ContractError('artifact_target', '未知图表证据等级。')
                 if not isinstance(artifact["target"]["parameters"], dict):
                     raise ContractError("artifact_target", "产物目标参数无效。")
             if artifact["session_id"] != session_id:

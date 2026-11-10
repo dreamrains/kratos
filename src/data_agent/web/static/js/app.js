@@ -175,6 +175,7 @@ function chatApp() {
 
         _syncSessionUrl(sessionId) {
             const url = new URL(window.location.href);
+            if (url.searchParams.get('session_id') !== sessionId) url.searchParams.delete('reply_id');
             if (sessionId && sessionId !== '_pending_') {
                 url.searchParams.set('session_id', sessionId);
             } else {
@@ -248,6 +249,7 @@ function chatApp() {
             const requestedSessionId = new URLSearchParams(window.location.search).get('session_id');
             if (requestedSessionId && this.sessions.some(s => s.session_id === requestedSessionId)) {
                 await this.switchSession(requestedSessionId);
+                await this._scrollToRequestedReply(requestedSessionId);
             }
             document.addEventListener('click', (e) => {
                 if (this.activePopover && !e.target.closest('[data-popover]')) {
@@ -3107,6 +3109,22 @@ function chatApp() {
             if (currentAssistant) turns.push(currentAssistant);
             return turns.filter(turn => turn.role !== 'assistant'
                 || turn.content.trim() || turn.artifacts.length || turn.confirmation);
+        },
+
+        async _scrollToRequestedReply(sessionId) {
+            const query = new URLSearchParams(window.location.search);
+            const replyId = query.get('reply_id');
+            if (query.get('session_id') !== sessionId || !replyId) return;
+            if (!this.turns.some(turn => turn.role === 'assistant' && turn.replyId === replyId)) {
+                this.connectionError = '原答定位未找到，请核对该会话的原答链接';
+                return;
+            }
+            await this.$nextTick();
+            requestAnimationFrame(() => {
+                if (this.currentSessionId !== sessionId) return;
+                const original = document.getElementById(`reply-${replyId}`);
+                if (original) original.scrollIntoView({block: 'start'});
+            });
         },
 
         _scrollToBottom() {

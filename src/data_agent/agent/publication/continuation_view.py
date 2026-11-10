@@ -69,7 +69,7 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
         for outcome in baseline['requirement_outcomes']:
             rid = outcome['requirement_id']
             requirement = current.get(rid)
-            if (rid in result or outcome['status'] != 'partial' or rid not in old or requirement is None
+            if (rid in result or outcome['status'] not in {'partial','answered'} or rid not in old or requirement is None
                     or requirement['source_turn'] == request_id or not requirement.get('request_root')
                     or requirement.get('inherited_answer')
                     or owner != requirement.get('business_context', {}).get('owner_id')
@@ -79,6 +79,9 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
             for row in baseline['published_products']:
                 kind, ref = row['kind'], row['ref']
                 product = product_maps[kind].get(ref)
+                if kind == 'artifact':
+                    from .deliveries import chart_publication_gap
+                    if product is not None and chart_publication_gap(product):continue
                 if (rid in row.get('requirement_ids', []) and product is not None
                         and row.get('product_sha256') == digest(encode(product))):
                     refs[kind].add(ref)
@@ -91,6 +94,10 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
                     if rid in t['requirement_ids'] and all(
                         ref in product_maps['claim'] and prior_claims.get(ref) == product_maps['claim'][ref]
                         for ref in t.get('claim_refs', ()))]
+                if outcome['status'] == 'answered':
+                    # No old whole-answer prose can revive revoked current
+                    # completion; independently bound analysis stays usable.
+                    texts = [t for t in texts if t.get('claim_refs')]
                 from .answer_references import validate_host_bindings
                 valid_texts = []
                 for part in texts:
@@ -213,6 +220,7 @@ def completed_requirement_ids(host, request_id, baselines):
         completed.update(o['requirement_id'] for o in baseline['requirement_outcomes']
             if o['status'] == 'answered' and o['requirement_id'] in old
             and o['requirement_id'] in current
+            and current[o['requirement_id']].get('inherited_answer', {}).get('answer_ref', {}).get('answer_id') == baseline['answer_id']
             and current[o['requirement_id']]['source_turn'] != request_id
             and continuation_requirement_identity(old[o['requirement_id']]) ==
                 continuation_requirement_identity(current[o['requirement_id']]))
