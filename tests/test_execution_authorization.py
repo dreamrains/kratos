@@ -481,8 +481,15 @@ def test_actual_question_resume_uses_same_original_authorization_without_second_
     else:
         result=loop.resume_turn(first.confirmation_id,'rows',expected_version=record.version,idempotency_key='auth_resume_once')
         assert result.content
-    assert len(author.authorizations)==len(author.main.native.audit_requests)==1
+    assert len(author.authorizations)==1
+    # Confirmed exact scope plus host-rendered facts leaves no open semantic
+    # obligation. The old fixed one-review count was a mechanical review tax.
+    assert len(author.main.native.audit_requests)==0
     answer=accepted(loop)
+    assert answer['audit_status']=='not_applicable'
+    assert not any(p['kind']=='text' and p['disposition']=='accepted' for p in answer['render_trace'])
+    request,=[p for p in answer['render_trace'] if p['kind']=='request']
+    assert request['host_obligation_checks'] and all(c['outcome']=='satisfied' for c in request['host_obligation_checks'])
     assert answer['requirement_outcomes'][0]['status']=='answered'
     assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
     assert loop._confirmation_runtime().get(loop.session_id,record.confirmation_id).response=='rows'
