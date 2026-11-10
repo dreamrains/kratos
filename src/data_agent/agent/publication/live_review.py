@@ -15,6 +15,9 @@ INSTRUCTIONS = (
     '审核新增开放正文及完整原问；已核事实由宿主证明，不复算或重新选源。'
     '只返回一次JSON：{"command":"submit_review","decisions":{"实际槽":{"disposition":"accept","reason":"依据与完整性说明"}}}。'
     'text段可accept/fix/gap；fix用fixed_text和本段{{b0}}等原数量标记，不新增裸数字或其它段标记。'
+    'fix只纠正当前段已定位的错误关系、证据强度或遗漏的必要前提，保留原有正确分析、顺序和语气；'
+    '可删除错误或收紧边界，必要时可补明同段条件；不扩题、不统一全篇文风、不用固定模板重写多段。'
+    '无法在本段原证据和现有绑定内修正时给gap，不能追加作者、审核或重试。'
     'request槽必须分别给accept/gap和reason，不能fix原问。segments与products由宿主固定，不能重选或回填。'
     'request的accept表示：本回包预期保留的正文和实际产品完整回应原问，包括全部AND、否定、触发、停止及展示限制。'
     'text的gap表示不依靠该段完成原问；可选坏段被gap时，其他内容确实完整仍可接受request。'
@@ -22,7 +25,6 @@ INSTRUCTIONS = (
     'purpose只是表达元数据，词语和D标签出现不证明完整性。未知尺度不变百分比，拟合情景不是验证预测。'
     '观测不产生行动规则，硬门槛须有原用户规则或明确适用的规范。'
     + METHOD_SCOPE_GUIDANCE +
-    'host_issues是确定的准入缺口，accept不能抹除；unbound数量须用fix删除或保留已有标记，不能补造证明。'
     'hypothesis沿原relation/limitations合同裁决。constraint只判真实既定约束，不选择或删除产品。'
     'products是宿主已固定的产品身份；rendered_candidate是同一编译器形成的实际拟发布全文，segments定位本轮开放文字。'
     'claims只是必要辅助证据；unselected_evidence中的事实未发表，不能据目录值给原问完成。'
@@ -39,6 +41,52 @@ INSTRUCTIONS = (
 def _retained_bindings(request, part):
     from .answer_references import validate_host_bindings
     return {f'b{i}': row for i, row in enumerate(validate_host_bindings(request, part))}
+
+
+def output_reserve(view, client):
+    """Reserve a complete legal correction before dispatch, within the old cap.
+
+    UTF-8 is a conservative capacity bound, not observed Provider token usage.
+    The reasoning allowance is headroom, never an invented reasoning-token API.
+    """
+    from data_agent.config import get_config
+    from data_agent.llm.request_policy import RequestCapacityError
+    cfg = get_config()
+    physical = min(client.max_tokens or 65536, 65536)
+    sample = {'command':'submit_review','decisions':{slot:{'disposition':'accept','reason':'原问与当前段核对依据。',
+        **({'fixed_text':part['text']} if part['kind']=='text' else {})}
+        for slot,part in view['parts'].items()}}
+    needed = len(encode(sample).encode('utf-8')) + min(5000, physical//2)
+    if needed > physical:
+        raise RequestCapacityError('publication_review_output_capacity', '本次完整合法返回预留超出现有物理输出额度；开放内容未审核。')
+    return max(min(cfg.publication_review_max_tokens, physical), needed)
+
+
+def fix_scope(view, response):
+    """Observe actual replacement scope without inventing a quality threshold."""
+    from difflib import SequenceMatcher
+    from .contracts import strict_loads
+    from .audit import MAX_AUDIT_BYTES
+    rows=[]
+    try:
+        raw=strict_loads(response.text,max_bytes=MAX_AUDIT_BYTES)
+        for slot,decision in raw.get('decisions',{}).items():
+            part=view['parts'].get(slot,{})
+            if part.get('kind')!='text' or decision.get('disposition')!='fix':continue
+            before=part['text']; after=decision.get('fixed_text')
+            if not isinstance(after,str):continue
+            for key,value in part.get('retained_bindings',{}).items():after=after.replace('{{'+key+'}}',value)
+            changes=[op for op in SequenceMatcher(None,before,after).get_opcodes() if op[0]!='equal']
+            rows.append({'slot':slot,'before_chars':len(before),'after_chars':len(after),
+                'removed_chars':sum(b-a for _,a,b,_,_ in changes),
+                'inserted_chars':sum(b-a for _,_,_,a,b in changes)})
+    except (ValueError,TypeError,AttributeError):
+        return {'status':'invalid_return','text_parts':sum(p['kind']=='text' for p in view['parts'].values()),'fix_parts':None}
+    denominator=sum(len(p['text']) for p in view['parts'].values() if p['kind']=='text')
+    return {'status':'observed','text_parts':sum(p['kind']=='text' for p in view['parts'].values()),
+        'fix_parts':len(rows),'original_chars':denominator,'parts':rows,
+        'changed_original_ratio':sum(r['removed_chars'] for r in rows)/denominator if denominator else None,
+        'inserted_ratio':sum(r['inserted_chars'] for r in rows)/denominator if denominator else None}
 
 
 def _decision_fields(part, disposition):
@@ -185,11 +233,6 @@ def review_view(request):
             for disposition in (('accept','fix','gap') if part['kind']=='text' else ('accept','gap'))
             for required, optional in [_decision_fields(part, disposition)]}
         if part['kind'] == 'text':
-            from .review_contract import quantity_atoms
-            pending = quantity_atoms(request, part)
-            if pending:
-                row['host_issues'] = {'code':'unbound_quantities',
-                    'literals':list(dict.fromkeys(atom['literal'] for atom in pending))}
             retained = _retained_bindings(request, part)
             if retained:
                 row['retained_bindings'] = {key: item['literal'] for key, item in retained.items()}

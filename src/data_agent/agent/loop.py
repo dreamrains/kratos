@@ -1612,6 +1612,7 @@ class AgentLoop:
         self._publication_runtime=None
         self._publication_service=None
         self._publication_audit_used=False
+        self._publication_review_metrics=None
         self._turn_consultation_isolated = False
         self._consultation_gap = None
         self._accepted_answer=None
@@ -3731,7 +3732,7 @@ class AgentLoop:
             messages.extend([{"role":"user", "content":scope.previous_question},
                              {"role":"assistant", "content":scope.previous_answer}])
         messages.append({"role":"user", "content":question})
-        with bind_request_purpose("main"):
+        with bind_request_purpose("consultation"):
             response = self.client.chat_once(messages,
                 system=("回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识和输入中明确提供的上一条咨询。"
                         "项目、其他历史、文件、数据及工具均不可用。先理解完整请求及其隐含指代。"

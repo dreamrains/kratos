@@ -29,7 +29,7 @@ _request_purpose = contextvars.ContextVar("llm_request_purpose", default="main")
 
 @contextmanager
 def bind_request_purpose(purpose):
-    if purpose not in {"main", "execution_authorization", "publication_review", "auxiliary"}:
+    if purpose not in {"main", "consultation", "execution_authorization", "publication_review", "auxiliary"}:
         raise ValueError("Unknown local LLM purpose")
     token = _request_purpose.set(purpose)
     try:
@@ -66,7 +66,7 @@ class ToolCall:
 
 
 class Response:
-    __slots__ = ("text", "tool_calls", "finish_reason", "reasoning_content", "completion_tokens", "prompt_tokens", "cached_tokens", "estimated_cost", "request_frame", "request_purpose")
+    __slots__ = ("text", "tool_calls", "finish_reason", "reasoning_content", "reasoning_tokens", "completion_tokens", "prompt_tokens", "cached_tokens", "estimated_cost", "request_frame", "request_purpose")
 
     def __init__(
         self,
@@ -77,6 +77,7 @@ class Response:
         completion_tokens: Optional[int] = None,
         prompt_tokens: Optional[int] = None,
         cached_tokens: Optional[int] = None,
+        reasoning_tokens: Optional[int] = None,
     ):
         self.text = text
         self.tool_calls = tool_calls or []
@@ -85,6 +86,7 @@ class Response:
         self.completion_tokens = completion_tokens
         self.prompt_tokens = prompt_tokens
         self.cached_tokens = cached_tokens
+        self.reasoning_tokens = reasoning_tokens
         self.estimated_cost = None
         self.request_frame = _request_frame.get()
         self.request_purpose = _request_purpose.get()
@@ -143,7 +145,9 @@ def _usage_fields(usage):
     if completion is None: completion = count(field(usage, "output_tokens"))
     cached = count(field(field(usage, "prompt_tokens_details"), "cached_tokens"))
     if prompt is not None and cached is not None and cached > prompt: cached = None
-    return {"prompt_tokens": prompt, "completion_tokens": completion, "cached_tokens": cached}
+    reasoning = count(field(field(usage, "completion_tokens_details"), "reasoning_tokens"))
+    return {"prompt_tokens": prompt, "completion_tokens": completion, "cached_tokens": cached,
+            "reasoning_tokens":reasoning}
 
 
 def _parse_response(resp: Any) -> Response:
@@ -344,6 +348,10 @@ class LLMClient:
             kwargs["api_key"] = self.api_key
         if self.temperature is not None:
             kwargs["temperature"] = self.temperature
+        if (_request_purpose.get() == 'publication_review'
+                and self.model_id.rsplit('/',1)[-1].casefold() == 'glm-5.3'):
+            kwargs['reasoning_effort'] = self._budget_config.publication_review_reasoning_effort
+            kwargs['extra_body'] = {'thinking':{'type':'enabled'}}
         if system:
             kwargs["messages"] = [{"role": "system", "content": system}] + list(messages)
         if tools:

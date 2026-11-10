@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +26,8 @@ class AgentConfig(BaseSettings):
     model_max_output_tokens: Optional[int] = Field(alias="MODEL_MAX_OUTPUT_TOKENS", default=None, gt=0)
     model_tokenizer: Optional[str] = Field(alias="MODEL_TOKENIZER", default=None)
     publication_soft_tokens: int = Field(alias="PUBLICATION_SOFT_TOKENS", default=65536, gt=0)
+    publication_review_max_tokens: int = Field(alias="PUBLICATION_REVIEW_MAX_TOKENS", default=16384, gt=0, le=65536)
+    publication_review_reasoning_effort: Literal['low','high','max'] = Field(alias="PUBLICATION_REVIEW_REASONING_EFFORT", default='low')
     input_cost_per_million: Optional[float] = Field(alias="INPUT_COST_PER_MILLION", default=None, ge=0, allow_inf_nan=False)
     cached_input_cost_per_million: Optional[float] = Field(alias="CACHED_INPUT_COST_PER_MILLION", default=None, ge=0, allow_inf_nan=False)
     output_cost_per_million: Optional[float] = Field(alias="OUTPUT_COST_PER_MILLION", default=None, ge=0, allow_inf_nan=False)

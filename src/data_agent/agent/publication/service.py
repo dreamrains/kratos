@@ -195,7 +195,18 @@ class PublicationService:
                             except ContractError as exc:
                                 error = (exc.code, str(exc))
                         if error is None:
-                            open_parts.append(node)
+                            # Mechanical evidence is settled before the once
+                            # semantic request, including fallback consumers.
+                            from .review_contract import quantity_atoms
+                            try:
+                                pending = quantity_atoms({'claims':list(claims.values()),
+                                    'requirements':list(active.values()),'rule_context':self.rule_context}, node)
+                                if pending:
+                                    raise ContractError('unbound_text_quantity', '开放文字含未绑定数量，未进入语义审核。')
+                            except ContractError as exc:
+                                error = (exc.code, str(exc))
+                            else:
+                                open_parts.append(node)
                 if error:
                     issues.append({"code":error[0],"reason":error[1],"part_id":pid,"requirement_ids":rids})
                     node["error"] = error[1]

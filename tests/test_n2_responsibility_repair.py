@@ -30,8 +30,10 @@ class RepairMain(DirectMain):
             for call in response.tool_calls:
                 if call.name == 'start_analysis':
                     view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                    call.arguments['response_projection'] = {'source_ref': view['request_source']['message_ref'],
-                        'results': [{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}}]}
+            if call.name == 'submit_answer':
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                    if row.get('target',{}).get('statistic')=='rows']
             return response
         self.repairs.append({'tools': deepcopy(definitions), 'feedback': json.loads(messages[-1]['content'])})
         assert [tool['name'] for tool in definitions] == ['submit_answer']
@@ -51,7 +53,8 @@ def test_local_parts_share_one_feedback_and_preserve_good_content(engine, outcom
     from data_agent.session.history import _read_meta_file, _session_dir
     loop, _ = engine
     seed(loop)
-    main, review = RepairMain(outcome), RemainingReview()
+    main, review = RepairMain(outcome), ExplicitUnitReview('报告orders记录数，并说明解释和边界。',
+        decision='accept' if outcome=='fixed' else 'gap')
     loop.client, loop.auxiliary_llm_client = main, review
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     answer = loop._accepted_answer
@@ -260,14 +263,30 @@ def test_consumed_recovery_survives_cold_tracking_reset_without_new_allowance(en
 
 
 class ProjectionMain(DirectMain):
+    def __init__(self,*args,only_count=False,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.only_count=only_count
+        self.projection_pending=False
+
     def chat(self, messages, system='', **kwargs):
+        if self.projection_pending:
+            from data_agent.llm.client import Response,ToolCall
+            assert any('invalid_tool_arguments' in m.get('content','') and 'response_projection' in m.get('content','')
+                for m in messages if m['role']=='tool')  # Actual SDK messages omit host-only tool_issue metadata.
+            self.projection_pending=False
+            return Response(tool_calls=[ToolCall('legal_start_after_retired_projection','start_analysis',{'datasets':['orders']})])
         response = super().chat(messages, system=system, **kwargs)
         for call in response.tool_calls:
-            if call.name == 'start_analysis':
+            if call.name == 'start_analysis' and self.only_count:
+                self.projection_pending=True
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 call.arguments['response_projection'] = {'source_ref': view['request_source']['message_ref'], 'results': [
                     {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}},
                     {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}]}
+            if call.name == 'submit_answer':
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                    if row.get('target',{}).get('statistic') in ({'rows'} if self.only_count else {'rows','sum'})]
         return response
 
 
@@ -280,29 +299,23 @@ class ProjectionReview(ExplicitUnitReview):
             return response
         q = self.wire[-1]
         claims = {row['id']: row for row in q['claims']}
-        document = json.loads(response.text)
-        rejected = []
-        for slot, part in q['parts'].items():
-            if part['kind'] == 'constraint' and part.get('products'):
-                product = q['products'][part['products'][0]]
-                if product['kind'] == 'claim' and claims[product['source']]['value'] == 180:
-                    document['decisions'][slot] = {'disposition': 'gap', 'reason': 'Explicit fixture: original asked only count, not amount.'}
-                    rejected.append(slot)
-        assert len(rejected) == 1
-        return Response(text=json.dumps(document, ensure_ascii=False))
+        selected=[claims[p['source']]['value'] for p in q['products'].values() if p['kind']=='claim']
+        assert selected==[12] and all(p['kind']!='constraint' or not p.get('products') for p in q['parts'].values())
+        return response
 
 
-def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_other_facts(engine,no_retired_intent_decision):
+def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_other_facts(engine,no_retired_intent_decision,tmp_path):
     from tests.support.publication_runtime import published_refs
     loop, _ = engine
     seed(loop)
     original = '只报告orders记录数。'
-    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
+    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']},only_count=True)
     review = ProjectionReview(original)
     loop.client, loop.auxiliary_llm_client = author, review
     loop.run_turn_structured(original)
     answer = loop._accepted_answer
-    assert answer and len(review.wire) == 1
+    (tmp_path/'projection-current.json').write_text(json.dumps({'messages':loop.messages,'wire':review.wire},ensure_ascii=False),'utf-8')
+    assert answer and len(review.wire) == 1,loop.messages[-4:]
     facts = {row['id']: row for row in answer['source_snapshot']['claims']}
     shown = published_refs(answer, 'claim')
     assert {facts[ref]['value'] for ref in shown} == {12}
@@ -381,10 +394,8 @@ def test_root_vote_covers_products_without_optional_positive_scope_rows(engine):
             response = super().chat(messages, system=system, **kwargs)
             if system == INSTRUCTIONS:
                 q, document = self.wire[-1], json.loads(response.text)
-                omitted = [slot for slot, part in q['parts'].items() if part.get('products') and part['kind'] == 'constraint']
-                assert omitted
-                for slot in omitted:
-                    document['decisions'].pop(slot)
+                assert all(part['kind']!='constraint' or not part.get('products') for part in q['parts'].values())
+                assert len([part for part in q['parts'].values() if part['kind']=='request' and part.get('products')])==1
                 return Response(text=json.dumps(document, ensure_ascii=False))
             return response
     loop, _ = engine
@@ -429,6 +440,11 @@ def test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences(e
                         for row in feedback['parts']]})])
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             if any(call.name == 'submit_answer' for call in response.tool_calls):
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                for call in response.tool_calls:
+                    if call.name=='submit_answer':
+                        call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                            if row.get('target',{}).get('statistic')=='rows']
                 self.terminals += 1
                 if fault == 'shell_then_parts' and self.terminals == 1:
                     self.terminal_requests.clear()  # Explicit one-shot shell fault, not an adaptive production retry.
@@ -437,7 +453,8 @@ def test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences(e
     author = AllParts('describe_dataset', {'name':'orders','record_count':True}, content=[
         {'purpose':'interpretation','text':GOOD},
         {'purpose':'limitation','runs':{}}, {'purpose':'limitation','unknown_shape':'bad'}])
-    reviewer = RemainingReview()
+    reviewer = ExplicitUnitReview('报告orders记录数，并说明解释和边界。',
+        decision='gap' if fault=='shell_then_parts' else 'accept')
     loop.client, loop.auxiliary_llm_client = author, reviewer
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
     assert loop._turn_finalization_recovery_used

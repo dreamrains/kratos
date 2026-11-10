@@ -1390,6 +1390,16 @@ def _prepare_terminal_draft(loop, response):
             rendered_text = compiled['text'] if compiled else item['text']
             if compiled and not set(compiled['claim_refs']).issubset(supported):
                 raise ContractError('unbound_text_claim', '行内引用不属于当前原问的已核证据。')
+            from .review_contract import quantity_atoms
+            pending = quantity_atoms({'claims':list(claim_map.values()), 'requirements':requirements,
+                'rule_context':getattr(loop, '_publication_rule_context', {})},
+                {'part_id':f'content:{index}', 'kind':'text', 'text':rendered_text,
+                 'requirement_ids':ids, 'claim_refs':refs,
+                 'host_bindings':compiled['host_bindings'] if compiled else []})
+            if pending:
+                raise ContractError('unbound_text_quantity',
+                    '数量须使用本次真实引用或既有规则/示例/程序算术合同；宿主不能猜绑：'+
+                    encode([atom['literal'] for atom in pending]), path=['content',index,'text'])
             if 'text_units' in item:
                 from .contracts import text_unit_spans
                 spans = text_unit_spans(rendered_text,item['text_units'])
