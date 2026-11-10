@@ -319,6 +319,13 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
                 # to the child or blocking an unrelated permitted read.
                 datasets[name] = PermissionError(str(exc))
         stdout, result, result_data, result_data_status, dataset_reads = _execute_isolated(code, timeout, datasets)
+        # Correctable output errors require the same post-execution source
+        # freshness fence as a successful return, before any repair decision.
+        if any(name in identities and workspace.get_data_identity(name) != identities[name]
+               for name in dataset_reads):
+            return json.dumps({'error':'sandbox_source_version_changed',
+                'error_type':'sandbox_source_version_changed','phase':'result','fault_scope':'turn',
+                'recoverability':'stop','path':['inputs'],'local_execution_stopped':True},ensure_ascii=False)
         if not result.startswith('Error:'):
             issue = None
             if set(dataset_reads)!=set(inputs):
@@ -340,8 +347,7 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
                     phase='result',fault_scope='call',recoverability=recoverability,path=path,
                     local_execution_stopped=True,result_data_status=result_data_status,
                     dataset_reads=dataset_reads,output=stdout,result=result),ensure_ascii=False)
-        if any(not identities.get(name) or workspace.get_data_identity(name) != identities[name]
-               for name in dataset_reads):
+        if any(name not in identities for name in dataset_reads):
             return json.dumps({"error": "sandbox_source_version_changed",
                                "error_type": "sandbox_source_version_changed"}, ensure_ascii=False)
     except TimeoutError:

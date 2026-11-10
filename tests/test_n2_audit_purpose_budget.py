@@ -31,13 +31,15 @@ def test_actual_glm_request_parameters_are_purpose_scoped(engine,purpose,tmp_pat
     (tmp_path/'request.json').write_text(json.dumps(calls,ensure_ascii=False),'utf-8')
 
 
-def test_long_legal_return_capacity_is_reserved_before_dispatch_without_raising_original_cap(engine):
+def test_long_legal_return_capacity_is_reserved_before_dispatch_without_raising_original_cap(engine,monkeypatch):
     from data_agent.agent.publication.live_review import output_reserve
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import RequestCapacityError
+    _,cfg=engine
+    monkeypatch.setattr(cfg,'model_tokenizer',str(Path('artifacts/n2-publication-simplification-20261110-r5/tokenizer-inspection/zai-org--GLM-5.3/tokenizer.json').resolve()))
     client=LLMClient(model_id='openai/glm-5.3',max_tokens=65536)
     short={'parts':{'part_0':{'kind':'text','text':'有据解释保留。'}}}
-    long={'parts':{'part_0':{'kind':'text','text':'原有解释与方法边界。'*900}}}
+    long={'parts':{f'part_{i}':{'kind':'text','text':'汉'*10250} for i in range(2)}}
     assert output_reserve(short,client)==16384
     assert 16384<output_reserve(long,client)<=65536
     client.max_tokens=4096

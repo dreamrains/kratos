@@ -101,3 +101,30 @@ def test_completed_response_with_unselected_result_closes_progress_without_answe
     outcomes=[o for a in answers for o in a['requirement_outcomes']]
     assert outcomes and all(o['status']!='answered' for o in outcomes)
     assert saved['run_state']['status']=='completed'
+
+
+@pytest.mark.parametrize('endpoint',['scoped_list','single','ready','all'])
+def test_task_reads_reconcile_lost_runtime_before_session_page(engine,endpoint):
+    from data_agent.session.task_manager import task_manager,TaskManager
+    from data_agent.web.run_state import RunStates
+    from data_agent.web.app import create_app
+    loop,_=engine;sid=loop.session_id
+    plan=task_manager.create_plan(session_id=sid,goal='original live execution',source='analysis_plan')
+    task=task_manager.create('execution',session_id=sid,plan_id=plan['id'],analysis_plan_id='ap',step_id='S1')
+    task_manager.update(task['id'],status='in_progress')
+    manual=task_manager.create('explicit user task',session_id=sid)
+    live=RunStates();live.begin(sid,'lost-turn')
+    url={'scoped_list':'/api/tasks?session_id='+sid,'single':'/api/tasks/'+str(task['id']),
+         'ready':'/api/tasks?ready_only=true&session_id='+sid,'all':'/api/tasks'}[endpoint]
+    active_app=create_app();active_app.config['agent_manager'].runs=live
+    with active_app.test_client() as http:
+        assert http.get(url).status_code==200
+        assert task_manager.get(task['id'])['status']=='in_progress'
+    # Independent runtime owner, task page is read before any session/run-state GET.
+    cold_app=create_app()
+    with cold_app.test_client() as http:
+        assert http.get(url).status_code==200
+    stored=TaskManager(tasks_dir=task_manager.dir).get(task['id'])
+    assert stored['status']=='failed' and stored['execution_terminal_status']=='unknown'
+    assert task_manager.get(manual['id'])['status']=='pending'
+    assert not loop.context.analysis_state.accepted_answers

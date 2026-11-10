@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 
 tasks_bp = Blueprint("tasks", __name__)
 
@@ -16,6 +16,22 @@ def _truthy(value: str | None) -> bool:
     return str(value or "").lower() in {"1", "true", "yes", "on"}
 
 
+def _reconcile_execution_tasks(mgr, *, session_id='', project_name='', include_global=False):
+    # A task page may be the first cold consumer. Recovery still belongs to
+    # the existing runtime owner, never to a display-derived task decision.
+    manager=current_app.config.get('agent_manager')
+    runs=getattr(manager,'runs',None)
+    if runs is None:return
+    if session_id:
+        runs.snapshot(session_id)
+        return
+    tasks=(mgr.list_for_scope(project_name=project_name,include_global=include_global)
+           if project_name else mgr.list_all())
+    for sid in {t.get('session_id') for t in tasks
+                if t.get('session_id') and (t.get('analysis_plan_id') or t.get('step_id'))}:
+        runs.snapshot(sid)
+
+
 @tasks_bp.get("/tasks")
 def list_tasks():
     mgr = _get_manager()
@@ -25,6 +41,7 @@ def list_tasks():
     ready_only = _truthy(request.args.get("ready_only"))
     active_only = _truthy(request.args.get("active_only"))
     scope = (request.args.get("scope") or "active").lower()
+    _reconcile_execution_tasks(mgr,session_id=session_id,project_name=project_name,include_global=include_global)
 
     if ready_only:
         base_tasks = mgr.list_ready(
@@ -68,6 +85,9 @@ def get_task(task_id: int):
     task = mgr.get(task_id)
     if not task:
         return jsonify({"error": f"Task {task_id} not found"}), 404
+    if task.get('session_id') and (task.get('analysis_plan_id') or task.get('step_id')):
+        _reconcile_execution_tasks(mgr,session_id=task['session_id'])
+        task=mgr.get(task_id)
     return jsonify(task)
 
 

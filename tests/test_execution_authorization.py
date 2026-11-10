@@ -280,13 +280,27 @@ def test_authorized_original_normal_count_still_runs_native_method_and_once_revi
 def test_closed_unknown_or_invalid_authorization_never_grants_data_execution(engine,route,streaming,mode,status):
     loop,_=engine
     author=PermissionClient(request=ANALYSIS,mode=mode,bad=('describe_dataset',{'name':'orders'}))
-    install(loop,author,route);body,_=run(loop,ANALYSIS,streaming)
+    install(loop,author,route);body,events=run(loop,ANALYSIS,streaming)
     assert len(author.authorizations)==1 and not loop.context.analysis_state.tool_receipts
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     assert root['execution_authorization']['status']==status and root['execution_authorization']['allowed_contracts']=={}
+    if mode=='unknown':
+        answer=accepted(loop)
+        assert body==answer['body'] and LIMIT in body and not answer['source_snapshot']['claims']
+        assert answer['requirement_outcomes'][0]['status']!='answered'
+    else:
+        assert not loop.context.analysis_state.accepted_answers
+        assert len(author.main_views)==1 and author.bad_requests and author.review.audit_requests==[]
+        assert any(m.get('name')=='describe_dataset' and 'tool_not_offered' in m.get('content','') for m in loop.messages)
+    # Denial still permits an accurate public limitation when the author uses
+    # the actual offered terminal, never a retry of the rejected data proposal.
+    author=PermissionClient(request=ANALYSIS,mode=mode)
+    install(loop,author,route);body,events=run(loop,ANALYSIS,streaming)
     answer=accepted(loop)
-    assert body==answer['body'] and LIMIT in body and not answer['source_snapshot']['claims']
+    assert len(author.authorizations)==1 and not loop.context.analysis_state.tool_receipts
+    assert LIMIT in body==answer['body'] and not answer['source_snapshot']['claims']
     assert answer['requirement_outcomes'][0]['status']!='answered'
+    assert len(author.review.audit_requests)==1
 
 
 @pytest.mark.parametrize('route',['direct','sdk'])

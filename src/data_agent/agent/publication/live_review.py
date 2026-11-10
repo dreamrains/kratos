@@ -44,22 +44,31 @@ def _retained_bindings(request, part):
 
 
 def output_reserve(view, client):
-    """Reserve a complete legal correction before dispatch, within the old cap.
+    """Size the return in local model tokens, separately from wire bytes.
 
-    UTF-8 is a conservative capacity bound, not observed Provider token usage.
-    The reasoning allowance is headroom, never an invented reasoning-token API.
+    Reuse the existing counter and its explicit conservative fallback. Never
+    download an asset or enlarge the original physical output budget.
     """
     from data_agent.config import get_config
-    from data_agent.llm.request_policy import RequestCapacityError
+    from data_agent.llm.request_policy import RequestCapacityError, count_request_tokens
     cfg = get_config()
     physical = min(client.max_tokens or 65536, 65536)
-    sample = {'command':'submit_review','decisions':{slot:{'disposition':'accept','reason':'原问与当前段核对依据。',
-        **({'fixed_text':part['text']} if part['kind']=='text' else {})}
+    sample = {'command':'submit_review','decisions':{slot:{
+        'disposition':'fix' if part['kind']=='text' else 'accept','reason':'原问与当前段核对依据。',
+        **({'fixed_text':part['text']+' 仅限当前证据。'} if part['kind']=='text' else {}),
+        **({'relation':'unresolved','limitations':part.get('limitations',[])} if part['kind']=='hypothesis' else {})}
         for slot,part in view['parts'].items()}}
-    needed = len(encode(sample).encode('utf-8')) + min(5000, physical//2)
+    budget_cfg = getattr(client,'_budget_config',cfg)
+    estimate = count_request_tokens(client.model_id,[{'role':'assistant','content':encode(sample)}],
+        tokenizer_path=getattr(budget_cfg,'model_tokenizer',None))
+    needed = estimate['tokens'] + min(5000, physical//2)
     if needed > physical:
-        raise RequestCapacityError('publication_review_output_capacity', '本次完整合法返回预留超出现有物理输出额度；开放内容未审核。')
+        reason = ('本次返回缺少可核本地分词容量，保守上界超出现有物理输出额度。'
+                  if estimate['method']=='utf8_conservative_estimate' else
+                  '本次完整合法返回预留超出现有物理输出额度；开放内容未审核。')
+        raise RequestCapacityError('publication_review_output_capacity',reason)
     return max(min(cfg.publication_review_max_tokens, physical), needed)
+
 
 
 def fix_scope(view, response):

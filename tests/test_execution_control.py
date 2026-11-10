@@ -268,7 +268,9 @@ from tests.test_trusted_publication_semantics import engine
 
 
 class _EvidenceThenFinalClient:
-    def __init__(self):
+    def __init__(self, *, bad_proposal=True):
+        self.bad_proposal=bad_proposal
+        self.sent_bad=False
         from tests.support.publication_runtime import _NativeProductModel
         evidence={'claim':'retention follows a power-law decay curve','dataset':'main',
             'method':'log-linear retention formula fit','tool_calls':['run_python'],
@@ -279,8 +281,15 @@ class _EvidenceThenFinalClient:
             preparatory_calls=[('run_python',{'inputs':[],'outputs':[{'key':'constant','kind':'measurement'}],
                 'code':"result={'constant':1+1}",'purpose':'compute constant'})],
             expected_result_available=False,expected_root_kind='result')
+    def chat_once(self,messages,tools=None,system=None,response_format=None,**kwargs):
+        return self.chat(messages,tools=tools,system=system)
     def chat(self,messages,tools=None,system=None):
         self.system_prompts.append(system or '')
+        if (system or '').startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
+            return Response(text=json.dumps({'answer':'','needs_analysis':True}))
+        if self.bad_proposal and '</accepted_answer_contract>\n' in (system or '') and not self.sent_bad:
+            self.sent_bad=True
+            return Response(tool_calls=[ToolCall('original_unbound_annotation','record_evidence_record',self.native.args)])
         return self.native.chat(messages,tools=tools,system=system or '')
 
 
@@ -862,7 +871,7 @@ def test_incomplete_hypothesis_audit_fails_once_in_sync_loop(engine,monkeypatch)
     content="检验 H1 并显示当前状态"
     intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'hypothesis_ids': ['H1'], 'quantity': 'value'})
     from tests.support.publication_runtime import _NativeProductModel
-    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'该假设没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
+    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if False:
         events=list(loop.stream_turn(content))
         assert not [e for e in events if e["type"]=="error"]
@@ -885,7 +894,7 @@ def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatc
     content="检验 H1 并显示当前状态"
     intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'hypothesis_ids': ['H1'], 'quantity': 'value'})
     from tests.support.publication_runtime import _NativeProductModel
-    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'该假设没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
+    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if True:
         events=list(loop.stream_turn(content))
         assert not [e for e in events if e["type"]=="error"]
@@ -900,7 +909,8 @@ def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatc
     assert len(loop.context.analysis_state.accepted_answers)==1
 
 
-def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop(monkeypatch):
+@pytest.mark.parametrize('bad_proposal',[True,False])
+def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop(monkeypatch,bad_proposal):
     intent = TurnIntent(
         intent_type="directed_analysis",
         clarity="clear",
@@ -924,8 +934,11 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
         "limitations": ["aggregate retention data"],
     }
     ctx.analysis_state = state
-    client = _EvidenceThenFinalClient()
-    loop = AgentLoop(client=client, session_id="loop_synthesis_policy")
+    client = _EvidenceThenFinalClient(bad_proposal=bad_proposal)
+    if not bad_proposal:
+        client.native.actions=[]
+        client.native.content="未计算留存公式；没有可核结果，无法验证函数关系。"
+    loop = AgentLoop(client=client, auxiliary_llm_client=client, session_id="loop_synthesis_policy")
     loop.context = ctx
     client.loop=loop
 
@@ -933,14 +946,18 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
         result = loop.run_turn("analyze retention formula")
 
     answer=loop._accepted_answer
-    assert answer['body']==result and answer['requirement_outcomes'][0]['status']!='answered'
-    assert not answer['source_snapshot']['claims'] and '0.1917' not in result and 'final answer' not in result
-    assert state.accepted_answers and len(client.native.audit_requests)==1
+    if bad_proposal:
+        # Original illegal annotation is stopped earlier by the actual SDK offer.
+        assert answer is None and not state.accepted_answers
+        assert len(client.native.audit_requests)==0 and '0.1917' not in result
+        assert any(m.get('name')=='record_evidence_record' and 'tool_not_offered' in m.get('content','') for m in loop.messages)
+    else:
+        assert answer['body']==result and answer['requirement_outcomes'][0]['status']!='answered'
+        assert not answer['source_snapshot']['claims'] and '0.1917' not in result and 'final answer' not in result
+        assert state.accepted_answers and len(client.native.audit_requests)==1
     main=[prompt for prompt in client.system_prompts if 'accepted_answer_contract' in prompt]
     assert main and not any('<synthesis_policy' in prompt for prompt in main)
     assert not state.evidence_records and not state.verification_reports
-    assert any(m.get('name')=='record_evidence_record' and 'business_binding_required' in m.get('content','')
-               for m in loop.messages)
 
 
 def test_prepare_analysis_turn_stores_refined_intent_from_route_proposals(monkeypatch):
@@ -1090,7 +1107,10 @@ def test_streaming_loop_enforces_tool_budget_and_stops_execution(tmp_path, monke
     class BurstModel(_NativeProductModel):
         sent=False
         def chat(self,messages,system='',tools=None,**kwargs):
-            if 'accepted_answer_contract' in system and self.business_started and self.actions and self.actions[0][0]=='transform_data':
+            if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
+                return Response(text=json.dumps({'answer':'','needs_analysis':True}))
+            offered={(t.get('function') or t)['name'] for t in tools or []}
+            if 'accepted_answer_contract' in system and self.business_started and self.actions and self.actions[0][0]=='transform_data' and 'transform_data' in offered:
                 self.sent=True;self.actions=[]
                 return Response(tool_calls=[ToolCall(f'r2-{number}','transform_data',{
                     'name':'budget_sales','operation':'group_aggregate','group_by':['channel'],

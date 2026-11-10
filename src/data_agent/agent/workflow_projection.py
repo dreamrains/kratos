@@ -24,8 +24,16 @@ def _step_subject(step: dict[str, Any], index: int) -> str:
     from data_agent.tools.registry import registry
     tool = registry.get(step.get('method', ''))
     if tool is not None:
-        label = tool.description.split('。',1)[0].split('\n',1)[0]
-        return label[:80]
+        label = tool.description.split('。',1)[0].split('\n',1)[0].split('（',1)[0].split('：',1)[0].strip()
+        sources=[_text(name) for name in step.get('dataset_inputs',[]) if _text(name)]
+        params=step.get('method_parameters') or {}
+        metrics=params.get('metrics',[])
+        if not isinstance(metrics,list):metrics=[metrics]
+        fields=[_text(m.get('name') if isinstance(m,dict) else m) for m in metrics]
+        fields += [_text(params.get('y_col'))] if params.get('y_col') else []
+        fields=list(dict.fromkeys(value for value in fields if value))
+        subject=('、'.join(sources)+'：' if sources else '')+label
+        return subject+(' · '+'、'.join(fields) if fields else '')
     return (
         _text(step.get("task"))
         or _text(step.get("subject"))
@@ -195,6 +203,7 @@ def _project_plan_to_workflow_tasks(
             appended=sorted(duplicate.get("required_delivery_ids",[]))!=sorted(d["id"] for d in step["required_deliveries"] if d["kind"] not in OPEN_KINDS)
             updated = manager.update(
                 duplicate["id"],
+                subject=_step_subject(step,index)[:120],
                 **({"status":"pending"} if appended and duplicate.get("status")=="completed" else {}),
                 description=_text(step.get("expected_output")),
                 workflow_id=workflow_id,

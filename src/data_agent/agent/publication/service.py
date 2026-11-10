@@ -199,7 +199,9 @@ class PublicationService:
                             # semantic request, including fallback consumers.
                             from .review_contract import quantity_atoms
                             try:
-                                pending = quantity_atoms({'claims':list(claims.values()),
+                                # The existing isolated consultation owns general knowledge,
+                                # including constants; its scope is checked below and at commit.
+                                pending = [] if self.consultation_only else quantity_atoms({'claims':list(claims.values()),
                                     'requirements':list(active.values()),'rule_context':self.rule_context}, node)
                                 if pending:
                                     raise ContractError('unbound_text_quantity', '开放文字含未绑定数量，未进入语义审核。')

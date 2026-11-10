@@ -215,6 +215,15 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
         labels.update(('identifier', m.group()) for m in _FILE.finditer(original))
         labels.update(('version', m.group()) for m in _VERSION.finditer(original))
         add_dates(original)
+        # Original identifier syntax grants label identity only, not a
+        # measured value or proof that the named object exists. Scan the full
+        # lexeme so decimals/scientific notation/file fragments stay distinct.
+        known={label for _,label in labels}
+        for match in re.finditer(r'(?<![A-Za-z0-9_.-])[A-Za-z_][A-Za-z0-9_.-]*', original):
+            label=match.group()
+            if (re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',label)
+                    and any(c.isdigit() for c in label) and label not in known):
+                labels.add(('identifier',label))
         if isinstance(requirement, dict) and isinstance(requirement.get('necessary_scope'), dict):
             necessary = requirement['necessary_scope']
             sha = digest(encode(necessary))

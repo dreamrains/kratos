@@ -112,11 +112,12 @@ def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine,mo
     assert "answer_ref" in terminal,body
     accepted=read_answer(loop.session_id,terminal["answer_ref"])
     assert accepted["body"]==body and accepted["requirement_outcomes"][0]["status"]=="answered"
-    expected_audits=1
+    expected_audits=0 if kind=='knowledge' else 1
+    expected_authorizations=0 if kind=='knowledge' else 1
     assert len(loop.client.native.audit_requests)==expected_audits
-    assert len(loop.client.native.authorization_requests)==1
+    assert len(loop.client.native.authorization_requests)==expected_authorizations
     assert loop.client.called==len(loop.client.native.calls)+1+expected_audits+len(loop.client.native.authorization_requests)
-    assert accepted["audit_status"]=="reviewed"
+    assert accepted["audit_status"]==("not_applicable" if kind=="knowledge" else "reviewed")
     replies=assistant_replies(stored["messages"],loop.session_id)
     result=export_assistant_reply(loop.session_id,body,reply_id=replies[-1]["reply_id"])
     assert result["status"]=="exported",result
@@ -230,6 +231,23 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
         assert loop.client.called==calls and load_canonical_history(loop.session_id)==saved
 
 
+
+def _current_evidence_chart(loop):
+    # Component setup: real producer, current public catalogue and typed frame.
+    # This does not replace the separately exercised ordinary AgentLoop chain.
+    from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
+    from data_agent.agent.publication.turns import bind_turn_owner
+    from tests.support.publication_runtime import kernel_request_frame
+    kernel_request_frame(loop,['create_chart'])
+    execute(loop,'describe_dataset',{'name':'orders','record_count':True})
+    claims=snapshot_for_turn(loop).as_dict()['claims']
+    row,=[c for c in claims if c['target'].get('tool')=='describe_dataset' and c['target'].get('statistic')=='rows']
+    publication_prompt(loop)
+    frame=kernel_request_frame(loop,['create_chart'])
+    with bind_turn_owner(loop,frame):
+        return execute(loop,'create_chart',{'data':'orders','chart_type':'line',
+            'x_col':'day','y_col':'amount','purpose':'evidence','evidence_ids':row['id']})
+
 def test_actual_chart_receipt_binds_artifact_and_missing_file_fails_commit(engine,monkeypatch):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
     from data_agent.session.history import load_canonical_history
@@ -237,7 +255,8 @@ def test_actual_chart_receipt_binds_artifact_and_missing_file_fails_commit(engin
     monkeypatch.setattr(go.Figure,"to_image",lambda *a,**kw: (_ for _ in ()).throw(RuntimeError("first static failure")))
     loop,cfg=engine
     request(loop,"画当前金额趋势",{'kind': 'chart', 'scope': {'datasets': ['orders']}},kind="result")
-    rid,result=execute(loop,"create_chart",{"data":"orders","chart_type":"line","x_col":"day","y_col":"amount","purpose":"exploratory"})
+    rid,result=_current_evidence_chart(loop)
+    assert rid,result
     snapshot=snapshot_for_turn(loop);host=snapshot.as_dict()
     assert len(host["artifacts"])==1 and host["requirements"][0]["artifact_ids"]==[host["artifacts"][0]["id"]]
     body,error=publish(loop,draft(snapshot));assert error is None and "charts/" in body
@@ -444,10 +463,10 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
     accepted=read_answer(loop.session_id,ref)
     assert accepted["source_snapshot"]["claims"]==[] and len(accepted["requirement_outcomes"])==1
     assert accepted["requirement_outcomes"][0]["status"]=="answered"
-    assert len(loop.client.native.authorization_requests)==1
-    assert accepted["audit_status"]=="reviewed" and loop.client.called==2+len(loop.client.native.authorization_requests)
-    assert len(loop.client.native.audit_requests)==1 and loop.client.native.calls==[]
-    assert [r['text'] for r in loop.client.native.audit_requests[0]['shared_user_requests']]==[current]
+    assert loop.client.native.authorization_requests==[]
+    assert accepted["audit_status"]=="not_applicable" and loop.client.called==1
+    assert loop.client.native.audit_requests==[] and loop.client.native.calls==[]
+    assert loop.client.consultation_requests[0]["messages"]==[{"role":"user","content":current}]
     assert read_answer(loop.session_id,first_ref)["body"]==original
     assert first not in response and len(loop.context.analysis_state.answer_requirements)==2
 
@@ -650,7 +669,8 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     monkeypatch.setattr(go.Figure, 'to_image', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('controlled first static failure')))
     # Reuse the existing actual_chart_receipt setup, not a hand-built AcceptedAnswer.
     request(loop, '画当前金额趋势', {'kind':'chart', 'scope':{'datasets':['orders']}}, kind='result')
-    execute(loop, 'create_chart', {'data':'orders', 'chart_type':'line', 'x_col':'day', 'y_col':'amount', 'purpose':'exploratory'})
+    rid,result=_current_evidence_chart(loop)
+    assert rid,result
     snapshot = snapshot_for_turn(loop)
     body, error = publish(loop, draft(snapshot))
     assert error is None and commit(loop, {'role':'assistant'}, body) is None
