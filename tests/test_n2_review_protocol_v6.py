@@ -114,7 +114,9 @@ def test_scope_keeps_host_assigned_evidence_independently_of_prose_mentions_and_
 def test_host_numeric_gap_reaches_reviewer_and_one_fix_keeps_useful_prose():
     q = _scoped('建议1：先核对字段和适用限制；至少收集8周才可分析。')
     row = live_review.review_view(q)['parts']['part_0']
-    assert row['host_issues'] == {'code':'unbound_quantities','literals':['1','8']}
+    from data_agent.agent.publication.review_contract import quantity_atoms
+    assert [a['literal'] for a in quantity_atoms(q,q['parts'][0])]==['1','8']
+    assert 'host_issues' not in row  # Host diagnosis no longer delegates mechanical repair to audit.
     invalid = {'command':'submit_review','decisions':{'part_0':{'disposition':'accept','reason':'内容清楚。'}}}
     result, status = review_parts(q, lambda actual:bind(actual, invalid))
     assert status == 'incomplete'  # A returned semantic vote is not a transport outage.

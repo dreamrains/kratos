@@ -1499,30 +1499,6 @@ class AgentLoop:
         except Exception:
             return persist_large_output(self.session_id, tc.id, summary)
 
-    def _auto_track_task_progress(self, tool_name: str, success: bool) -> None:
-        """Auto-update in_progress tasks when tools execute successfully.
-
-        If there are in_progress tasks for this session, mark the first one
-        as completed when a tool succeeds. This provides basic progress tracking
-        even when the LLM forgets to call task_update.
-        """
-        try:
-            from data_agent.session.task_manager import task_manager
-            tasks = task_manager.list_for_scope(
-                session_id=self.session_id,
-                project_name=self.context.project_name,
-            )
-            in_progress = [t for t in tasks if t["status"] == "in_progress"]
-            legacy_in_progress = [
-                task for task in in_progress
-                if not (task.get("analysis_plan_id") or task.get("step_id"))
-            ]
-            if legacy_in_progress and success:
-                # Task/evidence completion is not implied by one successful tool.
-                return
-        except Exception:
-            pass
-
     def _repair_broken_tool_sequence(self) -> None:
         """Scan messages for assistant tool_calls missing corresponding tool responses and fill them in."""
         i = 0

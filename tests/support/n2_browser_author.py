@@ -8,9 +8,10 @@ from tests.test_n2_publication_simplification import ReceiptAuthor, ACTION
 
 
 class N2BrowserAuthor(ReceiptAuthor):
-    def __init__(self, trace):
+    def __init__(self, trace, terminal_probe='normal'):
         super().__init__([],lambda row:False)
         self.trace=trace
+        self.terminal_probe=terminal_probe
         self.configured=set()
         self.matrix=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']
 
@@ -46,6 +47,14 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.choose=self._missing
             self.terminal_content=[{'purpose':'interpretation','text':'本轮补齐旧答缺失的原值与变化率，完整保留各源原比较和正式图，未重复计算。'}]
         else:raise AssertionError('N2 fixed browser input is outside the frozen original questions')
+        if q==m['M01']['prompts'][3] and self.terminal_probe!='normal':
+            code=("result={'value':1}" if self.terminal_probe=='read-set' else
+                  "get_dataset('M01-action'); result={'value':sum(i*i for i in range(1000000000))}")
+            self.actions=[('start_analysis',{'datasets':['M01-action']}),('run_python',{
+                'code':code,'inputs':['M01-action'],'outputs':[{'key':'value','kind':'measurement'}],
+                'timeout':30,'purpose':'Provider-disabled original-Q4 terminal lifecycle probe'})]
+            self.choose=lambda row:False
+            self.terminal_content=[]
         self.trace.append('n2_author_configured',request_id=rid,original=q,actions=deepcopy(self.actions))
 
     @staticmethod

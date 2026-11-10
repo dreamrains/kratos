@@ -19,6 +19,13 @@ def _text(value: Any) -> str:
 
 
 def _step_subject(step: dict[str, Any], index: int) -> str:
+    # A native step already names its actual producer. The user goal remains
+    # in the original plan/details; it is not copied into every progress card.
+    from data_agent.tools.registry import registry
+    tool = registry.get(step.get('method', ''))
+    if tool is not None:
+        label = tool.description.split('。',1)[0].split('\n',1)[0]
+        return label[:80]
     return (
         _text(step.get("task"))
         or _text(step.get("subject"))

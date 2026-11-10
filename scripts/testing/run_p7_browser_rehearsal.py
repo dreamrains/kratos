@@ -2355,6 +2355,9 @@ def main() -> None:
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--model-replay", choices=("native", "m05-prefix", "n2-composition"), default="native",
                         help="Fixed external decisions; never natural-model acceptance")
+    parser.add_argument('--n2-terminal-probe', choices=('normal','read-set','wait-stop'), default='normal',
+                        help='Provider-disabled N2 original-Q4 lifecycle stimulus only')
+    parser.add_argument('--model-tokenizer', help='Explicit existing local tokenizer for this isolated replay')
     args = parser.parse_args()
     n2_replay = args.model_replay == 'n2-composition'
     run_dir = args.run_dir.resolve()
@@ -2362,6 +2365,9 @@ def main() -> None:
         raise SystemExit(f"run directory must not exist: {run_dir}")
     run_dir.mkdir(parents=True)
     _configure_environment(run_dir)
+    if args.model_tokenizer:
+        tokenizer = Path(args.model_tokenizer).resolve(strict=True)
+        os.environ['MODEL_TOKENIZER'] = str(tokenizer)
     if n2_replay:
         # Match the approved r2 input/output budget, not the small P7 default.
         # Only these local capacity fields are read; endpoints and credentials
@@ -2490,8 +2496,8 @@ def main() -> None:
             return {"ok": True, "provider_enabled": False}
     elif args.model_replay == 'n2-composition':
         from tests.support.n2_browser_author import N2BrowserAuthor
-        app.config['agent_manager']=AgentManager(client_factory=lambda **_:N2BrowserAuthor(trace),
-            auxiliary_client_factory=lambda:N2BrowserAuthor(trace))
+        app.config['agent_manager']=AgentManager(client_factory=lambda **_:N2BrowserAuthor(trace,terminal_probe=args.n2_terminal_probe),
+            auxiliary_client_factory=lambda:N2BrowserAuthor(trace,terminal_probe=args.n2_terminal_probe))
     else:
         app.config["agent_manager"] = AgentManager(
             client_factory=lambda **_: ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE),

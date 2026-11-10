@@ -115,7 +115,9 @@ def test_original_unbound_ratio_is_refused_without_inventing_its_missing_binding
         assert decisions['p']['host_bindings'][-1]['literal']=='18.2%'
     else:
         assert decisions['p']['issue']['code']=='audit_numeric_coverage'
-        assert '18.2%' in review_view(q)['parts']['part_0']['host_issues']['literals']
+        from data_agent.agent.publication.review_contract import quantity_atoms
+        assert '18.2%' in [a['literal'] for a in quantity_atoms(q,q['parts'][0])]
+        assert 'host_issues' not in review_view(q)['parts']['part_0']
         assert len(q['parts'][0]['host_bindings'])==1
     assert q==before
     record(tmp_path,'ratio-'+str(complete),dict(request=q,compiled=compiled,decisions=decisions,status=status))

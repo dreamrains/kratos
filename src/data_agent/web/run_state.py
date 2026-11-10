@@ -42,6 +42,10 @@ class RunStates:
                 # The owning runtime is gone: heal the stale file too, or the
                 # disk keeps claiming "running" forever (the process died
                 # mid-turn) and misleads any file-level reader.
+                from data_agent.session.history import load_session
+                from data_agent.session.task_manager import task_manager
+                saved = load_session(sid) or {}
+                task_manager.finish_execution(sid, saved.get('project_name',''), status='unknown')
                 return dict(self._write(sid, {**state, "status": "unknown", "reason": "runtime_restarted"}))
             return dict(state)
 

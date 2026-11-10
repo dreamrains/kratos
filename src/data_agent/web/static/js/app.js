@@ -322,7 +322,15 @@ function chatApp() {
         get taskProgress() {
             const active = this.activeTasks;
             const done = active.filter(t => t.status === 'completed').length;
-            return `任务进度 ${done}/${active.length}`;
+            const status = this.currentSessionId ? this._getSessionState(this.currentSessionId).runStatus : 'idle';
+            const terminal = {failed: '执行失败', cancelled: '已停止', unknown: '执行状态未确认'}[status];
+            return `${terminal ? terminal + ' · ' : ''}执行步骤 ${done}/${active.length}`;
+        },
+
+        taskStatusLabel(task) {
+            return {cancelled: '已停止', unknown: '执行状态未确认', failed: '执行失败'}[task.execution_terminal_status]
+                || {completed: '执行完成', closed_by_publication: '本轮已收尾', failed: '执行失败', blocked: '等待依赖', pending: '待执行', in_progress: '执行中'}[task.status]
+                || task.status;
         },
 
         get analysisSummary() {
@@ -1523,11 +1531,7 @@ function chatApp() {
                 const res = await fetch('/api/tasks' + query);
                 const newTasks = await res.json();
                 this.tasks = [...newTasks];
-                if (this.activeTasks.some(t => t.status === 'in_progress')) {
-                    this.tasksExpanded = true;
-                } else if (this.activeTasks.length > 0 && this.activeTasks.every(t => t.status === 'completed')) {
-                    setTimeout(() => { this.tasksExpanded = false; }, 3000);
-                }
+                // Progress is a read-only projection; expansion belongs to the user.
                 this._updateTaskPollInterval();
             } catch (e) {
                 console.warn('loadTasks failed:', e);
