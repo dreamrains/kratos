@@ -112,7 +112,7 @@ def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = No
                 "chart_metadata_sha256": "sha256:" + hashlib.sha256(meta_path.read_bytes()).hexdigest(),
                 "publication_level": meta.get('publication_level', 'unverified'),
                 "completion_gap": gap, **{key: meta[key] for key in ("correlation_audit", "observation_audit", "aggregation_audit") if key in meta}},
-                artifacts=[ArtifactRef(path=artifact_path, type="chart", description=title)])
+                artifacts=[ArtifactRef(path=artifact_path, type="chart", description=chart_id.rsplit('_', 1)[0])])
         return summary
 
 
