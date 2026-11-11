@@ -442,9 +442,14 @@ def _object_ticket(context, upload_id):
     dataset = record.get("dataset_name")
     if not isinstance(dataset, str) or not dataset:
         raise _object_contract("upload_object_ticket", "附件缺少真实加载对象。")
+    identity = _object_identity(context, dataset)
+    source_id = digest(str(path.resolve()))
+    expected_origin = {"kind": "uploaded_file", "file_sha256": record["sha256"],
+                       "source_id": source_id, "session_id": context.session_id}
+    if identity.get("source_origins") != [expected_origin]:
+        raise _object_contract("upload_object_ticket", "附件登记对象与本票据的实际来源不一致。")
     return {"upload_id": upload_id, "filename": record["filename"], "sha256": record["sha256"],
-            "size": record["size"], "source_id": digest(str(path.resolve())),
-            "loaded_dataset": dataset, "loaded_identity": _object_identity(context, dataset)}
+            "size": record["size"], "source_id": source_id, "loaded_dataset": dataset, "loaded_identity": identity}
 
 
 def resolve_upload_source_reference(context, upload_id):
@@ -517,6 +522,100 @@ def _object_literal_targets(context, original, candidates, filenames=()):
     return named
 
 
+def _exact_upload_reference(original, value):
+    boundary = r"[A-Za-z0-9_./\\-]"
+    return len(re.findall(fr"(?<!{boundary}){re.escape(value)}(?!{boundary})", original))
+
+
+def _named_historical_upload(context, original):
+    """Resolve a filename in the original request to one owned ticket name."""
+    own = get_config().sessions_resolved / _validate_session_id(context.session_id) / "uploads"
+    if own.is_symlink() or not own.is_dir():
+        return None
+    matches = []
+    for directory in own.iterdir():
+        if not _UPLOAD_ID_RE.fullmatch(directory.name) or directory.is_symlink() or not directory.is_dir():
+            continue
+        for path in directory.iterdir():
+            if path.name == "upload.json" or not path.is_file():
+                continue
+            count = _exact_upload_reference(original, path.name)
+            matches.extend((directory.name, path.name) for _ in range(count))
+            if len(matches) > 1:
+                return None
+    return matches[0] if matches else None
+
+
+def historical_reload_offer(loop, root, scope):
+    """Offer only the old ticket and target named by this terminal-phase request."""
+    from data_agent.agent.publication.contracts import digest
+    from data_agent.agent.publication.requirements import business_task_binding
+    from data_agent.session.task_manager import task_manager
+
+    if (not root or scope is None or scope.phase != 'synthesis' or not scope.plan_id
+            or scope.session_id != loop.session_id or scope.project_name != (loop.context.project_name or '')
+            or current_request_uploads(loop, root['source_message_ref'])
+            or task_manager.get_active_plan_id(loop.session_id, scope.project_name) != scope.plan_id
+            or task_manager.active_plan_has_live_stage_tasks(loop.session_id, scope.project_name)):
+        return None
+    context = loop.context
+    try:
+        named = _named_historical_upload(context, root['original_text'])
+        if named is None:
+            return None
+        upload_id, filename = named
+        eligible = [name for name, allowed in context.workspace._bound_upload_inventory().items() if allowed]
+        targets = _object_literal_targets(context, root['original_text'], eligible, [filename])
+        if len(targets) != 1:
+            return None
+        target, = targets
+        if _exact_upload_reference(root['original_text'], target) != 1:
+            return None
+        task_ids = business_task_binding(context, data=target)['task_ids']
+        if len(task_ids) != 1 or root.get('business_requirement_id', task_ids[0]) != task_ids[0]:
+            return None
+        owner, = [r for r in context.analysis_state.answer_requirements if r['id'] == task_ids[0]]
+        live = owner.get('source_data_identities', {}).get(target)
+        if not live or live != context.workspace._publication_data_identity(target):
+            return None
+        directory = get_config().sessions_resolved / context.session_id / "uploads" / upload_id
+        path = directory / filename
+        if path.is_symlink() or (directory / "upload.json").is_symlink():
+            return None
+        record = _read_upload_record(directory, upload_id)
+        if (record.get('session_id') != context.session_id or record.get('status') != 'loaded'
+                or record['filename'] != filename):
+            return None
+        identity = context.workspace._publication_data_identity(record.get('dataset_name', ''))
+        expected = {'kind': 'uploaded_file', 'file_sha256': record['sha256'],
+                    'source_id': digest(str(path.resolve())), 'session_id': context.session_id}
+        if not identity or identity.get('source_origins') != [expected]:
+            return None
+        if identity == live or not any(change.get('operation') == 'replace_source'
+                and change.get('data') == change.get('replacement') == target
+                and identity in (change.get('old_identity'), change.get('new_identity'))
+                for change in owner.get('business_changes', [])):
+            return None
+        return {'source': 'upload:' + upload_id, 'name': target}
+    except (OSError, ValueError, KeyError, TypeError, PermissionError):
+        return None
+
+
+def require_historical_reload_offer(loop, frame, arguments):
+    """Recheck a narrowed SDK contract before the input transaction retires its plan."""
+    offered = next(t for t in json.loads(frame.tools_json) if t['name'] == 'reload_data')
+    properties = offered['parameters']['properties']
+    if 'enum' not in properties['source']:
+        return
+    _, root = _object_root(loop.context)
+    selected = historical_reload_offer(loop, root, loop.context.workspace_scope)
+    if (selected is None or any(properties[key].get('enum') != [value] or arguments.get(key) != value
+                                for key, value in selected.items())
+            or any(arguments.get(key, '') != '' for key in ('fmt', 'context'))
+            or _object_single_business_source(loop.context, frame, [selected['name']]) != selected['name']):
+        raise _object_contract('upload_object_selection', '显式旧附件、当前原业务或完整来源链已变化，未回载。')
+
+
 def _object_single_business_source(context, frame, prior, *, own_input=None):
     """D10 uploads-only identity predicate, never a historical product resolver.
 
@@ -529,7 +628,9 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
     from data_agent.agent.publication.contracts import digest, encode
     from data_agent.agent.publication.facts import MAX_RESULT_BYTES
     from data_agent.agent.publication.native import operation_spec
-    from data_agent.agent.publication.requirements import _source, target_datasets
+    from data_agent.agent.publication.requirements import (
+        _source, business_task_binding, selected_business_owners, target_datasets,
+    )
     from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.session.public_messages import _expanded_public_history
@@ -592,9 +693,15 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
         slot, = sources
         if slot not in prior or used != {slot}:
             return None  # A technical name used by any business is an independent candidate.
-        linked = {current.get('prior_business_requirement_id'), current.get('business_requirement_id'),
-                  current.get('business_request', {}).get('owner_id')}
-        if owner['id'] not in linked:
+        selected = selected_business_owners(state, [current['id']])
+        action = current.get('business_request')
+        if action and (action.get('source_message_ref') != frame.request_id
+                or action.get('owner_id') != owner['id']
+                or action.get('action') not in {'continue_analysis', 'replace_current_analysis_source'}):
+            return None
+        if current.get('business_requirement_id') and set(selected) != {owner['id']}:
+            return None
+        if not selected and business_task_binding(context, data=slot)['task_ids'] != [owner['id']]:
             return None
         changes = owner.get('business_changes', [])
         if any(c.get('operation') != 'replace_source' or c.get('data') != slot
@@ -1176,8 +1283,12 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
                           for o in identity.get("source_origins", []))
         eligible = [n for n, allowed in context.workspace._bound_upload_inventory().items() if allowed]
         named = _object_literal_targets(context, root["original_text"], eligible, [historical["filename"]])
-        explicit = root["original_text"].count(historical["filename"]) == 1 and named == [target]
+        explicit = (named == [target] and _named_historical_upload(context, root["original_text"])
+                    == (historical["upload_id"], historical["filename"]))
         if same_source or explicit:
+            if any(r.get('tool_name') == 'reload_data' and r.get('request_requirement_id') == root['id']
+                   and r.get('arguments', {}).get('name') == target for r in context.analysis_state.tool_receipts):
+                raise _object_contract("upload_object_reload", "本次旧票据目标已实际回载，不能再次改写。")
             return None
         raise _object_contract("upload_object_origin", "本次没有该旧票据到目标的新关系；历史对象选择不能跨请求授权。")
     ticket = _object_ticket(context, current[0]["upload_id"])
@@ -1244,7 +1355,8 @@ def _object_explicit_relation(context, frame, root, ticket, target, *, own_input
     # Historical files need a fresh, exact relation in this original request.
     eligible = [n for n, allowed in context.workspace._bound_upload_inventory().items() if allowed]
     mentioned = _object_literal_targets(context, root["original_text"], eligible, [ticket["filename"]])
-    return root["original_text"].count(ticket["filename"]) == 1 and mentioned == [target]
+    return (mentioned == [target] and _named_historical_upload(context, root["original_text"])
+            == (ticket["upload_id"], ticket["filename"]))
 
 
 def guard_upload_object_business_replacement(context, *, data, replacement, owner, request_id):

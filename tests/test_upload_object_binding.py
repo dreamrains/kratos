@@ -613,6 +613,120 @@ def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkey
     record_property('single_business_proof_read_cost', json.dumps(measurements))
 
 
+@pytest.mark.parametrize('fault', ['wrong_target', 'wrong_format', 'duplicate_name', 'unrelated_request', 'denied', 'ticket_bytes'])
+def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_path, fault):
+    from collections import Counter
+    from data_agent.llm.client import Response, ToolCall
+    from data_agent.session.task_manager import task_manager
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.support.execution_authorization import is_authorization_request
+
+    loop, cfg = engine
+    first = _single_business_upload(loop, 100, 'version-one.csv')
+    _single_business_publish(loop, first, 100, initial=True)
+    second_name = first.filename if fault == 'duplicate_name' else 'version-two.csv'
+    second = _single_business_upload(loop, 200, second_name)
+    _single_business_publish(loop, second, 200)
+    state = loop.context.analysis_state
+    identities = loop.context.workspace._publication_source_identities()
+    owner = next(r for r in state.answer_requirements if r['id'] == state.active_business_requirement_id)
+    changes = deepcopy(owner['business_changes'])
+    counts = Counter(r['tool_name'] for r in state.tool_receipts)
+    original_answers = {ref['path']: (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes()
+                        for ref in state.accepted_answers}
+    active_plan = task_manager.get_active_plan_id(loop.session_id, loop.context.project_name or '')
+    assert active_plan
+    if fault == 'ticket_bytes':
+        first.path.write_bytes(b'amount\n999\n')
+    permitted = ('tool_search',) if fault == 'denied' else ('tool_search', 'reload_data')
+    arguments = {'source': 'upload:' + first.upload_id, 'name': 'm06_promo'}
+    if fault == 'wrong_target':
+        arguments['name'] = second.filename.removesuffix('.csv')
+    if fault == 'wrong_format':
+        arguments['fmt'] = 'tsv'
+
+    class RejectedReload(_NativeProductModel):
+        dispatched = False
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if self.dispatched or is_authorization_request(tools):
+                return super().chat(messages, system=system, tools=tools, **kwargs)
+            self.dispatched = True
+            return Response(tool_calls=[ToolCall('bad_old_reload', 'reload_data', arguments)])
+
+    author = RejectedReload('', None, None, None, [], terminal_content=[], authorization_permissions=permitted)
+    requests = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    prompt = ('只解释右偏分布。' if fault == 'unrelated_request' else
+              '请将 version-one.csv 恢复到 m06_promo，再报告 amount 原合计。')
+    # Make the real discovery route observable before the intentionally bad call.
+    original_chat = author.chat
+    searched = False
+    def search_then_propose(messages, system='', tools=None, **kwargs):
+        nonlocal searched
+        if not searched and not is_authorization_request(tools):
+            searched = True
+            return Response(tool_calls=[ToolCall('find_historical_reload', 'tool_search', {'keyword': 'reload_data'})])
+        return original_chat(messages, system=system, tools=tools, **kwargs)
+    author.chat = search_then_propose
+    list(loop.stream_turn(prompt))
+    assert author.dispatched
+    main = [r for r in requests if r['purpose'] == 'main']
+    offers = [t['function'] for r in main for t in r.get('tools', []) if t['function']['name'] == 'reload_data']
+    if fault in {'wrong_target', 'wrong_format', 'ticket_bytes'}:
+        assert offers
+        for offer in offers:
+            props = offer['parameters']['properties']
+            assert props['source']['enum'] == ['upload:' + first.upload_id]
+            assert props['name']['enum'] == ['m06_promo']
+        assert any(m.get('tool_issue', {}).get('code') == 'upload_object_selection' for m in loop.messages)
+    else:
+        assert not offers
+        expected = 'execution_not_authorized' if fault == 'denied' else 'tool_not_offered'
+        assert any(m.get('tool_issue', {}).get('code') == expected for m in loop.messages)
+    assert Counter(r['tool_name'] for r in state.tool_receipts)['reload_data'] == counts['reload_data']
+    assert loop.context.workspace._publication_source_identities() == identities
+    assert next(r for r in state.answer_requirements if r['id'] == owner['id'])['business_changes'] == changes
+    assert task_manager.get_active_plan_id(loop.session_id, loop.context.project_name or '') == active_plan
+    assert all((cfg.sessions_resolved / loop.session_id / path).read_bytes() == raw
+               for path, raw in original_answers.items())
+    (tmp_path / 'historical-reload-refusal-sdk.json').write_text(
+        json.dumps(requests, ensure_ascii=False), encoding='utf-8')
+
+
+def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
+    from data_agent.agent.execution_scope import resolve_workspace_scope
+    from data_agent.session.task_manager import task_manager
+
+    loop, cfg = engine
+    first = _single_business_upload(loop, 100, 'version-one.csv')
+    _single_business_publish(loop, first, 100, initial=True)
+    second = _single_business_upload(loop, 200, 'version-two.csv')
+    _single_business_publish(loop, second, 200)
+    _single_business_upload(loop, 900, 'independent.csv')
+    model = _NativeProductModel('', None, None, None, [], [
+        ('start_analysis', {'datasets': ['independent']}),
+        ('describe_dataset', {'name': 'independent', 'record_count': True, 'sum_columns': ['amount']})],
+        expected_root_kind='result', terminal_content=[],
+        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
+        authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'))
+    loop.client = loop.auxiliary_llm_client = model
+    assert not loop.run_turn_structured('新建独立业务，只报告 independent 的 amount 合计。').execution_notice
+    state = loop.context.analysis_state
+    b = state.active_business_requirement_id
+    latest = state.accepted_answers[-1]
+    path = cfg.sessions_resolved / loop.session_id / latest['path']
+    original_b = path.read_bytes()
+    scope = resolve_workspace_scope(task_manager, loop.session_id, loop.context.project_name or '')
+    assert scope.phase == 'synthesis' and 'm06_promo' not in scope.allowed_datasets
+
+    _single_business_publish(loop, first, 100,
+        user='回到原订单业务，把 version-one.csv 恢复到 m06_promo，再报告 amount 原合计。')
+    assert state.active_business_requirement_id != b
+    assert path.read_bytes() == original_b
+    assert not next(r for r in state.answer_requirements if r['id'] == b).get('business_changes')
+
+
 def test_single_business_same_value_other_ticket_keeps_full_choice_and_selected_other_preserves_m06(engine, tmp_path, monkeypatch, record_property):
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
@@ -694,15 +808,37 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
             assert cold.run_turn_structured('继续第二个业务，并复制 m06_promo 的 amount 列为 b_view。').content
             assert preparation.offered_task and cold.context.analysis_state.active_business_requirement_id == preparation.offered_task
             assert cold.context.workspace._publication_data_identity('b_view')
-            rename = _NativeProductModel('', None, None, None, [], [
-                ('replace_current_analysis_source', {'data': 'm06_promo', 'replacement': 'b_view'}),
-                ('describe_dataset', {'name': 'b_view', 'record_count': True, 'sum_columns': ['amount']})],
-                expected_root_kind='result', terminal_content=[],
-                product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-                authorization_permissions=('tool_search', 'replace_current_analysis_source', 'describe_dataset'))
-            cold.client = cold.auxiliary_llm_client = rename
-            assert cold.run_turn_structured('让本业务将 m06_promo 来源改用已创建的 b_view，并报告其 amount 原合计。').content
+            from data_agent.agent.loop import SuspendedForConfirmation
+
+            def rename_author():
+                return _NativeProductModel('', None, None, None, [], [
+                    ('replace_current_analysis_source', {'data': 'm06_promo', 'replacement': 'b_view'}),
+                    ('describe_dataset', {'name': 'b_view', 'record_count': True, 'sum_columns': ['amount']})],
+                    expected_root_kind='result', terminal_content=[],
+                    product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
+                    authorization_permissions=('tool_search', 'replace_current_analysis_source', 'describe_dataset'))
+
+            cold.client = cold.auxiliary_llm_client = rename_author()
+            prompt = '让本业务将 m06_promo 来源改用已创建的 b_view，并报告其 amount 原合计。'
+            suspended = cold.run_turn_structured(prompt)
+            assert isinstance(suspended, SuspendedForConfirmation), suspended
+            service = cold._confirmation_runtime()
+            card = service.get(cold.session_id, suspended.confirmation_id)
+            assert card.source == 'native_business'
+            assert card.resolution_params['business_task_binding']['data'] == 'm06_promo'
+            assert {o.value for o in card.options} == {owner['id'] for owner in owners}
+            assert not any(r['tool_name'] == 'replace_current_analysis_source'
+                           for r in cold.context.analysis_state.tool_receipts)
+            before_answers = len(cold.context.analysis_state.accepted_answers)
+            resumed = rename_author()
+            cold.client = cold.auxiliary_llm_client = resumed
+            result = cold.resume_turn(card.confirmation_id, preparation.offered_task,
+                                      expected_version=card.version, idempotency_key='select-b-for-source-change')
+            assert result.content and not result.execution_notice
+            assert not resumed.authorization_requests
             state = cold.context.analysis_state
+            assert len(state.accepted_answers) == before_answers + 1
+            assert service.get(cold.session_id, card.confirmation_id).response == preparation.offered_task
             assert state.active_business_requirement_id == preparation.offered_task
             changes = [c for r in state.answer_requirements for c in r.get('business_changes', [])
                        if c.get('operation') == 'replace_source' and c.get('data') == 'm06_promo' and c.get('replacement') == 'b_view']

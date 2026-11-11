@@ -528,12 +528,6 @@ def _inherit_completed_requirements(loop, get_origins, projected, *, request_id,
     continuations = {r['business_request']['owner_id'] for r in current
         if r.get('business_request', {}).get('action') == 'continue_analysis'
         and r['business_request'].get('source_message_ref') == request_id}
-    # Before an optional continue operation, the canonical request already
-    # records which business preceded it. Carry only exact old completion;
-    # this does not bind the new question to that business or grant execution.
-    continuations.update(r['prior_business_requirement_id'] for r in state.answer_requirements
-        if r.get('request_root') and r.get('source_message_ref') == request_id
-        and r.get('prior_business_requirement_id'))
     # An explicitly selected rewrite may itself contain an inherited duty.
     # Follow its exact original anchor, never wrap the latest continuation AA
     # in another inherited proof or select a different historical object.

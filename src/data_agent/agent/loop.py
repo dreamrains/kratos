@@ -1438,8 +1438,20 @@ class AgentLoop:
         # A new followup has no such relation until explicit start/continue.
         current_execution = bool(root and root.get('business_requirement_id')
             and root.get('business_request', {}).get('source_message_ref') == root['source_message_ref'])
-        tools = tools_for_scope(tools, None if current_execution else self.context.workspace_scope, registry)
-        return tools
+        scope = None if current_execution else self.context.workspace_scope
+        projected = tools_for_scope(tools, scope, registry)
+        if 'reload_data' in names and scope is not None and scope.phase == 'synthesis':
+            from data_agent.web.blueprints.uploads import historical_reload_offer
+
+            selected = historical_reload_offer(self, root, scope)
+            if selected:
+                reload_tool = next(t for t in tools if t['name'] == 'reload_data')
+                parameters = reload_tool['parameters']
+                for key, value in {**selected, 'fmt': '', 'context': ''}.items():
+                    parameters['properties'][key]['enum'] = [value]
+                parameters['required'] = list(dict.fromkeys([*parameters['required'], 'name']))
+                projected.append(reload_tool)
+        return projected
 
     def _tool_source_version(self, tool_name: str, args: dict) -> str:
         """Duplicate identity includes source versions and predeclared products.
@@ -1948,9 +1960,11 @@ class AgentLoop:
             from data_agent.agent.confirmation.models import QuestionCandidate
             from data_agent.agent.publication.requirements import business_task_binding
             if (not isinstance(business_candidate,QuestionCandidate) or business_candidate.source!='native_business'
-                    or business_candidate.session_id!=self.session_id
-                    or business_candidate.resolution_params.get('business_task_binding')!=business_task_binding(self.context,
-                        unfinished=business_candidate.resolution_params['business_task_binding']['unfinished'])):
+                    or business_candidate.session_id!=self.session_id):
+                raise ValueError('Business confirmation does not match current original tasks.')
+            binding = business_candidate.resolution_params.get('business_task_binding', {})
+            if binding != business_task_binding(self.context, unfinished=binding.get('unfinished', False),
+                                                data=binding.get('data')):
                 raise ValueError('Business confirmation does not match current original tasks.')
             return self._request_confirmation_candidate(business_candidate)
         service = self._confirmation_runtime()

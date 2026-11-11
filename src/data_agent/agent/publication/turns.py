@@ -889,6 +889,10 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
             with task_manager.plan_transaction():
                 if tool.name in INPUT_OPERATIONS:
                     frame.validate_admission(loop)
+                    if tool.name == 'reload_data':
+                        from data_agent.web.blueprints.uploads import require_historical_reload_offer
+
+                        require_historical_reload_offer(loop, frame, arguments)
                     scope = loop.context.workspace_scope
                     if scope is not None and scope.phase not in {'legacy','error'}:
                         if not callable(on_input_preparation):
