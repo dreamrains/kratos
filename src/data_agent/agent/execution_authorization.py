@@ -634,7 +634,11 @@ def _create_execution_authorization_owner():
             'current_uploads': current_request_uploads(loop, binding['request_id']),
             'prior_business': _prior_business(loop, history, root), 'tool_catalog': _catalog_view(catalog, schema)}
         from .publication.turns import prior_request_context
-        prior_context = prior_request_context(loop.session_id, history, binding['request_id'])
+        try:
+            prior_context = prior_request_context(loop.session_id, history, binding['request_id'], strict=True)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise ContractError('execution_authorization_origin',
+                                '同会话压缩归档不可核，未派发独立许可。') from exc
         if prior_context:
             request['prior_requests'] = prior_context
         if proposed:

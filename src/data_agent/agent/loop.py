@@ -1291,7 +1291,25 @@ class AgentLoop:
                 return "[已中断]" in content
         return False
 
+    @contextmanager
+    def observe_native_steps(self, observer):
+        previous = getattr(self, '_native_step_observer', None)
+        self._native_step_observer = observer
+        try:
+            yield
+        finally:
+            self._native_step_observer = previous
+
+    def _record_owned_step(self, step_id):
+        observer = getattr(self, '_native_step_observer', None)
+        if observer is not None:
+            observer(step_id)
+        if not hasattr(self, '_turn_owned_step_ids'):
+            self._turn_owned_step_ids = set()
+        self._turn_owned_step_ids.add(step_id)
+
     def _reset_turn_tracking(self) -> None:
+        self._turn_owned_step_ids = set()
         self._turn_goal_refs = {}
         self._turn_delivery_declarations = {}
         self._active_request_frame = None
@@ -1328,7 +1346,7 @@ class AgentLoop:
         self.context.turn_receipt_ids = []
         self.context.turn_requirement_ids = []
 
-    _continuation_tracking_fields=('_turn_tools_used','_turn_successful_substantive_tools',
+    _continuation_tracking_fields=('_turn_owned_step_ids','_turn_tools_used','_turn_successful_substantive_tools',
         '_turn_successful_publication_tools','_turn_loaded_data','_turn_finalization_mode',
         '_turn_budget_exhaustion','_turn_finalization_recovery_used','_terminal_repair','_turn_publication_recovery_used',
         '_turn_semantic_review_calls','_publication_audit_used')
@@ -1789,6 +1807,9 @@ class AgentLoop:
         stays honest (R21: both M04 runs left eternally-pending tasks and the
         deterministic auditor rightly flags that residue).
         """
+        step_ids = getattr(self, '_turn_owned_step_ids', ())
+        if not step_ids:
+            return
         try:
             from data_agent.session.task_manager import task_manager
 
@@ -1796,6 +1817,7 @@ class AgentLoop:
                 session_id=self.session_id,
                 project_name=self.context.project_name or "",
                 reason="superseded_by_publication",
+                step_ids=step_ids,
             )
         except Exception:
             # Bookkeeping must never block the published answer; residue (if
@@ -2742,6 +2764,8 @@ class AgentLoop:
         self._resumed_result_requirement_ids = []
         self._resumed_analysis_goal_id = ""
         self._resumed_business_confirmation_id = ""
+        for step_id in sorted(getattr(self, '_turn_owned_step_ids', ())):
+            self._record_owned_step(step_id)
         record=self._confirmation_runtime().get(self.session_id,susp.confirmation_id or susp.suspension_id)
         if record is not None and record.source=='native_business':
             self._resumed_business_confirmation_id=record.confirmation_id
@@ -3749,7 +3773,9 @@ class AgentLoop:
 
     def _finish_execution(self, status):
         from data_agent.session.task_manager import task_manager
-        task_manager.finish_execution(self.session_id, self.context.project_name or '', status=status)
+        owned = getattr(self, '_turn_owned_step_ids', None)
+        task_manager.finish_execution(self.session_id, self.context.project_name or '',
+                                      status=status, step_ids=owned)
 
 
 

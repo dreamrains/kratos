@@ -35,13 +35,15 @@ def _reviewed_consultation_transport(kwargs):
                      for slot in view['parts']}},ensure_ascii=False),tool_calls=[]),finish_reason='stop')],usage=None)
 
 
-def _ordinary_sdk_response(name, args):
-    if name is None:
-        return NS(choices=[NS(message=NS(content='untyped response', tool_calls=[]),
-                              finish_reason='stop')], usage=None)
-    call = NS(id='fixed-' + name, type='function',
-              function=NS(name=name, arguments=json.dumps(args, ensure_ascii=False)))
-    return NS(choices=[NS(message=NS(content='', tool_calls=[call]), finish_reason='tool_calls')], usage=None)
+def _ordinary_sdk_response(name, args, *, stream=False):
+    finish_reason = 'tool_calls' if name else 'stop'
+    text = '' if name else 'untyped response'
+    calls = [NS(index=0, id='fixed-' + name, type='function',
+                function=NS(name=name, arguments=json.dumps(args, ensure_ascii=False)))] if name else []
+    if stream:
+        return iter([NS(choices=[NS(delta=NS(content=text, tool_calls=calls),
+                                     finish_reason=finish_reason)], usage=None)])
+    return NS(choices=[NS(message=NS(content=text, tool_calls=calls), finish_reason=finish_reason)], usage=None)
 
 
 def _ordinary_knowledge_transport(kwargs, reply):
@@ -51,7 +53,8 @@ def _ordinary_knowledge_transport(kwargs, reply):
     review = _reviewed_consultation_transport(kwargs)
     if review is not None:
         return review
-    return _ordinary_sdk_response('submit_answer', {'content': [{'purpose': 'knowledge', 'text': reply}]})
+    return _ordinary_sdk_response('submit_answer', {'content': [{'purpose': 'knowledge', 'text': reply}]},
+                                  stream=kwargs.get('stream', False))
 
 
 @pytest.mark.parametrize("case", ["concept", "cold", "mixed", "upload", "tool_call"])
@@ -77,8 +80,8 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
         calls.append((purpose, kwargs))
         if case == 'tool_call' and purpose == 'main':
             if sum(p == 'main' for p, _ in calls) == 1:
-                return _ordinary_sdk_response('describe_dataset', {'name': 'orders'})
-            return _ordinary_sdk_response(None, {})
+                return _ordinary_sdk_response('describe_dataset', {'name': 'orders'}, stream=True)
+            return _ordinary_sdk_response(None, {}, stream=True)
         return _ordinary_knowledge_transport(kwargs, reply)
 
     loop.client = LLMClient(model_id="private/consultation", transport=transport)

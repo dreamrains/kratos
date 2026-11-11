@@ -572,15 +572,16 @@ class TaskManager:
                 return True
         return False
 
-    def finish_execution(self, session_id: str, project_name: str = '', *, status: str) -> list[int]:
+    def finish_execution(self, session_id: str, project_name: str = '', *, status: str, step_ids=None) -> list[int]:
         """Close interrupted host execution, without completing user tasks/results."""
-        if status not in {'failed', 'cancelled', 'unknown'}:
+        if status not in {'failed', 'cancelled', 'unknown'} or step_ids is not None and not step_ids:
             return []
         with self._authority_lock:
             plan_id = self.get_active_plan_id(session_id, project_name)
             closed = []
             for task in self._session_project_tasks(session_id=session_id, project_name=project_name, include_stale=True):
                 if (task.get('plan_id') == plan_id and self._is_stage3c0b_scoped_task(task)
+                        and (step_ids is None or task.get('step_id') in step_ids)
                         and task.get('status') in {'pending','blocked','in_progress'}):
                     self._save(dict(task, status='failed', execution_terminal_status=status,
                                     closure_reason='execution_'+status))
@@ -592,6 +593,8 @@ class TaskManager:
         session_id: str = "",
         project_name: str = "",
         reason: str = "superseded_by_publication",
+        *,
+        step_ids=None,
     ) -> list[int]:
         """Close the active plan's open tasks when a final answer publishes.
 
@@ -609,7 +612,7 @@ class TaskManager:
             for task in self._session_project_tasks(
                 session_id=session_id, project_name=project_name, include_stale=True
             ):
-                if task.get("plan_id") != plan_id:
+                if task.get("plan_id") != plan_id or step_ids is not None and task.get("step_id") not in step_ids:
                     continue
                 if task.get("status") in {"pending", "blocked", "in_progress"}:
                     record = dict(task)

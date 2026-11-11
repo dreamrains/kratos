@@ -32,6 +32,14 @@ def _restore_execution_workspace(manager, loop, turn_id, runs):
 
 
 def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
+    observe = getattr(loop, 'observe_native_steps', None)
+    if runs is not None and callable(observe):
+        with observe(lambda step_id: runs.admit_step(loop.session_id, turn_id, step_id)):
+            return _feed_owned_events(eq, loop, turn_id, gen, runs)
+    return _feed_owned_events(eq, loop, turn_id, gen, runs)
+
+
+def _feed_owned_events(eq: EventQueue, loop, turn_id: str, gen, runs):
     """Drain a stream_turn/resume generator into the EventQueue (runs in background thread)."""
     def _pct_payload():
         tu = _token_usage(loop)

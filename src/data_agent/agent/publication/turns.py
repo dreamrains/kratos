@@ -406,13 +406,13 @@ def compact_request_context(view, source):
                 view[owner][key] = {'source_ref': source['message_ref']}
 
 
-def prior_request_context(session_id, history, request_id):
+def prior_request_context(session_id, history, request_id, *, strict=False):
     """Bound auxiliary context using complete original messages, without interpreting intent."""
     from data_agent.session.public_messages import _expanded_public_history
 
     context = []
     remaining = 12_000
-    messages = _expanded_public_history(list(history.messages), session_id)
+    messages = _expanded_public_history(list(history.messages), session_id, strict=strict)
     for message in reversed(messages):
         identity = message.get('request_id')
         if (message.get('role') != 'user' or not identity or identity == request_id
@@ -1005,6 +1005,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     plan.update(contract_version='stage3c0b.v2', requirement_revision=state.requirement_revision + 1,
                 goal=root['original_text'], method_plan=steps)
     metadata_only = domain_only or all(d['kind'] == 'table' and (is_catalog_scope(d['scope']) or is_file_scope(d['scope'])) for d in deliveries)
+    loop._record_owned_step(step_id)
     try:
         with task_manager.plan_transaction():
             state.requirement_revision += 1

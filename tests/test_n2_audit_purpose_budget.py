@@ -9,7 +9,7 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 
 
-@pytest.mark.parametrize('purpose',['main','consultation','execution_authorization','publication_review'])
+@pytest.mark.parametrize('purpose',['main','context_compaction','execution_authorization','publication_review'])
 def test_actual_glm_request_parameters_are_purpose_scoped(engine,purpose,tmp_path):
     from data_agent.llm.client import LLMClient,bind_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT

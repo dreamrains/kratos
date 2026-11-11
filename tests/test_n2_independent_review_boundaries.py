@@ -87,7 +87,7 @@ def test_same_method_progress_names_identify_each_real_source_and_parameter(engi
 
 
 @pytest.mark.parametrize('streaming',[False,True])
-def test_isolated_consultation_preserves_general_numeric_knowledge(engine,streaming):
+def test_ordinary_consultation_preserves_general_numeric_knowledge(engine,streaming):
     from tests.support.publication_runtime import AppClient
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
@@ -105,4 +105,5 @@ def test_isolated_consultation_preserves_general_numeric_knowledge(engine,stream
     answer=read_answer(loop.session_id,stored['messages'][-1]['answer_ref'])
     assert answer['body']==body and answer['audit_status']=='reviewed'
     assert not answer['source_snapshot']['claims'] and not answer['source_snapshot']['data_identities']
-    assert author.called==2 and len(author.native.audit_requests)==1 and not author.native.authorization_requests
+    assert author.called==3 and len(author.native.audit_requests)==1 and len(author.native.authorization_requests)==1
+    assert not author.native.calls

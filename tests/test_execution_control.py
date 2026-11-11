@@ -390,51 +390,37 @@ def test_legacy_route_proposals_do_not_create_implicit_question_sync(engine):
     assert state.route_proposals==[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
 
 
-def test_auto_suspend_for_required_question_uses_confirmation_runtime(tmp_path, monkeypatch):
-    from data_agent.config import get_config
+def _request_window_question(loop):
+    from tests.support.publication_runtime import _NativeProductModel
+
+    question = '本次比较用哪个观察窗口？'
+    arguments = {
+        'question': question,
+        'options': [{'label':'最近一周', 'value':'week'}, {'label':'最近一个月', 'value':'month'}],
+        'confirmation_type':'time_window',
+        'blocking_reason':'比较结果和有效分母随用户选择的窗口改变。',
+    }
+    author = _NativeProductModel('', None, None, None, [], [('ask_user_question', arguments)],
+                                 authorization_permissions=('ask_user_question',))
+    author.bind_new_business = False
+    loop.client = loop.auxiliary_llm_client = author
+    result = loop.run_turn_structured('先确认我想比较最近一周还是最近一个月，再说明这两个窗口的口径。')
+    return question, result
+
+
+def test_registered_business_question_uses_durable_confirmation_runtime(engine):
     from data_agent.agent.confirmation.models import ConfirmationStatus
+    from data_agent.agent.loop import SuspendedForConfirmation
 
-    cfg = get_config()
-    old_sessions = cfg.sessions_dir
-    cfg.sessions_dir = tmp_path / "sessions"
-    try:
-        ctx = AgentContext(session_id="auto_runtime_gate", workspace=Workspace())
-        state = AnalysisSessionState(session_id="auto_runtime_gate", data_state="data_loaded")
-        ctx.analysis_state = state
-        loop = AgentLoop(client=None, session_id="auto_runtime_gate")
-        loop.context = ctx
-        loop._turn_question_need = {
-            "status": "hard_question",
-            "question_type": "route_selection",
-            "question": "Choose an analysis route.",
-            "options": [
-                {"label": "Trend", "value": "trend"},
-                {"label": "Compare", "value": "period_compare"},
-            ],
-            "reason": "Different routes change the analysis output.",
-            "state_updates": {"stage": "scope"},
-        }
-
-        result = loop._maybe_auto_suspend_for_required_question()
-
-        assert result is not None
-        assert result.confirmation_id == result.suspension_id
-        assert result.version >= 2
-        assert (
-            cfg.sessions_resolved
-            / "auto_runtime_gate"
-            / "confirmations"
-            / "events.jsonl"
-        ).exists()
-        assert list(cfg.sessions_resolved.glob("suspension_*.json")) == []
-        record = loop._confirmation_runtime().get(
-            "auto_runtime_gate",
-            result.confirmation_id,
-        )
-        assert record.status == ConfirmationStatus.SUSPENDED
-        assert record.source == "question_need_detector"
-    finally:
-        cfg.sessions_dir = old_sessions
+    loop, cfg = engine
+    question, result = _request_window_question(loop)
+    assert isinstance(result, SuspendedForConfirmation)
+    assert result.question == question and result.confirmation_id == result.suspension_id
+    assert result.version >= 2
+    assert (cfg.sessions_resolved / loop.session_id / "confirmations" / "events.jsonl").exists()
+    assert list(cfg.sessions_resolved.glob("suspension_*.json")) == []
+    record = loop._confirmation_runtime().get(loop.session_id, result.confirmation_id)
+    assert record.status == ConfirmationStatus.SUSPENDED and record.source == "ask_user_question"
 
 
 def test_structured_loop_relationship_diagnostic_does_not_suspend(monkeypatch):
@@ -540,119 +526,66 @@ def test_p08_method_pending_no_longer_blocks_the_turn(monkeypatch):
     assert len(state.pending_confirmations) == 1
 
 
-def test_auto_suspend_does_not_duplicate_pending_confirmation_with_suspension_id():
-    ctx = AgentContext(session_id="existing_suspension_gate", workspace=Workspace())
-    state = AnalysisSessionState(session_id="existing_suspension_gate", data_state="data_loaded")
+def test_ordinary_topic_does_not_duplicate_existing_legacy_suspension(engine):
+    from copy import deepcopy
+    from tests.test_n2_consultation_review_boundary import FixedAuthor, turn
+
+    loop, _ = engine
+    state = loop.context.analysis_state
     state.pending_confirmations = [
-        {
-            "id": "existing_confirmation",
-            "status": "pending",
-            "suspension_id": "susp_existing",
-            "question": "Already suspended?",
-            "options": [{"label": "Yes", "value": "yes"}],
-            "state_updates": json.dumps({"stage": "scope"}),
-        },
-        {
-            "id": "second_confirmation",
-            "status": "pending",
-            "suspension_id": "susp_second",
-            "question": "Also suspended?",
-            "options": [{"label": "Yes", "value": "yes"}],
-            "state_updates": json.dumps({"stage": "plan"}),
-        },
+        {"id":"existing_confirmation", "status":"pending", "suspension_id":"susp_existing",
+         "question":"Already suspended?", "options":[{"label":"Yes","value":"yes"}],
+         "state_updates":json.dumps({"stage":"scope"})},
+        {"id":"second_confirmation", "status":"pending", "suspension_id":"susp_second",
+         "question":"Also suspended?", "options":[{"label":"Yes","value":"yes"}],
+         "state_updates":json.dumps({"stage":"plan"})},
     ]
-    ctx.analysis_state = state
-    loop = AgentLoop(client=None, session_id="existing_suspension_gate")
-    loop.context = ctx
-    loop._turn_question_need = {
-        "status": "hard_question",
-        "question_type": "scope_confirmation",
-        "question": "Regenerated question",
-        "options": [{"label": "Continue", "value": "continue"}],
-        "reason": "Regenerated reason",
-        "state_updates": {"stage": "scope"},
-    }
-
-    assert loop._maybe_auto_suspend_for_required_question() is None
-    assert len(state.pending_confirmations) == 2
-    assert [item["suspension_id"] for item in state.pending_confirmations] == [
-        "susp_existing",
-        "susp_second",
-    ]
+    before = deepcopy(state.pending_confirmations)
+    body, events = turn(loop, '换个话题，什么是方差？', FixedAuthor('方差衡量数据围绕均值的离散程度。'), True)
+    assert body and not any(e['type'] == 'suspended' for e in events)
+    assert state.pending_confirmations == before
+    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
 
 
-def test_auto_suspend_selects_new_unsuspended_confirmation_after_suspended_pending():
-    ctx = AgentContext(session_id="new_confirmation_after_suspension", workspace=Workspace())
-    state = AnalysisSessionState(session_id="new_confirmation_after_suspension", data_state="data_loaded")
+def test_current_business_question_does_not_promote_other_pending_record(engine):
+    from copy import deepcopy
+    from data_agent.agent.loop import SuspendedForConfirmation
+
+    loop, _ = engine
+    state = loop.context.analysis_state
     state.pending_confirmations = [
-        {
-            "id": "old_confirmation",
-            "status": "pending",
-            "suspension_id": "susp_old",
-            "question": "Old question?",
-            "options": [{"label": "Old", "value": "old"}],
-            "state_updates": json.dumps({"stage": "scope"}),
-        },
-        {
-            "id": "new_confirmation",
-            "status": "pending",
-            "question": "New question?",
-            "options": [{"label": "New", "value": "new"}],
-            "state_updates": json.dumps({"stage": "plan"}),
-        },
+        {"id":"old_confirmation", "status":"pending", "suspension_id":"susp_old",
+         "question":"Old question?", "options":[{"label":"Old","value":"old"}],
+         "state_updates":json.dumps({"stage":"scope"})},
+        {"id":"new_confirmation", "status":"pending",
+         "question":"Unbound question?", "options":[{"label":"New","value":"new"}],
+         "state_updates":json.dumps({"stage":"plan"})},
     ]
-    ctx.analysis_state = state
-    loop = AgentLoop(client=None, session_id="new_confirmation_after_suspension")
-    loop.context = ctx
-    loop._turn_existing_pending_ids = {"old_confirmation"}
-    loop._turn_question_need = {
-        "status": "hard_question",
-        "question_type": "scope_confirmation",
-        "question": "Detector question?",
-        "options": [{"label": "Continue", "value": "continue"}],
-        "reason": "Detector reason",
-        "state_updates": {"stage": "scope"},
-    }
-
-    result = loop._maybe_auto_suspend_for_required_question()
-
-    assert result is not None
-    assert result.question == "New question?"
-    assert state.pending_confirmations[0]["suspension_id"] == "susp_old"
-    assert "suspension_id" not in state.pending_confirmations[1]
+    before = deepcopy(state.pending_confirmations)
+    question, result = _request_window_question(loop)
+    assert isinstance(result, SuspendedForConfirmation) and result.question == question
     assert result.confirmation_id == result.suspension_id
-    assert len(state.pending_confirmations) == 2
+    assert state.pending_confirmations == before
+    records = loop._confirmation_runtime()._store(loop.session_id).read_only().records
+    assert set(records) == {result.confirmation_id}
 
 
-def test_auto_suspend_falls_back_to_unsuspended_preexisting_confirmation():
-    ctx = AgentContext(session_id="preexisting_unsuspended_gate", workspace=Workspace())
-    state = AnalysisSessionState(session_id="preexisting_unsuspended_gate", data_state="data_loaded")
+def test_ordinary_topic_does_not_promote_unregistered_preexisting_confirmation(engine):
+    from copy import deepcopy
+    from tests.test_n2_consultation_review_boundary import FixedAuthor, turn
+
+    loop, _ = engine
+    state = loop.context.analysis_state
     state.pending_confirmations = [{
-        "id": "preexisting_confirmation",
-        "status": "pending",
-        "question": "Resume this question?",
-        "options": [{"label": "Resume", "value": "resume"}],
-        "state_updates": json.dumps({"stage": "plan"}),
+        "id":"preexisting_confirmation", "status":"pending", "question":"Resume this question?",
+        "options":[{"label":"Resume","value":"resume"}], "state_updates":json.dumps({"stage":"plan"}),
     }]
-    ctx.analysis_state = state
-    loop = AgentLoop(client=None, session_id="preexisting_unsuspended_gate")
-    loop.context = ctx
-    loop._turn_existing_pending_ids = {"preexisting_confirmation"}
-    loop._turn_question_need = {
-        "status": "hard_question",
-        "question_type": "scope_confirmation",
-        "question": "Detector question?",
-        "options": [{"label": "Continue", "value": "continue"}],
-        "reason": "Detector reason",
-        "state_updates": {"stage": "scope"},
-    }
-
-    result = loop._maybe_auto_suspend_for_required_question()
-
-    assert result is not None
-    assert result.question == "Resume this question?"
-    assert "suspension_id" not in state.pending_confirmations[0]
-    assert result.confirmation_id == result.suspension_id
+    before = deepcopy(state.pending_confirmations)
+    reply, events = turn(loop, '另一个问题：中位数怎么理解？',
+                         FixedAuthor('中位数是把观测值排序后位于中间的数。'), True)
+    assert reply and not any(e['type'] == 'suspended' for e in events)
+    assert state.pending_confirmations == before
+    assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
 
 
 def test_unregistered_method_confirmation_cannot_mutate_state_or_task(tmp_path, monkeypatch):
@@ -960,36 +893,26 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
     assert not state.evidence_records and not state.verification_reports
 
 
-def test_prepare_analysis_turn_stores_refined_intent_from_route_proposals(monkeypatch):
-    intent = TurnIntent(
-        intent_type="intent_negotiation",
-        clarity="vague",
-        data_state="data_loaded",
-        analysis_stage="discover",
-        recommended_action="guide_analysis",
-        execution_readiness="ready",
-        reason="test",
-        ambiguities=[],
-    )
-    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", lambda user_input, session_context, **kwargs: intent)
-    monkeypatch.setattr(AnalysisFlowController, "prepare_turn", lambda self, state, intent, user_input, dataset_profile: None)
-    monkeypatch.setattr(AnalysisFlowController, "activate_tool_groups", lambda self, registry, intent, state, user_input: [])
+def test_prepare_turn_keeps_route_proposals_as_context_without_classifying(engine, monkeypatch):
+    from data_agent.agent.publication.turns import current_request_root
 
-    workspace_obj = Workspace()
-    ctx = AgentContext(session_id="loop_refined_intent", workspace=workspace_obj)
-    state = AnalysisSessionState(session_id="loop_refined_intent")
-    state.route_proposals = [{"id": "route_trend", "label": "Revenue trend", "direction": "trend"}]
-    ctx.analysis_state = state
-    loop = AgentLoop(client=object(), session_id="loop_refined_intent")
-    loop.context = ctx
+    def retired(*args, **kwargs):
+        pytest.fail('Historical route selection must not own a new request.')
 
-    with use_agent_context(ctx):
-        from tests.support.publication_runtime import kernel_request_frame
-    kernel_request_frame(loop,[],"help me explore this dataset")
-    loop._prepare_analysis_turn("help me explore this dataset")
-
-    assert not any(a.get('field')=='analysis_route' for a in loop.context.turn_intent.ambiguities)
-    assert state.route_proposals==[{'id':'route_trend','label':'Revenue trend','direction':'trend'}]
+    monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", retired)
+    monkeypatch.setattr(AnalysisFlowController, "prepare_turn", retired)
+    monkeypatch.setattr(AnalysisFlowController, "activate_tool_groups", retired)
+    loop, _ = engine
+    state = loop.context.analysis_state
+    proposals = [{"id":"route_trend","label":"Revenue trend","direction":"trend"}]
+    state.route_proposals = proposals
+    content = "help me explore this dataset"
+    loop._begin_turn_input(content)
+    loop._prepare_analysis_turn(content)
+    root = current_request_root(state, loop.messages)
+    assert root['original_text'] == content
+    assert loop.context.turn_intent is None and state.route_proposals == proposals
+    assert loop.context.turn_state._budget_policy_origin == (loop.session_id, root['source_message_ref'])
 
 
 def test_synthesis_policy_injection_creates_verification_report_first(engine,monkeypatch):

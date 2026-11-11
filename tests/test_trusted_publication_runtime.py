@@ -113,7 +113,7 @@ def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine,mo
     accepted=read_answer(loop.session_id,terminal["answer_ref"])
     assert accepted["body"]==body and accepted["requirement_outcomes"][0]["status"]=="answered"
     expected_audits=1
-    expected_authorizations=0 if kind=='knowledge' else 1
+    expected_authorizations=1
     assert len(loop.client.native.audit_requests)==expected_audits
     assert len(loop.client.native.authorization_requests)==expected_authorizations
     assert loop.client.called==len(loop.client.native.calls)+1+expected_audits+len(loop.client.native.authorization_requests)
@@ -457,16 +457,27 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
     first_ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     current="Explain regression as general knowledge"
     intent_for_app(monkeypatch,"knowledge",current)
-    loop.client=AppClient(loop,authorization_permissions="none")
+    from copy import deepcopy
+
+    class Capture(AppClient):
+        main_messages = None
+
+        def chat(self, messages, system='', **kwargs):
+            if '</accepted_answer_contract>' in system:
+                self.main_messages = deepcopy(messages)
+            return super().chat(messages, system=system, **kwargs)
+
+    loop.client = Capture(loop, authorization_permissions="none")
     response=loop.run_turn_structured(current).content
     ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     accepted=read_answer(loop.session_id,ref)
     assert accepted["source_snapshot"]["claims"]==[] and len(accepted["requirement_outcomes"])==1
     assert accepted["requirement_outcomes"][0]["status"]=="answered"
-    assert loop.client.native.authorization_requests==[]
-    assert accepted["audit_status"]=="reviewed" and loop.client.called==2
+    assert len(loop.client.native.authorization_requests)==1
+    assert accepted["audit_status"]=="reviewed" and loop.client.called==3
     assert len(loop.client.native.audit_requests)==1 and loop.client.native.calls==[]
-    assert loop.client.consultation_requests[0]["messages"]==[{"role":"user","content":current}]
+    assert [m['content'] for m in loop.client.main_messages if m['role'] == 'user'] == [first, current]
+    assert any(m['role'] == 'assistant' and m['content'] == original for m in loop.client.main_messages)
     assert read_answer(loop.session_id,first_ref)["body"]==original
     assert first not in response and len(loop.context.analysis_state.answer_requirements)==2
 

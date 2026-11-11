@@ -21,6 +21,8 @@ def test_failure_stop_and_lost_runtime_close_only_owned_execution_and_survive_co
     if terminal=='unknown':
         from data_agent.web.run_state import RunStates
         live=RunStates();live.begin(sid,'turn_lost')
+        live.admit_step(sid,'turn_lost','S1')
+        live.admit_step(sid,'turn_lost','S2')
         assert live.snapshot(sid)['status']=='running'
         cold=RunStates();assert cold.snapshot(sid)['status']=='unknown'
         assert cold.snapshot(sid)['reason']=='runtime_restarted'
@@ -114,6 +116,7 @@ def test_task_reads_reconcile_lost_runtime_before_session_page(engine,endpoint):
     task_manager.update(task['id'],status='in_progress')
     manual=task_manager.create('explicit user task',session_id=sid)
     live=RunStates();live.begin(sid,'lost-turn')
+    live.admit_step(sid,'lost-turn','S1')
     url={'scoped_list':'/api/tasks?session_id='+sid,'single':'/api/tasks/'+str(task['id']),
          'ready':'/api/tasks?ready_only=true&session_id='+sid,'all':'/api/tasks'}[endpoint]
     active_app=create_app();active_app.config['agent_manager'].runs=live
@@ -128,3 +131,31 @@ def test_task_reads_reconcile_lost_runtime_before_session_page(engine,endpoint):
     assert stored['status']=='failed' and stored['execution_terminal_status']=='unknown'
     assert task_manager.get(manual['id'])['status']=='pending'
     assert not loop.context.analysis_state.accepted_answers
+
+@pytest.mark.parametrize('terminal', ['completed', 'failed', 'unknown'])
+def test_independent_turn_does_not_close_unrelated_blocked_task(engine, terminal):
+    from data_agent.session.task_manager import task_manager
+    from data_agent.web.run_state import RunStates
+    from tests.test_n2_consultation_review_boundary import FixedAuthor, turn
+
+    loop, _ = engine
+    sid = loop.session_id
+    plan = task_manager.create_plan(session_id=sid, goal='旧分析', source='analysis_plan')
+    task = task_manager.create('等原窗口确认', session_id=sid, plan_id=plan['id'],
+                               analysis_plan_id='old-ap', step_id='old-step')
+    task_manager.update(task['id'], status='blocked')
+    if terminal == 'unknown':
+        RunStates().begin(sid, 'new-topic')
+        assert RunStates().snapshot(sid)['status'] == 'unknown'
+    else:
+        author = FixedAuthor('右偏分布的右尾较长。')
+        if terminal == 'failed':
+            def fail(*args, **kwargs):
+                raise RuntimeError('fixed independent author failure')
+            author.chat = fail
+        body, events = turn(loop, '独立话题，什么是右偏分布？', author, False)
+        if terminal == 'completed':
+            assert body == author.answer and loop._accepted_answer is not None
+        else:
+            assert loop._accepted_answer is None
+    assert task_manager.get(task['id'])['status'] == 'blocked'

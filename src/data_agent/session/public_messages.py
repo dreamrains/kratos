@@ -59,7 +59,7 @@ def assign_reply_ids(messages: list[dict]) -> None:
                 current = None
 
 
-def _expanded_public_history(messages: list[dict], session_id: str, visited=None) -> list[dict]:
+def _expanded_public_history(messages: list[dict], session_id: str, visited=None, *, strict=False) -> list[dict]:
     """Restore display history, never use the generated context summary as a reply."""
     from data_agent.session.history import read_canonical_prefix
     visited = set() if visited is None else visited
@@ -84,8 +84,10 @@ def _expanded_public_history(messages: list[dict], session_id: str, visited=None
                             item.pop(key, None)
             start = index + 2 if index + 1 < len(messages) and _is_compaction_ack(messages, index + 1) else index + 1
             recent = messages[start:]
-            return messages[:index] + _expanded_public_history(archived, session_id, visited) + _expanded_public_history(recent, session_id, visited)
+            return messages[:index] + _expanded_public_history(archived, session_id, visited, strict=strict) + _expanded_public_history(recent, session_id, visited, strict=strict)
         except (ValueError, OSError, KeyError, TypeError, UnicodeError):
+            if strict:
+                raise
             start = index + 2 if index + 1 < len(messages) and _is_compaction_ack(messages, index + 1) else index + 1
             return messages[:index] + [{"role": "assistant", "content": "历史归档不可核，原答案暂不可展示。"}] + messages[start:]
     return messages

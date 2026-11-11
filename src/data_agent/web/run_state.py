@@ -45,17 +45,28 @@ class RunStates:
                 from data_agent.session.history import load_session
                 from data_agent.session.task_manager import task_manager
                 saved = load_session(sid) or {}
-                task_manager.finish_execution(sid, saved.get('project_name',''), status='unknown')
-                return dict(self._write(sid, {**state, "status": "unknown", "reason": "runtime_restarted"}))
-            return dict(state)
+                task_manager.finish_execution(sid, saved.get('project_name',''), status='unknown',
+                                              step_ids=state.get('owned_step_ids'))
+                state = self._write(sid, {**state, "status": "unknown", "reason": "runtime_restarted"})
+            return {key: value for key, value in state.items() if key != 'owned_step_ids'}
 
     def begin(self, sid, turn_id):
         with self._lock:
             if sid in self._active:
                 raise SessionBusy("该会话仍在执行或停止中，请等待执行结束。")
-            state = self._write(sid, {"turn_id": turn_id, "status": "running"})
+            state = self._write(sid, {"turn_id": turn_id, "status": "running", "owned_step_ids": []})
             self._active[sid] = state
             return state
+
+    def admit_step(self, sid, turn_id, step_id):
+        """Persist the existing run's ownership before its native action executes."""
+        with self._lock:
+            current = self._active.get(sid)
+            if not current or current['turn_id'] != turn_id or current['status'] != 'running':
+                raise SessionBusy("原执行已离开当前运行。")
+            ids = current.get('owned_step_ids', [])
+            if step_id not in ids:
+                self._active[sid] = self._write(sid, {**current, 'owned_step_ids': [*ids, step_id]})
 
     def cancelling(self, sid):
         with self._lock:
