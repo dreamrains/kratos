@@ -745,6 +745,10 @@ def historical_confirmation_payloads(state, messages, records, *, active_id, con
                         names.update(params.get(binding, {}).get(field, {}))
                     if dataset := params.get('measurement_mapping', {}).get('dataset'):
                         names.add(dataset)
+                    # Ticket validation also checks the snapshot of the newly
+                    # loaded attachment, which is separate from the old targets.
+                    uploads = params.get('upload_object_binding', {}).get('uploads', {})
+                    names.update(ticket['loaded_dataset'] for ticket in uploads.values())
                     for name in sorted(names - restored):
                         context.workspace._restore_persisted_snapshot(name)
                     restored.update(names)

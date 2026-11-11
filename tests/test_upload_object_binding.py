@@ -283,6 +283,72 @@ def test_cold_object_selection_reloads_original_ledger_without_mutating_evidence
     assert get_current_context() is parent
 
 
+@pytest.mark.parametrize('ticket_changed', [False, True], ids=['valid', 'changed-ticket'])
+def test_cold_historical_upload_card_replays_exact_ticket_without_writes(engine, tmp_path, ticket_changed):
+    from contextvars import Context
+    from data_agent.tools.data_io import load_data
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+    from tests.test_n2_multiturn_context import B, ReturnAuthor, fixed_client
+    from tests.test_publication_runtime_semantics import _UploadObjectsOnlyModel
+
+    loop, cfg = engine
+    for name, amount in [('old_left', 10), ('old_right', 20)]:
+        path = tmp_path / f'{name}.csv'
+        path.write_text(f'amount\n{amount}\n', encoding='utf-8')
+        assert json.loads(load_data(str(path), name))['status'] == 'loaded'
+    model = _UploadObjectsOnlyModel('', None, None, None, [], [],
+        terminal_content=[{'purpose': 'limitation', 'text': '已记录原对象选择。'}],
+        authorization_permissions=('tool_search', 'ask_user_question', 'reload_data'))
+    app = create_app()
+    manager = AgentManager(client_factory=lambda **kw: pytest.fail('a session read created a loop'))
+    manager._loops[loop.session_id] = loop
+    app.config['agent_manager'] = manager
+    http = app.test_client()
+    sid = loop.session_id
+    requests = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(model, requests)
+    def ask(question, uploads=()):
+        response = Context().run(http.post, '/api/chat', json={'session_id': sid,
+            'message': question, 'uploads': uploads})
+        assert response.status_code == 200
+        return response.get_data(as_text=True)
+    def session():
+        response = Context().run(http.get, '/api/sessions/' + sid)
+        assert response.status_code == 200
+        return response.get_json()
+
+    upload = http.post('/api/upload', data={'file': (io.BytesIO(b'amount\n100\n'), 'new-source.csv')},
+                       content_type='multipart/form-data').get_json()
+    original = '先确认新附件应替换哪个旧对象，再继续替换。'
+    assert '"status": "suspended"' in ask(original, [upload])
+    opened = session()['active_confirmation']
+    assert opened and opened['confirmation_id'].startswith('upload_object_')
+    loop.client = loop.auxiliary_llm_client = fixed_client(ReturnAuthor(B, [], 'none',
+        [{'purpose': 'knowledge', 'text': '右偏分布的尾部向较大取值延伸。'}]), requests)
+    assert '"status": "completed"' in ask(B)
+    hot = session()
+    assert hot['active_confirmation'] is None
+    old, = hot['historical_confirmations']
+    original_message, = [m for m in hot['messages'] if m.get('request_id') == old['request_id']]
+    assert original_message['content'] == original
+    assert all(old[k] == opened[k] for k in ('confirmation_id', 'version', 'options'))
+
+    store = loop._confirmation_runtime()._store(sid)
+    events = store.events_path.read_bytes()
+    snapshot = store.snapshot_path.read_bytes()
+    own = cfg.sessions_resolved / sid
+    if ticket_changed:
+        (own / 'uploads' / upload['upload_id'] / 'new-source.csv').write_bytes(b'amount\n999\n')
+    manager.remove(sid)
+    count = len(requests)
+    cold = session()
+    assert cold['historical_confirmations'] == ([] if ticket_changed else [old])
+    assert cold['active_confirmation'] is None and manager.get(sid) is None
+    assert len(requests) == count
+    assert store.events_path.read_bytes() == events and store.snapshot_path.read_bytes() == snapshot
+
+
 @pytest.mark.parametrize('explicit,preloaded', [(False, False), (True, False), (False, True)])
 def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation_needs_no_reload_permission(engine, tmp_path, explicit, preloaded):
     user = ('请将本轮附件载入 m06_promo_v2，并将 m06_promo 业务改用这个新对象。' if explicit else None)

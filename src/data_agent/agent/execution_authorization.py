@@ -335,37 +335,49 @@ def _create_execution_authorization_owner():
         for rid, matches in hits.items():
             for match in matches:
                 owners_by_fragment.setdefault(match, set()).add(by_request[rid]['business_requirement_id'])
-        # Parallel business titles can have short distinguishing labels.
-        # Derive them from verified peer originals, not arbitrary one-character
-        # overlaps in request prose. A shared label supplies no priority.
+        # Parallel titles can distinguish one business by a short label at
+        # any position. Only use a label when the rest of the title matches
+        # a peer and no other original business title contains that label.
         titles = {}
-        labels = {}
+        label_owners = {}
         for rid, original in originals.items():
             item = by_request[rid]
             if item['id'] != item['business_requirement_id']:
                 continue
             title = re.split(r'[,，。.!！？?;；:：\n]', original.casefold(), maxsplit=1)[0].strip()
-            if len(title) >= 3 and title.isalnum():
-                titles[rid] = title
-                labels.setdefault(title[-1], set()).add(item['id'])
-        stems = {}
-        for title in titles.values():
-            stems.setdefault(title[:-1], set()).add(title[-1])
+            if len(title) < 3 or not title.isalnum():
+                continue
+            titles[rid] = title
+            for label in set(title):
+                label_owners.setdefault(label, set()).add(rid)
+
+        from itertools import combinations
+
+        aliases = {}
+        for (left_id, left), (right_id, right) in combinations(titles.items(), 2):
+            if len(left) != len(right):
+                continue
+            differences = ((a, b) for a, b in zip(left, right) if a != b)
+            pair = next(differences, None)
+            if pair is None or next(differences, None) is not None:
+                continue
+            for rid, label in zip((left_id, right_id), pair):
+                if len(label_owners[label]) == 1:
+                    aliases.setdefault(rid, set()).add(label)
 
         current = current.casefold()
 
         def reference_priority(rid):
-            title = titles.get(rid, '')
-            if not title or len(stems[title[:-1]]) < 2:
-                return 0
-            if title in current:
+            title = titles.get(rid)
+            if title and title in current:
                 return 2
-            label = title[-1]
-            if len(labels[label]) != 1:
-                return 0
-            if label.isascii():
-                return int(bool(re.search(r'(?<![a-z0-9_])' + re.escape(label) + r'(?![a-z0-9_])', current)))
-            return int(label in current)
+            for label in aliases.get(rid, ()):
+                if label.isascii():
+                    if re.search(r'(?<![a-z0-9_])' + re.escape(label) + r'(?![a-z0-9_])', current):
+                        return 1
+                elif label in current:
+                    return 1
+            return 0
 
         return {rid: (reference_priority(rid),
                       sum(len(owners_by_fragment[match]) == 1 for match in matches))

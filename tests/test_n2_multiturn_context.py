@@ -407,7 +407,15 @@ def test_c14_prioritizes_short_title_reference_under_shared_history_budget(engin
     _c14_shared_budget(engine, tmp_path, '丙那项，再补算 amount 总额。')
 
 
-def _c14_shared_budget(engine, tmp_path, question):
+@pytest.mark.parametrize('question', [
+    '丙那项，仍按原口径补 amount 合计。',
+    '回到独立业务丙方案，仍按原口径补 amount 合计。',
+], ids=['short', 'full-title'])
+def test_c14_prioritizes_middle_label_across_distinct_sources(engine, tmp_path, question):
+    _c14_shared_budget(engine, tmp_path, question, distinct_sources=True)
+
+
+def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False):
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
     from tests.test_native_business_contracts import seed
@@ -417,10 +425,21 @@ def _c14_shared_budget(engine, tmp_path, question):
     requests = []
     state = loop.context.analysis_state
     originals = {}
-    for name in '甲乙丙丁戊':
-        original = f'独立业务{name}，请计算 orders 的实际记录数。' + '统一保留本项的记录数、源表和口径。'*70
+    if distinct_sources:
+        from data_agent.tools.data_io import load_data
+        for index in range(1, 6):
+            dataset = f'orders_{index}'
+            path = tmp_path / f'{dataset}.csv'
+            path.write_text(f'amount\n{index * 10}\n', encoding='utf-8')
+            assert json.loads(load_data(str(path), dataset))['status'] == 'loaded'
+    for index, name in enumerate('甲乙丙丁戊', 1):
+        dataset = f'orders_{index}' if distinct_sources else 'orders'
+        title = f'独立业务{name}方案' if distinct_sources else f'独立业务{name}'
+        original = f'{title}，请计算 {dataset} 的实际记录数。' + '统一保留本项的记录数、源表和口径。'*70
         assert 3_300 <= len(original.encode()) <= 4_100
-        run(loop, ReturnAuthor(original, [('start_analysis', {'datasets': ['orders']}), COUNT],
+        actions = [('start_analysis', {'datasets': [dataset]}),
+                   ('describe_dataset', {'name': dataset, 'record_count': True})]
+        run(loop, ReturnAuthor(original, actions,
             ('start_analysis', 'describe_dataset'), [], statistic='rows'), requests, streaming=True)
         owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==original]
         originals[name] = (original, owner, deepcopy(state.accepted_answers[-1]))
@@ -441,7 +460,11 @@ def _c14_shared_budget(engine, tmp_path, question):
     assert candidate['answer_ref']['answer_id']==reference['answer_id'] and candidate['answer_ref']['sha256']==reference['sha256']
     assert sum(len(encode(row).encode()) for row in document['prior_business']) + sum(
         len(row['text'].encode()) for row in document.get('prior_requests', [])) <= AUXILIARY_HISTORY_BYTES
-    assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==5
+    receipts = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
+    assert len(receipts)==5
+    if distinct_sources:
+        assert {r['arguments']['name'] for r in receipts} == {f'orders_{i}' for i in range(1, 6)}
+        assert set(owner['source_data_identities']) == {'orders_3'}
 
 
 def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_path):
