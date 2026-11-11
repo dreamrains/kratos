@@ -39,10 +39,11 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 prior_context=None):
+                 prior_context=None, calculation_readbacks=None):
         self.snapshot = snapshot
         self.auditor = auditor
         self.prior_context = prior_context or {}
+        self.calculation_readbacks = calculation_readbacks or {}
         from .review_rules import validate_rule_context
         self.rule_context = validate_rule_context(rule_context or {})
         self.model_view_issue = model_view_issue
@@ -279,20 +280,37 @@ class PublicationService:
         readback_products = {}
         for rid, req in active.items():
             action = req.get('business_request', {})
-            prior = active.get(action.get('owner_id'), {})
-            inherited = prior.get('inherited_answer')
-            if (action.get('action') != 'continue_analysis' or not inherited
-                    or action.get('arguments', {}).get('task_id') not in (None, prior.get('id'))
-                    or inherited['requirement_id'] != prior['id']
-                    or inherited['outcome']['status'] != 'answered'
+            owner = action.get('owner_id')
+            if (req.get('inherited_answer') or action.get('action') != 'continue_analysis'
+                    or action.get('arguments', {}).get('task_id') not in (None, owner)
                     or any(req.get(key) for key in ('gap', 'gap_context', 'pending_deliveries'))):
+                continue
+            prior = active.get(owner, {})
+            requested_claims = set()
+            readbacks = self.calculation_readbacks.get(req['source_turn'], ())
+            if readbacks:
+                origins = {(answer_id, requirement_id) for answer_id, requirement_id, _ in readbacks}
+                if len(origins) != 1:
+                    continue  # Multiple original answers need an authored composition.
+                answer_id, requirement_id = next(iter(origins))
+                prior = active.get(requirement_id, {})
+                if prior.get('inherited_answer', {}).get('answer_ref', {}).get('answer_id') != answer_id:
+                    continue
+                requested_claims = {ref for _, _, ref in readbacks}
+            inherited = prior.get('inherited_answer')
+            if (not inherited or inherited['business_requirement_id'] != owner
+                    or inherited['requirement_id'] != prior['id']
+                    or inherited['outcome']['status'] != 'answered'):
                 continue
             retained = {(row['kind'], row['ref']) for row in inherited['support']}
             products = {kind: [] for kind in ('claim', 'artifact', 'effect')}
             for row in inherited['products']:
                 kind, ref = row['kind'], row['ref']
-                if row['role'] == 'rendered' and (kind, ref) in retained:
+                if (row['role'] == 'rendered' and (kind, ref) in retained
+                        and (not requested_claims or (kind == 'claim' and ref in requested_claims))):
                     products[kind].append(ref)
+            if requested_claims and not requested_claims.issubset(products['claim']):
+                continue
             if any(products.values()):
                 has_current_content = any(rid in node['requirement_ids'] for node in nodes)
                 historical_deliveries.append({'answer_id': inherited['answer_ref']['answer_id'],

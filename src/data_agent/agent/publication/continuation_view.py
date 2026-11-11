@@ -96,6 +96,9 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     owner = root.get('business_requirement_id')
     if not owner or owner == root['id']:
         return
+    members = {r['id'] for r in state.answer_requirements if r.get('request_root')
+               and r.get('lifecycle_status') == 'active' and r['id'] != root['id']
+               and r.get('business_requirement_id') == owner}
     from inspect import signature
     def parameters(values):
         bound = signature(tool.func).bind(**values)
@@ -110,13 +113,13 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
         expected = parameters(arguments)
     except (ValueError, TypeError):
         return  # The original producer owns malformed parameter diagnostics.
+    owner_receipts = {r['id']: r for r in state.tool_receipts if r['tool_name'] == tool.name
+                      and r.get('request_requirement_id') in members}
     receipts = set()
-    for receipt in state.tool_receipts:
-        if receipt['tool_name'] != tool.name or receipt.get('request_requirement_id') != owner:
-            continue
+    for rid, receipt in owner_receipts.items():
         try:
             if parameters(receipt['arguments']) == expected:
-                receipts.add(receipt['id'])
+                receipts.add(rid)
         except (ValueError, TypeError):
             continue
     whole_comparison = tool.name == 'compare_periods' and not expected['dimensions'] and not expected['metric_formulas']
@@ -125,8 +128,6 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     from .runtime import answer_baselines, snapshot_for_turn
     host = snapshot_for_turn(loop).as_dict()
     baselines = answer_baselines(loop)
-    owner_receipts = {r['id']: r for r in state.tool_receipts if r['tool_name'] == tool.name
-                      and r.get('request_requirement_id') == owner}
     current = {}
     for claim in host['claims']:
         if claim.get('target', {}).get('completion_gap'):
@@ -135,17 +136,41 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
             current[claim['id']] = claim
         elif whole_comparison and _covers_whole_comparison(claim, host['claims'], owner_receipts, expected, parameters):
             current[claim['id']] = claim
-    completed = completed_requirement_ids(host, frame.request_id, baselines)
+    completed = {r['id']: r['inherited_answer']['answer_ref']['answer_id'] for r in host['requirements']
+                 if r.get('inherited_answer')}
     partial = {r['id']: r['prior_delivery'] for r in host['requirements'] if r.get('prior_delivery')}
     for baseline in baselines:
+        answer_id = baseline['answer_id']
         for row in baseline['published_products']:
             claim = current.get(row['ref']) if row['kind'] == 'claim' else None
-            if (claim is not None and owner in row.get('requirement_ids', [])
-                    and row.get('product_sha256') == digest(encode(claim))
-                    and (owner in completed or row['ref'] in partial.get(owner, {}).get('products', {}).get('claim', []))):
-                raise ContractError('calculation_already_delivered',
-                    '相同来源、版本及参数的计算已交付在本次可读取的原答。请保留旧结果，只继续真正未决的义务。',
-                    fault_scope='call', recoverability='correct_proposal')
+            if claim is None or row.get('product_sha256') != digest(encode(claim)):
+                continue
+            for rid in sorted(members.intersection(row.get('requirement_ids', ()))):
+                carried = partial.get(rid, {})
+                if (completed.get(rid) == answer_id or carried.get('answer_id') == answer_id
+                        and row['ref'] in carried['products']['claim']):
+                    raise ContractError('calculation_already_delivered',
+                        '相同来源、版本及参数的计算已交付在本次可读取的原答。请保留旧结果，只继续真正未决的义务。',
+                        path=['prior_delivery', answer_id, rid, row['ref']],
+                        fault_scope='call', recoverability='correct_proposal')
+
+
+def repeated_calculation_readback(messages):
+    """Current host refusal paths, to be requalified against the final snapshot."""
+    selected = set()
+    for message in reversed(messages):
+        if message.get('role') == 'user' and message.get('request_id'):
+            return {message['request_id']: selected} if selected else {}
+        if message.get('role') != 'tool':
+            continue
+        issue = message.get('tool_issue')
+        if not isinstance(issue, dict) or issue.get('code') != 'calculation_already_delivered':
+            continue
+        path = issue.get('path')
+        if (isinstance(path, list) and len(path) == 4
+                and path[0] == 'prior_delivery' and all(isinstance(value, str) for value in path)):
+            selected.add(tuple(path[1:]))
+    return {}
 
 
 def _covers_whole_comparison(claim, claims, receipts, expected, normalize):

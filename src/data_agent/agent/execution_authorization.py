@@ -321,6 +321,24 @@ def _create_execution_authorization_owner():
                 for name, identity in sources.items()}
 
 
+    def _referenced_prior_requests(current, originals, by_request):
+        """Rank exact distinguishing text for bounded context, never select a business."""
+        import re
+
+        def fragments(text):
+            return {word[i:i + 4] for word in re.findall(r'\w{4,}', text.casefold())
+                    for i in range(len(word) - 3)}
+
+        wanted = fragments(current)
+        hits = {rid: wanted.intersection(fragments(text)) for rid, text in originals.items()}
+        owners_by_fragment = {}
+        for rid, matches in hits.items():
+            for match in matches:
+                owners_by_fragment.setdefault(match, set()).add(by_request[rid]['business_requirement_id'])
+        return {rid: sum(len(owners_by_fragment[match]) == 1 for match in matches)
+                for rid, matches in hits.items()}
+
+
     def _prior_business(loop, expanded, root, remaining):
         """Offer verified old business candidates independently of conversational recency."""
         from data_agent.session.history import request_message_owners
@@ -353,7 +371,8 @@ def _create_execution_authorization_owner():
         rows = []
         # Old task originals survive a long interlude. Later exact amendments
         # are offered separately and remain evidence only for the current vote.
-        order = sorted(originals, key=lambda rid: by_request[rid]['id'] not in owners)
+        referenced = _referenced_prior_requests(root['original_text'], originals, by_request)
+        order = sorted(originals, key=lambda rid: (-referenced[rid], by_request[rid]['id'] not in owners))
         for request_id in order:
             item = by_request[request_id]
             row = {'request_id': request_id, 'text': originals[request_id],

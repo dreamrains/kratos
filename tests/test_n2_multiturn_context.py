@@ -122,6 +122,53 @@ def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tm
     (tmp_path / 'actual-sdk.json').write_text(json.dumps(requests, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
+@pytest.mark.parametrize('same_business', [True, False])
+def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine, tmp_path, same_business):
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.test_native_business_contracts import seed
+
+    loop, _ = engine
+    seed(loop)
+    requests = []
+    def publish(original, actions, statistic, select=A):
+        return run(loop, ReturnAuthor(original, actions, ('start_analysis', 'continue_analysis', 'describe_dataset'),
+                                      [], select=select, statistic=statistic), requests, streaming=True)
+
+    publish(A, [('start_analysis', {'datasets': ['orders']}), COUNT], 'rows')
+    published = publish(C, [('continue_analysis', {}), SUM], 'sum')
+    state = loop.context.analysis_state
+    ref = deepcopy(state.accepted_answers[-1])
+    receipts = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
+    assert len(receipts)==2 and receipts[0]['request_requirement_id']!=receipts[1]['request_requirement_id']
+    old_sum, = [c for c in published['source_snapshot']['claims'] if c['target'].get('statistic')=='sum'
+                and any(b['receipt_id']==receipts[1]['id'] for b in c['basis_refs'])]
+    assert old_sum['value']==180 and old_sum['basis_refs'][0]['receipt_id']==receipts[1]['id']
+    assert any(t.get('ref')==old_sum['id'] and t['disposition']=='accepted' and t.get('rendered_text')
+               for t in published['render_trace'])
+    if same_business:
+        text = '沿用已发布的 amount 合计。'
+        answer = publish(text, [('continue_analysis', {}), SUM], 'sum')
+    else:
+        other = '为独立的盘点业务计算 orders 的记录数。'
+        publish(other, [('start_analysis', {'datasets': ['orders']}), COUNT], 'rows')
+        answer = publish('回到独立的盘点业务，计算 amount 合计。',
+                         [('continue_analysis', {}), SUM], 'sum', select=other)
+    results = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset' and r['arguments'].get('sum_columns')]
+    (tmp_path / 'followup-dedup-sdk.json').write_text(json.dumps(
+        {'requests': requests, 'source_answer': published, 'answer': answer, 'sum_receipts': results},
+        ensure_ascii=False), encoding='utf-8')
+    if same_business:
+        assert [r['id'] for r in results]==[receipts[1]['id']]
+        assert any('calculation_already_delivered' in m.get('content', '') for m in loop.messages if m['role']=='tool')
+        readback, = [t for t in answer['render_trace'] if t['kind']=='continuation']
+        assert readback['answer_ref']==ref
+    else:
+        assert len(results)==2 and results[1]['id']!=receipts[1]['id']
+        assert any(c['value']==180 and any(b['receipt_id']==results[1]['id'] for b in c['basis_refs'])
+                   for c in answer['source_snapshot']['claims'])
+    assert read_answer(loop.session_id, ref)==published
+
+
 def test_late_correction_and_full_tool_bytes_survive_compaction_and_cold_load(engine):
     from data_agent.agent.compact import CompactState, compact_history
     from data_agent.session.history import load_canonical_history, read_canonical_prefix, save_session
@@ -242,6 +289,44 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     assert all(row['request_id'] != candidate['request_id'] for row in document['prior_requests'])
     assert new_requests[0] is authorization and new_requests[1]['purpose'] == 'main'
     (tmp_path / 'c14-actual-sdk.json').write_text(json.dumps(new_requests, ensure_ascii=False), encoding='utf-8')
+
+
+def test_c14_prioritizes_named_business_under_shared_history_budget(engine, tmp_path):
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
+    from tests.test_native_business_contracts import seed
+
+    loop, _ = engine
+    seed(loop)
+    requests = []
+    state = loop.context.analysis_state
+    originals = {}
+    for name in '甲乙丙丁戊':
+        original = f'独立业务{name}，请计算 orders 的实际记录数。' + '统一保留本项的记录数、源表和口径。'*70
+        assert 3_300 <= len(original.encode()) <= 4_100
+        run(loop, ReturnAuthor(original, [('start_analysis', {'datasets': ['orders']}), COUNT],
+            ('start_analysis', 'describe_dataset'), [], statistic='rows'), requests, streaming=True)
+        owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==original]
+        originals[name] = (original, owner, deepcopy(state.accepted_answers[-1]))
+    original, owner, reference = originals['丙']
+    question = '回到独立业务丙，按它的原始口径，补算 amount 总额。'
+    offset = len(requests)
+    # The named source is necessary context, even when the independent C14 vote denies calculation.
+    run(loop, ReturnAuthor(question, [('continue_analysis', {})], ('continue_analysis',), [],
+                           select=original), requests, streaming=True)
+    dispatched = requests[offset:]
+    authorization, = [r for r in dispatched if r['purpose']=='execution_authorization']
+    document = json.loads(authorization['messages'][-1]['content'])
+    (tmp_path / 'c14-budget-sdk.json').write_text(json.dumps(dispatched, ensure_ascii=False), encoding='utf-8')
+    assert dispatched[0] is authorization and dispatched[1]['purpose']=='main'
+    assert any(m.get('content')==original for m in dispatched[1]['messages'] if m['role']=='user')
+    candidate = next((r for r in document['prior_business'] if r['business_id']==owner['id']), None)
+    assert candidate is not None, [r['text'][:15] for r in document['prior_business']]
+    assert candidate['request_id']==owner['source_message_ref'] and candidate['text']==original
+    assert candidate['answer_ref']['answer_id']==reference['answer_id'] and candidate['answer_ref']['sha256']==reference['sha256']
+    assert sum(len(encode(row).encode()) for row in document['prior_business']) + sum(
+        len(row['text'].encode()) for row in document.get('prior_requests', [])) <= AUXILIARY_HISTORY_BYTES
+    assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==5
 
 
 def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_path):

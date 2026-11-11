@@ -354,7 +354,7 @@ def _single_business_upload(loop, amount, filename):
     return ticket
 
 
-def _single_business_publish(loop, ticket, amount, *, initial=False, user=None):
+def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, complete=True, pending_history=False):
     from data_agent.agent.publication.runtime import read_answer
     actions = [('load_data' if initial else 'reload_data',
                 {'source': 'upload:' + ticket.upload_id, 'name': 'm06_promo'})]
@@ -364,6 +364,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None):
     permitted = ('tool_search', 'load_data', 'start_analysis', 'describe_dataset') if initial else (
         'tool_search', 'reload_data', 'replace_current_analysis_source', 'describe_dataset')
     model = _NativeProductModel('', None, None, None, [], actions, expected_root_kind='result',
+        expected_result_available=None if complete else False,
         terminal_content=[], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
         authorization_permissions=permitted)
     loop.client = loop.auxiliary_llm_client = model
@@ -385,8 +386,10 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None):
                and r['id'] == roots[0]['id'] and r['source_turn'] == current_message['request_id']]
     assert len(current) == 1 and current[0]['text'] == user
     outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id'] == roots[0]['id']]
-    assert outcome['status'] == 'answered'
-    assert not any(issue['code'] == 'business_effect_missing' for issue in answer['issues'])
+    assert outcome['status'] == ('answered' if complete else 'partial')
+    assert not any(issue['code'] == 'business_effect_missing'
+                   and (not pending_history or roots[0]['id'] in issue['requirement_ids'])
+                   for issue in answer['issues'])
     published = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim'
                  and t['disposition'] == 'accepted' and roots[0]['id'] in t['requirement_ids']}
     sums = [c for c in answer['source_snapshot']['claims'] if c['id'] in published
@@ -399,6 +402,48 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None):
     assert len(model.authorization_requests) == 1
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
     return reference, answer
+
+
+@pytest.mark.parametrize('complete', [True, False])
+def test_ordinary_followup_keeps_exact_history_after_three_real_uploads(engine, tmp_path, complete):
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.test_n2_multiturn_context import ReturnAuthor, run
+
+    loop, cfg = engine
+    saved = {}
+    first_request = '请将本轮附件加载为 m06_promo，并报告 amount 原合计。'
+    for version, value, user in (
+            (1, 100, first_request),
+            (2, 200, '本轮第二版附件是同一业务的新版，请继续报告原合计。'),
+            (3, 300, '本轮第三版附件是同一业务的新版，请继续报告原合计。')):
+        ticket = _single_business_upload(loop, value, f'version-{version}.csv')
+        ref, answer = _single_business_publish(loop, ticket, value, initial=version == 1, user=user,
+            complete=complete or version != 2, pending_history=not complete and version == 3)
+        path = cfg.sessions_resolved / loop.session_id / ref['path']
+        saved[version] = (ref, answer, path, path.read_bytes())
+    second = next(r for r in saved[2][1]['source_snapshot']['requirements']
+                  if r['text'].startswith('本轮第二版附件'))
+    third = next(r for r in saved[3][1]['source_snapshot']['requirements']
+                 if r['text'].startswith('本轮第三版附件'))
+    requests = []
+    count = ('describe_dataset', {'name': 'm06_promo', 'record_count': True})
+    answer = run(loop, ReturnAuthor('沿用当前三版数据，请补充记录数。', [('continue_analysis', {}), count],
+        ('continue_analysis', 'describe_dataset'), [], select=first_request, statistic='rows'),
+        requests, streaming=True)
+    (tmp_path / 'source-followup.json').write_text(json.dumps({'answer': answer, 'requests': requests},
+        ensure_ascii=False), encoding='utf-8')
+    outcomes = {r['requirement_id']: r['status'] for r in answer['requirement_outcomes']}
+    assert (second['id'] in outcomes) == (not complete), outcomes
+    assert outcomes.get(third['id'], 'answered') == 'answered'
+    if not complete:
+        assert outcomes[second['id']] != 'answered'
+    assert not any(issue['code']=='business_effect_missing' and
+                   (second['id'] in issue['requirement_ids'] if complete else third['id'] in issue['requirement_ids'])
+                   for issue in answer['issues'])
+    assert any(c['target'].get('statistic') == 'rows' and c['value'] == 1
+               for c in answer['source_snapshot']['claims'])
+    for ref, original, path, raw in saved.values():
+        assert read_answer(loop.session_id, ref) == original and path.read_bytes() == raw
 
 
 def _single_business_probe(loop, ticket):

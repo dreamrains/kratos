@@ -828,25 +828,25 @@ def _legacy_hypothesis_pending(loop, requirements, gaps, history):
 
 
 def _completed_source_change_requests(root, state, projected, get_origins):
-    """Keep already fulfilled same-slot transitions in their own accepted answers."""
-    transition = (root or {}).get('business_request', {})
-    if transition.get('action') != 'replace_current_analysis_source':
+    """Keep proved, superseded transitions in their own accepted answers."""
+    from .requirements import selected_business_owners
+    owners = selected_business_owners(state, [root['id']]) if root else {}
+    if not owners:
         return set()
-    owner_id = root.get('business_requirement_id')
-    if owner_id != transition.get('owner_id'):
-        return set()
-    owner = next(r for r in state.answer_requirements if r['id'] == owner_id)
-    changes = {c['source_message_ref']: c for c in owner.get('business_changes', [])
-               if c.get('operation') == 'replace_source'
-               and c.get('data') == c.get('replacement') and c.get('reload_receipt_id')}
+    owner_id, owner = next(iter(owners.items()))
+    replacements = [c for c in owner.get('business_changes', []) if c.get('operation') == 'replace_source']
+    latest = {c['data']: c['source_message_ref'] for c in replacements}
+    changes = {c['source_message_ref']: c for c in replacements
+               if c['data'] == c['replacement'] and c.get('reload_receipt_id')
+               and c['source_message_ref'] != latest[c['data']]}
     current_id = root['source_message_ref']
-    if current_id not in changes:
-        return set()
     older = {r['source_turn']: r for r in projected if r.get('request_root') and not r['withdrawn']
              and r['source_turn'] != current_id and r['source_turn'] in changes}
     if not older:
         return set()
     closed = set()
+    duty_fields = ('text', 'source_request', 'business_request', 'required_business_effects',
+                   'necessary_scope', 'required_delivery_contracts', 'required_delivery_refs')
     for origin in get_origins():
         original = older.get(origin.request_id)
         if original is None or origin.business_id != owner_id:
@@ -854,14 +854,14 @@ def _completed_source_change_requests(root, state, projected, get_origins):
         answer = origin.answer
         snapshot = answer['source_snapshot']
         if not any(r['id'] == original['id'] and r['source_turn'] == origin.request_id
-                   and r['text'] == original['text'] and r.get('business_request') == original.get('business_request')
+                   and all(r.get(key) == original.get(key) for key in duty_fields)
                    for r in snapshot['requirements']):
             continue
         if not any(o['requirement_id'] == original['id'] and o['status'] == 'answered'
                    and o['source_turn'] == origin.request_id for o in answer['requirement_outcomes']):
             continue
         identity = {'business_requirement_id': owner_id, 'change_sha256': digest(encode(changes[origin.request_id]))}
-        if any(e.get('action') == transition['action'] and e.get('object', {}).get('identity') == identity
+        if any(e.get('action') == 'replace_current_analysis_source' and e.get('object', {}).get('identity') == identity
                and e.get('details', {}).get('source_message_ref') == origin.request_id for e in snapshot['effects']):
             closed.add(original['id'])
     return closed
@@ -1884,9 +1884,11 @@ def _publish(loop,raw):
     cache=getattr(loop,"_publication_service",None)
     if cache is None or cache.snapshot.digest!=snapshot.digest:
         # One audit budget belongs to this turn even if a late snapshot changed.
+        from .continuation_view import repeated_calculation_readback
         used=getattr(loop,"_publication_audit_used",False)
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
-            rule_context=getattr(loop,"_publication_rule_context",{}), prior_context=_review_context(loop))
+            rule_context=getattr(loop,"_publication_rule_context",{}), prior_context=_review_context(loop),
+            calculation_readbacks=repeated_calculation_readback(loop.messages))
         loop._publication_service=cache
     with _publication_phase(loop, 'service_publish', inclusive=True):
         answer=cache.publish(raw)
