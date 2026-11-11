@@ -157,10 +157,12 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
 
 def repeated_calculation_readback(messages):
     """Current host refusal paths, to be requalified against the final snapshot."""
+    from data_agent.session.history import message_request_id
+
     selected = set()
     for message in reversed(messages):
-        if message.get('role') == 'user' and message.get('request_id'):
-            return {message['request_id']: selected} if selected else {}
+        if request_id := message_request_id(message):
+            return {request_id: selected} if selected else {}
         if message.get('role') != 'tool':
             continue
         issue = message.get('tool_issue')

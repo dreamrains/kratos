@@ -335,7 +335,40 @@ def _create_execution_authorization_owner():
         for rid, matches in hits.items():
             for match in matches:
                 owners_by_fragment.setdefault(match, set()).add(by_request[rid]['business_requirement_id'])
-        return {rid: sum(len(owners_by_fragment[match]) == 1 for match in matches)
+        # Parallel business titles can have short distinguishing labels.
+        # Derive them from verified peer originals, not arbitrary one-character
+        # overlaps in request prose. A shared label supplies no priority.
+        titles = {}
+        labels = {}
+        for rid, original in originals.items():
+            item = by_request[rid]
+            if item['id'] != item['business_requirement_id']:
+                continue
+            title = re.split(r'[,，。.!！？?;；:：\n]', original.casefold(), maxsplit=1)[0].strip()
+            if len(title) >= 3 and title.isalnum():
+                titles[rid] = title
+                labels.setdefault(title[-1], set()).add(item['id'])
+        stems = {}
+        for title in titles.values():
+            stems.setdefault(title[:-1], set()).add(title[-1])
+
+        current = current.casefold()
+
+        def reference_priority(rid):
+            title = titles.get(rid, '')
+            if not title or len(stems[title[:-1]]) < 2:
+                return 0
+            if title in current:
+                return 2
+            label = title[-1]
+            if len(labels[label]) != 1:
+                return 0
+            if label.isascii():
+                return int(bool(re.search(r'(?<![a-z0-9_])' + re.escape(label) + r'(?![a-z0-9_])', current)))
+            return int(label in current)
+
+        return {rid: (reference_priority(rid),
+                      sum(len(owners_by_fragment[match]) == 1 for match in matches))
                 for rid, matches in hits.items()}
 
 
@@ -372,7 +405,11 @@ def _create_execution_authorization_owner():
         # Old task originals survive a long interlude. Later exact amendments
         # are offered separately and remain evidence only for the current vote.
         referenced = _referenced_prior_requests(root['original_text'], originals, by_request)
-        order = sorted(originals, key=lambda rid: (-referenced[rid], by_request[rid]['id'] not in owners))
+        def priority(rid):
+            title, overlap = referenced[rid]
+            return -title, -overlap, by_request[rid]['id'] not in owners
+
+        order = sorted(originals, key=priority)
         for request_id in order:
             item = by_request[request_id]
             row = {'request_id': request_id, 'text': originals[request_id],

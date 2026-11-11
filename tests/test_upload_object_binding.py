@@ -354,15 +354,17 @@ def _single_business_upload(loop, amount, filename):
     return ticket
 
 
-def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, complete=True, pending_history=False):
+def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, complete=True, pending_history=False,
+                             alias='m06_promo', previous_alias='m06_promo'):
     from data_agent.agent.publication.runtime import read_answer
-    actions = [('load_data' if initial else 'reload_data',
-                {'source': 'upload:' + ticket.upload_id, 'name': 'm06_promo'})]
-    actions += ([('start_analysis', {'datasets': ['m06_promo']})] if initial else
-                [('replace_current_analysis_source', {'data': 'm06_promo', 'replacement': 'm06_promo'})])
-    actions.append(('describe_dataset', {'name': 'm06_promo', 'record_count': True, 'sum_columns': ['amount']}))
-    permitted = ('tool_search', 'load_data', 'start_analysis', 'describe_dataset') if initial else (
-        'tool_search', 'reload_data', 'replace_current_analysis_source', 'describe_dataset')
+    input_tool = 'load_data' if initial or previous_alias != alias else 'reload_data'
+    actions = [(input_tool, {'source': 'upload:' + ticket.upload_id, 'name': alias})]
+    if initial:
+        actions.append(('start_analysis', {'datasets': [alias]}))
+    else:
+        actions.append(('replace_current_analysis_source', {'data': previous_alias, 'replacement': alias}))
+    actions.append(('describe_dataset', {'name': alias, 'record_count': True, 'sum_columns': ['amount']}))
+    permitted = ('tool_search', *(name for name, _ in actions))
     model = _NativeProductModel('', None, None, None, [], actions, expected_root_kind='result',
         expected_result_available=None if complete else False,
         terminal_content=[], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
@@ -396,7 +398,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
             and c['target'].get('tool') == 'describe_dataset' and c['target'].get('statistic') == 'sum']
     assert sums and all(c['value'] == amount for c in sums)
     actual = next(r for r in reversed(loop.context.analysis_state.tool_receipts)
-                  if r['tool_name'] == 'describe_dataset' and r['arguments'].get('name') == 'm06_promo'
+                  if r['tool_name'] == 'describe_dataset' and r['arguments'].get('name') == alias
                   and r.get('request_requirement_id') == roots[0]['id'])
     assert any(b['receipt_id'] == actual['id'] for c in sums for b in c['basis_refs'])
     assert len(model.authorization_requests) == 1
@@ -444,6 +446,41 @@ def test_ordinary_followup_keeps_exact_history_after_three_real_uploads(engine, 
                for c in answer['source_snapshot']['claims'])
     for ref, original, path, raw in saved.values():
         assert read_answer(loop.session_id, ref) == original and path.read_bytes() == raw
+
+
+
+@pytest.mark.parametrize('complete', [True, False], ids=['delivered', 'unresolved'])
+def test_mixed_source_lineage_keeps_only_unresolved_history(engine, tmp_path, complete):
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.test_n2_multiturn_context import ReturnAuthor, run
+
+    loop, _ = engine
+    first = '请将本轮附件加载为 m06_promo，并报告 amount 原合计。'
+    second = '请把本轮附件载入 orders_v2，并将 m06_promo 业务改用这个新对象，报告 amount 合计。'
+    third = '本轮附件是同一业务的新版，请回载到 orders_v2，继续报告 amount 原合计。'
+    _single_business_publish(loop, _single_business_upload(loop, 100, 'mixed-one.csv'),
+                             100, user=first, initial=True)
+    old_ref, old_answer = _single_business_publish(loop, _single_business_upload(loop, 200, 'mixed-two.csv'),
+        200, user=second, alias='orders_v2', complete=complete)
+    old_root, = [r for r in old_answer['source_snapshot']['requirements'] if r['text'] == second]
+    _, new_answer = _single_business_publish(loop, _single_business_upload(loop, 300, 'mixed-three.csv'),
+        300, user=third, alias='orders_v2', previous_alias='orders_v2', pending_history=True)
+    question = '沿用当前三版数据，请补充记录数。'
+    requests = []
+    followup = run(loop, ReturnAuthor(question, [('continue_analysis', {}),
+        ('describe_dataset', {'name': 'orders_v2', 'record_count': True})],
+        ('continue_analysis', 'describe_dataset'), [], select=first, statistic='rows'),
+        requests, streaming=True)
+    (tmp_path / 'mixed-source-lineage.json').write_text(json.dumps({
+        'requests': requests, 'previous': old_answer, 'latest': new_answer, 'followup': followup},
+        ensure_ascii=False), encoding='utf-8')
+    for answer in (new_answer, followup):
+        outcomes = {r['requirement_id']: r['status'] for r in answer['requirement_outcomes']}
+        assert outcomes.get(old_root['id']) == (None if complete else 'partial'), outcomes
+        missing_effect = any(issue['code'] == 'business_effect_missing' and old_root['id'] in issue['requirement_ids']
+                             for issue in answer['issues'])
+        assert missing_effect is not complete
+    assert read_answer(loop.session_id, old_ref) == old_answer
 
 
 def _single_business_probe(loop, ticket):

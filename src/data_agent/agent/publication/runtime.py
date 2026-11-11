@@ -835,10 +835,19 @@ def _completed_source_change_requests(root, state, projected, get_origins):
         return set()
     owner_id, owner = next(iter(owners.items()))
     replacements = [c for c in owner.get('business_changes', []) if c.get('operation') == 'replace_source']
-    latest = {c['data']: c['source_message_ref'] for c in replacements}
-    changes = {c['source_message_ref']: c for c in replacements
-               if c['data'] == c['replacement'] and c.get('reload_receipt_id')
-               and c['source_message_ref'] != latest[c['data']]}
+    consumed = set()
+    superseded, active_requests = {}, set()
+    for change in reversed(replacements):
+        # A later operation must consume the exact object this transition
+        # produced. An alias can be reused for a different object.
+        request_id = change['source_message_ref']
+        output = (change['replacement'], encode(change['new_identity']))
+        if output in consumed:
+            superseded.setdefault(request_id, []).append(change)
+        else:
+            active_requests.add(request_id)
+        consumed.add((change['data'], encode(change['old_identity'])))
+    changes = {rid: rows for rid, rows in superseded.items() if rid not in active_requests}
     current_id = root['source_message_ref']
     older = {r['source_turn']: r for r in projected if r.get('request_root') and not r['withdrawn']
              and r['source_turn'] != current_id and r['source_turn'] in changes}
@@ -860,9 +869,11 @@ def _completed_source_change_requests(root, state, projected, get_origins):
         if not any(o['requirement_id'] == original['id'] and o['status'] == 'answered'
                    and o['source_turn'] == origin.request_id for o in answer['requirement_outcomes']):
             continue
-        identity = {'business_requirement_id': owner_id, 'change_sha256': digest(encode(changes[origin.request_id]))}
-        if any(e.get('action') == 'replace_current_analysis_source' and e.get('object', {}).get('identity') == identity
-               and e.get('details', {}).get('source_message_ref') == origin.request_id for e in snapshot['effects']):
+        proved = {e['object']['identity'].get('change_sha256') for e in snapshot['effects']
+                  if e.get('action') == 'replace_current_analysis_source'
+                  and e.get('object', {}).get('identity', {}).get('business_requirement_id') == owner_id
+                  and e.get('details', {}).get('source_message_ref') == origin.request_id}
+        if all(digest(encode(change)) in proved for change in changes[origin.request_id]):
             closed.add(original['id'])
     return closed
 

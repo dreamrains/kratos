@@ -259,6 +259,52 @@ def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous)
     (tmp_path / 'c05-actual-sdk.json').write_text(json.dumps(requests[offset:], ensure_ascii=False), encoding='utf-8')
 
 
+
+@pytest.mark.parametrize('interlude', [False, True], ids=['direct', 'after-knowledge'])
+def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, interlude):
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.test_native_business_contracts import seed
+
+    loop, _ = engine
+    seed(loop)
+    requests = []
+    state = loop.context.analysis_state
+    start = ('start_analysis', {'datasets': ['orders']})
+    for original, actions, statistic in (
+            (A, [start, COUNT], 'rows'), (C, [('continue_analysis', {}), SUM], 'sum'),
+            (AMOUNT, [start, COUNT], 'rows')):
+        run(loop, ReturnAuthor(original, actions, ('start_analysis', 'continue_analysis', 'describe_dataset'),
+            [], statistic=statistic), requests, streaming=True)
+    count_ref, sum_ref, _ = deepcopy(state.accepted_answers)
+    owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text'] == A]
+    follow = '沿用这个业务已经发布的 amount 合计。'
+    author = ReturnAuthor(follow, [('continue_analysis', {}), SUM],
+                          ('tool_search', 'continue_analysis', 'describe_dataset'), [], select=None, statistic='sum')
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    card, = [e for e in loop.stream_turn(follow) if e['type'] == 'suspended']
+    assert {option['label'] for option in card['options']} == {A, AMOUNT}
+    if interlude:
+        run(loop, ReturnAuthor(B, [], 'none', [{'purpose': 'knowledge', 'text': '右偏分布的尾部向较大的取值延伸。'}]), requests, streaming=True)
+    offset = len(requests)
+    author.actions.insert(0, ('continue_analysis', {}))
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    events = list(loop.resume_turn_streaming(card['confirmation_id'], owner['id'],
+                  expected_version=card['version'], idempotency_key='read-exact-sum'))
+    assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    audit, = [r for r in requests[offset:] if r['purpose'] == 'publication_review']
+    delivery, = json.loads(audit['messages'][-1]['content'])['historical_delivery']
+    links = [row['answer_ref'] for row in answer['render_trace'] if row['kind'] == 'continuation']
+    (tmp_path / 'confirmed-readback.json').write_text(json.dumps({
+        'card': card, 'requests': requests, 'expected': sum_ref, 'answer': answer},
+        ensure_ascii=False), encoding='utf-8')
+    assert not [r for r in requests[offset:] if r['purpose'] == 'execution_authorization']
+    assert len([r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'
+                and r['arguments'].get('sum_columns')]) == 1
+    assert delivery['answer_id'] == sum_ref['answer_id'] != count_ref['answer_id']
+    assert links == [sum_ref]
+
+
 def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(engine, tmp_path):
     from tests.test_native_business_contracts import seed
 
@@ -292,6 +338,14 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
 
 
 def test_c14_prioritizes_named_business_under_shared_history_budget(engine, tmp_path):
+    _c14_shared_budget(engine, tmp_path, '回到独立业务丙，按它的原始口径，补算 amount 总额。')
+
+
+def test_c14_prioritizes_short_title_reference_under_shared_history_budget(engine, tmp_path):
+    _c14_shared_budget(engine, tmp_path, '丙那项，再补算 amount 总额。')
+
+
+def _c14_shared_budget(engine, tmp_path, question):
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
     from tests.test_native_business_contracts import seed
@@ -309,7 +363,6 @@ def test_c14_prioritizes_named_business_under_shared_history_budget(engine, tmp_
         owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==original]
         originals[name] = (original, owner, deepcopy(state.accepted_answers[-1]))
     original, owner, reference = originals['丙']
-    question = '回到独立业务丙，按它的原始口径，补算 amount 总额。'
     offset = len(requests)
     # The named source is necessary context, even when the independent C14 vote denies calculation.
     run(loop, ReturnAuthor(question, [('continue_analysis', {})], ('continue_analysis',), [],
