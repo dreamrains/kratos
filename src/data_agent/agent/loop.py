@@ -2444,7 +2444,7 @@ class AgentLoop:
             with self.__context_operation("use"):
                 binding_current = confirmation_binding_is_current(
                     record, context=self.context, scope=self.__context_operation("refresh"),
-                    request_id=getattr(self,"_publication_turn_id",None))
+                    request_id=getattr(self,"_publication_turn_id",None), explicit_resume=True)
             if not binding_current:
                 service.expire(self.session_id, confirmation_id, record.version,
                     "confirmation_host_binding_changed: 原需求、相关对象版本或原权限已变化，未应用用户回答。")

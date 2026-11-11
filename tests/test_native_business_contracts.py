@@ -655,13 +655,27 @@ def test_operation_support_cannot_borrow_complete_auxiliary_effect(engine,route,
 
 
 @pytest.mark.parametrize('route',['sync','stream'])
-@pytest.mark.parametrize('selection',['new_business','continue','new_question'])
+@pytest.mark.parametrize('selection', ['new_business', 'continue', 'new_question',
+    'new_business_other_source', 'new_business_source_changed'])
 def test_pending_confirmation_is_owned_by_selected_original_business(engine,monkeypatch,tmp_path,route,selection):
     from data_agent.agent.loop import SuspendedForConfirmation
     from data_agent.agent import loop as module
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.web.app import create_app
     loop,cfg=engine;seed(loop);monkeypatch.setattr(module,'_interaction_mode','web')
+    disjoint = selection in {'new_business_other_source', 'new_business_source_changed'}
+    other_name = 'other_orders' if disjoint else 'orders'
+    if disjoint:
+        from data_agent.tools.data_io import _record_trust_workflow
+
+        other = loop.context.workspace.get('orders').copy()
+        other['amount'] *= 2
+        loop.context.workspace.add(other_name, other)
+        loop.context.workspace.persist_dataset(loop.session_id, other_name)
+        loop.context.workspace.save_meta(loop.session_id)
+        _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
+            dataset=other_name, df=other, applied=[], needs_confirm=[], quality={},
+            interpretation_data={}, detail_path='')
     original_text = '分析orders的amount变化，窗口由我选择。'
     reasoning = '  exact A reasoning before the card\nΩ  '
 
@@ -677,6 +691,8 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
     def turn(text,actions,proposal=None):
         model=InterludeAuthor(actions,root_kind='result',batch_actions=True)
         model.content=text
+        if disjoint and text != original_text:
+            model.dataset = other_name
         model.necessary_scope_proposal=deepcopy(proposal)
         from data_agent.tools.registry import registry
         for name,arguments in model.actions:assert not registry.get(name).argument_errors(arguments)
@@ -701,9 +717,10 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         actions=[('continue_analysis',{}),('compare_periods',{'name':'orders','date_col':'day','metrics':'amount',
             'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})]
         text='继续原业务的amount比较。'
-    elif selection=='new_business':
-        actions=[('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})]
-        text='新建独立业务，仅报告orders真实记录数。'
+    elif selection.startswith('new_business'):
+        actions=[('start_analysis',{'datasets':[other_name]}),
+                 ('describe_dataset',{'name':other_name,'record_count':True,'sum_columns':[]})]
+        text=f'新建独立业务，仅报告{other_name}真实记录数。'
     else:
         actions=[('start_analysis',{'datasets':['orders']}),('ask_user_question',{
             'question':'新业务计算记录数还是amount合计？','options':[{'label':'记录数','value':'rows'},{'label':'amount合计','value':'amount_sum'}],
@@ -723,7 +740,7 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         assert is_suspended(result) and state.active_business_requirement_id==old_owner
         assert not any(r['tool_name']=='compare_periods' for r in state.tool_receipts)
         expected=old.confirmation_id
-    elif selection=='new_business':
+    elif selection.startswith('new_business'):
         assert not is_suspended(result) and state.active_business_requirement_id!=old_owner
         assert any(r['tool_name']=='describe_dataset' for r in state.tool_receipts)
         assert loop._accepted_answer['requirement_outcomes'][-1]['status']=='answered'
@@ -749,7 +766,7 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         assert state.active_business_requirement_id==current_business
         assert loop._continuation_tracking()==original_tracking and model.calls==original_calls
         assert service.get(loop.session_id,old.confirmation_id).to_dict()==before
-    if selection == 'new_business':
+    if selection.startswith('new_business'):
         from concurrent.futures import ThreadPoolExecutor
         from types import SimpleNamespace
         from data_agent.agent.compact import CompactState, compact_history
@@ -761,6 +778,25 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
 
         latest, = deepcopy(state.accepted_answers)
         latest_bytes = (cfg.sessions_resolved / loop.session_id / latest['path']).read_bytes()
+        if disjoint:
+            from data_agent.agent.execution_scope import resolve_workspace_scope
+            from data_agent.session.task_manager import task_manager
+
+            scope = resolve_workspace_scope(task_manager, loop.session_id, loop.context.project_name or '')
+            assert scope.phase == 'synthesis' and 'orders' not in scope.allowed_datasets
+            authorization = next(r['execution_authorization'] for r in state.answer_requirements if r['id'] == old_owner)
+            assert authorization['status'] == 'decided' and 'ask_user_question' in authorization['allowed_contracts']
+            frozen = old.resolution_params['necessary_scope_binding']['objects']['orders']
+            assert loop.context.workspace._publication_persisted_identity_matches('orders', frozen)
+        if selection == 'new_business_source_changed':
+            from data_agent.session.workspace import Workspace
+
+            changed = Workspace()
+            changed.add('orders', other)
+            assert changed.get_data_identity('orders') != frozen
+            assert changed.persist_dataset(loop.session_id, 'orders')
+            changed.save_meta(loop.session_id, ['orders'])
+            assert not loop.context.workspace._publication_persisted_identity_matches('orders', frozen)
         if route == 'stream':
             compacted = compact_history(loop.session_id,
                 SimpleNamespace(chat=lambda **kw: Response(text='Earlier analysis and its unanswered card.')),
@@ -782,6 +818,12 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
                 session_id=loop.session_id)
             args = (old.confirmation_id, 'split6')
             kwargs = {'expected_version': old.version, 'idempotency_key': 'typed-a-after-b'}
+            if selection == 'new_business_source_changed':
+                if route == 'stream':
+                    list(cold.resume_turn_streaming(*args, **kwargs))
+                else:
+                    cold.resume_turn(*args, **kwargs)
+                return cold.context.analysis_state
             if route == 'stream':
                 result = list(cold.resume_turn_streaming(*args, **kwargs))
                 assert any(e['type'] == 'text_delta' for e in result), result
@@ -802,6 +844,13 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         with ThreadPoolExecutor(max_workers=1) as executor:
             restored = executor.submit(cold_resume).result()
         actual = service.get(loop.session_id, old.confirmation_id)
+        if selection == 'new_business_source_changed':
+            assert actual.status == ConfirmationStatus.EXPIRED and actual.response is None and not actual.response_id
+            assert not requests
+            assert not any(r['tool_name'] == 'compare_periods' for r in restored.tool_receipts)
+            assert restored.accepted_answers == [latest]
+            assert (cfg.sessions_resolved / loop.session_id / latest['path']).read_bytes() == latest_bytes
+            return
         assert actual.status == ConfirmationStatus.RESOLVED and actual.response_id == 'typed-a-after-b'
         assert actual.version > old.version and actual.response == 'split6'
         assert [r['tool_name'] for r in restored.tool_receipts].count('compare_periods') == 1

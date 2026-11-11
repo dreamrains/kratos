@@ -1221,7 +1221,44 @@ def _confirmation_binding_version(binding):
                        sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def confirmation_binding_is_current(record, *, context, scope, request_id=None):
+def _can_record_suspended_scope(record, context, request_id, payload, frozen):
+    """Recheck the original typed question and owned snapshot for a record-only resume."""
+    from types import SimpleNamespace
+    from data_agent.agent.execution_authorization import require_tool_permission
+    from data_agent.agent.publication.contracts import strict_loads
+    from data_agent.agent.publication.turns import current_request_root
+    from data_agent.session.history import load_canonical_history, request_message_owners
+    from data_agent.session.public_messages import _expanded_public_history
+
+    prepared = record.continuation_context
+    original_id = payload['request_source']['source_message_ref']
+    if (record.resolution_action != 'record_confirmation_answer'
+            or request_id != prepared.get('turn_id') or original_id != prepared.get('request_id')
+            or frozen.get('session_id') != context.session_id
+            or frozen.get('project_name') != (context.project_name or '')):
+        return False
+    history = load_canonical_history(context.session_id)
+    root = current_request_root(context.analysis_state, history.messages)
+    if (root is None or root['source_message_ref'] != original_id
+            or root['id'] not in prepared.get('requirement_ids', ())
+            or root.get('execution_authorization', {}).get('status') != 'decided'):
+        return False
+    expanded = _expanded_public_history(history.messages, context.session_id, strict=True)
+    calls = [call['function'] for owner, message in request_message_owners(expanded)
+             if owner == original_id and message.get('role') == 'assistant'
+             for call in message.get('tool_calls', []) if call.get('id') == record.turn_id]
+    if len(calls) != 1 or calls[0].get('name') != 'ask_user_question':
+        return False
+    arguments = strict_loads(calls[0]['arguments'])
+    if not isinstance(arguments, dict) or not arguments.get('necessary_scope'):
+        return False
+    require_tool_permission(SimpleNamespace(session_id=context.session_id, context=context),
+                            'ask_user_question', arguments)
+    return all(context.workspace._publication_persisted_identity_matches(name, identity)
+               for name, identity in frozen['objects'].items())
+
+
+def confirmation_binding_is_current(record, *, context, scope, request_id=None, explicit_resume=False):
     if record.source=='host_necessary_scope_amendment.v1':
         return scope_amendment_is_current(record,context=context,scope=scope)
     if record.source == 'host_upload_object_binding.v1':
@@ -1271,8 +1308,14 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None):
                 _validate_metadata_scope_authority(authority,payload,frozen['objects'])
                 authority={**authority,'source_receipts':{n:v for n,v in authority['source_receipts'].items() if n in names}}
                 relevant_frozen['metadata_authority']=authority
+            record_only_resume = (explicit_resume and durable is not None
+                and status == ConfirmationStatus.SUSPENDED and authority is None
+                and scope is not None and scope.phase == 'synthesis'
+                and not names.issubset(scope.allowed_datasets)
+                and _can_record_suspended_scope(record, context, request_id, payload, relevant_frozen))
             binding=necessary_scope_binding(context,scope,payload,choices=choices,
-                metadata_authority=authority,allow_metadata=authority is not None)
+                metadata_authority=authority,allow_metadata=authority is not None,
+                record_only_resume=record_only_resume)
             if (record.session_id!=context.session_id or record.spec_version!=NECESSARY_SCOPE_SPEC
                     or binding is None or necessary_scope_binding_version(binding)!=necessary_scope_binding_version(relevant_frozen)
                     or necessary_scope_binding_version(frozen)!=record.data_version

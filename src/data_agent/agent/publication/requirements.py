@@ -599,7 +599,8 @@ def _validate_metadata_scope_authority(authority, payload, objects):
                 text(value)
 
 
-def necessary_scope_binding(context, scope, payload, *, history=None, current_request=True, choices=None, metadata_authority=None, allow_metadata=True):
+def necessary_scope_binding(context, scope, payload, *, history=None, current_request=True, choices=None,
+                            metadata_authority=None, allow_metadata=True, record_only_resume=False):
     """Freeze original request or selected-business ownership and read proof."""
     from data_agent.session.history import load_canonical_history
     from .turns import current_request_root
@@ -632,7 +633,9 @@ def necessary_scope_binding(context, scope, payload, *, history=None, current_re
     if scope is None or scope.phase == 'error' or not set(names).issubset(expected):return None
     authority = None
     raw_visible = scope.phase == 'legacy' or set(names).issubset(scope.allowed_datasets)
-    if metadata_authority is not None or not raw_visible:
+    # The typed resume validator has already proved the original record-only
+    # action and persisted identities. This leaves the live read scope intact.
+    if metadata_authority is not None or (not raw_visible and not record_only_resume):
         # Only a fresh marked basis may use this explicit metadata alternative.
         # Unmarked old cards must never be upgraded by a new replay/current read.
         if request_owned or not allow_metadata:return None

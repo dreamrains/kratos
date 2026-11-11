@@ -467,8 +467,8 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             return response
 
     follow = CoveredFollowup()
-    # This original bare continuation asks for no newly authored explanation.
-    # Keep the exact-AA readback witness separate from new-prose once-review.
+    # The continuation has no authored prose. The new original still gets
+    # one review against the exact selected historical delivery.
     follow.terminal_content = []
     loop.client = loop.auxiliary_llm_client = follow
     loop.run_turn_structured(matrix['prompts'][1])
@@ -479,9 +479,12 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     assert state.tool_receipts[:len(receipts)] == receipts
     assert [r['tool_name'] for r in state.tool_receipts[len(receipts):]] == ['continue_analysis']
     if chart_purpose=='evidence':
-        assert not follow.audit_requests
+        review, = follow.audit_requests
+        carried, = review['historical_delivery']
+        assert carried['answer_id'] == reference['answer_id']
+        assert sum(review['products'][slot]['kind'] == 'artifact' for slot in carried['products']) == 6
         assert all(not v['claims'] and not v['product_slots'] and not v['reusable_products'] for v in follow.views)
-        assert latest['audit_status']=='not_applicable'
+        assert latest['audit_status']=='reviewed'
         original_reply=next(m['reply_id'] for m in loop.messages if m.get('answer_ref')==reference)
         assert '/?session_id='+loop.session_id+'&reply_id='+original_reply in latest['body']
     else:
