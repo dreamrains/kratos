@@ -30,6 +30,7 @@ INSTRUCTIONS = (
     'claims只是必要辅助证据；unselected_evidence中的事实未发表，不能据目录值给原问完成。'
     '本轮候选current_candidate、适用历史正式交付historical_delivery、未发表辅助证据unselected_evidence分开提供；'
     '历史正式产品按当前有效成员和本轮补交一起核整问；不要把旧partial整体视为完成，也不要把其合法成员当未发表目录。'
+    '历史交付的outcome是当时原义务的状态和缺口，仅供核对本轮是否实质补齐。区分尚未交付和从未计算；辅助证据能反证错误描述，但不能代替实际交付。'
     '仅有准确旧答读回时，按当前原问核旧交付是否足够；若原问需要新增分析或解释而当前未提供，保留缺口。'
     '本轮segments中来自旧答的文字仍是当前候选：旧事实引用或旧semantic_reviewed不证明整句现在适用。'
     '须按本轮实际产品审核其比较关系、完成叙述及交付依赖；图表等依赖失效时不能保留旧完整交付声明。'
@@ -284,9 +285,15 @@ def review_view(request):
     labels = request.get('claim_source_labels', {})
     claims = [_lean_claim(claim, slots[claim['id']], labels.get(claim['id'])) for claim in selected]
     result = {'protocol': PROTOCOL, 'parts': parts, 'claims': claims}
+    context = request.get('answer_context', {})
+    history = context.get('historical_delivery', [])
+    historical_refs = {ref for row in history for refs in row['products'].values() for ref in refs}
     actual = {ref for unit in request.get('_request_units', ())
               for ref in next(p for p in request['parts'] if p['part_id'] == unit['part_id']).get('support_refs', ())
               if ref not in by_id}
+    current_refs = ({p['ref'] for p in context['selected_products']} if 'selected_products' in context
+                    else actual - historical_refs)
+    actual.update(current_refs | historical_refs)
     products = {ref: {'kind': 'claim', 'source': slots[ref]} for ref in actual if ref in slots}
     for kind, key in (('artifact', 'artifacts'), ('effect', 'effects')):
         for product in request.get('answer_context', {}).get(key, ()):
@@ -306,20 +313,18 @@ def review_view(request):
         'dataset':p.get('target',{}).get('dataset'), 'gap':chart_publication_gap(p)}
         for p in request.get('answer_context',{}).get('unpublished_artifacts',()) if chart_publication_gap(p)]
     if unpublished:result['unpublished_artifacts']=unpublished
-    history = request.get('answer_context', {}).get('historical_delivery', [])
-    historical_refs = {(kind, ref) for row in history for kind, refs in row['products'].items() for ref in refs}
     result['historical_delivery'] = [{
         'answer_id': row['answer_id'], 'requirement_id': row['requirement_id'],
         'products': [product_slots[ref] for kind, refs in row['products'].items() for ref in refs
                      if ref in product_slots and products[ref]['kind']==kind],
+        **({'outcome': deepcopy(row['outcome'])} if 'outcome' in row else {}),
         'text': [p['rendered_text'] for p in row.get('text_parts', ())]} for row in history]
     if request.get('prior_context'):
         result['prior_context'] = deepcopy(request['prior_context'])
     result['current_candidate'] = {
         'segments': [slot for slot, part in decision_slots(request).items() if part['kind']=='text'],
-        'products': [product_slots[ref] for ref, p in products.items() if (p['kind'],ref) not in historical_refs]}
+        'products': [product_slots[ref] for ref in products if ref in current_refs]}
     from .renderer import candidate_text
-    context = request.get('answer_context', {})
     result['rendered_candidate'] = candidate_text(context, context['composition_claims']) if 'composition_claims' in context else None
     for slot, part in decision_slots(request).items():
         if part['kind'] == 'request':

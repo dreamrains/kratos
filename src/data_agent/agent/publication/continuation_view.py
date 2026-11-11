@@ -78,6 +78,7 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
                 texts = valid_texts
                 result[rid] = {'answer_id': baseline['answer_id'],
                                'products': {kind: sorted(values) for kind, values in refs.items()},
+                               'outcome': {key: outcome[key] for key in ('status', 'reason')},
                                **({'text_parts': texts} if texts else {})}
     return result
 

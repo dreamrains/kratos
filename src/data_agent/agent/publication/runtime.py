@@ -319,6 +319,11 @@ def _baseline_expected_views(loop, registered_answer_ref):
         declared = {(kind, ref) for kind, ids in previous['products'].items() for ref in ids}
         if not declared <= actual:
             raise ContractError('prior_delivery', '较早原答未实际交付本轮沿用的产品。')
+        if 'outcome' in previous and not any(
+                outcome['requirement_id'] == req['id'] and outcome['source_turn'] == req['source_turn']
+                and previous['outcome'] == {key: outcome[key] for key in ('status', 'reason')}
+                for outcome in origin['requirement_outcomes']):
+            raise ContractError('prior_delivery', '沿用的原义务终态与准确较早原答不符。')
         if any(part not in origin['render_trace'] for part in previous.get('text_parts', ())):
             raise ContractError('prior_delivery', '沿用文字不属于准确较早原答的实际组成。')
         supported.update(declared)

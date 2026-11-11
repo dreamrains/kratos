@@ -267,31 +267,37 @@ def complete_reads(loop, request_id):
 
 def source_context(loop, request_id, canonical_products):
     """Presentation-only operands from deliberately and completely read AA."""
-    from .runtime import read_answer, _baseline_expected_views
+    from .runtime import read_answer, _baseline_expected_views, answer_sources_current
     products = {kind: {} for kind in ('claim', 'artifact', 'effect')}
     catalogs = {}
     selections = []
+    read_paths = set()
     complete = complete_reads(loop, request_id)
     for path, sha, scope, view_sha in sorted(complete):
         refs = [r for r in loop.context.analysis_state.accepted_answers
                 if r['path'] == path and r['sha256'].removeprefix('sha256:') == sha]
         if len(refs) != 1:
+            if scope == 'raw':
+                read_paths.add((path, sha))
             continue  # ordinary files are not answer-source authority
         answer = read_answer(loop.session_id, refs[0])
         view, catalog = build_view(answer, 'turn' if scope == 'raw' else scope)
         if scope != 'raw' and digest(encode(view)) != view_sha:
             raise ContractError('answer_source_changed', '来源视图与完整读取证明不一致。')
+        if not answer_sources_current(loop, answer['source_snapshot']):
+            continue  # The closed read is still historical; it offers no current operands.
         _, expected = _baseline_expected_views(loop, refs[0])
         ids = {row['claim_id'] for row in catalog.values() if row.get('claim_id')}
-        for cid in ids:
-            claim = expected['claim'].get(cid)
-            if claim is None or canonical_products['claim'].get(cid) != claim:
-                raise ContractError('stale_answer_source', '原数量来源、版本或方法资格不能重新核定。')
-            products['claim'][cid] = claim
+        if any(cid not in expected['claim'] or canonical_products['claim'].get(cid) != expected['claim'][cid]
+               for cid in ids):
+            continue  # Qualify the entire read before publishing any of its context.
+        products['claim'].update((cid, expected['claim'][cid]) for cid in ids)
         for ref, operand in catalog.items():
             if ref in catalogs and catalogs[ref] != operand:
                 raise ContractError('answer_source_conflict', '所选原答的同一数量身份发生冲突。')
             catalogs[ref] = operand
         selections.append({'answer_id': answer['answer_id'], 'scope': scope,
                            'answer_ref': refs[0], 'view_sha256': digest(encode(view))})
-    return selections, products, catalogs, {(path, sha) for path, sha, scope, _ in complete if scope == 'raw'}
+        if scope == 'raw':
+            read_paths.add((path, sha))
+    return selections, products, catalogs, read_paths

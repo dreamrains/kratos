@@ -317,8 +317,13 @@ class HostSnapshot:
             fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","response_projection"})
             if 'prior_delivery' in req:
                 prior = req['prior_delivery']
-                fields(prior, {'answer_id', 'products'}, {'text_parts'})
+                fields(prior, {'answer_id', 'products'}, {'text_parts', 'outcome'})
                 text(prior['answer_id'], limit=128)
+                if 'outcome' in prior:
+                    outcome = prior['outcome']
+                    fields(outcome, {'status', 'reason'})
+                    if outcome['status'] not in {'partial', 'answered'} or not isinstance(outcome['reason'], str):
+                        raise ContractError('prior_delivery', '历史交付的原义务终态无效。')
                 fields(prior['products'], {'claim', 'artifact', 'effect'})
                 carried = set()
                 for kind, rows in (('claim', claims), ('artifact', artifacts), ('effect', effects)):
