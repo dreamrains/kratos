@@ -346,7 +346,7 @@ def _create_execution_authorization_owner():
                 originals[request_id] = message['content']
             ref = message.get('answer_ref')
             if ref and registered.get(ref['answer_id']) == ref:
-                answer_refs[request_id] = ref
+                answer_refs[request_id] = (ref, message.get('content'))
 
         if selected and set(originals) != set(by_request):
             raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
@@ -359,12 +359,16 @@ def _create_execution_authorization_owner():
             row = {'request_id': request_id, 'text': originals[request_id],
                    'business_id': item['business_requirement_id'],
                    'necessary_scope': deepcopy(item.get('necessary_scope'))}
-            ref = answer_refs.get(request_id)
-            if ref:
+            prior_answer = answer_refs.get(request_id)
+            if prior_answer:
+                ref, body = prior_answer
                 try:
                     answer = read_answer(loop.session_id, ref)
-                    row['answer_ref'] = {'answer_id': answer['answer_id'],
-                                         'content_sha256': answer['content_sha256'], 'sha256': ref['sha256']}
+                    if answer['body'] == body and any(
+                            req.get('request_root') and req['source_turn'] == request_id
+                            for req in answer['source_snapshot']['requirements']):
+                        row['answer_ref'] = {'answer_id': answer['answer_id'],
+                                             'content_sha256': answer['content_sha256'], 'sha256': ref['sha256']}
                 except (ValueError, OSError, KeyError, TypeError):
                     pass  # An unavailable answer grants no historical basis.
             size = len(encode(row).encode('utf-8'))

@@ -327,7 +327,10 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         follow.terminal_content = []
         loop.client = loop.auxiliary_llm_client = follow
         loop.run_turn_structured('好的，继续。')
-        assert follow.calls == ['continue_analysis'] and not follow.audit_requests
+        assert follow.calls == ['continue_analysis']
+        review_call, = follow.audit_requests
+        history, = review_call['historical_delivery']
+        assert history['answer_id'] == reference['answer_id'] and history['products']
         assert loop.context.analysis_state.tool_receipts[:len(prior)] == prior
         assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts[len(prior):]] == ['continue_analysis']
         assert read_answer(loop.session_id, reference) == answer

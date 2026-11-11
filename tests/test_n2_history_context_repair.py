@@ -143,7 +143,9 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
         loop.run_turn_structured('好的，继续。')
         inherited=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
         assert all(o['status']=='answered' for o in inherited['requirement_outcomes'])
-        assert len(review.wire)==1  # Existing exact readback exemption, no new prose.
+        assert len(review.wire) == 2
+        old_delivery, = review.wire[-1]['historical_delivery']
+        assert old_delivery['answer_id'] == ref['answer_id'] and len(old_delivery['products']) == 6
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     class ContextAuthor(ReceiptAuthor):
         read=False
@@ -177,7 +179,7 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
     new_receipts=loop.context.analysis_state.tool_receipts[len(receipts):]
     assert new_receipts and all(r['tool_name'] in {'read_file','continue_analysis'} for r in new_receipts)
     assert sum(r['tool_name']=='continue_analysis' for r in new_receipts)==1
-    assert len(review.wire)==2
+    assert len(review.wire) == 2 + int(readback)
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])==(history_part=='s18p0')
     assert (prose[history_part] in answer['body'])==(history_part=='s18p0')
     assert (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==before
