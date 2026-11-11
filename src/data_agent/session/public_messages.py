@@ -59,38 +59,47 @@ def assign_reply_ids(messages: list[dict]) -> None:
                 current = None
 
 
-def _expanded_public_history(messages: list[dict], session_id: str, visited=None, *, strict=False) -> list[dict]:
-    """Restore display history, never use the generated context summary as a reply."""
+def _expanded_public_history(messages: list[dict], session_id: str, *, strict=False,
+                             archives: dict[str, bytes] | None = None) -> list[dict]:
+    """Read the canonical prefix chain in order, validating each archive once."""
     from data_agent.session.history import read_canonical_prefix
-    visited = set() if visited is None else visited
-    for index, message in enumerate(messages):
+
+    expanded = []
+    visited = set()
+    stack = [(iter(enumerate(messages)), messages, None)]
+    while stack:
+        entries, segment, inherited = stack[-1]
+        entry = next(entries, None)
+        if entry is None:
+            stack.pop()
+            continue
+        index, message = entry
+        if _is_compaction_ack(segment, index):
+            continue
+        inherited_from = message.get("inherited_from", inherited)
         reference = message.get("canonical_transcript")
         if not reference:
+            if inherited_from and inherited:
+                message = dict(message, inherited_from=inherited_from)
+                if message.get("answer_ref"):
+                    message["inherited_answer_ref"] = dict(message.pop("answer_ref"), session_id=inherited_from)
+                    message.pop("answer_id", None)
+                    message.pop("answer_sha256", None)
+            expanded.append(message)
             continue
         try:
-            identity = (reference["filename"], reference["sha256"])
-            if identity in visited or len(visited) >= 32:
-                raise ValueError("Canonical transcript cycle or budget exceeded")
-            visited.add(identity)
-            archived = read_canonical_prefix(session_id, reference, message)
-            inherited = message.get("inherited_from")
-            if inherited:
-                archived = [dict(item) for item in archived]
-                for item in archived:
-                    item.setdefault("inherited_from", inherited)
-                    if item.get("answer_ref"):
-                        item["inherited_answer_ref"] = dict(item.pop("answer_ref"), session_id=inherited)
-                        for key in ("answer_id", "answer_sha256"):
-                            item.pop(key, None)
-            start = index + 2 if index + 1 < len(messages) and _is_compaction_ack(messages, index + 1) else index + 1
-            recent = messages[start:]
-            return messages[:index] + _expanded_public_history(archived, session_id, visited, strict=strict) + _expanded_public_history(recent, session_id, visited, strict=strict)
+            name = reference["filename"]
+            if name in visited:
+                raise ValueError("Repeated canonical transcript identity")
+            visited.add(name)
+            archived = read_canonical_prefix(session_id, reference, message, archives=archives)
         except (ValueError, OSError, KeyError, TypeError, UnicodeError):
             if strict:
                 raise
-            start = index + 2 if index + 1 < len(messages) and _is_compaction_ack(messages, index + 1) else index + 1
-            return messages[:index] + [{"role": "assistant", "content": "历史归档不可核，原答案暂不可展示。"}] + messages[start:]
-    return messages
+            expanded.append({"role": "assistant", "content": "历史归档不可核，原答案暂不可展示。"})
+        else:
+            stack.append((iter(enumerate(archived)), archived, inherited_from))
+    return expanded
 
 
 def accepted_chart_artifacts(message: dict, session_id: str) -> list[dict]:

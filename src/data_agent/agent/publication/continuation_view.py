@@ -5,15 +5,8 @@ selection; current obligations and deliberately read evidence keep their values.
 Canonical history, workbench products and publication proofs are unchanged.
 """
 from copy import deepcopy
-import re
 
 from .contracts import ContractError, continuation_requirement_identity, digest, encode
-
-
-def bare_continuation(text):
-    """Only a bare acknowledgement/continue can defer unresolved old detail."""
-    return bool(re.fullmatch(r'\s*(?:(?:好(?:的)?|可以|ok(?:ay)?|yes)[，,。.!！\s]*)?'
-                             r'(?:请)?(?:继续|continue)[。.!！\s]*', text, re.I))
 
 
 def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
@@ -90,13 +83,13 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
 
 
 def reject_repeated_calculation(loop, frame, tool, arguments):
-    """A bare continuation does not ask to redo an exact current calculation."""
+    """Reuse an exact delivered product of the explicitly selected business."""
     if tool.name not in {'describe_dataset', 'compare_periods', 'curve_fitting'}:
         return
     from .turns import current_request_root
     state = loop.context.analysis_state
     root = current_request_root(state, loop.messages)
-    if (root is None or not bare_continuation(root['original_text'])
+    if (root is None or root.get('business_request', {}).get('action') != 'continue_analysis'
             or root['source_message_ref'] != frame.request_id):
         return
     owner = root.get('business_requirement_id')

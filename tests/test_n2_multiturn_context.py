@@ -17,35 +17,39 @@ A = '请计算 orders 的实际记录数。'
 B = '换个话题，解释一下什么是右偏分布。'
 C = '回到最初的订单统计，沿用原表，再计算 amount 的总额。'
 REASONING = '  exact Ω\nsecond block  '
+AMOUNT = '请单独计算 orders 的 amount 总额。'
+COUNT = ('describe_dataset', {'name': 'orders', 'record_count': True})
+SUM = ('describe_dataset', {'name': 'orders', 'sum_columns': ['amount']})
 
 
 class ReturnAuthor(_NativeProductModel):
-    def __init__(self, original, actions, permitted, content):
+    def __init__(self, original, actions, permitted, content, *, select=A, statistic=None):
         super().__init__('', None, None, None, [], actions,
                          terminal_content=content, authorization_permissions=permitted)
         self.bind_new_business = False
         self.original = original
+        self.select = select
+        self.statistic = statistic or {A: 'rows', C: 'sum'}.get(original)
 
     def chat(self, messages, system='', tools=None, **kwargs):
         if '</accepted_answer_contract>\n' in system:
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             assert answer_request_text(view) == self.original
-            if self.actions and self.actions[0][0] == 'continue_analysis':
+            if self.select and self.actions and self.actions[0][0] == 'continue_analysis':
                 tasks = view['business_tasks']['tasks']
-                selected, = [task for task in tasks if task['original_text'] == A]
+                selected, = [task for task in tasks if task['original_text'] == self.select]
                 self.actions[0][1]['task_id'] = selected['id']
         result = super().chat(messages, system=system, tools=tools, **kwargs)
         for call in result.tool_calls:
             if call.name == 'describe_dataset':
                 result.reasoning_content = REASONING
-            if call.name == 'submit_answer' and self.original in {A, C}:
-                statistic = 'rows' if self.original == A else 'sum'
+            if call.name == 'submit_answer' and self.statistic:
                 call.arguments['products'] = [slot for slot, row in view['product_slots'].items()
-                                              if row.get('target', {}).get('statistic') == statistic]
+                                              if row.get('target', {}).get('statistic') == self.statistic]
         return result
 
 
-def run(loop, author, requests, *, streaming):
+def fixed_client(author, requests, *, model_id='private/context-test'):
     transport = _sdk_transport(author)
 
     def capture(**kwargs):
@@ -54,9 +58,11 @@ def run(loop, author, requests, *, streaming):
         })})
         return transport(**kwargs)
 
-    client = LLMClient(model_id='private/context-test', max_tokens=65536, transport=capture,
-                       request_policy=ONE_SHOT)
-    loop.client = loop.auxiliary_llm_client = client
+    return LLMClient(model_id=model_id, max_tokens=65536, transport=capture, request_policy=ONE_SHOT)
+
+
+def run(loop, author, requests, *, streaming):
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
     if streaming:
         events = list(loop.stream_turn(author.original))
         assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
@@ -89,13 +95,15 @@ def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tm
     assert [r['source_request'] for r in knowledge['source_snapshot']['requirements']] == [B]
     returned = run(loop, ReturnAuthor(C, [
         ('continue_analysis', {}),
-        ('describe_dataset', {'name': 'orders', 'sum_columns': ['amount']}),
+        COUNT,
+        SUM,
     ], ('continue_analysis', 'describe_dataset'), []), requests, streaming=streaming)
     assert read_answer(loop.session_id, ref) == original
     assert any(c['value'] == 180 and c['target'].get('statistic') == 'sum'
                for c in returned['source_snapshot']['claims'])
     receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
     assert len(receipts) == 2 and receipts[0]['arguments']['record_count']
+    assert any('calculation_already_delivered' in m.get('content', '') for m in loop.messages if m.get('role') == 'tool')
     assert receipts[1]['arguments']['sum_columns'] == ['amount']
 
     main = [r for r in requests if r['purpose'] == 'main']
@@ -152,3 +160,177 @@ def test_late_correction_and_full_tool_bytes_survive_compaction_and_cold_load(en
     assert cold[0]['canonical_transcript'] == marker['canonical_transcript']
     assert cold[-3]['request_id'] == 'corrected' and cold[-3]['content'] == correction
     assert cold[-1]['request_id'] == 'current'
+
+
+@pytest.mark.parametrize('ambiguous', [False, True], ids=['unique-older-result', 'genuine-ambiguity'])
+def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous):
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.test_native_business_contracts import seed
+
+    loop, _ = engine
+    seed(loop)
+    requests = []
+    start = ('start_analysis', {'datasets': ['orders']})
+    for question, action, statistic in [(A, COUNT, 'rows'), (AMOUNT, SUM, 'sum')]:
+        run(loop, ReturnAuthor(question, [start, action],
+            ('start_analysis', 'describe_dataset'), [], statistic=statistic), requests, streaming=True)
+    state = loop.context.analysis_state
+    older, newest = deepcopy(state.accepted_answers)
+    older_answer = read_answer(loop.session_id, older)
+    newest_answer = read_answer(loop.session_id, newest)
+    assert {c['value'] for c in older_answer['source_snapshot']['claims']
+            if c['target'].get('statistic') == 'rows'} == {12}
+    assert {c['value'] for c in newest_answer['source_snapshot']['claims']
+            if c['target'].get('statistic') == 'sum'} == {180}
+    receipts = [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
+
+    follow = '继续那个结果。' if ambiguous else '继续前面的记录数。'
+    author = ReturnAuthor(follow, [('continue_analysis', {})], ('continue_analysis',), [],
+                          select=None if ambiguous else A)
+    offset = len(requests)
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    events = list(loop.stream_turn(follow))
+    assert not [e for e in events if e['type'] == 'error'], events
+    main = next(r for r in requests[offset:] if r['purpose'] == 'main')
+    assert [m['content'] for m in main['messages'] if m['role'] == 'user'] == [A, AMOUNT, follow]
+    assert all(any(m.get('content') == answer['body'] for m in main['messages'])
+               for answer in (older_answer, newest_answer))
+    if ambiguous:
+        card, = [e for e in events if e['type'] == 'suspended']
+        assert {option['label'] for option in card['options']} == {A, AMOUNT}
+        assert state.accepted_answers == [older, newest]
+        assert not [r for r in requests[offset:] if r['purpose'] == 'publication_review']
+    else:
+        assert not [e for e in events if e['type'] == 'suspended']
+        answer = read_answer(loop.session_id, state.accepted_answers[-1])
+        delivery, = [row for row in answer['render_trace'] if row['kind'] == 'continuation']
+        assert delivery['answer_ref'] == older
+        audit, = [r for r in requests[offset:] if r['purpose'] == 'publication_review']
+        audited, = json.loads(audit['messages'][-1]['content'])['historical_delivery']
+        assert audited['answer_id'] == older['answer_id'] and audited['products']
+    assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == receipts
+    (tmp_path / 'c05-actual-sdk.json').write_text(json.dumps(requests[offset:], ensure_ascii=False), encoding='utf-8')
+
+
+def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(engine, tmp_path):
+    from tests.test_native_business_contracts import seed
+
+    loop, _ = engine
+    seed(loop)
+    requests = []
+    run(loop, ReturnAuthor(A, [('start_analysis', {'datasets': ['orders']}), COUNT],
+        ('start_analysis', 'describe_dataset'), []), requests, streaming=True)
+    state = loop.context.analysis_state
+    original, = state.accepted_answers
+    a_root, = [r for r in state.answer_requirements if r.get('request_root')]
+    for i in range(8):
+        question = f'独立概念问答 {i}，什么是右偏分布？'
+        run(loop, ReturnAuthor(question, [], 'none',
+            [{'purpose': 'knowledge', 'text': '右偏分布的右尾较长。'}]), requests, streaming=True)
+    offset = len(requests)
+    run(loop, ReturnAuthor(C, [('continue_analysis', {}), SUM],
+        ('continue_analysis', 'describe_dataset'), []), requests, streaming=True)
+    new_requests = requests[offset:]
+    authorization, = [r for r in new_requests if r['purpose'] == 'execution_authorization']
+    document = json.loads(authorization['messages'][-1]['content'])
+    candidate, = document['prior_business']
+    assert candidate['business_id'] == a_root['id']
+    assert candidate['request_id'] == a_root['source_message_ref'] and candidate['text'] == A
+    assert candidate['answer_ref']['answer_id'] == original['answer_id']
+    assert candidate['answer_ref']['sha256'] == original['sha256']
+    assert len(document['prior_requests']) == 8
+    assert all(row['request_id'] != candidate['request_id'] for row in document['prior_requests'])
+    assert new_requests[0] is authorization and new_requests[1]['purpose'] == 'main'
+    (tmp_path / 'c14-actual-sdk.json').write_text(json.dumps(new_requests, ensure_ascii=False), encoding='utf-8')
+
+
+def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from data_agent.agent.compact import CompactState, compact_history
+    from data_agent.agent.publication.requirements import _source
+    from data_agent.session.history import branch_session, load_canonical_history
+    from data_agent.session.public_messages import public_messages
+    from data_agent.tools.report import _conversation_source
+    from data_agent.web.agent_manager import AgentManager
+
+    loop, _ = engine
+
+    def turn(index):
+        return [{'role': 'user', 'request_id': f'original-{index}', 'content': f'Question {index}.'},
+                {'role': 'assistant', 'content': f'Answer {index}, original words. ' * 40}]
+    client = SimpleNamespace(chat=lambda **kw: Response(text='Earlier context has exact archived originals.'))
+    messages = turn(0)
+    for index in range(1, 35):
+        uncompressed = messages + turn(index)
+        messages = compact_history(loop.session_id, client, uncompressed, CompactState())
+        assert messages is not uncompressed, index
+    loop.messages[:] = messages
+    loop._auto_save()
+    saved = load_canonical_history(loop.session_id)
+    assert _source(saved, 'original-0') == 'Question 0.'
+    assert any(m.get('request_id') == 'original-0' for m in public_messages(saved.messages, loop.session_id))
+    _, source = _conversation_source(loop.session_id, include_charts=False)
+    assert len(source['archives']) == 34
+    branch = branch_session(loop.session_id, 'continued archive history')
+    assert branch['success'], branch
+    child = load_canonical_history(branch['session_id'])
+    inherited = public_messages(child.messages, branch['session_id'])
+    assert any(m.get('content') == 'Question 0.' and m.get('inherited_from') == loop.session_id for m in inherited)
+    requests = []
+    next_input = '新的问题，什么是右偏分布？'
+    author = ReturnAuthor(next_input, [], 'none',
+        [{'purpose': 'knowledge', 'text': '右偏分布的右尾较长。'}])
+    client = fixed_client(author, requests)
+
+    def cold_turn():
+        manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client)
+        cold = manager.get_or_create(session_id=loop.session_id)
+        assert cold.messages[0]['canonical_transcript'] == messages[0]['canonical_transcript']
+        return list(cold.stream_turn(next_input))
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        events = executor.submit(cold_turn).result()
+    assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
+    assert any(e['type'] == 'text_delta' for e in events)
+    assert any(r['purpose'] == 'main' for r in requests)
+    (tmp_path / 'long-archive-actual-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
+
+
+def test_capacity_fallback_carries_unmarked_correction_into_provider_history(engine):
+    from types import SimpleNamespace
+    from data_agent.agent.compact import CompactState, compact_history
+    from data_agent.session.history import read_canonical_prefix
+
+    loop, _ = engine
+    correction = '改用十月作分母。'
+    output = 'exact archived tool data row with context values and provenance\n' * 110_000
+    # One byte-exact source under the existing per-archive limit, with enough
+    # tokens that a summary request cannot fit the configured test endpoint.
+    assert len(output.encode()) < 8_000_000
+    messages = [
+        {'role': 'user', 'request_id': 'original', 'content': '用九月分母。'},
+        {'role': 'assistant', 'content': '', 'tool_calls': [
+            {'id': 'old', 'type': 'function', 'function': {'name': 'read_file', 'arguments': '{}'}}]},
+        {'role': 'tool', 'tool_call_id': 'old', 'content': output},
+        {'role': 'user', 'request_id': 'correction', 'content': correction},
+        {'role': 'assistant', 'content': '已收到。'},
+        {'role': 'user', 'request_id': 'other', 'content': '解释偏度。'},
+        {'role': 'assistant', 'content': '偏度用于描述不对称。'},
+        {'role': 'user', 'request_id': 'last', 'content': '解释方差。'},
+    ]
+    def unexpected(**kw):
+        pytest.fail('The oversized summarizer must not dispatch')
+    from data_agent.config import get_config
+    cfg = get_config()
+    # A known local model budget makes the fallback deterministic.
+    client = SimpleNamespace(model_id=cfg.model_id, max_tokens=128000, chat=unexpected)
+    compacted = compact_history(loop.session_id, client, messages, CompactState())
+    marker = compacted[0]
+    assert '容量不足' in marker['content']
+    exact = read_canonical_prefix(loop.session_id, marker['canonical_transcript'], marker)
+    assert exact[2]['content'] == output and exact[3]['content'] == correction
+    loop.messages[:] = compacted
+    wire = loop._provider_messages()
+    assert any(correction in m.get('content', '') and 'correction' in m['content'] for m in wire)
+    assert [m['content'] for m in wire if m['role'] == 'user'] == ['解释偏度。', '解释方差。']

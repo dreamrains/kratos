@@ -287,37 +287,9 @@ def _summary_acknowledges_execution(summary: str, ledger: list[str]) -> bool:
     return any(name in summary for name in tool_names)
 
 
-def _preserved_identity_and_obligations(messages: list[dict]) -> str:
-    """Carry source identity and explicit user obligations across LLM compaction.
-
-    The deterministic appendix is context only, never evidence for a data
-    claim. It prevents a generated summary from becoming the sole carrier for
-    binding identifiers or hard user constraints.
-    """
-    markers = (
-        "dataset", "version_id", "fingerprint", "source digest", "source_digest",
-        "数据集", "版本", "指纹", "来源摘要", "必须", "不得", "不要", "仅", "must ",
-        "must not", "do not", "never ",
-    )
+def _preserved_references(messages: list[dict]) -> str:
+    """Carry exact publication and tool-output handles across compaction."""
     kept: list[str] = []
-    for message in reversed(messages):
-        if message.get("role") != "user" or message.get('canonical_transcript'):
-            continue
-        content = message.get("content", "")
-        if not isinstance(content, str):
-            continue
-        for line in reversed(content.splitlines()):
-            normalized = line.strip()
-            if normalized and any(marker in normalized.lower() for marker in markers):
-                if normalized not in kept:
-                    kept.append(normalized[:500])
-            if len(kept) >= 12:
-                break
-        if len(kept) >= 12:
-            break
-    # Preserve server-owned publication and recoverable-detail references as
-    # identifiers only. They remain context pointers, never evidence by
-    # themselves, and survive an LLM-written history summary.
     for message in messages:
         reference = message.get("answer_ref")
         if isinstance(reference,dict):
@@ -331,9 +303,36 @@ def _preserved_identity_and_obligations(messages: list[dict]) -> str:
     if not kept:
         return ""
     return (
-        "\n\n[Deterministically preserved identity and obligations — context, not evidence]\n"
+        "\n\n[Exact source references — context, not evidence]\n"
         + "\n".join(f"- {line}" for line in kept)
     )
+
+
+def _fallback_originals(session_id, early, recent, policy, target, summary):
+    from data_agent.session.public_messages import _expanded_public_history
+
+    # Archive expansion supplies exact earlier originals even after successive
+    # compactions. Structural request identity, not wording, determines which
+    # messages can supply this context. No quoted text carries execution rights.
+    originals = [
+        json.dumps({"request_id": m["request_id"], "text": m["content"]}, ensure_ascii=False)
+        for m in _expanded_public_history(early, session_id, strict=True)
+        if m.get("role") == "user" and m.get("request_id")
+        and not m.get("inherited_from") and isinstance(m.get("content"), str)
+    ]
+    if not originals:
+        return ""
+    header = "\n\n已归档的用户原文（仅供理解，按原顺序）：\n"
+    omitted = "\n其余原文仅见验签归档。使用其条件或数值前须读取对应原件。"
+    limit = min(target, policy.input_allowance)
+    budget = limit - policy.estimate([{"role": "assistant", "content": summary + header + omitted}, *recent])["tokens"]
+    kept = []
+    for row in reversed(originals):
+        cost = policy.estimate([{"role": "assistant", "content": row}])["tokens"]
+        if cost <= budget:
+            kept.append(row)
+            budget -= cost
+    return (header + "\n".join(reversed(kept)) if kept else "") + (omitted if len(kept) < len(originals) else "")
 
 
 def estimate_tokens(messages: list[dict]) -> int:
@@ -454,10 +453,11 @@ def compact_history(
     user = {'focus': focus, 'archive': reference, 'messages': summary_input}
     prompt = [{'role': 'user', 'content': json.dumps(user, ensure_ascii=False, default=str)}]
     ledger = _execution_ledger(early)
-    appendix = _execution_ledger_block(ledger) + _preserved_identity_and_obligations(early)
+    appendix = _execution_ledger_block(ledger) + _preserved_references(early)
     if policy.estimate([{'role': 'system', 'content': system}] + prompt)['tokens'] > policy.input_allowance:
         summary = (f"原件共归档 {split_idx} 条消息。本次容量不足，未对该范围生成语义摘要。"
                    "需要旧条件、完整数值或原答案时读取准确原件。")
+        summary += _fallback_originals(session_id, early, recent, policy, token_threshold, summary + appendix)
     else:
         if isinstance(client, LLMClient):
             client = client.for_purpose(request_policy=ONE_SHOT)
@@ -465,7 +465,8 @@ def compact_history(
             response = client.chat(messages=prompt, system=system)
         summary = response.text if getattr(response, 'finish_reason', 'stop') == 'stop' else ''
         if not summary or not _summary_acknowledges_execution(summary, ledger):
-            summary = '摘要未完整覆盖原执行记录。以下只列定位信息，完整内容和执行结果须回读原件。'
+            summary = '摘要未完整覆盖原执行记录。完整内容和执行结果须回读原件。'
+            summary += _fallback_originals(session_id, early, recent, policy, token_threshold, summary + appendix)
     summary += appendix
     compacted = [{'role': 'assistant', 'canonical_transcript': reference,
                   'context_kind': 'compaction_summary',

@@ -403,8 +403,8 @@ def _conversation_format(value):
 
 def _conversation_source(session_id, include_charts, bound=None):
     """Freeze an existing persisted prefix; later tool/answer appends are allowed."""
-    from data_agent.session.history import load_session, load_canonical_history, _history_sha256, read_canonical_transcript
-    from data_agent.session.public_messages import public_messages
+    from data_agent.session.history import load_session, load_canonical_history, _history_sha256
+    from data_agent.session.public_messages import _expanded_public_history, public_messages
     from data_agent.agent.publication.contracts import digest, encode
     from data_agent.agent.publication.runtime import read_answer
     history = load_canonical_history(session_id)
@@ -416,19 +416,10 @@ def _conversation_source(session_id, include_charts, bound=None):
     if bound and (bound["session_id"] != session_id or history.revision < bound["history_revision"]
                   or _history_sha256(prefix) != bound["history_sha256"]):
         raise ValueError("Persisted conversation source changed")
-    archives = []
-    def verify_archives(messages, seen):
-        for message in messages:
-            ref = message.get("canonical_transcript")
-            if ref:
-                identity = (ref["filename"], ref["sha256"])
-                if identity in seen or len(seen) >= 32:
-                    raise ValueError("Canonical transcript cycle or budget exceeded")
-                seen.add(identity)
-                raw, nested = read_canonical_transcript(session_id, ref)
-                archives.append({"filename":ref["filename"],"sha256":ref["sha256"]})
-                verify_archives(nested, seen)
-    verify_archives(prefix, set())
+    raw_archives = {}
+    _expanded_public_history(prefix, session_id, strict=True, archives=raw_archives)
+    archives = [{"filename": name, "sha256": "sha256:" + hashlib.sha256(raw).hexdigest()}
+                for name, raw in raw_archives.items()]
     current_schema = stored.get("publication_schema", "")
     from data_agent.agent.publication.contracts import READABLE_SCHEMAS
     messages = public_messages(prefix if current_schema in READABLE_SCHEMAS else stored.get("messages", []), session_id)

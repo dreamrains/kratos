@@ -140,11 +140,11 @@ def provider_history(messages, client):
     model = model if isinstance(model, str) else None
     model_name = model.rsplit('/', 1)[-1].casefold() if model else ''
     persistent_reasoning = model_name.startswith(('deepseek-v4-', 'deepseek-flash', 'deepseek-pro'))
-    current = max((i for i, m in enumerate(messages) if m.get('role') == 'user'
-                   and m.get('request_id') and not m.get('inherited_from')), default=-1)
+    from data_agent.session.history import message_request_id, request_message_owners
+    current = next((identity for message in reversed(messages) if (identity := message_request_id(message))), None)
     allowed = {'role', 'content', 'tool_calls', 'tool_call_id', 'name'}
     projected = []
-    for index, message in enumerate(messages):
+    for owner, message in request_message_owners(messages):
         if (message.get('execution_internal') or message.get('publication_rejected')
                 or message.get('inherited_from') and (
                     message.get('role') == 'tool' or message.get('tool_calls') or message.get('canonical_transcript'))):
@@ -160,8 +160,9 @@ def provider_history(messages, client):
             )
         if 'reasoning_content' in message and message.get('role') == 'assistant' and not message.get('inherited_from'):
             origin = message.get('reasoning_model')
-            if ((origin == model and (persistent_reasoning or index > current and message.get('tool_calls')))
-                    or (origin is None and index > current and message.get('tool_calls'))):
+            same_request_tools = owner == current and message.get('tool_calls')
+            if ((origin == model and (persistent_reasoning or same_request_tools))
+                    or (origin is None and same_request_tools)):
                 row['reasoning_content'] = message['reasoning_content']
         projected.append(row)
     return projected

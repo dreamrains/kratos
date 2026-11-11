@@ -656,14 +656,26 @@ def test_operation_support_cannot_borrow_complete_auxiliary_effect(engine,route,
 
 @pytest.mark.parametrize('route',['sync','stream'])
 @pytest.mark.parametrize('selection',['new_business','continue','new_question'])
-def test_pending_confirmation_is_owned_by_selected_original_business(engine,monkeypatch,route,selection):
+def test_pending_confirmation_is_owned_by_selected_original_business(engine,monkeypatch,tmp_path,route,selection):
     from data_agent.agent.loop import SuspendedForConfirmation
     from data_agent.agent import loop as module
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.web.app import create_app
     loop,cfg=engine;seed(loop);monkeypatch.setattr(module,'_interaction_mode','web')
+    original_text = '分析orders的amount变化，窗口由我选择。'
+    reasoning = '  exact A reasoning before the card\nΩ  '
+
+    class InterludeAuthor(PublicModel):
+        model_id = 'openai/glm-5.3'
+
+        def chat(self, *args, **kwargs):
+            response = super().chat(*args, **kwargs)
+            if self.content == original_text and any(c.name == 'start_analysis' for c in response.tool_calls):
+                response.reasoning_content = reasoning
+            return response
+
     def turn(text,actions,proposal=None):
-        model=PublicModel(actions,root_kind='result',batch_actions=True)
+        model=InterludeAuthor(actions,root_kind='result',batch_actions=True)
         model.content=text
         model.necessary_scope_proposal=deepcopy(proposal)
         from data_agent.tools.registry import registry
@@ -675,7 +687,7 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         return isinstance(result,SuspendedForConfirmation) if route=='sync' else any(e['type']=='suspended' for e in result)
     question={'question':'原业务按哪两个窗口比较？','options':[{'label':'前六日与后六日','value':'split6'},{'label':'暂不确定','value':'unknown'}],
         'confirmation_type':'time_window','blocking_reason':'原业务的比较窗口由用户选择。'}
-    _,initial=turn('分析orders的amount变化，窗口由我选择。',[
+    _,initial=turn(original_text,[
         ('start_analysis',{'datasets':['orders']}),('ask_user_question',question)],proposal={'choices':[
             {'value':'split6','label':'前六日与后六日',
              'results':[{'source_ref':'$original_message','meaning':'比较orders的amount前后六日变化',
@@ -737,6 +749,72 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         assert state.active_business_requirement_id==current_business
         assert loop._continuation_tracking()==original_tracking and model.calls==original_calls
         assert service.get(loop.session_id,old.confirmation_id).to_dict()==before
+    if selection == 'new_business':
+        from concurrent.futures import ThreadPoolExecutor
+        from types import SimpleNamespace
+        from data_agent.agent.compact import CompactState, compact_history
+        from data_agent.agent.publication.runtime import read_answer
+        from data_agent.llm.client import Response
+        from data_agent.session.history import load_canonical_history, save_session
+        from data_agent.web.agent_manager import AgentManager
+        from tests.test_n2_multiturn_context import fixed_client
+
+        latest, = deepcopy(state.accepted_answers)
+        latest_bytes = (cfg.sessions_resolved / loop.session_id / latest['path']).read_bytes()
+        if route == 'stream':
+            compacted = compact_history(loop.session_id,
+                SimpleNamespace(chat=lambda **kw: Response(text='Earlier analysis and its unanswered card.')),
+                loop.messages, CompactState())
+            assert compacted[0].get('canonical_transcript'), compacted
+            save_session(compacted, loop.session_id, merge_protect=False)
+            assert all(m.get('content') != original_text for m in load_canonical_history(loop.session_id).messages)
+
+        requests = []
+        resumed = PublicModel([('compare_periods', {'name': 'orders', 'date_col': 'day', 'metrics': 'amount',
+            'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'})],
+            root_kind='result', batch_actions=True)
+        resumed.content = original_text
+        resumed.bind_new_business = False
+        client = fixed_client(resumed, requests, model_id='openai/glm-5.3')
+
+        def cold_resume():
+            cold = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client).get_or_create(
+                session_id=loop.session_id)
+            args = (old.confirmation_id, 'split6')
+            kwargs = {'expected_version': old.version, 'idempotency_key': 'typed-a-after-b'}
+            if route == 'stream':
+                result = list(cold.resume_turn_streaming(*args, **kwargs))
+                assert any(e['type'] == 'text_delta' for e in result), result
+                calls = len(requests)
+                closed = service.get(loop.session_id, old.confirmation_id).to_dict()
+                replay = list(cold.resume_turn_streaming(*args, **kwargs))
+                assert any(e['type'] == 'text_delta' for e in replay), replay
+            else:
+                result = cold.resume_turn(*args, **kwargs)
+                calls = len(requests)
+                closed = service.get(loop.session_id, old.confirmation_id).to_dict()
+                replay = cold.resume_turn(*args, **kwargs)
+                assert result.content == replay.content
+            assert len(requests) == calls
+            assert service.get(loop.session_id, old.confirmation_id).to_dict() == closed
+            return cold.context.analysis_state
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            restored = executor.submit(cold_resume).result()
+        actual = service.get(loop.session_id, old.confirmation_id)
+        assert actual.status == ConfirmationStatus.RESOLVED and actual.response_id == 'typed-a-after-b'
+        assert actual.version > old.version and actual.response == 'split6'
+        assert [r['tool_name'] for r in restored.tool_receipts].count('compare_periods') == 1
+        assert restored.accepted_answers[0] == latest
+        assert (cfg.sessions_resolved / loop.session_id / latest['path']).read_bytes() == latest_bytes
+        final = read_answer(loop.session_id, restored.accepted_answers[-1])
+        assert any(r['source_request'] == original_text for r in final['source_snapshot']['requirements'])
+        assert not [r for r in requests if r['purpose'] == 'execution_authorization']
+        main = next(r for r in requests if r['purpose'] == 'main')
+        reasoning_row, = [m for m in main['messages'] if m.get('reasoning_content') == reasoning]
+        for call in reasoning_row['tool_calls']:
+            assert any(m.get('tool_call_id') == call['id'] for m in main['messages'])
+        (tmp_path / 'resume-a-actual-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
 
 
 @pytest.mark.parametrize('route',['sync','stream'])

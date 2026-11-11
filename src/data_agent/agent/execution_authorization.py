@@ -321,28 +321,57 @@ def _create_execution_authorization_owner():
                 for name, identity in sources.items()}
 
 
-    def _prior_business(loop, history, root):
-        owner_id = root.get('business_requirement_id')
-        if not owner_id:
-            return []
-        rows = []
-        from .publication.requirements import _source
-        for item in loop.context.analysis_state.answer_requirements:
-            if (not item.get('request_root') or item.get('lifecycle_status') != 'active'
-                    or item['id'] == root['id']
-                    or not (item['id'] == owner_id or item.get('business_requirement_id') == owner_id)):
+    def _prior_business(loop, expanded, root, remaining):
+        """Offer verified old business candidates independently of conversational recency."""
+        from data_agent.session.history import request_message_owners
+        from .publication.runtime import read_answer
+
+        selected = root.get('business_requirement_id')
+        state = loop.context.analysis_state
+        members = [r for r in state.answer_requirements if r.get('request_root')
+                   and r.get('lifecycle_status') == 'active' and r['id'] != root['id']]
+        owners = {r['id'] for r in members if r.get('business_requirement_id') == r['id']}
+        if selected:
+            owners.intersection_update({selected})
+        by_request = {r['source_message_ref']: r for r in members
+                      if r.get('business_requirement_id') in owners}
+        originals, answer_refs = {}, {}
+        registered = {ref['answer_id']: ref for ref in state.accepted_answers}
+        for request_id, message in request_message_owners(expanded):
+            if request_id not in by_request or message.get('inherited_from'):
                 continue
-            try:
-                # Compaction retains the original in its SHA-bound transcript,
-                # not in the summary or necessarily in the live message tail.
-                text = _source(history, item.get('source_message_ref'))
-            except (ContractError, OSError, KeyError, TypeError) as exc:
-                raise ContractError('execution_authorization_origin', '授权上下文原请求与规范历史不一致。') from exc
-            if text != item.get('original_text'):
-                raise ContractError('execution_authorization_origin', '授权上下文原请求与规范历史不一致。')
-            rows.append({'request_id': item['source_message_ref'], 'text': text,
-                         'necessary_scope': deepcopy(item.get('necessary_scope'))})
-        return rows
+            if message.get('request_id') == request_id:
+                if request_id in originals or by_request[request_id]['original_text'] != message.get('content'):
+                    raise ContractError('execution_authorization_origin', '授权上下文原请求与规范历史不一致。')
+                originals[request_id] = message['content']
+            ref = message.get('answer_ref')
+            if ref and registered.get(ref['answer_id']) == ref:
+                answer_refs[request_id] = ref
+
+        if selected and set(originals) != set(by_request):
+            raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
+        rows = []
+        # Old task originals survive a long interlude. Later exact amendments
+        # are offered separately and remain evidence only for the current vote.
+        order = sorted(originals, key=lambda rid: by_request[rid]['id'] not in owners)
+        for request_id in order:
+            item = by_request[request_id]
+            row = {'request_id': request_id, 'text': originals[request_id],
+                   'business_id': item['business_requirement_id'],
+                   'necessary_scope': deepcopy(item.get('necessary_scope'))}
+            ref = answer_refs.get(request_id)
+            if ref:
+                try:
+                    answer = read_answer(loop.session_id, ref)
+                    row['answer_ref'] = {'answer_id': answer['answer_id'],
+                                         'content_sha256': answer['content_sha256'], 'sha256': ref['sha256']}
+                except (ValueError, OSError, KeyError, TypeError):
+                    pass  # An unavailable answer grants no historical basis.
+            size = len(encode(row).encode('utf-8'))
+            if size <= remaining:
+                rows.append(row)
+                remaining -= size
+        return rows, remaining
 
 
     def tool_definition(request):
@@ -632,10 +661,15 @@ def _create_execution_authorization_owner():
             'current_request': source, 'source_identities': _source_view(sources),
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
             'current_uploads': current_request_uploads(loop, binding['request_id']),
-            'prior_business': _prior_business(loop, history, root), 'tool_catalog': _catalog_view(catalog, schema)}
-        from .publication.turns import prior_request_context
+            'tool_catalog': _catalog_view(catalog, schema)}
+        from data_agent.session.public_messages import _expanded_public_history
+        from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
         try:
-            prior_context = prior_request_context(loop.session_id, history, binding['request_id'], strict=True)
+            expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
+            business, remaining = _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES)
+            request['prior_business'] = business
+            prior_context = prior_request_context(loop.session_id, history, binding['request_id'],
+                expanded=expanded, remaining=remaining, exclude={row['request_id'] for row in business})
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise ContractError('execution_authorization_origin',
                                 '同会话压缩归档不可核，未派发独立许可。') from exc

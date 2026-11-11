@@ -274,23 +274,27 @@ class PublicationService:
         prior_refs = {rid: {ref for ids in products.values() for ref in ids}
                       for rid, products in prior_products.items()}
         inherited_continuations = {}
-        from .continuation_view import bare_continuation
+        readback_products = {}
         for rid, req in active.items():
             action = req.get('business_request', {})
             prior = active.get(action.get('owner_id'), {})
             inherited = prior.get('inherited_answer')
-            if (action.get('action') == 'continue_analysis' and inherited
-                    and bare_continuation(req.get('source_request', ''))
-                    and action.get('arguments', {}).get('task_id') in (None, prior.get('id'))
-                    and inherited['requirement_id'] == prior['id']
-                    and inherited['outcome']['status'] == 'answered'):
+            if (action.get('action') != 'continue_analysis' or not inherited
+                    or action.get('arguments', {}).get('task_id') not in (None, prior.get('id'))
+                    or inherited['requirement_id'] != prior['id']
+                    or inherited['outcome']['status'] != 'answered'
+                    or any(req.get(key) for key in ('gap', 'gap_context', 'pending_deliveries'))
+                    or any(rid in node['requirement_ids'] for node in nodes)):
+                continue
+            retained = {(row['kind'], row['ref']) for row in inherited['support']}
+            products = {kind: [] for kind in ('claim', 'artifact', 'effect')}
+            for row in inherited['products']:
+                kind, ref = row['kind'], row['ref']
+                if row['role'] == 'rendered' and (kind, ref) in retained:
+                    products[kind].append(ref)
+            if any(products.values()):
                 inherited_continuations[rid] = inherited
-        # An exact current readback with no new authored content has no new
-        # semantic task. New prose still uses the one original review.
-        readback_ids = {rid for rid in inherited_continuations if all(
-            not active[rid].get(key) for key in
-            ('open_purposes', 'gap', 'gap_context', 'pending_deliveries'))
-            and not any(node['kind'] in {'text', 'invalid'} and rid in node['requirement_ids'] for node in nodes)}
+                readback_products[rid] = products
         deferred = {cid for rid, req in active.items() if prior_refs[rid]
                     for cid in req.get('context_claim_ids', req['claim_ids'])}
         needed_now = {cid for part in open_parts for cid in part['claim_refs']}
@@ -312,7 +316,8 @@ class PublicationService:
                 if req.get('execution_boundary'):row['execution_boundary']=deepcopy(req['execution_boundary'])
                 context = req.get('context_claim_ids', req['claim_ids']) if not prior_refs[rid] else [
                     ref for ref in req['claim_ids'] if ref not in prior_refs[rid]]
-                row['claim_refs'] = list(dict.fromkeys(row['claim_refs'] + [ref for ref in context if ref not in deferred]))
+                carried = readback_products.get(rid, {}).get('claim', [])
+                row['claim_refs'] = list(dict.fromkeys(row['claim_refs'] + [ref for ref in context if ref not in deferred] + carried))
         request_parts = list(requests.values())
         if prepared:
             for part in request_parts:
@@ -359,6 +364,7 @@ class PublicationService:
             for rid in active:
                 if rid in owners:
                     support.extend(products_by_owner[rid])
+                    support.extend(ref for refs in readback_products.get(rid, {}).values() for ref in refs)
             part['support_refs'] = list(dict.fromkeys(support))
             if part.get('request_root'):
                 # A missing proof can explain an original result failure. It
@@ -377,15 +383,7 @@ class PublicationService:
         host_checks, review_requests = {}, []
         for part in request_parts:
             owners = [active[rid] for rid in part['requirement_ids']]
-            inherited = [inherited_continuations.get(req['id']) for req in owners]
-            readback = (bool(owners) and all(inherited) and not part.get('retained_obligations')
-                and all(req['id'] in readback_ids for req in owners)
-                and all(not req.get('open_purposes') and not req.get('gap')
-                        and not req.get('gap_context') and not req.get('pending_deliveries') for req in owners))
-            settled, remainder = ([{'source':{'start':0,'end':len(part['text'])},
-                'kind':'presentation','outcome':'satisfied',
-                'support_refs':list(dict.fromkeys(entry['ref'] for old in inherited for entry in old['products'])),
-                'reason':'同范围续问沿用已通过当前身份、来源及方法复核的准确正式答复，无新增交付义务。'}], []) if readback else (mechanical_settlements(owners[0], list(claims.values()),
+            settled, remainder = (mechanical_settlements(owners[0], list(claims.values()),
                 set(products_by_owner[owners[0]['id']]) | prior_refs[owners[0]['id']], artifacts=artifacts.values(), effects=effects.values())
                 if len(owners) == 1 and not part.get('retained_obligations')
                 else ([], []))
@@ -429,14 +427,19 @@ class PublicationService:
                            "claims":list(review_claims.values()),"parts":audit_parts,"rule_context":deepcopy(self.rule_context),
                            "claim_source_labels":{cid: sorted(source_version_labels(claim)) for cid,claim in claims.items()},
                            "reference_labels":labels,
-                           "answer_context":{ "artifacts":[a for aid,a in artifacts.items() if ('artifact',aid) in product_owners],
+                           "answer_context":{ "artifacts":[a for aid,a in artifacts.items() if ('artifact',aid) in product_owners
+                                                  or any(aid in refs['artifact'] for refs in readback_products.values())],
                                'unpublished_artifacts':[a for aid,a in artifacts.items()
                                    if chart_publication_gap(a)
                                    and any(aid in req.get('product_artifact_ids',[]) + req.get('artifact_ids',[]) for req in active.values())],
-                                              "effects":[e for eid,e in effects.items() if ('effect',eid) in product_owners],
+                                              "effects":[e for eid,e in effects.items() if ('effect',eid) in product_owners
+                                                  or any(eid in refs['effect'] for refs in readback_products.values())],
                                               "selected_products":[{'kind':kind,'ref':ref} for kind,ref in product_owners],
                                               "historical_delivery":[dict(deepcopy(req['prior_delivery']),requirement_id=rid)
-                                                  for rid,req in active.items() if req.get('prior_delivery')],
+                                                  for rid,req in active.items() if req.get('prior_delivery')]
+                                                  + [{'answer_id': inherited_continuations[rid]['answer_ref']['answer_id'],
+                                                      'requirement_id': rid, 'products': products}
+                                                     for rid, products in readback_products.items()],
                                               "composition_claims":[c for cid,c in claims.items() if any(cid in r.get('context_claim_ids',r['claim_ids']) or cid in r['claim_ids'] for r in active.values())],
                                               "nodes":[n for n in nodes if selected_node(n)]}}
                 request['prior_context'] = self.prior_context
@@ -698,7 +701,7 @@ class PublicationService:
                              or bool(set(req["artifact_ids"]) & published_artifacts)
                              or bool(set(req.get("effect_ids",[])) & published_effects)
                              or bool(delivered_purposes[rid]) or own_text or own_context or own_hypothesis or bool(prior_refs[rid])
-                             or bool(inherited_continuations.get(rid, {}).get('products')))
+                             or (rid in semantic_coverage and rid in readback_products))
                 gap = req["gap"]
                 if gap is None and reviewed_source_gaps[rid]:
                     gap={'status':'evidence_insufficient',

@@ -406,17 +406,21 @@ def compact_request_context(view, source):
                 view[owner][key] = {'source_ref': source['message_ref']}
 
 
-def prior_request_context(session_id, history, request_id, *, strict=False):
+AUXILIARY_HISTORY_BYTES = 12_000
+
+
+def prior_request_context(session_id, history, request_id, *, strict=False, expanded=None,
+                          remaining=AUXILIARY_HISTORY_BYTES, exclude=()):
     """Bound auxiliary context using complete original messages, without interpreting intent."""
     from data_agent.session.public_messages import _expanded_public_history
 
     context = []
-    remaining = 12_000
-    messages = _expanded_public_history(list(history.messages), session_id, strict=strict)
+    messages = (_expanded_public_history(list(history.messages), session_id, strict=strict)
+                if expanded is None else expanded)
     for message in reversed(messages):
         identity = message.get('request_id')
         if (message.get('role') != 'user' or not identity or identity == request_id
-                or message.get('inherited_from')):
+                or identity in exclude or message.get('inherited_from')):
             continue
         content = message.get('content')
         if not isinstance(content, str):
@@ -797,13 +801,10 @@ def current_request_message(session_id, messages):
     binding = _confirmation_request.get()
     if binding is not None and binding[0] == session_id:
         return canonical_request_message(session_id, messages, binding[1])
+    from data_agent.session.history import message_request_id
     for message in reversed(messages):
-        if message.get('role') != 'user' or message.get('inherited_from'):
-            continue
-        if message.get('request_id'):
-            return message
-        if request_id := message.get('confirmation_request_id'):
-            return canonical_request_message(session_id, messages, request_id)
+        if request_id := message_request_id(message):
+            return message if message.get('request_id') else canonical_request_message(session_id, messages, request_id)
     return {}
 
 

@@ -63,7 +63,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     producers = [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     follow = ContinueMain(bind=bind)
     if bind:
-        follow.terminal_content = []  # Exact readback exemption has no new prose.
+        follow.terminal_content = []  # The new request is reviewed against the exact prior answer.
     loop.client = loop.auxiliary_llm_client = follow
     loop.run_turn_structured('好的，继续。')
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -72,8 +72,10 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     assert follow.calls == (['continue_analysis'] if bind else [])
     assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == producers
     if bind:
-        assert follow.audit_requests == []
-        assert answer['audit_status'] == 'not_applicable'
+        review, = follow.audit_requests
+        assert answer['audit_status'] == 'reviewed'
+        prior, = review['historical_delivery']
+        assert prior['answer_id'] == reference['answer_id'] and prior['products']
         original_reply = next(m['reply_id'] for m in loop.messages if m.get('answer_ref') == reference)
         assert '/?session_id='+loop.session_id+'&reply_id='+original_reply in answer['body']
         assert any(t.get('answer_ref') == reference and t['kind'] == 'continuation' for t in answer['render_trace'])

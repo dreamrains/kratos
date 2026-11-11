@@ -532,7 +532,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
     from data_agent.agent.publication.requirements import _source, target_datasets
     from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
     from data_agent.agent.publication.runtime import read_answer
-    from data_agent.session.history import read_canonical_transcript
+    from data_agent.session.public_messages import _expanded_public_history
     from data_agent.tools.file_ops import _safe_path
 
     try:
@@ -715,20 +715,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
         def locate(messages):
             for origin in origins.scan(messages, request_sources=answers_by_request, strict=True):
                 answers_by_request[origin.request_id][origin.answer['answer_id']] = origin.answer
-        locate(history.messages)
-        queue = [m['canonical_transcript'] for m in history.messages if m.get('canonical_transcript')]
-        visited = set()
-        while any(not answers for answers in answers_by_request.values()) and queue:
-            reference = queue.pop()
-            key = (reference['filename'], reference['sha256'])
-            if key in visited:
-                continue
-            if len(visited) >= 32:
-                return None  # Same existing canonical archive bound, not a chain-length cap.
-            visited.add(key)
-            _, archived = read_canonical_transcript(context.session_id, reference)
-            locate(archived)
-            queue.extend(m['canonical_transcript'] for m in archived if m.get('canonical_transcript'))
+        locate(_expanded_public_history(history.messages, context.session_id, strict=True))
         if any(len(candidates) != 1 for candidates in answers_by_request.values()):
             return None
         answers = {}

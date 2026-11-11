@@ -30,6 +30,7 @@ INSTRUCTIONS = (
     'claims只是必要辅助证据；unselected_evidence中的事实未发表，不能据目录值给原问完成。'
     '本轮候选current_candidate、适用历史正式交付historical_delivery、未发表辅助证据unselected_evidence分开提供；'
     '历史正式产品按当前有效成员和本轮补交一起核整问；不要把旧partial整体视为完成，也不要把其合法成员当未发表目录。'
+    '仅有准确旧答读回时，按当前原问核旧交付是否足够；若原问需要新增分析或解释而当前未提供，保留缺口。'
     '本轮segments中来自旧答的文字仍是当前候选：旧事实引用或旧semantic_reviewed不证明整句现在适用。'
     '须按本轮实际产品审核其比较关系、完成叙述及交付依赖；图表等依赖失效时不能保留旧完整交付声明。'
     '合法叶值不证明整句关系正确；须核比较、等同、否定、AND、触发和停止是否符合证据，不猜作者本意。'
@@ -274,6 +275,8 @@ def review_view(request):
                                        if row['part_id'] in part.get('support_refs', [])]
     allowed = {ref for part in parts.values() for ref in part['sources']}
     allowed.update(p['ref'] for p in request.get('answer_context', {}).get('selected_products', ()) if p['kind']=='claim')
+    allowed.update(ref for row in request.get('answer_context', {}).get('historical_delivery', ())
+                   for ref in row['products'].get('claim', ()))
     selected = [claim for claim in request['claims'] if claim['id'] in allowed]
     slots = {claim['id']: f'c{index}' for index, claim in enumerate(selected)}
     for part in parts.values():
@@ -420,6 +423,8 @@ def settle_reviewed_duties(request, verdicts, parts):
     if 'selected_products' not in request.get('answer_context', {}):
         actual = {ref for unit in request.get('_request_units', ())
                   for ref in original[unit['part_id']].get('support_refs', ()) if ref not in original}
+    actual.update(ref for row in request.get('answer_context', {}).get('historical_delivery', ())
+                  for refs in row['products'].values() for ref in refs)
     products = {claim['id'] for claim in request['claims'] if claim['id'] in actual and claim.get('value') is not None
                 and not claim.get('target', {}).get('completion_gap')}
     products.update(row['id'] for key in ('artifacts', 'effects')

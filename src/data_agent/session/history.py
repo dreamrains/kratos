@@ -567,6 +567,22 @@ def unbind_session_from_object(session_id: str) -> dict:
     result["from_object"] = result.get("from_project")
     return result
 
+def message_request_id(message: dict) -> str | None:
+    """Return the original request identity of a user input or typed card response."""
+    if message.get("role") == "user" and not message.get("inherited_from"):
+        return message.get("request_id") or message.get("confirmation_request_id")
+    return None
+
+
+def request_message_owners(messages):
+    """Associate each canonical segment with its original user request."""
+    owner = None
+    for message in messages:
+        if message.get("role") == "user":
+            owner = message_request_id(message)
+        yield owner, message
+
+
 def read_canonical_transcript(session_id: str, reference: dict) -> tuple[bytes, list[dict]]:
     """Read one host byte-bound archive for history, requirements and branches."""
     root = (_sessions_dir() / session_id / "transcripts").resolve()
@@ -583,7 +599,8 @@ def read_canonical_transcript(session_id: str, reference: dict) -> tuple[bytes, 
     return raw, records
 
 
-def read_canonical_prefix(session_id: str, reference: dict, marker: dict) -> list[dict]:
+def read_canonical_prefix(session_id: str, reference: dict, marker: dict, *,
+                          archives: dict[str, bytes] | None = None) -> list[dict]:
     """Read only the archived early turns; the retained tail has a current owner.
 
     Legacy compact_history v1 stored its full input, using the fixed ten-message
@@ -626,6 +643,8 @@ def read_canonical_prefix(session_id: str, reference: dict, marker: dict) -> lis
         stop = _find_safe_boundary(records, 10)
         if stop <= 0:
             raise ValueError("Legacy transcript boundary is unavailable")
+    if archives is not None:
+        archives[reference["filename"]] = raw
     return records[:stop]
 
 
@@ -654,19 +673,8 @@ def branch_session(parent_id: str, branch_name: str = "") -> dict:
                 message.setdefault("inherited_from", parent_id)
             # Canonical chat archives are copied byte-for-byte. No result,
             # dataset, confirmation, evidence, run state or accepted object is copied.
-            queue = [m["canonical_transcript"] for m in conv if m.get("canonical_transcript")]
-            while queue:
-                ref = queue.pop()
-                name = ref["filename"]
-                if name in archives:
-                    if "sha256:" + hashlib.sha256(archives[name]).hexdigest() != ref["sha256"]:
-                        raise ValueError("Conflicting parent transcript identity")
-                    continue
-                if len(archives) >= 32:
-                    raise ValueError("Parent transcript budget exceeded")
-                raw, records = read_canonical_transcript(parent_id, ref)
-                archives[name] = raw
-                queue.extend(m["canonical_transcript"] for m in records if m.get("canonical_transcript"))
+            from data_agent.session.public_messages import _expanded_public_history
+            _expanded_public_history(conv, parent_id, strict=True, archives=archives)
     except (ValueError, OSError, KeyError, TypeError) as exc:
         return {"success": False, "error_type": "branch_source_unavailable", "message": str(exc)}
     new_id = uuid.uuid4().hex[:12]

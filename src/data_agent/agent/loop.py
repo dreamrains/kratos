@@ -2386,14 +2386,15 @@ class AgentLoop:
             # The original typed terminal failure closes this continuation.
             # Replaying a completed answer is safe; re-entering failed work is not.
             if record.status!=ConfirmationStatus.SUSPENDED:
-                start=next((i for i in range(len(self.messages)-1,-1,-1)
-                    if self.messages[i].get('role')=='user' and self.messages[i].get('request_id')),None)
-                source=self.messages[start]['request_id'] if start is not None else None
-                same_request=any(r['id'] in prepared['requirement_ids'] and r.get('request_root')
-                    and r.get('source_message_ref')==source for r in self.context.analysis_state.answer_requirements)
-                failed=same_request and any(m.get('execution_error') or
-                    (m.get('tool_issue',{}).get('fault_scope')=='turn' and m['tool_issue'].get('recoverability')=='stop')
-                    for m in self.messages[start+1:])
+                from data_agent.session.history import request_message_owners
+                from data_agent.session.public_messages import _expanded_public_history
+                history = _expanded_public_history(self.messages, self.session_id, strict=True)
+                source = current_request_message(self.session_id, self.messages).get('request_id')
+                same_request = any(r['id'] in prepared['requirement_ids'] and r.get('request_root')
+                    and r.get('source_message_ref') == source for r in self.context.analysis_state.answer_requirements)
+                failed = same_request and any(m.get('execution_error') or
+                    (m.get('tool_issue', {}).get('fault_scope') == 'turn' and m['tool_issue'].get('recoverability') == 'stop')
+                    for owner, m in request_message_owners(history) if owner == source)
                 if failed:
                     from data_agent.agent.publication.runtime import resumed_answer
                     if resumed_answer(self,confirmation_id) is None:
@@ -2675,8 +2676,7 @@ class AgentLoop:
         active = current_request_root(state, self.messages)
         prepared = stored.continuation_context
         original_id = prepared.get('request_id')
-        if (not original_id or not active or active['source_message_ref'] == original_id
-                or active.get('business_requirement_id') or active.get('uses_data')):
+        if not original_id or active and active['source_message_ref'] == original_id:
             yield
             return
         original = canonical_request_message(self.session_id, self.messages, original_id)
@@ -3829,7 +3829,21 @@ class AgentLoop:
             validate_tool_message_sequence,
         )
 
-        provider_copy, dropped = drop_orphan_tool_messages(self.messages)
+        from data_agent.session.history import message_request_id, request_message_owners
+        from data_agent.session.public_messages import _expanded_public_history, drop_compaction_acks
+        from data_agent.llm.client import provider_history
+
+        messages = self.messages
+        current = next((m for m in reversed(messages) if message_request_id(m)), {})
+        if owner := current.get('confirmation_request_id'):
+            if not any(m.get('request_id') == owner for m in messages):
+                markers = [m for m in messages if m.get('canonical_transcript')]
+                archived = _expanded_public_history(markers, self.session_id, strict=True)
+                restored = [m for identity, m in request_message_owners(archived) if identity == owner]
+                if restored:
+                    insert = max(i for i, m in enumerate(messages) if m.get('canonical_transcript')) + 1
+                    messages = [*messages[:insert], *restored, *messages[insert:]]
+        provider_copy, dropped = drop_orphan_tool_messages(messages)
         if dropped:
             logger.warning(
                 "Dropped orphan tool messages from provider copy",
@@ -3842,8 +3856,6 @@ class AgentLoop:
                 extra={"extra_data": {"violations": violations[:10], "session_id": self.session_id}},
             )
             return None
-        from data_agent.session.public_messages import drop_compaction_acks
-        from data_agent.llm.client import provider_history
         return provider_history(drop_compaction_acks(provider_copy), self.client)
 
 

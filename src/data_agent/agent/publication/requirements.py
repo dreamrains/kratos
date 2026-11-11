@@ -103,24 +103,15 @@ def _source(snapshot, ref):
         # Follow only host byte-bound transcripts in canonical history, never an LLM summary.
         from data_agent.agent.context import get_current_context
         ctx=get_current_context()
-        queue=[m.get("canonical_transcript") for m in snapshot.messages if m.get("canonical_transcript")]
-        visited=set()
-        while queue and ctx is not None:
-            if len(visited)>=32: raise ContractError("requirement_archive_limit","原历史来源超过读取预算。")
-            reference=queue.pop()
-            from data_agent.session.history import read_canonical_transcript
-            identity=(reference["filename"], reference["sha256"])
-            if identity in visited: continue
-            visited.add(identity)
+        if ctx is not None and any(m.get("canonical_transcript") for m in snapshot.messages):
+            from data_agent.session.public_messages import _expanded_public_history
             try:
-                _, archived=read_canonical_transcript(ctx.session_id,reference)
-            except ValueError as exc:
+                expanded = _expanded_public_history(snapshot.messages, ctx.session_id, strict=True)
+            except (ValueError, OSError, KeyError, TypeError) as exc:
                 raise ContractError("requirement_archive_digest", str(exc)) from exc
-            found=[m["content"] for m in archived if m.get("role")=="user" and m.get("request_id")==ref]
-            if found:
-                if len(found)!=1: raise ContractError("requirement_source","原历史消息身份重复。")
-                matches=found;break
-            queue.extend(m["canonical_transcript"] for m in archived if m.get("canonical_transcript"))
+            matches = [m["content"] for m in expanded if m.get("role") == "user"
+                       and m.get("request_id") == ref and not m.get("inherited_from")
+                       and isinstance(m.get("content"), str)]
     if len(matches)!=1:
         raise ContractError("requirement_source", "需求没有唯一的真实用户消息来源。")
     return matches[0]
@@ -1244,14 +1235,11 @@ def receipt_input_identities(receipt):
 def selected_business_owners(state, requirement_ids):
     """Current canonical request selection, not the last execution cursor."""
     selected = set(requirement_ids)
-    active_id = getattr(state, 'active_business_requirement_id', None)
-    by_id = {r['id']:r for r in state.answer_requirements}
-    return {active_id:by_id[active_id]} if (active_id in by_id
-        and by_id[active_id].get('lifecycle_status') == 'active'
-        and any(r['id'] in selected and r.get('request_root')
-                and r.get('lifecycle_status') == 'active'
-                and r.get('business_requirement_id') == active_id
-                for r in state.answer_requirements)) else {}
+    roots = {r['id']: r for r in state.answer_requirements
+             if r.get('request_root') and r.get('lifecycle_status') == 'active'}
+    return {owner: roots[owner] for rid, r in roots.items() if rid in selected
+            and (owner := r.get('business_requirement_id')) in roots
+            and roots[owner].get('business_requirement_id') == owner}
 
 
 def business_receipt_current(state, receipt, _seen=frozenset()):
