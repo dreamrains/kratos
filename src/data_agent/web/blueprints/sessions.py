@@ -50,6 +50,7 @@ def get_session(session_id: str):
         build_action_registry,
         confirmation_ids_for_request,
         confirmation_session_state,
+        historical_confirmation_payloads,
     )
     from data_agent.agent.confirmation.service import ConfirmationService
 
@@ -59,13 +60,20 @@ def get_session(session_id: str):
     )
     if data["read_only"]:
         # Preserve old event/snapshot bytes; no resumable card in another protocol.
-        data.update(active_confirmation=None, queued_confirmation_count=0, failed_confirmation_count=0)
+        data.update(active_confirmation=None, queued_confirmation_count=0, failed_confirmation_count=0,
+                    historical_confirmations=[])
     else:
         from data_agent.agent.analysis_state import load_analysis_state
         state = loop.context.analysis_state if loop else load_analysis_state(session_id)
-        records = service._store(session_id).load_records()
-        eligible = confirmation_ids_for_request(state, data.get('messages', []), records)
-        data.update(confirmation_session_state(service, session_id, eligible_ids=eligible))
+        messages = data.get('messages', [])
+        loaded = service._store(session_id).read_only()
+        records = loaded.records if loaded.integrity_status == 'ok' else {}
+        eligible = confirmation_ids_for_request(state, messages, records)
+        data.update(confirmation_session_state(service, session_id, eligible_ids=eligible, records=records))
+        active = data['active_confirmation'] or {}
+        data['historical_confirmations'] = historical_confirmation_payloads(
+            state, messages, records, active_id=active.get('confirmation_id'),
+            context=loop.context if loop else None, project_name=data.get('project_name'))
     runs = getattr(current_app.config["agent_manager"], "runs", None)
     data["run_state"] = runs.snapshot(session_id) if runs is not None else {}
     from data_agent.session.public_messages import public_messages

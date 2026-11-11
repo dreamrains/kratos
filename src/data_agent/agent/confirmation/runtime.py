@@ -12,6 +12,7 @@ from data_agent.agent.confirmation.models import (
     ConfirmationOption,
     ConfirmationRecord,
     ConfirmationRequest,
+    ConfirmationStatus,
     record_only_accepts_free_text,
     QuestionCandidate,
 )
@@ -692,10 +693,75 @@ def confirmation_ids_for_request(state, messages, records, *, include_retired=Fa
     return eligible
 
 
-def confirmation_session_state(service: Any, session_id: str, *, eligible_ids=None) -> dict[str, Any]:
+def original_confirmation_request(state, messages, record):
+    """Find the exact active original that owns this durable continuation."""
+    from data_agent.agent.publication.turns import canonical_request_message, current_request_root
+
+    prepared = record.continuation_context
+    request_id = prepared.get('request_id')
+    if not request_id or record.session_id != state.session_id:
+        return None
+    original = canonical_request_message(state.session_id, messages, request_id)
+    root = current_request_root(state, [original])
+    if (root is None or root['id'] not in prepared.get('requirement_ids', ())
+            or record.confirmation_id not in (confirmation_ids_for_request(
+                state, [original], {record.confirmation_id: record}) or set())):
+        return None
+    return request_id
+
+
+def historical_confirmation_payloads(state, messages, records, *, active_id, context=None, project_name=None):
+    """Read still-current original cards without selecting a request or opening a run."""
+    from data_agent.agent.context import AgentContext, use_agent_context
+    from data_agent.agent.publication.turns import bind_confirmation_request, current_request_root
+    from data_agent.session.workspace import Workspace
+
+    current = current_request_root(state, messages)
+    current_id = current['source_message_ref'] if current else None
+    cold = context is None
+    restored = set()
+    payloads = []
+    for record in records.values():
+        if (record.confirmation_id == active_id or record.status != ConfirmationStatus.SUSPENDED
+                or is_obsolete_confirmation_record(record)):
+            continue
+        try:
+            request_id = original_confirmation_request(state, messages, record)
+            if request_id is None or request_id == current_id:
+                continue
+            if context is None:
+                context = AgentContext(state.session_id, project_name=project_name,
+                                       workspace=Workspace(), analysis_state=state)
+            with use_agent_context(context), bind_confirmation_request(state.session_id, request_id):
+                scope = context.refresh_workspace_scope()
+                if cold:
+                    params = record.resolution_params
+                    # Restore only the owned objects named by the original card.
+                    names = set()
+                    for binding, field in (
+                            ('host_binding', 'objects'), ('necessary_scope_binding', 'objects'),
+                            ('scope_amendment_binding', 'objects'), ('business_task_binding', 'sources'),
+                            ('upload_object_binding', 'targets')):
+                        names.update(params.get(binding, {}).get(field, {}))
+                    if dataset := params.get('measurement_mapping', {}).get('dataset'):
+                        names.add(dataset)
+                    for name in sorted(names - restored):
+                        context.workspace._restore_persisted_snapshot(name)
+                    restored.update(names)
+                if not confirmation_binding_is_current(record, context=context, scope=scope,
+                        request_id=record.continuation_context.get('turn_id'), explicit_resume=True):
+                    continue
+            payloads.append({**confirmation_record_to_session_payload(record), 'request_id': request_id})
+        except (ValueError, OSError, KeyError, TypeError, PermissionError):
+            continue
+    return payloads
+
+
+def confirmation_session_state(service: Any, session_id: str, *, eligible_ids=None, records=None) -> dict[str, Any]:
     from data_agent.agent.confirmation.models import ConfirmationStatus
 
-    records = service._store(session_id).load_records()
+    if records is None:
+        records = service._store(session_id).load_records()
     active = None
     queued = 0
     failed = 0

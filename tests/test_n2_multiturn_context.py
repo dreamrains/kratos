@@ -305,6 +305,68 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
     assert links == [sum_ref]
 
 
+@pytest.mark.parametrize('binding_changed', [False, True], ids=['still-current', 'changed-business-binding'])
+def test_historical_card_public_projection_checks_original_and_binding(engine, binding_changed):
+    from contextvars import Context
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+    from data_agent.session.history import load_canonical_history
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+    from tests.test_native_business_contracts import seed
+
+    loop, _ = engine
+    seed(loop)
+    requests = []
+    start = ('start_analysis', {'datasets': ['orders']})
+    for original in (A, AMOUNT):
+        run(loop, ReturnAuthor(original, [start, COUNT], ('start_analysis', 'describe_dataset'),
+                               [], statistic='rows'), requests, streaming=True)
+
+    follow = '沿用这个业务已经发布的记录数。'
+    author = ReturnAuthor(follow, [('continue_analysis', {})], ('continue_analysis',), [], select=None)
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    card, = [e for e in loop.stream_turn(follow) if e['type'] == 'suspended']
+    source = next(m['request_id'] for m in load_canonical_history(loop.session_id).messages
+                  if m.get('role') == 'user' and m['content'] == follow)
+    for question, answer in (('好的', '请在原确认卡中明确选择。'),
+                             (B, '右偏分布的尾部向较大的取值延伸。')):
+        run(loop, ReturnAuthor(question, [], 'none', [{'purpose': 'knowledge', 'text': answer}]),
+            requests, streaming=True)
+    if binding_changed:
+        third = '请新建第三个独立业务并计算 orders 的记录数。'
+        run(loop, ReturnAuthor(third, [start, COUNT], ('start_analysis', 'describe_dataset'),
+                               [], statistic='rows'), requests, streaming=True)
+
+    app = create_app()
+    manager = AgentManager(client_factory=lambda **kwargs: pytest.fail('read created an AgentLoop'))
+    app.config['agent_manager'] = manager
+    store = loop._confirmation_runtime()._store(loop.session_id)
+    events = store.events_path.read_bytes()
+    snapshot = store.snapshot_path.read_bytes()
+    before = len(requests)
+    for hot in (True, False):
+        if hot:
+            manager._loops[loop.session_id] = loop
+        else:
+            manager.remove(loop.session_id)
+        result = Context().run(app.test_client().get, '/api/sessions/' + loop.session_id)
+        assert result.status_code == 200
+        data = result.get_json()
+        assert data['active_confirmation'] is None
+        assert manager.get(loop.session_id) is (loop if hot else None)
+        if binding_changed:
+            assert data['historical_confirmations'] == []
+        else:
+            assert len(data['historical_confirmations']) == 1, (hot, data['read_only'])
+            projected, = data['historical_confirmations']
+            assert (projected['confirmation_id'], projected['version'], projected['request_id']) == (
+                card['confirmation_id'], card['version'], source)
+            assert projected['options'] == card['options']
+        assert store.read_only().records[card['confirmation_id']].status == ConfirmationStatus.SUSPENDED
+        assert store.events_path.read_bytes() == events and store.snapshot_path.read_bytes() == snapshot
+    assert len(requests) == before
+
+
 def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(engine, tmp_path):
     from tests.test_native_business_contracts import seed
 

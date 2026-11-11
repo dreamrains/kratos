@@ -867,6 +867,43 @@ async function observerPreservesConfirmationAndNonSuccessStates() {
   assert.strictEqual(app.turns.at(-1).replyId,'reply-first');
 }
 
+async function originalCardRemainsOnItsOwnRequestAfterIndependentAnswer() {
+  const {app,state} = observerFixture();
+  const messages = [
+    {role:'user',request_id:'original',content:'继续哪一项？'},
+    {role:'user',request_id:'independent',content:'换个话题'},
+    {role:'assistant',reply_id:'independent-answer',content:'独立知识答复'},
+  ];
+  const card = {request_id:'original',confirmation_id:'original-card',version:4,
+    options:[{value:'a',label:'原业务 A'}],allow_free_text:false};
+  fetchImpl = async () => jsonResponse({messages,history_revision:2,
+    run_state:{status:'completed'},active_confirmation:null,historical_confirmations:[card]});
+  await app._loadObservedSession('session-a',state);
+  assert.strictEqual(app.turns[0].requestId,'original');
+  assert.strictEqual(app.turns[1].confirmation.confirmation_id,card.confirmation_id);
+  assert.strictEqual(app.turns[2].requestId,'independent');
+  const independent = app.turns.at(-1);
+  let submitted = 0;
+  fetchImpl = async (url, options) => {
+    assert.strictEqual(url,'/api/chat/resume');
+    const request = JSON.parse(options.body);
+    assert.strictEqual(request.confirmation_id,card.confirmation_id);
+    assert.strictEqual(request.expected_version,card.version);
+    assert.strictEqual(request.user_response,'a');
+    submitted++;
+    return streamResponse(completeSSE);
+  };
+  await app.resumeConfirmation('a', {...card,version:3});
+  assert.strictEqual(submitted,0);
+  await app.resumeConfirmation('a', app.turns[1].confirmation);
+  assert.strictEqual(submitted,1);
+  assert.strictEqual(app.turns[1].requestId,'independent');
+  assert.strictEqual(app.turns[2],independent);
+  assert.strictEqual(independent.content,'独立知识答复');
+  assert.strictEqual(independent.confirmation,null);
+  assert.strictEqual(app.turns.some(turn => turn.confirmation),false);
+}
+
 async function localSSEKeepsItsOwnTurnAndIgnoresEventsAfterTerminal() {
   const app = makeApp();
   app.inputText = '本地请求';
@@ -970,6 +1007,7 @@ const scenarios = {
   confirmation_resume: confirmationResumeUsesCompletionRefresh,
   chunked_sse: chunkedSSEPreservesEventStateAndFlushesEOF,
   session_switch: switchingSessionDoesNotProjectBackgroundCompletion,
+  historical_confirmation: originalCardRemainsOnItsOwnRequestAfterIndependentAnswer,
   stale_trust: staleTrustResponseCannotOverwriteNewerProjection,
   reconstruct_confirmation: persistedConfirmationProtocolIsReconstructedAsFriendlyAnswer,
 };
@@ -1005,6 +1043,7 @@ const scenarios = {
         "silent_sse_recovery",
         "sse_keepalive",
         "confirmation_resume",
+        "historical_confirmation",
         "chunked_sse",
         "session_switch",
         "stale_trust",

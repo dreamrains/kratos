@@ -2676,10 +2676,12 @@ class AgentLoop:
 
     @contextmanager
     def _resume_request_owner(self, confirmation_id):
-        from data_agent.agent.publication.turns import (
-            bind_confirmation_request, canonical_request_message, current_request_root,
-        )
-        from data_agent.agent.confirmation.runtime import confirmation_ids_for_request
+        from data_agent.agent.publication.runtime import require_writable
+
+        require_writable(self.session_id)
+
+        from data_agent.agent.publication.turns import bind_confirmation_request, current_request_root
+        from data_agent.agent.confirmation.runtime import original_confirmation_request
 
         record = self._load_confirmation_for_resume(confirmation_id)
         if record is None:
@@ -2693,11 +2695,7 @@ class AgentLoop:
         if not original_id or active and active['source_message_ref'] == original_id:
             yield
             return
-        original = canonical_request_message(self.session_id, self.messages, original_id)
-        root = current_request_root(state, [original])
-        if (root is None or root['id'] not in prepared.get('requirement_ids', ())
-                or stored.confirmation_id not in (confirmation_ids_for_request(
-                    state, [original], {stored.confirmation_id: stored}) or set())):
+        if original_confirmation_request(state, self.messages, stored) is None:
             yield
             return
         with bind_confirmation_request(self.session_id, original_id):
@@ -2718,8 +2716,6 @@ class AgentLoop:
         idempotency_key: str = "",
     ) -> LoopResult:
         """Resume after user answers a suspended question. Web mode."""
-        from data_agent.agent.publication.runtime import require_writable
-        require_writable(self.session_id)
         from data_agent.agent.publication.runtime import resumed_answer
         susp = self._load_confirmation_for_resume(suspension_id)
         if not susp:
@@ -3729,8 +3725,6 @@ class AgentLoop:
         idempotency_key: str = "",
     ):
         """Generator variant of resume_turn for SSE streaming."""
-        from data_agent.agent.publication.runtime import require_writable
-        require_writable(self.session_id)
         from data_agent.agent.publication.runtime import resumed_answer
         susp = self._load_confirmation_for_resume(suspension_id)
         if not susp:

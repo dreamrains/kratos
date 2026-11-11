@@ -238,6 +238,21 @@ function chatApp() {
             turn.confirmation = confirmation;
         },
 
+        _restoreHistoricalConfirmations(state, payloads, previous) {
+            for (const payload of payloads || []) {
+                const originalIndex = state.turns.findIndex(turn => turn.requestId === payload.request_id);
+                if (originalIndex < 0) continue;
+                const original = state.turns[originalIndex];
+                const prior = previous.get(payload.confirmation_id);
+                const confirmation = prior?.version === payload.version
+                    ? prior : this._confirmationFromPayload(payload);
+                state.turns.splice(originalIndex + 1, 0, {
+                    role: 'assistant', content: '', roundIndex: original.roundIndex,
+                    toolCalls: [], artifacts: [], confirmation, isThinking: false, isResponding: false,
+                });
+            }
+        },
+
         _initialized: false,
 
         async init() {
@@ -303,15 +318,6 @@ function chatApp() {
 
         get unboundSessions() {
             return this.filteredSessions.filter(s => !s.project_name);
-        },
-
-        get hasActiveConfirmation() {
-            if (!this.currentSessionId) return false;
-            const state = this._getSessionState(this.currentSessionId);
-            const turns = state.turns;
-            if (turns.length === 0) return false;
-            const lastTurn = turns[turns.length - 1];
-            return lastTurn.role === 'assistant' && lastTurn.confirmation != null;
         },
 
         get activeTasks() {
@@ -1620,7 +1626,7 @@ function chatApp() {
 
         async sendMessage() {
             let text = this.inputText.trim();
-            if ((!text && !this.uploadedFiles.length) || this.isLoading || this.isUploading) return;
+            if (this.sessionReadOnly || this.isLoading || this.isUploading || (!text && !this.uploadedFiles.length)) return;
             const attachedUploads = this.uploadedFiles.map(file => ({
                 upload_id: file.upload_id,
                 filename: file.filename,
@@ -1828,15 +1834,15 @@ function chatApp() {
 
         async resumeConfirmation(userResponse, confirmation = null) {
             const state = this._getSessionState(this.currentSessionId);
-            if (state._resuming) return;
+            if (state._resuming || this.isLoading || this.sessionReadOnly) return;
+            confirmation = confirmation || state.turns.at(-1)?.confirmation;
+            if (!confirmation?.confirmation_id) return;
+            const turn = state.turns.find(candidate =>
+                candidate.confirmation?.confirmation_id === confirmation.confirmation_id
+                && candidate.confirmation.version === confirmation.version);
+            if (!turn) return;
+            confirmation = turn.confirmation;
             state._resuming = true;
-            const turn = state.turns[state.turns.length - 1];
-            confirmation = confirmation || turn?.confirmation;
-            if (!confirmation || !confirmation.confirmation_id) {
-                if (turn?.confirmation) turn.confirmation._error = 'Confirmation is no longer active. Reload the session.';
-                state._resuming = false;
-                return;
-            }
             if (!confirmation._idempotencyKey) {
                 confirmation._idempotencyKey = `web_${Date.now()}_${Math.random().toString(16).slice(2)}`;
             }
@@ -1951,7 +1957,7 @@ function chatApp() {
         },
 
         _submitConfirmation(turn) {
-            if (this.sessionReadOnly) return;
+            if (this.sessionReadOnly || this.isLoading) return;
             const c = turn.confirmation;
             if (!c) return;
             const st = c._state;
@@ -1976,6 +1982,7 @@ function chatApp() {
         },
 
         _skipConfirmation(turn) {
+            if (this.sessionReadOnly || this.isLoading) return;
             const c = turn.confirmation;
             if (!c) return;
             const isMulti = this._isMultiQuestion(c);
@@ -2104,6 +2111,8 @@ function chatApp() {
             const historyChanged = revision === null || revision !== state._historyRevision;
             // Reconstruct from public messages even at an unchanged revision:
             // transient progress/confirmation placeholders are not saved replies.
+            const previousConfirmations = new Map(state.turns.filter(turn => turn.confirmation)
+                .map(turn => [turn.confirmation.confirmation_id, turn.confirmation]));
             state.turns = this._reconstructTurns(data.messages);
             state._historyRevision = revision;
             // If run-state A raced with snapshot B, adopt B now but mark only A
@@ -2116,7 +2125,10 @@ function chatApp() {
             state.tokenPct = data.token_usage?.pct || 0;
             state.tokenSupported = !!data.token_usage;
             this._applyRunState(sid, state, data.run_state || observedRun || {});
-            if (!this.sessionReadOnly) this._restoreActiveConfirmation(state, data.active_confirmation);
+            if (!this.sessionReadOnly) {
+                this._restoreActiveConfirmation(state, data.active_confirmation);
+                this._restoreHistoricalConfirmations(state, data.historical_confirmations, previousConfirmations);
+            }
             this._restoreState(sid);
             this.turns = [...state.turns];
             this.connectionError = '';
@@ -2988,6 +3000,7 @@ function chatApp() {
                         options: data.options || [],
                         context: data.context || '',
                         multi_select: !!data.multi_select,
+                        allow_free_text: data.allow_free_text,
                         confirmation_type: data.confirmation_type || '',
                         blocking_reason: data.blocking_reason || '',
                         related_task_id: data.related_task_id || '',
@@ -3083,6 +3096,7 @@ function chatApp() {
                         role: 'user',
                         content: confirmationAnswer === null ? (msg.content || '') : confirmationAnswer,
                         roundIndex,
+                        requestId: msg.request_id || null,
                         isConfirmationResponse: confirmationAnswer !== null,
                     });
                 } else if (msg.role === 'assistant') {

@@ -314,7 +314,8 @@
 
                                 <!-- Confirmation dialog — redesigned for ask_user_question -->
                                 <template x-if="turn.confirmation">
-                                    <div class="bg-white dark:bg-stone-900 border border-brand-200 dark:border-brand-700 rounded-xl shadow-sm overflow-hidden">
+                                    <fieldset :disabled="isLoading || sessionReadOnly" aria-label="业务确认"
+                                              class="min-w-0 bg-white dark:bg-stone-900 border border-brand-200 dark:border-brand-700 rounded-xl shadow-sm overflow-hidden">
                                         <!-- Multi-question mode -->
                                         <template x-if="_isMultiQuestion(turn.confirmation)">
                                             <div>
@@ -453,7 +454,7 @@
                                             <svg class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
                                             正在处理你的回复...
                                         </div>
-                                    </div>
+                                    </fieldset>
                                 </template>
 
                                 <!-- Action bar -->
@@ -486,21 +487,21 @@
                     <div class="relative input-box">
                         <p x-show="sessionReadOnly" class="px-4 text-sm text-stone-500">历史会话仅供查阅与导出，请新建会话开始分析。</p>
                         <textarea x-ref="inputBox" x-model="inputText" @keydown.enter="if(!$event.shiftKey) { $event.preventDefault(); sendMessage() }"
-                                  :placeholder="hasActiveConfirmation ? '请先回答上方问题，或点击「取消」结束当前提问…' : '描述你的数据分析任务...'" rows="1"
-                                  class="composer-input w-full resize-none bg-transparent px-4 pr-24 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed" :disabled="sessionReadOnly || isLoading || hasActiveConfirmation"></textarea>
+                                  placeholder="描述你的数据分析任务..." rows="1"
+                                  class="composer-input w-full resize-none bg-transparent px-4 pr-24 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed" :disabled="sessionReadOnly || isLoading"></textarea>
                         <div class="composer-actions absolute right-2 flex items-center gap-1">
                             <label class="composer-icon-btn hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-400 hover:text-stone-600 dark:hover:text-stone-300 cursor-pointer transition-colors" :class="{ 'animate-pulse text-brand-500': isUploading }">
                                 <svg x-show="!isUploading" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>
                                 <svg x-show="isUploading" class="w-5 h-5 task-spinner" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                                <input type="file" multiple class="hidden" accept=".csv,.tsv,.xlsx,.json,.jsonl" @change="uploadFile($event)" :disabled="sessionReadOnly || isLoading || hasActiveConfirmation">
+                                <input type="file" multiple class="hidden" accept=".csv,.tsv,.xlsx,.json,.jsonl" @change="uploadFile($event)" :disabled="sessionReadOnly || isLoading">
                             </label>
                             <!-- Pause button -->
-                            <button x-show="isLoading || hasActiveConfirmation" @click="interruptTurn()" aria-label="停止生成"
+                            <button x-show="isLoading" @click="interruptTurn()" aria-label="停止生成"
                                     class="composer-icon-btn bg-red-500 text-white hover:bg-red-600 transition-colors shadow-sm">
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
                             </button>
                             <!-- Send button -->
-                            <button x-show="!isLoading && !hasActiveConfirmation" @click="sendMessage()" aria-label="发送消息" :disabled="sessionReadOnly || isUploading || (!inputText.trim() && !uploadedFiles.length)"
+                            <button x-show="!isLoading" @click="sendMessage()" aria-label="发送消息" :disabled="sessionReadOnly || isUploading || (!inputText.trim() && !uploadedFiles.length)"
                                     class="composer-icon-btn send-btn text-white disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none disabled:transform-none">
                                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M12 5l7 7-7 7"/></svg>
                             </button>
