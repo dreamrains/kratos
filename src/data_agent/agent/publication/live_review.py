@@ -291,9 +291,9 @@ def review_view(request):
     actual = {ref for unit in request.get('_request_units', ())
               for ref in next(p for p in request['parts'] if p['part_id'] == unit['part_id']).get('support_refs', ())
               if ref not in by_id}
-    current_refs = ({p['ref'] for p in context['selected_products']} if 'selected_products' in context
-                    else actual - historical_refs)
-    actual.update(current_refs | historical_refs)
+    selected_refs = {p['ref'] for p in context['selected_products']} if 'selected_products' in context else actual
+    current_refs = selected_refs - historical_refs
+    actual.update(selected_refs | historical_refs)
     products = {ref: {'kind': 'claim', 'source': slots[ref]} for ref in actual if ref in slots}
     for kind, key in (('artifact', 'artifacts'), ('effect', 'effects')):
         for product in request.get('answer_context', {}).get(key, ()):

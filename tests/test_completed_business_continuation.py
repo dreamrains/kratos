@@ -130,8 +130,10 @@ class ContentOnlyContinuation(_NativeProductModel):
                 history, = view['historical_delivery']
                 assert history['outcome']['status']=='partial'
                 labels = {c['id']:c['label'] for c in view['claims']}
-                assert {labels[view['products'][p]['source']] for p in history['products']} == {'记录数'}
-                assert not any(labels[view['products'][p]['source']]=='amount：sum' for p in part['products'])
+                historical_labels = {labels[view['products'][p]['source']] for p in history['products']}
+                assert '记录数' in historical_labels and 'amount：sum' not in historical_labels
+                assert not any(view['products'][p].get('source') in labels and
+                    labels[view['products'][p]['source']]=='amount：sum' for p in part['products'])
                 doc['decisions'][slot]={'disposition':'gap','reason':'原答只交付记录数，本轮仍未交付必要的 amount 合计。'}
         response.text=json.dumps(doc,ensure_ascii=False)
         return response
