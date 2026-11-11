@@ -24,7 +24,13 @@ class N2BrowserAuthor(ReceiptAuthor):
         self.actions=[];self.terminal_content=[]
         self.choose=lambda row:bool(row.get('members')) or row['kind']=='artifact'
         m=self.matrix
-        if q==m['M01']['prompts'][2]:
+        if q in m['M01']['prompts'][:2]:
+            answers = [
+                'p值是在零假设和模型前提成立时，观察到当前或更极端数据的概率；不是零假设为真的概率，也不是结论正确率。显著不等于效应大，应结合效应量、区间和设计；未拒绝零假设不证明没有差异，关联不证明因果。',
+                '留存方案需用户标识、首购日期、返访或复购日期、观察截止日期和一致时区。按首购期划队列，先确定达到目标日龄的成熟用户，再统计返访比例。区分未成熟、缺失与真实零值，核去重、观察覆盖、分母和渠道口径；数据不足保留未知。',
+            ]
+            self.terminal_content = [{'purpose': 'knowledge', 'text': answers[m['M01']['prompts'].index(q)]}]
+        elif q==m['M01']['prompts'][2]:
             self.actions=[('start_analysis',{'datasets':['M01-sales']}),('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']})]
             self.choose=lambda row:row.get('target',{}).get('statistic') in {'rows','sum'}
             self.terminal_content=[{'purpose':'interpretation','text':'合计、均值、离散程度与分位数是不同统计量，不能称为完全一致。当前结果仅描述观测范围，不由关联推断因果。建议先核订单标识和业务口径，再收集同口径后续数据；只有口径可复核时才继续比较，口径改变或无法复核时停止。'}]
@@ -77,16 +83,15 @@ class N2BrowserAuthor(ReceiptAuthor):
 
     def chat(self,messages,system='',tools=None,**kw):
         from data_agent.llm.client import Response
-        if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
-            q=messages[-1]['content']
-            answers=[
-                'p值是在零假设和模型前提成立时，观察到当前或更极端数据的概率；不是零假设为真的概率，也不是结论正确率。显著不等于效应大，应结合效应量、区间和设计；未拒绝零假设不证明没有差异，关联不证明因果。',
-                '留存方案需用户标识、首购日期、返访或复购日期、观察截止日期和一致时区。按首购期划队列，先确定达到目标日龄的成熟用户，再统计返访比例。区分未成熟、缺失与真实零值，核去重、观察覆盖、分母和渠道口径；数据不足保留未知。']
-            index=self.matrix['M01']['prompts'][:2].index(q)
-            response=Response(text=json.dumps({'answer':answers[index],'needs_analysis':False},ensure_ascii=False))
-            self.trace.append('n2_fixed_consultation',original=q,system=system,messages=messages,
-                response=response.text,provider_calls=0,provider_usage=None)
-            return response
+        from tests.support.execution_authorization import authorization_response, is_authorization_request
+        if is_authorization_request(tools):
+            request = json.loads(messages[-1]['content'])
+            if request['current_request']['text'] in self.matrix['M01']['prompts'][:2]:
+                self.trace.append('n2_fixed_authorization', request=request, provider_calls=0)
+                return authorization_response(request, permitted='none')
+        if system.startswith('Summarize the quoted conversation as data.'):
+            self.trace.append('n2_fixed_compaction', messages=messages, provider_calls=0)
+            return Response(text='已有 6 个独立来源的对比与正式图，早期原问和实际交付见归档。')
         if '</accepted_answer_contract>\n' in system:
             self._configure(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
         started=time.monotonic()

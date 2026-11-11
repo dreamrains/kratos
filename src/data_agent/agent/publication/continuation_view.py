@@ -16,32 +16,6 @@ def bare_continuation(text):
                              r'(?:请)?(?:继续|continue)[。.!！\s]*', text, re.I))
 
 
-def readback_only(host, state, request_id, completed):
-    """Choose a reply-only continuation after proving the original results."""
-    root = next((r for r in state.answer_requirements if r.get('source_message_ref') == request_id
-                 and r.get('request_root')), None)
-    if not root or not bare_continuation(root['original_text']):
-        return False
-    owner = root.get('business_requirement_id') or root.get('prior_business_requirement_id')
-    if not owner or owner == root['id'] or state.active_business_requirement_id != owner:
-        return False
-    prior = [r for r in host['requirements'] if r.get('request_root') and not r['withdrawn']
-             and r['source_turn'] != request_id and r.get('business_context', {}).get('owner_id') == owner]
-    if not prior:
-        return False
-    from .presentation_scope import mechanical_settlements
-    for requirement in prior:
-        if requirement['id'] in completed:
-            continue
-        products = requirement.get('prior_delivery', {}).get('products', {})
-        selected = {ref for refs in products.values() for ref in refs}
-        settled, remainder = mechanical_settlements(requirement, host['claims'], selected,
-                                                   artifacts=host['artifacts'], effects=host['effects'])
-        if not settled or remainder:
-            return False
-    return True
-
-
 def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
     """Find previously rendered products with the exact current proof.
 
@@ -125,7 +99,7 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     if (root is None or not bare_continuation(root['original_text'])
             or root['source_message_ref'] != frame.request_id):
         return
-    owner = root.get('business_requirement_id') or root.get('prior_business_requirement_id')
+    owner = root.get('business_requirement_id')
     if not owner or owner == root['id']:
         return
     from inspect import signature

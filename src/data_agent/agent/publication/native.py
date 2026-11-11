@@ -387,8 +387,8 @@ def capture_operation_binding(context,action,arguments, *, frame=None):
     before={"session_id":context.session_id,"operation":spec}
     if action in RECORD_OPERATIONS:
         from data_agent.session.history import load_canonical_history
-        current=next(m for m in reversed(load_canonical_history(context.session_id).messages)
-                     if m.get('role')=='user' and m.get('request_id'))
+        from .turns import current_request_message
+        current = current_request_message(context.session_id, load_canonical_history(context.session_id).messages)
         before.update(source_message_ref=current['request_id'],source_request_sha256=digest(current['content']),
             record_kind=RECORD_OPERATIONS[action][0],permission_scope='current_session_analysis_record')
     elif action in PROGRAM_OPERATIONS:
@@ -396,7 +396,8 @@ def capture_operation_binding(context,action,arguments, *, frame=None):
             source_data_identities={name:context.workspace._publication_data_identity(name) for name in args['inputs']})
     elif action in BUSINESS_OPERATIONS:
         from data_agent.session.history import load_canonical_history
-        current=next(m for m in reversed(load_canonical_history(context.session_id).messages) if m.get('role')=='user' and m.get('request_id'))
+        from .turns import current_request_message
+        current = current_request_message(context.session_id, load_canonical_history(context.session_id).messages)
         before.update(source_message_ref=current['request_id'],
             business_ids=[r['id'] for r in context.analysis_state.answer_requirements if r.get('request_root') and r.get('lifecycle_status')=='active'],
             requirement_hashes=[{'id':r['id'],'business':r.get('business_requirement_id'),

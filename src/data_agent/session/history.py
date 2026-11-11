@@ -577,7 +577,7 @@ def read_canonical_transcript(session_id: str, reference: dict) -> tuple[bytes, 
     raw = path.read_bytes()
     if len(raw) > 8_000_000 or "sha256:" + hashlib.sha256(raw).hexdigest() != reference["sha256"]:
         raise ValueError("Canonical transcript digest mismatch")
-    records = [json.loads(line) for line in raw.decode("utf-8").splitlines()]
+    records = [json.loads(line) for line in raw.decode("utf-8").split("\n") if line.strip()]
     if any(not isinstance(m, dict) for m in records):
         raise ValueError("Canonical transcript messages are invalid")
     return raw, records
@@ -595,7 +595,7 @@ def read_canonical_prefix(session_id: str, reference: dict, marker: dict) -> lis
     raw, records = read_canonical_transcript(session_id, reference)
     span = reference.get("early_range")
     if span is not None:
-        if not isinstance(span, dict) or span.get("schema") != "canonical_prefix.v1":
+        if not isinstance(span, dict) or span.get("schema") not in {"canonical_prefix.v1", "canonical_prefix.v2"}:
             raise ValueError("Unknown canonical transcript range")
         stop = span.get("stop")
         if type(stop) is not int or not 0 < stop < len(records):
@@ -604,7 +604,14 @@ def read_canonical_prefix(session_id: str, reference: dict, marker: dict) -> lis
         if span.get("sha256") != "sha256:" + hashlib.sha256(prefix).hexdigest():
             raise ValueError("Canonical prefix digest mismatch")
         # It must still be the complete-turn boundary of this archive codec.
-        if stop != _find_safe_boundary(records, 10):
+        if span['schema'] == 'canonical_prefix.v1':
+            boundary = stop == _find_safe_boundary(records, 10)
+        else:
+            from data_agent.agent.compact import _compact_turn_starts, validate_tool_message_sequence
+            boundary = (stop in _compact_turn_starts(records)
+                        and not validate_tool_message_sequence(records[:stop])
+                        and not validate_tool_message_sequence(records[stop:]))
+        if not boundary:
             raise ValueError("Canonical prefix is not a complete early range")
     else:
         content = marker.get("content", "")
@@ -981,13 +988,9 @@ def _extract_summary(messages: list[dict]) -> str:
 # ── 序列化辅助 ────────────────────────────────────────────
 
 def _serialize_messages(messages: list[dict]) -> list[dict]:
-    result = []
-    for msg in messages:
-        m = dict(msg)
-        if m.get("role") == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > 10000:
-            m["content"] = m["content"][:10000] + "\n...[truncated]"
-        result.append(m)
-    return result
+    # Large tool results already carry a verified reference when the loop
+    # substitutes a preview. Persist the canonical message without a second cut.
+    return [dict(message) for message in messages]
 
 
 def _sanitize_messages(messages: list[dict]) -> list[dict]:
@@ -1014,10 +1017,14 @@ def _sanitize_messages(messages: list[dict]) -> list[dict]:
     messages = drop_compaction_acks(messages)
 
     # 第二步：合并连续同 role 的 user/assistant 消息
+    if not messages:
+        return messages
     merged: list[dict] = [messages[0]]
     for msg in messages[1:]:
         prev = merged[-1]
-        if msg["role"] == prev["role"] and msg["role"] in ("user", "assistant"):
+        if (msg["role"] == prev["role"] and msg["role"] in ("user", "assistant")
+                and set(msg) <= {"role", "content"} and set(prev) <= {"role", "content"}
+                and isinstance(msg.get("content"), str) and isinstance(prev.get("content"), str)):
             prev_content = prev.get("content", "") or ""
             cur_content = msg.get("content", "") or ""
             if cur_content:

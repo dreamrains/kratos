@@ -46,11 +46,6 @@ class ReceiptAuthor(_NativeProductModel):
 
     def chat(self, messages, system='', tools=None, **kwargs):
         try:
-            if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
-                from data_agent.llm.client import Response
-                assert not tools and self.actions == [] and self.terminal_content
-                return Response(text=json.dumps({'answer':'\n\n'.join(p['text'] for p in self.terminal_content),
-                                                 'needs_analysis':False},ensure_ascii=False))
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -337,11 +332,17 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts[len(prior):]] == ['continue_analysis']
         assert read_answer(loop.session_id, reference) == answer
         before = len(loop.messages)
-        loop.messages[:] = loop.compact_context(loop.messages, loop._compact_state, token_threshold=0)
-        assert loop._compact_state.has_compacted and len(loop.messages) < before
+        from data_agent.session.history import load_canonical_history, save_session
+        history = load_canonical_history(loop.session_id)
+        compacted = loop.compact_context(history.messages, loop._compact_state, token_threshold=0)
+        assert loop._compact_state.has_compacted and len(compacted) < before
+        save_session(compacted, loop.session_id, merge_protect=False,
+                     expected_history_revision=history.revision, expected_history_sha256=history.sha256)
+        loop.messages[:] = load_canonical_history(loop.session_id).messages
         loop._last_jsonl_idx = len(loop.messages)
-        loop._auto_save()
-        message, = [m for m in load_session(loop.session_id)['messages'] if m.get('answer_id') == answer['answer_id']]
+        from data_agent.session.public_messages import public_messages
+        messages = public_messages(load_session(loop.session_id)['messages'], loop.session_id)
+        message, = [m for m in messages if m.get('answer_id') == answer['answer_id']]
         from tests.test_shared_contract_normal_chains import _cold_refresh_export
         assert _cold_refresh_export(engine[1],loop.session_id,message,answer)['export']['status'] == 'exported'
 

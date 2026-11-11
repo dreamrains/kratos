@@ -116,8 +116,8 @@ def _page(content):
 
 
 def _request_id(loop):
-    return next((m.get('request_id') for m in reversed(loop.messages)
-                 if m.get('role') == 'user' and m.get('request_id')), '')
+    from .turns import current_request_message
+    return current_request_message(loop.session_id, loop.messages).get('request_id', '')
 
 
 def source_delivery_checkpoint(loop, request_id=None):

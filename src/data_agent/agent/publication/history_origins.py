@@ -95,6 +95,8 @@ class CanonicalAnswerOrigins:
         request_counts = Counter(m['request_id'] for m in messages
             if m.get('role') == 'user' and isinstance(m.get('request_id'), str)
             and m['request_id'] and not m.get('inherited_from'))
+        requests = {m['request_id']: m for m in messages if m.get('request_id') in request_counts
+                    and m.get('role') == 'user' and not m.get('inherited_from')}
         original = None
         responses = []
         for message in messages:
@@ -106,6 +108,12 @@ class CanonicalAnswerOrigins:
                 if source:
                     original = None if message.get('inherited_from') else message
                     responses = []
+                elif resumed := message.get('confirmation_request_id'):
+                    if original is None or original.get('request_id') != resumed:
+                        original = requests.get(resumed)
+                        responses = []
+                    if original is not None:
+                        responses.append(message.get('content'))
                 elif original is not None:
                     responses.append(message.get('content'))
                 continue

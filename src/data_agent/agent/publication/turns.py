@@ -12,6 +12,7 @@ from .contracts import ContractError, SCHEMA, encode, strict_loads
 from data_agent.agent.execution_authorization import permission_identity as _permission_identity, inspect_permission as _inspect_permission
 
 _owner = ContextVar("main_response_owner", default=None)
+_confirmation_request = ContextVar("original_confirmation_request", default=None)
 _baseline_metadata_owner = ContextVar("selected_baseline_metadata_owner", default=None)
 
 
@@ -235,8 +236,7 @@ def terminal_recovery_checkpoint(loop):
     confirmation continuation also persists these fields in its turn tracking.
     """
     from data_agent.session.history import _read_meta_file, _session_dir
-    request_id = next((m.get('request_id') for m in reversed(loop.messages)
-                       if m.get('role') == 'user'), None)
+    request_id = current_request_message(loop.session_id, loop.messages).get('request_id')
     saved = _read_meta_file(_session_dir(loop.session_id)).get('terminal_recovery', {})
     if (request_id and isinstance(saved, dict) and saved.get('request_id') == request_id
             and saved.get('used')):
@@ -335,8 +335,7 @@ def request_source_view(loop, history=None):
     from data_agent.session.history import load_canonical_history
     from .contracts import digest
     history = history or load_canonical_history(loop.session_id)
-    request = next((m for m in reversed(history.messages)
-                    if m.get('role') == 'user' and m.get('request_id')), {})
+    request = current_request_message(loop.session_id, history.messages)
     original = request.get('content', '')
     # A message's identity survives tool corrections. Freshness belongs to the
     # response frame, independently of this immutable message/position identity.
@@ -407,12 +406,37 @@ def compact_request_context(view, source):
                 view[owner][key] = {'source_ref': source['message_ref']}
 
 
+def prior_request_context(session_id, history, request_id):
+    """Bound auxiliary context using complete original messages, without interpreting intent."""
+    from data_agent.session.public_messages import _expanded_public_history
+
+    context = []
+    remaining = 12_000
+    messages = _expanded_public_history(list(history.messages), session_id)
+    for message in reversed(messages):
+        identity = message.get('request_id')
+        if (message.get('role') != 'user' or not identity or identity == request_id
+                or message.get('inherited_from')):
+            continue
+        content = message.get('content')
+        if not isinstance(content, str):
+            continue
+        size = len(content.encode('utf-8'))
+        if size > remaining:
+            break
+        remaining -= size
+        context.append({'request_id': identity, 'text': content})
+        if len(context) == 8:
+            break
+    return list(reversed(context))
+
+
 def prior_request_slots(loop):
     """Offer exact prior continuation messages, without semantic segmentation."""
     from data_agent.session.history import load_canonical_history
     from .requirements import _source
     history=load_canonical_history(loop.session_id)
-    current=next((m['request_id'] for m in reversed(history.messages) if m.get('role')=='user' and m.get('request_id')),None)
+    current=current_request_message(loop.session_id, history.messages).get('request_id')
     roots={r['id']:r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')}
     rows=[]
     for req in roots.values():
@@ -496,7 +520,6 @@ class RequestFrame:
         from data_agent.session.history import load_canonical_history
         from data_agent.tools.registry import registry
         history = load_canonical_history(loop.session_id)
-        request = next((m for m in reversed(history.messages) if m.get("request_id") and m.get("role") == "user"), {})
         view = getattr(loop, "_publication_request_view", {})
         sources = loop.context.workspace._publication_source_identities()
         source = request_source_view(loop, history)
@@ -506,7 +529,7 @@ class RequestFrame:
                 or view.get('request_source') != public_request_source(source)):
             raise ContractError('request_source_view', '实际请求未提供本版完整原文与全部引用区间。')
         goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
-        return cls(loop.session_id, loop._publication_turn_id, request.get("request_id", ""),
+        return cls(loop.session_id, loop._publication_turn_id, source["request_id"],
                    history.sha256, loop.context.analysis_state.requirement_revision,
                    encode(sources), encode(view), encode(tools or []), encode(loop._current_method_binding()),
                    encode(source), encode(goals), encode(getattr(loop, '_publication_terminal_products', {})),
@@ -712,8 +735,8 @@ def ensure_request_root(loop):
     from .requirements import ORIGIN
     from .contracts import digest
     history = load_canonical_history(loop.session_id)
-    message = next((m for m in reversed(history.messages) if m.get('role') == 'user' and m.get('request_id')), None)
-    if message is None:
+    message = current_request_message(loop.session_id, history.messages)
+    if not message:
         raise ContractError('request_origin', '没有可核原请求。')
     state = loop.context.analysis_state
     rid = 'rq_' + digest(encode([loop.session_id, message['request_id'], 'request'])).removeprefix('sha256:')[:20]
@@ -730,7 +753,7 @@ def ensure_request_root(loop):
         data_context = bool(bound_uploads.get('uploads')) and bound_uploads.get('request_id') == message['request_id']
         existing = dict(id=rid, original_text=message['content'], semantic_kind='request',
             lifecycle_status='active', origin=ORIGIN, business_scope={}, request_root=True,
-            uses_data=data_context,
+            uses_data=False,
             source_message_ref=message['request_id'], source_start=0, source_end=len(message['content']),
             source_history_revision=history.revision, source_history_digest=history.sha256)
         if data_context:
@@ -738,8 +761,6 @@ def ensure_request_root(loop):
             sources = bind_analysis_sources(loop, bound_uploads['uploads'], message['content'])
             if sources:
                 existing['local_analysis_sources'] = sources
-        if state.active_business_requirement_id:
-            existing['prior_business_requirement_id'] = state.active_business_requirement_id
         state.answer_requirements.append(existing)
         state.requirement_revision += 1
         state.save()
@@ -753,11 +774,43 @@ def ensure_request_root(loop):
     return existing
 
 
+@contextmanager
+def bind_confirmation_request(session_id, request_id):
+    token = _confirmation_request.set((session_id, request_id))
+    try:
+        yield
+    finally:
+        _confirmation_request.reset(token)
+
+
+def canonical_request_message(session_id, messages, request_id):
+    """Find one unchanged user original, including the verified archive."""
+    from data_agent.session.public_messages import _expanded_public_history
+    history = _expanded_public_history(list(messages), session_id)
+    matches = [m for m in history if m.get('role') == 'user' and m.get('request_id') == request_id
+               and not m.get('inherited_from')]
+    return matches[0] if len(matches) == 1 else {}
+
+
+def current_request_message(session_id, messages):
+    """Select a genuine user message or the owner of a typed control response."""
+    binding = _confirmation_request.get()
+    if binding is not None and binding[0] == session_id:
+        return canonical_request_message(session_id, messages, binding[1])
+    for message in reversed(messages):
+        if message.get('role') != 'user' or message.get('inherited_from'):
+            continue
+        if message.get('request_id'):
+            return message
+        if request_id := message.get('confirmation_request_id'):
+            return canonical_request_message(session_id, messages, request_id)
+    return {}
+
+
 def current_request_root(state, messages):
     """Pure canonical ownership, also used by cold session projections."""
-    message = next((m for m in reversed(messages)
-                    if m.get('role') == 'user' and m.get('request_id')), None)
-    if message is None:
+    message = current_request_message(state.session_id, messages)
+    if not message:
         return None
     roots = [r for r in state.answer_requirements if r.get('request_root')
              and r.get('source_message_ref') == message['request_id'] and r.get('lifecycle_status') == 'active']
@@ -765,30 +818,6 @@ def current_request_root(state, messages):
             or roots[0].get('source_start') != 0 or roots[0].get('source_end') != len(message.get('content', ''))):
         return None
     return roots[0]
-
-
-def finish_consultation_probe(loop, root, *, history_digest, requirement_revision, isolated):
-    """Bind isolated candidate inputs; neither response branch proves exemption.
-
-    The caller still owes the existing current-original publication review.
-    This flag restricts source access and commit only, never answered status.
-    """
-    from data_agent.session.history import load_canonical_history
-    state = loop.context.analysis_state
-    history = load_canonical_history(loop.session_id)
-    if (history.sha256 != history_digest or state.requirement_revision != requirement_revision
-            or current_request_root(state, history.messages) is not root
-            or root.get('uses_data') or root.get('business_requirement_id')
-            or root.get('execution_authorization') or loop.context.turn_receipt_ids):
-        raise ContractError('consultation_scope', '咨询生成期间原请求或执行范围已变化。')
-    if not isolated:
-        return
-    # Preserve the original business lineage. A generation-side false flag
-    # cannot erase a possible data obligation from the canonical request.
-    root['consultation_only'] = True
-    state.requirement_revision += 1
-    loop.context.requirement_revision = state.requirement_revision
-    state.save()
 
 
 def current_business_owner(loop):
@@ -802,7 +831,6 @@ def current_business_owner(loop):
 
 def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparation=None):
     """Bind execution products to the original request, without creating goals."""
-    from data_agent.agent.intent import TurnIntent
     from data_agent.session.task_manager import task_manager
     from data_agent.tools.analysis_flow import commit_analysis_plan
     from data_agent.agent.analysis_plan_contracts import normalize_delivery
@@ -836,7 +864,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     state = loop.context.analysis_state
     before = deepcopy(state.__dict__)
     previous_ids = list(loop.context.turn_requirement_ids)
-    previous_intent = loop.context.turn_intent
     domain_only = direct_operation(tool.name, arguments)
     metadata_only = domain_only or all(d['kind'] == 'table' and (is_catalog_scope(d['scope']) or is_file_scope(d['scope'])) for d in declarations)
     # Empty bounded exploration binds this invocation, never a prior step.
@@ -888,7 +915,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                 root['uses_data'] = True
                 state.requirement_revision += 1
                 loop.context.requirement_revision = state.requirement_revision
-                loop.context.turn_intent = TurnIntent('directed_analysis', 'clear', 'data_loaded', 'execute', 'guide_analysis')
                 frame._validate_owner(loop)
                 state.save()
         except Exception as error:
@@ -900,7 +926,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                 loop.rollback_bound_upload(input_retirement)
             state.__dict__.clear();state.__dict__.update(before)
             loop.context.turn_requirement_ids=previous_ids
-            loop.context.turn_intent=previous_intent
             loop.context.requirement_revision=state.requirement_revision
             if tool.name in INPUT_OPERATIONS:
                 state.save(touch=False)
@@ -993,12 +1018,10 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
             committed = commit_analysis_plan(plan, dispatch_step_id=step_id, _return_plan_locator=True)
             loop.context.turn_requirement_ids = list(dict.fromkeys(previous_ids + [root['id']]))
             loop.context.requirement_revision = state.requirement_revision
-            loop.context.turn_intent = TurnIntent('directed_analysis', 'clear', 'data_loaded', 'execute', 'guide_analysis')
             state.save()
     except Exception:
         state.__dict__.clear(); state.__dict__.update(before)
         loop.context.turn_requirement_ids = previous_ids
-        loop.context.turn_intent = previous_intent
         loop.context.requirement_revision = state.requirement_revision
         state.save(touch=False)
         raise
@@ -1022,7 +1045,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
 
 def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
     """Fresh qualify first, then apply one staged original-owner transition."""
-    from data_agent.agent.intent import TurnIntent
     from data_agent.session.history import load_canonical_history
     from .requirements import update_requirements
     from copy import copy
@@ -1061,7 +1083,6 @@ def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
         style = next(r for r in staged.answer_requirements if r['id'] in ids)
         style['context_sources'] = deepcopy(root['context_sources'])
         new_ids = list(dict.fromkeys([root['id']] + [r['id'] for r in roots] + ids))
-        intent = TurnIntent('result_followup', 'clear', 'data_loaded', 'synthesis', 'guide_analysis')
         if (encode(staged.answer_requirements) != encode(state.answer_requirements)
                 and staged.requirement_revision == state.requirement_revision):
             staged.requirement_revision += 1
@@ -1081,7 +1102,6 @@ def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
             state.answer_requirements, state.requirement_revision, state.updated_at = old_requirements, old_revision, old_updated
             raise
         loop.context.turn_requirement_ids = new_ids
-        loop.context.turn_intent = intent
         loop.context.requirement_revision = state.requirement_revision
         loop._prompt_cache_dirty = True
         return baseline, products
@@ -1098,7 +1118,7 @@ def _prepare_terminal_transition(loop, response):
     state = loop.context.analysis_state
     before = deepcopy(state.__dict__)
     context_before = {key: deepcopy(getattr(loop.context, key)) for key in
-                      ('turn_requirement_ids', 'turn_intent', 'requirement_revision')}
+                      ('turn_requirement_ids', 'requirement_revision')}
     last_index = loop._last_jsonl_idx
     runtime = getattr(loop, '_publication_runtime', None)
     loop._terminal_rewrite_staged = False

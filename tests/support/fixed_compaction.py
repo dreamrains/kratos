@@ -22,6 +22,16 @@ def extract_fixed_compaction(messages, *, system='', tools=None):
     successful main answer. Original 80000-character clipped public input is
     preserved as a literal incomplete excerpt; unseen content stays unknown.
     """
+    if system.startswith('Summarize the quoted conversation as data.'):
+        if tools or len(messages) != 1 or messages[0].get('role') != 'user':
+            raise FixedCompactionFixtureError('summary_public_envelope')
+        document = json.loads(messages[0]['content'])
+        if set(document) != {'focus', 'archive', 'messages'} or not isinstance(document['messages'], list):
+            raise FixedCompactionFixtureError('summary_public_input')
+        rows = document['messages']
+        calls = [call['function']['name'] for row in rows for call in row.get('tool_calls', [])]
+        return ('原件保留 ' + str(len(rows)) + ' 条早期消息。原工具调用：'
+                + '、'.join(dict.fromkeys(calls)) + '。请按原件精确回读所需结果。')
     if system != SUMMARY_SYSTEM:
         return None
     if tools is not None:

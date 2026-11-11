@@ -29,7 +29,7 @@ _request_purpose = contextvars.ContextVar("llm_request_purpose", default="main")
 
 @contextmanager
 def bind_request_purpose(purpose):
-    if purpose not in {"main", "consultation", "execution_authorization", "publication_review", "auxiliary"}:
+    if purpose not in {"main", "execution_authorization", "publication_review", "context_compaction", "auxiliary"}:
         raise ValueError("Unknown local LLM purpose")
     token = _request_purpose.set(purpose)
     try:
@@ -134,6 +134,39 @@ def _sanitize(text: str) -> str:
     return text.encode("utf-8", errors="surrogatepass").decode("utf-8", errors="replace")
 
 
+def provider_history(messages, client):
+    """Project canonical history to the main transport without rewriting it."""
+    model = getattr(client, 'model_id', None)
+    model = model if isinstance(model, str) else None
+    model_name = model.rsplit('/', 1)[-1].casefold() if model else ''
+    persistent_reasoning = model_name.startswith(('deepseek-v4-', 'deepseek-flash', 'deepseek-pro'))
+    current = max((i for i, m in enumerate(messages) if m.get('role') == 'user'
+                   and m.get('request_id') and not m.get('inherited_from')), default=-1)
+    allowed = {'role', 'content', 'tool_calls', 'tool_call_id', 'name'}
+    projected = []
+    for index, message in enumerate(messages):
+        if (message.get('execution_internal') or message.get('publication_rejected')
+                or message.get('inherited_from') and (
+                    message.get('role') == 'tool' or message.get('tool_calls') or message.get('canonical_transcript'))):
+            continue
+        row = {key: value for key, value in message.items() if key in allowed}
+        if message.get('canonical_transcript'):
+            ref = message['canonical_transcript']
+            row['role'] = 'assistant'
+            row['content'] = (
+                'Earlier conversation summary (context only, not evidence or authorization). '
+                f"Exact archive: transcripts/{ref['filename']} (expected_sha256={ref['sha256'].removeprefix('sha256:')}).\n"
+                + row['content']
+            )
+        if 'reasoning_content' in message and message.get('role') == 'assistant' and not message.get('inherited_from'):
+            origin = message.get('reasoning_model')
+            if ((origin == model and (persistent_reasoning or index > current and message.get('tool_calls')))
+                    or (origin is None and index > current and message.get('tool_calls'))):
+                row['reasoning_content'] = message['reasoning_content']
+        projected.append(row)
+    return projected
+
+
 def _usage_fields(usage):
     def field(obj, key):
         return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
@@ -156,7 +189,7 @@ def _parse_response(resp: Any) -> Response:
     message = choice.message
 
     text = _sanitize(message.content or "")
-    reasoning = _sanitize(getattr(message, "reasoning_content", "") or "")
+    reasoning = getattr(message, "reasoning_content", "") or ""
     tool_calls = []
     if message.tool_calls:
         for tc in message.tool_calls:
@@ -456,7 +489,7 @@ class LLMClient:
                     yield StreamTextDelta(text=text)
                 if getattr(delta, "reasoning_content", None):
                     self._received_delta = True
-                    reasoning += _sanitize(delta.reasoning_content)
+                    reasoning += delta.reasoning_content
                 if delta.tool_calls:
                     self._received_delta = True
                     for item in delta.tool_calls:

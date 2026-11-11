@@ -68,8 +68,7 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
     binding=business_task_binding(loop.context,unfinished=unfinished,data=data)
     roots=[r for r in state.answer_requirements if r['id'] in binding['task_ids']]
     bound=current.get('business_requirement_id')
-    selected_id=task_id or (bound if bound and bound!=current['id'] else
-        current.get('prior_business_requirement_id',state.active_business_requirement_id))
+    selected_id=task_id or (bound if bound != current['id'] else None)
     if task_id and task_id not in binding['task_ids']:
         raise ContractError('business_task_ref','业务引用不属于本次有效原业务目录。',recoverability='correct_proposal')
     selected=next((r for r in roots if r['id']==selected_id),None)
@@ -114,7 +113,7 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None):
     state=loop.context.analysis_state
     frame.validate_admission(loop)
     before=deepcopy(state.__dict__)
-    context_before=(list(loop.context.turn_requirement_ids),loop.context.turn_intent,loop.context.requirement_revision)
+    context_before=(list(loop.context.turn_requirement_ids),loop.context.requirement_revision)
     try:
         with task_manager.plan_transaction():
             current=ensure_request_root(loop)
@@ -133,7 +132,7 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None):
             state.save()
     except Exception:
         state.__dict__.clear();state.__dict__.update(before)
-        loop.context.turn_requirement_ids,loop.context.turn_intent,loop.context.requirement_revision=context_before
+        loop.context.turn_requirement_ids,loop.context.requirement_revision=context_before
         raise
     loop._native_admission_state=(frame,(state.requirement_revision,encode(state.analysis_plan or {}),
         encode([r for r in state.answer_requirements if r.get('lifecycle_status')=='active']),frame.admitted_sources(loop)))
@@ -143,7 +142,6 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None):
 
 def _bind_business_request(loop,current,owner):
     from copy import deepcopy
-    from data_agent.agent.intent import TurnIntent
     current.update(business_requirement_id=owner['id'],uses_data=True)
     for child in loop.context.analysis_state.answer_requirements:
         if child.get('parent_request_id')==current['id']:child['business_requirement_id']=owner['id']
@@ -153,7 +151,6 @@ def _bind_business_request(loop,current,owner):
     loop.context.turn_requirement_ids=list(dict.fromkeys([current['id'],owner['id']]+[
         r['id'] for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status')=='active'
         and r.get('business_requirement_id')==owner['id']]))
-    loop.context.turn_intent=TurnIntent('directed_analysis','clear','data_loaded','execute','guide_analysis')
 
 
 @registry.register(name='start_analysis',description='把本次原请求登记为独立新业务，绑定已加载来源。计算后从本次产品目录选择真实产品身份；登记不确认必要范围、不授权执行、不缩小完整原问。正式业务计算前与继续/换源/撤回择一登记。',

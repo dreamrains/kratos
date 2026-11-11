@@ -82,7 +82,7 @@ class TestCompactPreservation:
         real_open = Path.open
 
         def fail_write(self, *args, **kwargs):
-            if self.parent == out_dir and args and args[0] == "x":
+            if self.parent == out_dir and args and args[0] == "xb":
                 raise OSError("disk full")
             return real_open(self, *args, **kwargs)
 

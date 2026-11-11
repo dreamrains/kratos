@@ -128,3 +128,43 @@ def test_final_stream_delta_is_persisted_before_it_is_yielded(stream_loop,monkey
             assert not root.get("consultation_only")
     finally: events.close()
     assert get_current_context() is None
+
+
+def test_explicit_card_resumes_original_after_short_input_and_independent_topic(stream_loop, monkeypatch):
+    from copy import deepcopy
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.web.agent_manager import AgentManager
+    from tests.test_n2_consultation_review_boundary import FixedAuthor, turn
+
+    loop = stream_loop
+    card = configure_resume(monkeypatch, loop)
+    for question, reply in [
+        ('好的', '收到。'),
+        ('另一个问题，什么是右偏分布？', '右偏分布的右尾较长。'),
+    ]:
+        body, events = turn(loop, question, FixedAuthor(reply), True)
+        assert body == reply
+        assert not any(e['type'] == 'suspended' for e in events)
+    stored = loop._confirmation_runtime().get(loop.session_id, card.confirmation_id)
+    assert stored.status.value == 'suspended' and stored.response is None
+    originals = deepcopy(loop.context.analysis_state.accepted_answers)
+    author = FixedAuthor('回归分析用于刻画变量之间的条件关系。')
+    cold = AgentManager(client_factory=lambda **_: author).get_or_create(session_id=loop.session_id)
+    events = list(cold.resume_turn_streaming(card.confirmation_id, '解释回归',
+                  expected_version=card.version, idempotency_key='n2-exact-card'))
+    assert any(e['type'] == 'text_delta' for e in events), events
+    accepted = cold._accepted_answer
+    assert accepted['source_snapshot']['requirements'][0]['source_request'] == '什么是回归分析？'
+    assert [r['confirmation_id'] for r in accepted['source_snapshot']['confirmation_refs']] == [card.confirmation_id]
+    assert cold.context.analysis_state.accepted_answers[:2] == originals
+    assert all(read_answer(loop.session_id, ref) for ref in originals)
+    stored = cold._confirmation_runtime().get(loop.session_id, card.confirmation_id)
+    assert stored.status.value == 'resolved' and stored.response == '解释回归'
+    assert len(author.generations) == 1
+    again = list(cold.resume_turn_streaming(card.confirmation_id, '解释回归',
+                 expected_version=card.version, idempotency_key='n2-exact-card'))
+    assert any(e.get('text') == accepted['body'] for e in again), again
+    assert len(author.generations) == 1
+    canonical = load_session(loop.session_id)['messages']
+    assert sum(m.get('confirmation_request_id') is not None for m in canonical) == 1

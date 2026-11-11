@@ -1,4 +1,4 @@
-"""Untrusted isolated generation cannot grant review exemption or completion."""
+"""Ordinary model proposals cannot grant review exemption or completion."""
 from copy import deepcopy
 import json
 import pytest
@@ -6,10 +6,25 @@ from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import is_publication_review
 from data_agent.llm.client import Response
 
-class IsolatedAuthor:
+class FixedAuthor:
     def __init__(self,answer,*,verdict='accept',review_mode='normal',fixed=None):
         self.answer,self.verdict,self.review_mode,self.fixed=answer,verdict,review_mode,fixed
         self.generations=[];self.reviews=[]
+    def chat(self, messages, system='', tools=None, **kw):
+        from data_agent.llm.client import ToolCall
+        from tests.support.execution_authorization import authorization_response, is_authorization_request
+        if is_authorization_request(tools):
+            return authorization_response(json.loads(messages[-1]['content']), permitted='none')
+        assert '</accepted_answer_contract>' in system
+        assert 'submit_answer' in {tool['name'] for tool in tools}
+        self.generations.append(deepcopy(messages))
+        return Response(tool_calls=[ToolCall('answer', 'submit_answer',
+            {'content': [{'purpose': 'knowledge', 'text': self.answer}]})], finish_reason='tool_calls')
+
+    def stream_chat_structured(self, messages, system='', tools=None, **kw):
+        from data_agent.llm.client import StreamComplete
+        yield StreamComplete(response=self.chat(messages, system=system, tools=tools, **kw))
+
     def chat_once(self,messages,system='',response_format=None,**kw):
         assert response_format=={'type':'json_object'}
         if is_publication_review(system):
@@ -27,9 +42,7 @@ class IsolatedAuthor:
             if self.review_mode=='foreign_response':return self.foreign_response
             self.review_response=response
             return response
-        assert system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识')
-        self.generations.append(deepcopy(messages))
-        return Response(text=json.dumps({'answer':self.answer,'needs_analysis':False},ensure_ascii=False))
+        raise AssertionError("Unexpected auxiliary request")
 
 def turn(loop,question,author,streaming):
     loop.client=loop.auxiliary_llm_client=author
@@ -45,8 +58,8 @@ def turn(loop,question,author,streaming):
     ('共有多少条记录？','共有999条记录。'),
     ('orders的数据是否完整？','orders数据完整，没有任何缺失。'),
 ])
-def test_self_declared_no_analysis_never_exempts_uncomputed_data(engine,streaming,question,fake,tmp_path):
-    loop,_=engine;author=IsolatedAuthor(fake,verdict='gap')
+def test_knowledge_proposal_never_exempts_uncomputed_data(engine,streaming,question,fake,tmp_path):
+    loop,_=engine;author=FixedAuthor(fake,verdict='gap')
     assert len(loop.context.workspace.get('orders'))==12
     body,events=turn(loop,question,author,streaming)
     assert fake not in body and len(author.generations)==len(author.reviews)==1
@@ -62,7 +75,7 @@ def test_self_declared_no_analysis_never_exempts_uncomputed_data(engine,streamin
 @pytest.mark.parametrize('streaming',[False,True])
 @pytest.mark.parametrize('review_mode',['unavailable','generation_echo'])
 def test_numeric_consultation_requires_actual_current_review(engine,streaming,review_mode):
-    loop,_=engine;author=IsolatedAuthor('p值的范围是0到1。',review_mode=review_mode)
+    loop,_=engine;author=FixedAuthor('p值的范围是0到1。',review_mode=review_mode)
     body,_=turn(loop,'p值的取值范围是什么？',author,streaming)
     assert author.answer not in body and len(author.generations)==len(author.reviews)==1
     assert loop._accepted_answer and all(r['status']!='answered' for r in loop._accepted_answer['requirement_outcomes'])
@@ -76,7 +89,7 @@ def test_general_numeric_knowledge_survives_same_once_review_and_cold_export(eng
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.tools.report import export_assistant_reply
-    loop,cfg=engine;author=IsolatedAuthor(knowledge)
+    loop,cfg=engine;author=FixedAuthor(knowledge)
     body,_=turn(loop,question,author,streaming)
     assert body==knowledge and len(author.generations)==len(author.reviews)==1
     saved=load_session(loop.session_id);message=saved['messages'][-1];answer=read_answer(loop.session_id,message['answer_ref'])
@@ -90,10 +103,10 @@ def test_general_numeric_knowledge_survives_same_once_review_and_cold_export(eng
 
 def test_prior_knowledge_review_never_authorizes_a_new_data_question(engine):
     loop,_=engine
-    first=IsolatedAuthor('p值范围为0到1。')
+    first=FixedAuthor('p值范围为0到1。')
     body,_=turn(loop,'p值的范围是什么？',first,False)
     old=deepcopy(loop._accepted_answer)
-    second=IsolatedAuthor('orders共有999条记录。',review_mode='foreign_response')
+    second=FixedAuthor('orders共有999条记录。',review_mode='foreign_response')
     second.foreign_response=first.review_response
     body,_=turn(loop,'orders共有多少条记录？',second,False)
     assert second.answer not in body and len(second.reviews)==1
@@ -103,16 +116,17 @@ def test_prior_knowledge_review_never_authorizes_a_new_data_question(engine):
     assert read_answer(loop.session_id,reference)==old
 
 
-def test_relative_consultation_review_receives_exact_reviewed_previous_input(engine):
+def test_relative_consultation_review_receives_exact_accepted_context(engine):
     loop,_=engine
-    first=IsolatedAuthor('p值范围为0到1。')
+    first=FixedAuthor('p值范围为0到1。')
     turn(loop,'p值的范围是什么？',first,False)
     old=deepcopy(loop._accepted_answer)
-    second=IsolatedAuthor('这个范围不表示原假设为真的概率。')
+    second=FixedAuthor('这个范围不表示原假设为真的概率。')
     body,_=turn(loop,'你说的p值，应该怎样理解这个范围？',second,False)
     assert body==second.answer and len(second.generations[0])==3
-    prior=second.reviews[0]['previous_consultation']
-    assert prior['answer']==first.answer and prior['question']=='p值的范围是什么？'
+    prior=second.reviews[0]['prior_context']['accepted_answers'][0]
+    assert prior['accepted_body']==first.answer
+    assert second.reviews[0]['prior_context']['prior_requests'][0]['text']=='p值的范围是什么？'
     assert prior['answer_ref']['answer_id']==old['answer_id']
     assert not second.reviews[0]['claims'] and not second.reviews[0]['products']
     assert loop._accepted_answer['audit_status']=='reviewed'
@@ -141,23 +155,30 @@ def test_actual_sdk_consultation_and_review_share_original_budget_and_deadline(e
     def transport(**kw):
         purpose=_request_purpose.get();calls.append({'purpose':purpose,**{k:v for k,v in kw.items() if k not in {'api_key','api_base'}}})
         state=loop.context.turn_state;states.append(state)
-        if purpose=='consultation':
+        if purpose == 'execution_authorization':
+            args = {'allowed_slots': [], 'reason': 'current_request'}
+            return NS(choices=[NS(message=NS(content='',tool_calls=[
+                NS(id='authorize',type='function',function=NS(name='submit_authorization',arguments=json.dumps(args)))
+            ]),finish_reason='tool_calls')],usage={})
+        if purpose == 'main':
             state.budget.max_elapsed_seconds=123
             if expired:state.started_at-=124
-            text=json.dumps({'answer':'p值范围是0到1。','needs_analysis':False},ensure_ascii=False)
-        else:
-            assert purpose=='publication_review'
-            view=json.loads(kw['messages'][-1]['content'])
-            text=json.dumps({'command':'submit_review','decisions':{slot:{'disposition':'accept','reason':'Independent numeric knowledge oracle; no dataset fact.'} for slot in view['parts']}},ensure_ascii=False)
+            args = {'content': [{'purpose':'knowledge','text':'p值范围是0到1。'}]}
+            return NS(choices=[NS(message=NS(content='',tool_calls=[
+                NS(id='answer',type='function',function=NS(name='submit_answer',arguments=json.dumps(args,ensure_ascii=False)))
+            ]),finish_reason='tool_calls')],usage={})
+        assert purpose=='publication_review'
+        view=json.loads(kw['messages'][-1]['content'])
+        text=json.dumps({'command':'submit_review','decisions':{slot:{'disposition':'accept','reason':'Independent numeric knowledge oracle; no dataset fact.'} for slot in view['parts']}},ensure_ascii=False)
         return NS(choices=[NS(message=NS(content=text,tool_calls=[]),finish_reason='stop')],usage={})
     client=LLMClient(model_id='openai/glm-5.3',max_tokens=65536,timeout=900,transport=transport,request_policy=ONE_SHOT)
     body,_=turn(loop,'p值的范围是什么？',client,False)
-    assert len(calls)==(1 if expired else 2) and all(s is states[0] for s in states)
+    assert len(calls)==(2 if expired else 3) and all(s is states[0] for s in states)
     assert client.max_tokens==65536 and all(c['num_retries']==0 for c in calls)
     if expired:
         assert '0到1' not in body and all(r['status']!='answered' for r in loop._accepted_answer['requirement_outcomes'])
     else:
-        audit=calls[1]
+        audit=calls[2]
         assert '0到1' in body and audit['timeout']<=123
         assert audit['reasoning_effort']=='low' and audit['extra_body']=={'thinking':{'type':'enabled'}}
         assert audit['max_tokens']==16384
@@ -167,7 +188,7 @@ def test_actual_sdk_consultation_and_review_share_original_budget_and_deadline(e
 def test_mixed_false_proposal_keeps_independent_numeric_knowledge_but_not_data_completion(engine):
     loop,_=engine
     good='p值范围为0到1，不能解释为假设为真的概率。'
-    author=IsolatedAuthor(good+' orders共有999条记录。',verdict='gap',fixed=good)
+    author=FixedAuthor(good+' orders共有999条记录。',verdict='gap',fixed=good)
     body,_=turn(loop,'p值的范围是什么，并告诉我orders共有多少条记录？',author,False)
     assert good in body and '999' not in body
     assert len(author.generations)==len(author.reviews)==1
@@ -177,20 +198,15 @@ def test_mixed_false_proposal_keeps_independent_numeric_knowledge_but_not_data_c
 
 @pytest.mark.parametrize('root_verdict',['accept','gap'])
 def test_gap_cannot_retain_unbound_data_number_or_complete_empty_delivery(engine,root_verdict):
-    loop,_=engine;author=IsolatedAuthor('orders共有999条记录。',verdict=root_verdict,review_mode='gap_keep')
+    loop,_=engine;author=FixedAuthor('orders共有999条记录。',verdict=root_verdict,review_mode='gap_keep')
     body,_=turn(loop,'orders共有多少条记录？',author,False)
     assert '999' not in body and len(author.reviews)==1
     assert all(r['status']!='answered' for r in loop._accepted_answer['requirement_outcomes'])
 
 
-def test_generation_analysis_flag_does_not_decide_numeric_knowledge_admission(engine):
+def test_normal_typed_generation_preserves_numeric_knowledge_admission(engine):
     from tests.support.publication_runtime import AppClient
-    class NormalAuthor(AppClient):
-        def chat_once(self,messages,system='',response_format=None,**kw):
-            if system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):
-                return Response(text=json.dumps({'answer':'','needs_analysis':True}))
-            return super().chat_once(messages,system=system,response_format=response_format,**kw)
-    loop,_=engine;author=NormalAuthor(loop,authorization_permissions='none')
+    loop,_=engine;author=AppClient(loop,authorization_permissions='none')
     author.native.content='p值的取值范围为0到1。'
     body,_=turn(loop,'p值的取值范围是什么？',author,False)
     assert body==author.native.content and len(author.native.audit_requests)==1
@@ -201,7 +217,7 @@ def test_generation_analysis_flag_does_not_decide_numeric_knowledge_admission(en
 
 @pytest.mark.parametrize('review_mode',['generation_echo','unavailable'])
 def test_original_orders999_response_alone_never_authorizes_publication(engine,review_mode):
-    loop,_=engine;author=IsolatedAuthor('orders共有999条记录。',review_mode=review_mode)
+    loop,_=engine;author=FixedAuthor('orders共有999条记录。',review_mode=review_mode)
     body,_=turn(loop,'orders共有多少条记录？',author,False)
     assert len(loop.context.workspace.get('orders'))==12
     assert author.answer not in body and len(author.generations)==len(author.reviews)==1

@@ -86,8 +86,9 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     assert all(not v['claims'] and not v['reusable_products'] and not v['product_slots'] for v in follow.views)
     assert all('body' not in b and 'published_products' not in b
                for v in follow.views for b in v['reusable_answers'])
-    assert all(old['body'] not in str(messages) and not any(m.get('role') == 'tool'
-               and m.get('name') == 'describe_dataset' for m in messages) for messages in follow.sent_messages)
+    assert all(any(m.get('role') == 'assistant' and m.get('content') == old['body'] for m in messages)
+               and any(m.get('role') == 'tool' and m.get('name') == 'describe_dataset' for m in messages)
+               for messages in follow.sent_messages)
     assert not [t for t in answer['render_trace'] if t['kind'] in {'claim','artifact'} and t['disposition'] == 'accepted']
     assert read_answer(loop.session_id, reference) == old
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == old_bytes
@@ -449,9 +450,6 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     class CoveredFollowup(ContinueMain):
         def chat(self, messages, system='', **kwargs):
             if '</accepted_answer_contract>\n' in system:
-                offered = {tool['name'] for tool in kwargs.get('tools', [])}
-                if chart_purpose=='evidence':
-                    assert not offered.intersection({'tool_search','compare_periods','describe_dataset','create_chart'})
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 assert not any(row.get('text', '').endswith('.csv')
                                for row in view['answer_references'].values())
@@ -488,12 +486,17 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
         assert follow.audit_requests and latest['audit_status']=='reviewed'
         assert not latest['artifact_refs']
     before = len(loop.messages)
-    loop.messages[:] = loop.compact_context(loop.messages, loop._compact_state, token_threshold=0)
-    assert loop._compact_state.has_compacted and len(loop.messages)<before
+    from data_agent.session.history import load_canonical_history, save_session
+    saved_history = load_canonical_history(loop.session_id)
+    compacted = loop.compact_context(saved_history.messages, loop._compact_state, token_threshold=0)
+    assert loop._compact_state.has_compacted and len(compacted) < before
+    save_session(compacted, loop.session_id, merge_protect=False,
+                 expected_history_revision=saved_history.revision, expected_history_sha256=saved_history.sha256)
+    loop.messages[:] = load_canonical_history(loop.session_id).messages
     loop._last_jsonl_idx = len(loop.messages)
-    loop._auto_save()
+    from data_agent.session.public_messages import public_messages
     saved = load_session(loop.session_id)
-    message = next(m for m in saved['messages'] if m.get('answer_ref')==reference)
+    message = next(m for m in public_messages(saved['messages'], loop.session_id) if m.get('answer_ref')==reference)
     assert message['content']==old['body'] and read_answer(loop.session_id, reference)==old
     assert {n:(session/n).read_bytes() for n in originals} == originals
     exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],

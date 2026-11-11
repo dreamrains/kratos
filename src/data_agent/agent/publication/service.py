@@ -39,39 +39,15 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 consultation_only=False, previous_consultation=None):
+                 prior_context=None):
         self.snapshot = snapshot
-        # This flag restricts inputs/commit, and cannot turn off review.
-        self.consultation_only = consultation_only
-        self.previous_consultation = deepcopy(previous_consultation)
-        self.consultation_context = self._verified_consultation_context()
         self.auditor = auditor
+        self.prior_context = prior_context or {}
         from .review_rules import validate_rule_context
         self.rule_context = validate_rule_context(rule_context or {})
         self.model_view_issue = model_view_issue
         self._review_used = False
         self._answer_cache = None
-
-    def _verified_consultation_context(self):
-        if self.previous_consultation is None:return None
-        from .runtime import read_answer
-        if not self.consultation_only:
-            raise ContractError('consultation_scope','旧咨询输入只供独立候选使用。')
-        prior=read_answer(self.snapshot.as_dict()['session_id'],self.previous_consultation)
-        source=prior['source_snapshot']
-        roots=[r for r in source['requirements'] if r.get('request_root')]
-        if (prior['audit_status']!='reviewed' or source['mode']!='consultation'
-                or source['uses_result_context'] or source['data_identities']
-                or source['claims'] or source['artifacts'] or len(roots)!=1
-                or not any(o['requirement_id']==roots[0]['id'] and o['status']=='answered'
-                           for o in prior['requirement_outcomes'])):
-            raise ContractError('consultation_scope','上一条输入没有已审核知识交付依据。')
-        return {'answer_ref':deepcopy(self.previous_consultation),
-                'question':roots[0]['source_request'],'answer':prior['body']}
-
-    def validate_consultation_context(self):
-        if self._verified_consultation_context()!=self.consultation_context:
-            raise ContractError('consultation_scope','上一条正式咨询在发布前已变化。')
 
     def _evaluate_review(self, request):
         from .live_review import scoped_request
@@ -289,9 +265,6 @@ class PublicationService:
                 return False
             return node['kind'] not in available_products or bool(
                 owners_for(node['kind'], node['ref'], node['requirement_ids']))
-        if self.consultation_only and (not pure_consultation or host['data_identities']
-                or len(active) != 1 or not next(iter(active.values())).get('request_root')):
-            raise ContractError('consultation_scope', '仅咨询答复必须只对应本轮问题，且没有项目结果。')
         # Input isolation is not an exemption or a knowledge/data verdict.
         # New unresolved originals use the same once review as ordinary answers.
         # Coverage belongs to the original request, independently of the
@@ -466,11 +439,8 @@ class PublicationService:
                                                   for rid,req in active.items() if req.get('prior_delivery')],
                                               "composition_claims":[c for cid,c in claims.items() if any(cid in r.get('context_claim_ids',r['claim_ids']) or cid in r['claim_ids'] for r in active.values())],
                                               "nodes":[n for n in nodes if selected_node(n)]}}
+                request['prior_context'] = self.prior_context
                 request['_result_context'] = numeric_context['_result_context']
-                if self.consultation_only:
-                    request['_isolated_candidate'] = True
-                    if self.consultation_context:
-                        request['_previous_consultation'] = deepcopy(self.consultation_context)
                 decisions, audit_status = self._evaluate_review(request)
             else:
                 decisions = {p["part_id"]:{"disposition":"unassessed","reason":"本轮一次审核额度已使用，新片段未审核。"} for p in audit_parts}

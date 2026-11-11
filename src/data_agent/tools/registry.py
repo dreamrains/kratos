@@ -297,15 +297,6 @@ TOOL_GROUPS: dict[str, set[str]] = {
 }
 
 
-# Existing knowledge/planning controls remain available without data execution.
-CONSULTATION_TOOLS = frozenset(TOOL_GROUPS["knowledge"] | {
-    "tool_search", "record_data_requirement", "record_analysis_spec",
-    "task_get", "task_list", "get_analysis_summary",
-    "ask_user_question", "task_create", "task_update",
-    "start_analysis", "continue_analysis", "withdraw_current_analysis", "replace_current_analysis_source", "propose_hypotheses",
-})
-
-
 def _cap(
     capability_id: str,
     category: str,

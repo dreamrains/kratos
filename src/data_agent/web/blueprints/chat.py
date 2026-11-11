@@ -73,11 +73,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             else:
                 notice = "；".join(filter(None, [notice, post_notice]))
         loop._finish_execution(terminal_status)
-        if getattr(loop, "_turn_consultation_isolated", False):
-            if terminal_status != "completed":
-                loop._auto_save(persist_workspace=False)
-        else:
-            loop._auto_save()
+        loop._auto_save()
         from data_agent.session.public_messages import assistant_replies, accepted_chart_artifacts
         from data_agent.session.history import load_session
         snapshot = load_session(loop.session_id) or {}

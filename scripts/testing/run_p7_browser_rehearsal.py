@@ -2496,8 +2496,22 @@ def main() -> None:
             return {"ok": True, "provider_enabled": False}
     elif args.model_replay == 'n2-composition':
         from tests.support.n2_browser_author import N2BrowserAuthor
-        app.config['agent_manager']=AgentManager(client_factory=lambda **_:N2BrowserAuthor(trace,terminal_probe=args.n2_terminal_probe),
-            auxiliary_client_factory=lambda:N2BrowserAuthor(trace,terminal_probe=args.n2_terminal_probe))
+        from data_agent.llm.client import LLMClient, _request_purpose
+        from data_agent.llm.request_policy import ONE_SHOT
+        from tests.test_unknown_first_answer_review import _sdk_transport
+
+        def n2_client(**_):
+            scripted = _sdk_transport(N2BrowserAuthor(trace, terminal_probe=args.n2_terminal_probe))
+
+            def capture(**request):
+                trace.append('n2_actual_sdk_request', purpose=_request_purpose.get(),
+                             request={k: v for k, v in request.items() if k not in {'api_key', 'api_base'}},
+                             provider_calls=0)
+                return scripted(**request)
+
+            return LLMClient(transport=capture, request_policy=ONE_SHOT)
+
+        app.config['agent_manager'] = AgentManager(client_factory=n2_client, auxiliary_client_factory=n2_client)
     else:
         app.config["agent_manager"] = AgentManager(
             client_factory=lambda **_: ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE),

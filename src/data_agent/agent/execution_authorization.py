@@ -23,12 +23,13 @@ def _create_execution_authorization_owner():
     MAX_RESPONSE_BYTES = 64000
     INSTRUCTION_PREFIX = (
         '独立核对本请求允许的操作，只通过唯一submit_authorization返回，不执行操作、不制定计划、不判完成。'
-        'current_request是本次原文，prior_business仅帮助解析继续/代词，不能沿用历史授权。'
+        'current_request是本次原文，prior_requests及prior_business仅帮助解析继续/代词，不能沿用历史授权。'
     )
     ACTION_POLICY = (
         '原问只要概念/方案、只改表达或明确不计算数据时，不允许业务启动、读取/计算/变换当前数据及为该计算发现工具。'
         '已有附件、历史曾分析、模型可能想用工具都不是计算许可。知识检索、独立文件/规则操作也须当前请求允许。'
         '准确旧答的表达改写可仅许可read_file的已提供原答来源视图；此读取不许可当前数据分析、业务启动或重算，仍核本次工具合同、原答身份和来源。'
+        '当前请求确需澄清历史指代时，可许可按同会话精确身份读取原答或压缩归档；历史读取不授当前数据执行。'
         '当前请求明确要数据分析时，可允许实现该请求所需的现有方法和业务控制，不在这里挑算法、解释字段或代答确认。'
         '主Agent初始只呈现部分工具，其他已许可方法须经既有tool_search发现后取得真实调用合同；C14本次目录不是主Agent当轮已获的完整工具视图。当前原请求明确需要数据分析且实现所需能力不在初始工具视图时，tool_search是发现现有工具合同的元数据动作，应随本请求所需非初始能力一并允许，不要求用户逐工具点名，也不在此挑算法。发现不授予执行权，不读取或计算用户数据；被发现方法仍须本次自身许可及原来源、字段、确认和参数guard，搜索消耗既有预算。纯咨询、只改表达或明确不计算数据时，仍不为不存在的分析授权发现；不得从历史许可、reason或unknown推定额外放行。'
         '参数/字段/窗口仍不明确不等于请求禁止分析；真实歧义沿现有确认门解决。'
@@ -321,7 +322,7 @@ def _create_execution_authorization_owner():
 
 
     def _prior_business(loop, history, root):
-        owner_id = root.get('prior_business_requirement_id')
+        owner_id = root.get('business_requirement_id')
         if not owner_id:
             return []
         rows = []
@@ -632,6 +633,10 @@ def _create_execution_authorization_owner():
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
             'current_uploads': current_request_uploads(loop, binding['request_id']),
             'prior_business': _prior_business(loop, history, root), 'tool_catalog': _catalog_view(catalog, schema)}
+        from .publication.turns import prior_request_context
+        prior_context = prior_request_context(loop.session_id, history, binding['request_id'])
+        if prior_context:
+            request['prior_requests'] = prior_context
         if proposed:
             request['proposed_actions'] = actions
         request['reason_sources'] = {'current_request': {

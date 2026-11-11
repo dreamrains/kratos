@@ -35,10 +35,28 @@ def _reviewed_consultation_transport(kwargs):
                      for slot in view['parts']}},ensure_ascii=False),tool_calls=[]),finish_reason='stop')],usage=None)
 
 
+def _ordinary_sdk_response(name, args):
+    if name is None:
+        return NS(choices=[NS(message=NS(content='untyped response', tool_calls=[]),
+                              finish_reason='stop')], usage=None)
+    call = NS(id='fixed-' + name, type='function',
+              function=NS(name=name, arguments=json.dumps(args, ensure_ascii=False)))
+    return NS(choices=[NS(message=NS(content='', tool_calls=[call]), finish_reason='tool_calls')], usage=None)
+
+
+def _ordinary_knowledge_transport(kwargs, reply):
+    from data_agent.llm.client import _request_purpose
+    if _request_purpose.get() == 'execution_authorization':
+        return _ordinary_sdk_response('submit_authorization', {'allowed_slots': [], 'reason': 'current_request'})
+    review = _reviewed_consultation_transport(kwargs)
+    if review is not None:
+        return review
+    return _ordinary_sdk_response('submit_answer', {'content': [{'purpose': 'knowledge', 'text': reply}]})
+
+
 @pytest.mark.parametrize("case", ["concept", "cold", "mixed", "upload", "tool_call"])
-def test_ordinary_consultation_and_retired_override_through_original_entry(engine, monkeypatch, case):
-    from data_agent.agent.loop import AgentLoop
-    from data_agent.llm.client import LLMClient
+def test_ordinary_consultation_and_retired_override_through_original_entry(engine, case):
+    from data_agent.llm.client import LLMClient, _request_purpose
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.web.agent_manager import AgentManager
@@ -55,38 +73,32 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
     calls = []
 
     def transport(**kwargs):
-        calls.append(kwargs)
-        review=_reviewed_consultation_transport(kwargs)
-        if review is not None:return review
-        tool_calls = ([NS(id="unauthorized", type="function",
-                          function=NS(name="describe_dataset", arguments='{"name":"orders"}'))]
-                      if case == "tool_call" else [])
-        return NS(choices=[NS(message=NS(content=json.dumps(
-            {"answer":reply, "needs_analysis":case == "mixed"}, ensure_ascii=False), tool_calls=tool_calls),
-            finish_reason="tool_calls" if tool_calls else "stop")], usage=None)
+        purpose = _request_purpose.get()
+        calls.append((purpose, kwargs))
+        if case == 'tool_call' and purpose == 'main':
+            if sum(p == 'main' for p, _ in calls) == 1:
+                return _ordinary_sdk_response('describe_dataset', {'name': 'orders'})
+            return _ordinary_sdk_response(None, {})
+        return _ordinary_knowledge_transport(kwargs, reply)
 
     loop.client = LLMClient(model_id="private/consultation", transport=transport)
-    manager = AgentManager(client_factory=lambda **_:loop.client)
+    loop.auxiliary_llm_client = loop.client
+    manager = AgentManager(client_factory=lambda **_: loop.client, auxiliary_client_factory=lambda: loop.client)
+    prior = []
     if case == "cold":
-        loop.messages = [{"role":"user", "content":"Previous question"},
-                         {"role":"assistant", "content":"Previous answer"}]
+        loop.messages = [{"role": "user", "content": "Previous question", "request_id": "old"},
+                         {"role": "assistant", "content": "Previous answer"}]
         loop._auto_save()
-        prior_history = load_session(loop.session_id)["messages"]
-        restore_workspace = AgentLoop._restore_workspace
-        restore_project = AgentLoop.restore_object_context
-        def unexpected_project_access(_):
-            pytest.fail("仅咨询在冷会话加载了工作区或项目知识")
-        monkeypatch.setattr(AgentLoop, "_restore_workspace", unexpected_project_access)
-        monkeypatch.setattr(AgentLoop, "restore_object_context", unexpected_project_access)
+        prior = load_session(loop.session_id)["messages"]
     else:
         manager._loops[loop.session_id] = loop
     app = create_app()
     app.config["agent_manager"] = manager
-    payload = {"session_id":loop.session_id, "message":question}
+    payload = {"session_id": loop.session_id, "message": question}
     if case in {"mixed", "upload"}:
         payload["consultation_only"] = True
     if case == "upload":
-        payload["uploads"] = [{"upload_id":"cannot-bind", "filename":"orders.csv"}]
+        payload["uploads"] = [{"upload_id": "cannot-bind", "filename": "orders.csv"}]
     with app.test_client() as http:
         response = http.post("/api/chat", json=payload)
         if case in {"mixed", "upload"}:
@@ -96,42 +108,29 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
         assert response.status_code == 200
         stream = response.get_data(as_text=True)
 
-    assert len(calls)==(1 if case=='tool_call' else 2)
-    actual=calls[0]
+    assert calls[0][0] == 'execution_authorization'
+    actual = next(r for purpose, r in calls if purpose == 'main')
     loop = manager.get(loop.session_id)
-    assert [m["content"] for m in actual["messages"] if m["role"] != "system"] == [question]
-    assert "orders" not in actual["messages"][0]["content"]
-    assert not actual.get("tools") and not loop.context.analysis_state.tool_receipts
-    assert not loop.context.analysis_state.answer_requirements[-1].get("execution_authorization")
+    assert [m["content"] for m in actual["messages"] if m["role"] != "system"] == [
+        *[m['content'] for m in prior], question]
+    assert 'submit_answer' in {t['function']['name'] for t in actual['tools']}
+    assert 'describe_dataset' not in {t['function']['name'] for t in actual['tools']}
+    assert not loop.context.analysis_state.tool_receipts
     if case == "tool_call":
         assert 'event: error' in stream and not loop.context.analysis_state.accepted_answers
-        saved = load_session(loop.session_id)
-        assert any("本轮未收到完整的仅咨询答复" in str(m.get("execution_error", {})) for m in saved["messages"])
         return
+    assert [p for p, _ in calls] == ['execution_authorization', 'main', 'publication_review']
     saved = load_session(loop.session_id)
-    if case == "cold":
-        assert saved["messages"][:len(prior_history)] == prior_history
-        assert loop.session_id in manager._deferred_workspaces
-        monkeypatch.setattr(AgentLoop, "_restore_workspace", restore_workspace)
-        monkeypatch.setattr(AgentLoop, "restore_object_context", restore_project)
-        manager.runs.begin(loop.session_id, "normal-owner")
-        manager.restore_deferred_workspace(loop)
-        manager.runs.finish(loop.session_id, "normal-owner", "completed")
-        assert loop.session_id not in manager._deferred_workspaces
-        from data_agent.agent.context import use_agent_context
-        from data_agent.session.workspace import workspace
-        with use_agent_context(loop.context):
-            assert workspace.list_datasets()["orders"]["rows"] == 12
+    assert saved['messages'][:len(prior)] == prior
     answer = read_answer(loop.session_id, saved["messages"][-1]["answer_ref"])
     assert answer["audit_status"] == "reviewed" and not answer["source_snapshot"]["claims"]
     assert reply in answer["body"] and answer["body"] == saved["messages"][-1]["content"]
     assert answer["requirement_outcomes"][0]["status"] == "answered"
 
 
-def test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open(engine, monkeypatch):
-    from data_agent.agent.loop import AgentLoop
+def test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open(engine):
     from data_agent.agent.publication.runtime import read_answer
-    from data_agent.llm.client import LLMClient
+    from data_agent.llm.client import LLMClient, _request_purpose
     from data_agent.session.history import load_session
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
@@ -143,48 +142,46 @@ def test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open(engine,
     followup = "你刚才说的观察窗是什么意思？"
     answers = iter(["p 值以零假设成立为条件。", "留存分析需要定义观察窗。", "观察窗是用户有机会发生回访的时间区间。"])
     calls = []
-    generation_calls=[]
+    generation_calls = []
 
     def transport(**kwargs):
-        calls.append(kwargs)
-        review=_reviewed_consultation_transport(kwargs)
-        if review is not None:return review
-        generation_calls.append(kwargs)
-        return NS(choices=[NS(message=NS(content=json.dumps({"answer":next(answers), "needs_analysis":False}),
-                                        tool_calls=[]), finish_reason="stop")], usage=None)
-
-    def unexpected_project_access(_):
-        pytest.fail("普通咨询打开了冷工作区或项目知识")
+        purpose = _request_purpose.get()
+        calls.append(purpose)
+        reply = ''
+        if purpose == 'main':
+            generation_calls.append(kwargs)
+            reply = next(answers)
+        return _ordinary_knowledge_transport(kwargs, reply)
 
     client = LLMClient(model_id="private/consultation", transport=transport)
-    manager = AgentManager(client_factory=lambda **_:client)
+    manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client)
     app = create_app()
     app.config["agent_manager"] = manager
     manager._loops[loop.session_id] = loop
-    loop.client = client
+    loop.client = loop.auxiliary_llm_client = client
     with app.test_client() as http:
         for index, question in enumerate((first, second, followup)):
             if index == 1:
                 manager.remove(loop.session_id)
-                monkeypatch.setattr(AgentLoop, "_restore_workspace", unexpected_project_access)
-                monkeypatch.setattr(AgentLoop, "restore_object_context", unexpected_project_access)
-            response = http.post("/api/chat", json={"session_id":loop.session_id, "message":question})
+            response = http.post("/api/chat", json={"session_id": loop.session_id, "message": question})
             assert response.status_code == 200
             stream = response.get_data(as_text=True)
             assert 'event: text_delta' in stream and 'event: error' not in stream
-            assert stream.count('event: llm_call_start') == 1
+            assert stream.count('event: llm_call_start') == 2
 
     saved = load_session(loop.session_id)["messages"]
     roots = manager.get(loop.session_id).context.analysis_state.answer_requirements
     assert [r["original_text"] for r in roots if r.get("request_root")] == [first, second, followup]
     published = [read_answer(loop.session_id, m["answer_ref"]) for m in saved if m.get("answer_ref")]
-    assert len(published)==len(generation_calls)==3 and len(calls)==6
+    assert len(published) == len(generation_calls) == 3
+    assert calls == ['execution_authorization', 'main', 'publication_review'] * 3
     assert all(p["audit_status"] == "reviewed" and not p["source_snapshot"]["data_identities"] for p in published)
-    assert all(not call.get("tools") for call in calls)
+    assert not manager.get(loop.session_id).context.analysis_state.tool_receipts
+    pair = [("user", first), ("assistant", published[0]["body"])]
     assert [[(m["role"], m["content"]) for m in call["messages"] if m["role"] != "system"]
-            for call in generation_calls] == [[("user", first)], [("user", second)],
-                                  [("user", second), ("assistant", published[1]["body"]), ("user", followup)]]
-    assert loop.session_id in manager._deferred_workspaces
+            for call in generation_calls] == [[("user", first)], pair + [("user", second)],
+                pair + [("user", second), ("assistant", published[1]["body"]), ("user", followup)]]
+
 
 # First three inputs are byte-identical authored inputs in sealed probe12.
 # Empty and unavailable variants independently exercise absence of retained text
@@ -301,15 +298,20 @@ def _sdk_transport(author):
     """Actual LLMClient SDK objects/chunks; no parsed-response patching."""
     def transport(**kwargs):
         messages = kwargs["messages"]
-        system = "\n".join(m["content"] for m in messages if m["role"] == "system")
-        visible = [m for m in messages if m["role"] != "system"]
+        system = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
+        visible = messages[1:] if system else messages
         result = author.chat(visible, system=system, tools=kwargs.get("tools"))
         calls = [NS(id=c.id, type="function", function=NS(name=c.name,
                     arguments=c.raw_arguments or json.dumps(c.arguments, ensure_ascii=False))) for c in result.tool_calls]
         if not kwargs.get("stream"):
-            return NS(choices=[NS(message=NS(content=result.text, tool_calls=calls, reasoning_content=""),
+            return NS(choices=[NS(message=NS(content=result.text, tool_calls=calls, reasoning_content=result.reasoning_content),
                                   finish_reason="tool_calls" if calls else "stop")], usage=None)
         def chunks():
+            if result.reasoning_content:
+                for piece in (result.reasoning_content[:7], result.reasoning_content[7:]):
+                    if piece:
+                        yield NS(choices=[NS(delta=NS(content=None, reasoning_content=piece, tool_calls=None),
+                                             finish_reason=None)], usage=None)
             if result.text:
                 yield NS(choices=[NS(delta=NS(content=result.text, tool_calls=None), finish_reason=None)], usage=None)
             for index, call in enumerate(calls):

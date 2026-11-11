@@ -89,10 +89,7 @@ def test_r4_m03_single_turn_is_not_split_into_false_early_summary(tmp_path, monk
     assert state.has_compacted is False
     client.chat.assert_not_called()
     meta_paths = list((sessions / "m03" / "transcripts").glob("*.meta.json"))
-    assert len(meta_paths) == 1
-    transcript_meta = json.loads(meta_paths[0].read_text(encoding="utf-8"))
-    assert transcript_meta["message_count"] == 27
-    assert transcript_meta["split_index"] == 0
+    assert not meta_paths  # No lossy replacement or archive transaction occurred.
 
 
 def test_complete_previous_turn_is_the_only_compaction_unit():
@@ -356,8 +353,8 @@ def test_long_complete_analysis_then_short_followup_is_actually_compacted(tmp_pa
     client.chat.return_value = SimpleNamespace(text="read_data 已执行，六个来源仍分别保留。")
     state = CompactState()
     compacted = compact_history("two-turns", client, messages, state, token_threshold=0)
-    assert state.has_compacted and len(compacted) == 4
-    assert compacted[2:] == messages[-2:]
+    assert state.has_compacted and len(compacted) == 3
+    assert compacted[1:] == messages[-2:]
     assert "read_data" in compacted[0]["content"]
     archive = next((sessions / "two-turns" / "transcripts").glob("*.jsonl"))
     assert [json.loads(line) for line in archive.read_text("utf-8").splitlines()] == messages
@@ -430,6 +427,12 @@ def test_archive_prefix_requires_verified_codec_and_complete_range(tmp_path, mon
     before = archive.read_bytes()
     if fault in {"legacy", "legacy_unknown"}:
         ref.pop("early_range")
+        compacted[0]["role"] = "user"
+        compacted[0]["content"] += (
+            "[Instruction: This is a compressed summary of earlier conversation. "
+            "Do NOT re-acknowledge or re-summarize this context. "
+            "Continue the conversation naturally from the recent messages below.]"
+        )
         # An unsigned sidecar cannot select a different early range.
         archive.with_suffix(".meta.json").write_text('{"split_index":1}', encoding="utf-8")
         if fault == "legacy_unknown": compacted[0]["content"] = "unknown codec"

@@ -18,9 +18,6 @@ from .service import PublicationService
 
 
 
-CONSULTATION_INTENTS = {"simple_response","knowledge_qa","analysis_consultation","intent_negotiation","data_requirement"}
-
-
 @contextmanager
 def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
     """Diagnostic wall-clock intervals, never a proof or execution ledger."""
@@ -35,7 +32,8 @@ def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
 
 
 def current_request_uses_data(loop):
-    latest=next((m.get("request_id") for m in reversed(loop.messages) if m.get("role")=="user" and m.get("request_id")),None)
+    from .turns import current_request_message
+    latest = current_request_message(loop.session_id, loop.messages).get('request_id')
     current=set(loop.context.turn_requirement_ids)
     return any(r.get("lifecycle_status")=="active" and r.get("presentation_role") != "constraint" and ((r.get("uses_data",False) if r.get("request_root") else r["semantic_kind"]!="knowledge") or r.get("necessary_deliveries")) and (r["id"] in current or r.get("source_message_ref")==latest) for r in loop.context.analysis_state.answer_requirements)
 
@@ -377,8 +375,8 @@ def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=N
 
 def _selected_rewrite_basis(loop, history, effective_requirements):
     """Only the current canonical root/style can select an exact baseline."""
-    request_id = next((m['request_id'] for m in reversed(history.messages)
-                       if m.get('role') == 'user' and m.get('request_id')), None)
+    from .turns import current_request_message
+    request_id = current_request_message(loop.session_id, history.messages).get('request_id')
     roots = [r for r in effective_requirements if r.get('request_root') and r.get('lifecycle_status') == 'active'
              and r.get('source_message_ref') == request_id]
     if len(roots) > 1:
@@ -830,28 +828,8 @@ def _legacy_hypothesis_pending(loop, requirements, gaps, history):
     return result
 
 
-def snapshot_for_turn(loop, *, consultation_only=False, _save=True):
+def snapshot_for_turn(loop, *, _save=True):
     state=loop.context.analysis_state
-    if consultation_only:
-        loop._publication_read_sources = []
-        loop._publication_source_catalog = {}
-        loop._publication_complete_read_paths = set()
-        from .turns import current_request_root
-        history = load_canonical_history(loop.session_id)
-        root = current_request_root(state, history.messages)
-        if (root is None or root.get('consultation_only') is not True
-                or root.get('uses_data') or root.get('business_requirement_id')
-                or root.get('execution_authorization') or loop.context.turn_receipt_ids):
-            raise ContractError('consultation_scope', '本轮不是独立的仅咨询请求。')
-        question = root['original_text']
-        return HostSnapshot.freeze(session_id=loop.session_id, turn_id=loop._publication_turn_id,
-            history_revision=history.revision, requirement_revision=state.requirement_revision,
-            mode='consultation', plan_id=(state.analysis_plan or {}).get('id', ''),
-            requirements=[{'id':root['id'], 'text':question, 'source_request':question,
-                'source_turn':root['source_message_ref'], 'request_root':True,
-                'claim_ids':[], 'artifact_ids':[], 'open_purposes':['knowledge'], 'withdrawn':False,
-                'gap':getattr(loop, '_consultation_gap', None)}],
-            claims=[], artifacts=[], data_identities={})
     if _save:
         loop._auto_save()
     history=load_canonical_history(loop.session_id)
@@ -859,34 +837,35 @@ def snapshot_for_turn(loop, *, consultation_only=False, _save=True):
     effective_requirements=load_confirmed_scope_requirements(state,history)
     from data_agent.session.history import list_artifacts
     confirmation_records = _read_confirmation_records(loop)
-    confirmations=current_confirmation_refs(loop, records=confirmation_records)
+    confirmations=current_confirmation_refs(loop, records=confirmation_records, current_request=True)
     # Prior completion is a projection of the same accepted objects, not a second ledger.
     answers={}
-    prior_outcomes={}
     for reference in state.accepted_answers:
         try:
             answer=read_answer(loop.session_id,reference)
             answers[answer["answer_id"]]=answer
-            prior_outcomes.update({r["requirement_id"]:r["status"] for r in answer["requirement_outcomes"]})
         except (ValueError,OSError,KeyError,TypeError):
             continue
-    kind=getattr(loop.context.turn_intent,"intent_type","")
-    mode="result_followup" if kind=="result_followup" else "consultation" if kind in CONSULTATION_INTENTS else "analysis"
     current=set(loop.context.turn_requirement_ids)
-    last_request=next((m.get("request_id") for m in reversed(history.messages) if m.get("role")=="user" and m.get("request_id")),None)
+    from .turns import current_request_message
+    last_request = current_request_message(loop.session_id, history.messages).get('request_id')
     lookups = source_lookups(loop, history, last_request)
     current.update(r["id"] for r in state.answer_requirements if r.get("source_message_ref")==last_request or r.get("retired_by",{}).get("source_message_ref")==last_request or any(ref["source_message_ref"]==last_request for ref in r.get("continuation_refs",[])))
-    business_ids={r.get('business_requirement_id') for r in state.answer_requirements if r['id'] in current and r.get('business_requirement_id')}
+    from .turns import current_request_root
+    from .requirements import selected_business_owners
+    root = current_request_root(state, history.messages)
+    owners = selected_business_owners(state, [root['id']]) if root else {}
     from types import SimpleNamespace
-    scoped=SimpleNamespace(answer_requirements=[r for r in effective_requirements if presentation_applies(r,last_request) and
-        (r["id"] in current or (mode!="consultation" and r.get("lifecycle_status")=="active" and
-            (r.get('business_requirement_id') in business_ids if business_ids else not r.get('request_root') and prior_outcomes.get(r["id"])!="answered")))],
-        hypothesis_sets=deepcopy(state.hypothesis_sets),business_roots=state.answer_requirements,
-        tool_receipts=state.tool_receipts, analysis_plan=state.analysis_plan)
-    # A consultation label does not erase explicit same-turn data obligations.
-    # Pure knowledge still scopes out old unfinished analysis requirements above.
-    if mode=="consultation" and current_request_uses_data(loop):
-        mode="analysis"
+    scoped = SimpleNamespace(
+        answer_requirements=[r for r in effective_requirements if presentation_applies(r, last_request)
+            and (r['id'] in current or (r.get('lifecycle_status') == 'active'
+                 and r.get('business_requirement_id') in owners))],
+        hypothesis_sets=deepcopy(state.hypothesis_sets), business_roots=state.answer_requirements,
+        tool_receipts=state.tool_receipts, analysis_plan=state.analysis_plan,
+    )
+    rewrite = bool(root and root.get('source_answer_id'))
+    mode = ('result_followup' if rewrite else 'analysis' if current_request_uses_data(loop) or owners
+            else 'consultation')
     source_answers={r["source_answer_id"]:answers[r["source_answer_id"]] for r in scoped.answer_requirements if r.get("source_answer_id") in answers}
     current_deliveries={d["id"] for req in scoped.answer_requirements for d in req.get("necessary_deliveries",[])}
     relevant=set(loop.context.turn_receipt_ids) | {p["receipt_id"] for answer in source_answers.values() for c in answer["source_snapshot"]["claims"] for p in c["basis_refs"]}
@@ -938,10 +917,10 @@ def snapshot_for_turn(loop, *, consultation_only=False, _save=True):
     for product in artifacts+effects:
         identities.update(product.get("target",product).get("data_identities",{}))
     # Data existence alone cannot turn pure knowledge into an analysis.
-    if mode=="consultation" or not any(r.get("lifecycle_status")=="active" for r in scoped.answer_requirements): claims,identities,artifacts,effects=[],{},[],[]
+    if not any(r.get("lifecycle_status")=="active" for r in scoped.answer_requirements): claims,identities,artifacts,effects=[],{},[],[]
     bindings=bind_requirements(scoped,claims,artifacts,effects=effects,source_answers=source_answers,product_gaps=gaps)
     for req in scoped.answer_requirements:
-        if (mode == "result_followup" and req.get("lifecycle_status") == "active"
+        if (req.get("lifecycle_status") == "active"
                 and req["id"] in current and req["semantic_kind"] == "presentation" and req.get("presentation_role") != "constraint" and not req.get("source_answer_id") and not req.get('context_sources')):
             binding = bindings.setdefault(req["id"], {})
             binding.update(claim_ids=[], artifact_ids=[], open_purposes=[], gap={"status":"evidence_insufficient",
@@ -985,7 +964,7 @@ def snapshot_for_turn(loop, *, consultation_only=False, _save=True):
             req['gap'] = {'status':'evidence_insufficient', 'reason':'原接受答案正文、归属或来源版本不可核；不能以当前产品替代改写基线。'}
         if req.get('request_root') and req['source_turn']==last_request:
             bound=original.get('business_requirement_id')
-            owner=(bound if bound and bound!=original['id'] else original.get('prior_business_requirement_id'))
+            owner=bound if bound and bound!=original['id'] else None
             if owner:
                 req['business_answer_baselines']=business_answer_baselines(get_origins(),owner)
     from .deliveries import project_deliveries
@@ -1271,18 +1250,8 @@ def publication_prompt(loop, *, base_prompt=""):
     source = request_source_view(loop)
     baselines = answer_baselines(loop)
     host = snapshot.as_dict()
-    prior_roots = {r['id'] for r in host['requirements'] if r.get('request_root')
-                   and not r['withdrawn'] and r['source_turn'] != source['request_id']}
     completed = completed_requirement_ids(host, source['request_id'], baselines)
-    data_continuation = any(r.get('source_message_ref') == source['request_id'] and
-        (r.get('prior_business_requirement_id') or r.get('business_request', {}).get('action') == 'continue_analysis')
-        for r in loop.context.analysis_state.answer_requirements)
     carried = {r['id']: r['prior_delivery'] for r in host['requirements'] if r.get('prior_delivery')}
-    from .continuation_view import readback_only
-    loop._publication_readback_request = source['request_id'] if readback_only(
-        host, loop.context.analysis_state, source['request_id'], completed) else None
-    loop._publication_completed_history_request = (source['request_id']
-        if data_continuation and prior_roots and prior_roots.issubset(completed | carried.keys()) else None)
     messages = loop._provider_messages() or []
     messages = [{k:v for k,v in m.items() if k not in {"reply_id", "publication_rejected"}} for m in messages]
     tools = loop._tools_for_current_round()
@@ -1811,6 +1780,51 @@ def publish(loop,raw):
         return _publish(loop, raw)
 
 
+def _review_context(loop):
+    """Use original request context and only exact accepted historical material."""
+    from .turns import current_request_root, prior_request_context
+
+    history = load_canonical_history(loop.session_id)
+    state = loop.context.analysis_state
+    root = current_request_root(state, history.messages)
+    if not root:
+        return {}
+    prior = prior_request_context(loop.session_id, history, root['source_message_ref'])
+    request_ids = {row['request_id'] for row in prior}
+    explicit = {row['answer_id'] for row in getattr(loop, '_publication_read_sources', ())}
+    if root.get('source_answer_id'):
+        explicit.add(root['source_answer_id'])
+    historical = []
+    remaining = 12_000
+    for ref in reversed(state.accepted_answers):
+        try:
+            answer = read_answer(loop.session_id, ref)
+        except (ValueError, OSError, KeyError, TypeError):
+            if ref.get('answer_id') in explicit:
+                raise
+            continue
+        host = answer['source_snapshot']
+        prior_root = next((r for r in host['requirements'] if r.get('request_root')), None)
+        selected = answer['answer_id'] in explicit
+        knowledge = (prior_root and prior_root['source_turn'] in request_ids and answer['audit_status'] == 'reviewed'
+                     and not any(host.get(key) for key in ('claims', 'artifacts', 'effects', 'data_identities'))
+                     and any(row['requirement_id'] == prior_root['id'] and row['status'] == 'answered'
+                             for row in answer['requirement_outcomes']))
+        if not selected and not knowledge:
+            continue
+        body = answer['body']
+        row = {'answer_id': answer['answer_id'], 'answer_ref': ref,
+               'request_id': prior_root['source_turn'] if prior_root else None}
+        size = len(body.encode('utf-8'))
+        if size <= remaining:
+            row['accepted_body'] = body
+            remaining -= size
+        else:
+            row['body_omitted'] = True
+        historical.append(row)
+    return {'prior_requests': prior, 'accepted_answers': list(reversed(historical))} if prior or historical else {}
+
+
 def _publish(loop,raw):
     snapshot = (raw.snapshot if isinstance(raw, PreparedDraft) else None) or snapshot_for_turn(loop)
     try:
@@ -1828,7 +1842,7 @@ def _publish(loop,raw):
         # One audit budget belongs to this turn even if a late snapshot changed.
         used=getattr(loop,"_publication_audit_used",False)
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
-            rule_context=getattr(loop,"_publication_rule_context",{}))
+            rule_context=getattr(loop,"_publication_rule_context",{}), prior_context=_review_context(loop))
         loop._publication_service=cache
     with _publication_phase(loop, 'service_publish', inclusive=True):
         answer=cache.publish(raw)
@@ -2043,11 +2057,8 @@ def _commit(loop,assistant_msg,final_text):
                 raise ContractError('publication_hypothesis','终局生成后注册假设来源已变化。')
             resolve_artifact(session_id=loop.session_id,artifact_id=source['id'],path=source['path'],
                 kind=source['type'],description=source['description'],expected_sha256=source['sha256'])
-        service.validate_consultation_context()
-        fresh = snapshot_for_turn(loop, consultation_only=service.consultation_only)
+        fresh = snapshot_for_turn(loop)
         if fresh.digest != snapshot.digest:
-            if service.consultation_only:
-                raise ContractError('publication_snapshot', '咨询原请求在提交前已变化。')
             answer = _retain_unchanged_deliveries(loop, snapshot, fresh, answer)
             snapshot = fresh
             assistant_msg["content"] = answer["body"]
@@ -2061,7 +2072,7 @@ def _commit(loop,assistant_msg,final_text):
         for dataset,identity in _snapshot_current_identities(snapshot.as_dict()).items():
             if not workspace._receipt_identity_matches(dataset,identity):
                 raise ContractError("publication_data_version","终局生成后相关数据版本已变化。")
-        if not service.consultation_only and current_confirmation_refs(loop)!=snapshot.as_dict()["confirmation_refs"]:
+        if current_confirmation_refs(loop, current_request=True)!=snapshot.as_dict()["confirmation_refs"]:
             raise ContractError("publication_confirmation", "终局生成后确认身份已变化。")
         proofs={p["receipt_id"]:p for c in snapshot.as_dict()["claims"] for p in c["basis_refs"]}
         historical=_filter_historical_producer_receipts(snapshot.as_dict()['claims'], _snapshot_use_views(snapshot.as_dict()))
@@ -2088,7 +2099,7 @@ def _commit(loop,assistant_msg,final_text):
                     raise ContractError("chart_metadata", "热图范围证明在终局生成后已变化。")
         if snapshot.as_dict()["mode"]=="consultation" and not snapshot.as_dict()["uses_result_context"]:
             assistant_msg["context_kind"]="knowledge"
-        metadata = (loop._consultation_session_meta() if service.consultation_only else loop._build_session_meta())
+        metadata = loop._build_session_meta()
         interrupted = getattr(loop, '_interrupt_event', None)
         if interrupted is not None and interrupted.is_set():
             return '本轮已停止。'
@@ -2124,7 +2135,8 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
                               loop=loop, snapshot=answer['source_snapshot'])
     state=loop.context.analysis_state;plan=state.analysis_plan or {}
     current={r["id"] for r in answer["source_snapshot"]["requirements"] if not r["withdrawn"]}
-    request_id=next((m['request_id'] for m in reversed(loop.messages) if m.get('role')=='user' and m.get('request_id')),None)
+    from .turns import current_request_message
+    request_id = current_request_message(loop.session_id, loop.messages).get('request_id')
     for req in state.answer_requirements:
         if req["id"] not in current or req.get("lifecycle_status")!="active":continue
         pending={d['id']:(d,None) for d in req.get('necessary_deliveries',[])}
@@ -2243,22 +2255,27 @@ def _read_confirmation_records(loop):
     return ConfirmationStore(get_config().sessions_resolved, loop.session_id).read_only()
 
 
-def current_confirmation_refs(loop, *, records=None):
+def current_confirmation_refs(loop, *, records=None, current_request=False):
     from data_agent.agent.confirmation.models import ConfirmationStatus
-    from data_agent.agent.confirmation.runtime import confirmation_reference
+    from data_agent.agent.confirmation.runtime import confirmation_reference, confirmation_ids_for_request
     loaded = _read_confirmation_records(loop) if records is None else records
     if loaded.integrity_status!="ok": return []
+    eligible = confirmation_ids_for_request(loop.context.analysis_state, loop.messages,
+                                            loaded.records) if current_request else None
     return [confirmation_reference(r)
-        for r in loaded.records.values() if r.status in {ConfirmationStatus.RESOLVED,ConfirmationStatus.SKIPPED,ConfirmationStatus.CANCELLED} and r.response_id]
+        for r in loaded.records.values() if (eligible is None or r.confirmation_id in eligible) and r.status in {ConfirmationStatus.RESOLVED,ConfirmationStatus.SKIPPED,ConfirmationStatus.CANCELLED} and r.response_id]
 
 
 def resumed_answer(loop,confirmation_id):
     """Resolved replay cannot execute another continuation or reinterpret a choice."""
     current={r["confirmation_id"]:r for r in current_confirmation_refs(loop)}
+    record = _read_confirmation_records(loop).records.get(confirmation_id)
     for ref in reversed(loop.context.analysis_state.accepted_answers):
         answer=read_answer(loop.session_id,ref)
         saved=[r for r in answer["source_snapshot"].get("confirmation_refs",[]) if r["confirmation_id"]==confirmation_id]
-        if not saved: continue
+        if not saved or record is None or (record.continuation_context.get('turn_id')
+                and answer['turn_id'] != record.continuation_context['turn_id']):
+            continue
         if len(saved)!=1 or current.get(confirmation_id)!=saved[0]:
             raise ContractError("confirmation_replay", "恢复确认身份已经改变。")
         from data_agent.session.workspace import workspace

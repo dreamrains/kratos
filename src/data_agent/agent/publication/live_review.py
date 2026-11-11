@@ -34,7 +34,8 @@ INSTRUCTIONS = (
     '须按本轮实际产品审核其比较关系、完成叙述及交付依赖；图表等依赖失效时不能保留旧完整交付声明。'
     '合法叶值不证明整句关系正确；须核比较、等同、否定、AND、触发和停止是否符合证据，不猜作者本意。'
     '未测量的knowledge候选仍须核原问与全文：通用知识数字不要求项目回执；数据或混合义务没有实际依据不得接受。'
-    'knowledge用途、输入隔离和needs_analysis均不是豁免或事实证明；局部知识修订只保已有数字，不新增无据数值。'
+    'knowledge用途不授予豁免或事实证明；局部知识修订只保已有数字，不新增无据数值。'
+    'prior_context用于理解指代、原话和已保存的表达；不能作为本轮数据、范围或完成证明。'
     'reason完整保留，不因超过展示摘要长度否决合法裁决；整包仍受严格JSON与UTF-8容量上限约束。'
     '原问accept覆盖未被显式排除的全部既定产品与保留正文；审核不可用不抹除事实，也不能授予原问完成。'
 )
@@ -309,6 +310,8 @@ def review_view(request):
         'products': [product_slots[ref] for kind, refs in row['products'].items() for ref in refs
                      if ref in product_slots and products[ref]['kind']==kind],
         'text': [p['rendered_text'] for p in row.get('text_parts', ())]} for row in history]
+    if request.get('prior_context'):
+        result['prior_context'] = deepcopy(request['prior_context'])
     result['current_candidate'] = {
         'segments': [slot for slot, part in decision_slots(request).items() if part['kind']=='text'],
         'products': [product_slots[ref] for ref, p in products.items() if (p['kind'],ref) not in historical_refs]}
@@ -325,13 +328,6 @@ def review_view(request):
             if part.get('review_rule_ids'):
                 parts[slot]['rules'] = [{name: rules[key][name] for name in ('kind', 'value', 'unit', 'authority')
                                          if name in rules[key]} for key in part['review_rule_ids']]
-    if request.get('_isolated_candidate'):
-        result['generation_context'] = ('作者仅见本轮原问及具证上一条咨询，没有项目数据、执行回执或数据事实依据。'
-            'needs_analysis=false只是一份未核候选，不证明原问纯知识。核原问是否要求真实数据或混合交付；'
-            '没有回执的数据数值/完整性断言须gap或仅删除/收紧，不能据作者knowledge用途或无文件当作知识事实。'
-            '合法通用数学/统计知识中的数字按知识语义核，不要求项目回执；不得据此新增事实产品或数据来源。')
-    if request.get('_previous_consultation'):
-        result['previous_consultation'] = deepcopy(request['_previous_consultation'])
     return result
 
 
