@@ -821,6 +821,32 @@ def _create_execution_authorization_owner():
         _apply_budget(loop, completed, initial=True)
 
 
+    def verify_original_source_change_permission(context, root, original, operations):
+        """Verify the original C14 decisions as provenance for a completed reload.
+
+        This reader does not participate in dispatch or apply an execution budget.
+        """
+        from types import SimpleNamespace
+        from data_agent.config import get_config
+
+        cfg = get_config()
+        binding = {'session_id': context.session_id, 'request_id': root['source_message_ref'],
+                   'source_sha256': digest(original), 'project_name': context.project_name,
+                   'project_root': str(cfg.project_resolved.resolve()),
+                   'sessions_root': str(cfg.sessions_resolved.resolve())}
+        loop = SimpleNamespace(session_id=context.session_id)
+        record = _current_record(loop, (None, root, None, binding))
+        if record is None or record['status'] != 'decided':
+            return False
+        allowed = record['allowed_contracts']
+        if record['schema'] != SCOPED_SCHEMA:
+            return all(name in allowed for name, _ in operations)
+        request = _read_original(loop, record['request_ref'])['input']
+        proposed = request['proposed_actions']
+        return all({'name': name, 'action': _action(name, arguments)} in
+                   (proposed[slot] for slot in allowed) for name, arguments in operations)
+
+
     def _allowed_names(record):
         if record is None:
             return frozenset()
@@ -988,8 +1014,8 @@ def _create_execution_authorization_owner():
     permission_owner_codes = tuple((fn, fn.__code__) for fn in
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
          _canonical, _current_record, _read_original, _tool_contract, _parse_decisions, _allowed, _record_identity))
-    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names
+    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission
 
 
-(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

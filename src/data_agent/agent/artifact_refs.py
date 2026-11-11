@@ -355,12 +355,15 @@ def _hydrate_current_trust_ref(item):
         current = matches[0] if matches else dataset
         # Control-plane identity checks do not acquire raw-frame permission.
         # Publication synthesis still verifies the exact originally read object.
-        if ctx.workspace._publication_data_identity(current) != expected:
+        current_identity = ctx.workspace._publication_data_identity(current)
+        historical_route = (item.get('artifact_type') == 'route_proposal' and not aliases
+                            and current_identity and current_identity != expected)
+        if current_identity != expected and not historical_route:
             return unavailable("Current object/version or read permission no longer matches.")
         scope = ctx.workspace_scope
         if scope.phase == "error" or (scope.phase not in {"legacy", "synthesis"}
                 and current not in scope.allowed_datasets
-                and not _receipt_bound_metadata_current(ctx, current, expected)):
+                and not _receipt_bound_metadata_current(ctx, current, current_identity)):
             return unavailable("Current scope cannot read this original.")
         own = cfg.sessions_resolved.resolve() / ctx.session_id
         original = Path(item["artifact_path"]).resolve()
@@ -375,6 +378,23 @@ def _hydrate_current_trust_ref(item):
         payload = json.loads(raw.decode("utf-8"))
         if not isinstance(payload, dict) or payload.get("id") != item.get("id") or payload.get("dataset") != dataset:
             return unavailable("Original record does not match its reference.")
+        if historical_route:
+            from .publication.source_archives import verified_route_archive
+            view = unavailable("Current object/version or read permission no longer matches.")
+            contracts = getattr(ctx.analysis_state, 'dataset_contracts', [])
+            if not any(isinstance(contract, dict) and contract.get('dataset') == dataset
+                       and isinstance(contract.get('source_binding'), dict)
+                       and contract['source_binding'].get('data_identity') == current_identity
+                       and _hydrate_current_trust_ref(contract)['trust_resolution']['status'] == 'current'
+                       for contract in contracts):
+                return view
+            archived = verified_route_archive(ctx, dataset, expected, current_identity)
+            if archived:
+                # Only the dependency changes. The old route is still unavailable
+                # as current evidence, including for a request that uses its archive.
+                view['dataset'] = archived
+                view['trust_resolution']['archived_from'] = dataset
+            return view
         return dict(item, **{key:value for key,value in payload.items() if key != "dataset"},
                     dataset=current, trust_resolution={"status":"current"})
     except (ValueError, OSError, KeyError, TypeError, PermissionError, UnicodeError):
@@ -833,6 +853,8 @@ def _trust_record_concerns(record, names):
     if (record.get("trust_resolution", {}).get("status") == "unassessed"
             and (not binding.get("dataset") or not identity.get("version_id"))):
         return True  # An unbound label cannot prove that a dependency is unrelated.
+    if record.get('trust_resolution', {}).get('archived_from') == binding.get('dataset') and binding.get('dataset'):
+        return record['dataset'] in names
     aliases = record.get("host_aliases")
     aliases = aliases if isinstance(aliases, dict) else {}
     associated = {name for name in [record.get("dataset"), binding.get("dataset"), *aliases] if isinstance(name, str)}

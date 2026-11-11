@@ -480,10 +480,9 @@ def capture_operation_binding(context,action,arguments, *, frame=None):
     return before
 
 
-def resolve_operation_effect(*,session_id,receipt_id):
-    context,receipt,result,binding=load_receipt_result(session_id=session_id,receipt_id=receipt_id,operation=True)
+def _operation_origin(context, receipt):
+    session_id = context.session_id
     action=receipt["tool_name"]
-    if not operation_requested(action,receipt["arguments"]):return None
     before=receipt.get("operation_binding")
     spec=historical_receipt_operation_spec(receipt)
     domain_only=direct_operation(action,receipt['arguments'])
@@ -501,6 +500,46 @@ def resolve_operation_effect(*,session_id,receipt_id):
     if (not isinstance(before,dict) or before.get("session_id")!=session_id or before.get("operation")!=spec
             or not receipt.get("required_delivery_ids") or (not declared if domain_only else not receipt.get('plan_id'))):
         raise ContractError("operation_predispatch","操作效果缺少执行前的计划、对象、参数和权限绑定。")
+    return before, spec
+
+
+def _input_effect(action, args, before, result, identity_matches):
+    extra = {}
+    target=args['name'];identity=result.get('data_identity')
+    raw_identity=result.get('raw_identity')
+    if (result.get('status')!='loaded' or result.get('dataset')!=target or not identity or not raw_identity
+            or identity.get('parent_version_ids')!=[raw_identity.get('version_id')]
+            or not identity_matches(target,identity)
+            or not identity_matches(result.get('raw_dataset',''),raw_identity)):
+        raise ContractError('operation_input','实际载入对象/原始父版本与原输入效果不符。')
+    if action!='load_sql' and not any(origin.get('file_sha256')==before['input_file']['sha256']
+            and origin.get('source_id')==before['input_file']['source_id'] for origin in raw_identity.get('source_origins',[])):
+        raise ContractError('operation_input_source','实际原始对象不是执行前绑定文件。')
+    if action=='load_sql' and before.get('sql_origin') not in raw_identity.get('source_origins',[]):
+        raise ContractError('operation_input_source','SQL原始对象不是执行前的明确只读查询快照。')
+    obj={'kind':'dataset','name':target,'identity':deepcopy(identity)}
+    if 'source_writes' in result:
+        writes=result['source_writes'];raw_name=result['raw_dataset'];archived=result.get('archived_dataset','')
+        expected={target:identity,raw_name:raw_identity}
+        old=before.get('target_before')
+        if old:
+            if not archived or archived in expected:
+                raise ContractError('operation_input_archive','原活动对象没有独立归档身份。')
+            expected[archived]=old
+        elif archived:
+            raise ContractError('operation_input_archive','新载入对象不应归档其他来源。')
+        if (len({target,raw_name})!=2 or writes!=expected
+                or any(not identity_matches(name,proof) for name,proof in expected.items())):
+            raise ContractError('operation_input_writes','载入原件、分析副本或归档效果与实际来源不一致。')
+        extra['source_writes']=deepcopy(expected)
+    return obj, extra
+
+
+def resolve_operation_effect(*,session_id,receipt_id):
+    context,receipt,result,binding=load_receipt_result(session_id=session_id,receipt_id=receipt_id,operation=True)
+    action=receipt["tool_name"]
+    if not operation_requested(action,receipt["arguments"]):return None
+    before,spec=_operation_origin(context,receipt)
     if not isinstance(result,dict):raise ContractError("operation_result","操作结果必须结构化。")
     args=spec["arguments"];extra={}
     if action in CONVERSATION_OPERATIONS and args.get("reply_target")=="current_answer" and result.get("status")=="deferred":
@@ -632,33 +671,7 @@ def resolve_operation_effect(*,session_id,receipt_id):
         if action=='propose_hypotheses':
             extra['details']['candidates']=[{'statement':h['claim'],'status':h['status']} for h in result['hypothesis_set']['hypotheses']]
     elif action in INPUT_OPERATIONS:
-        target=args['name'];identity=result.get('data_identity')
-        raw_identity=result.get('raw_identity')
-        if (result.get('status')!='loaded' or result.get('dataset')!=target or not identity or not raw_identity
-                or identity.get('parent_version_ids')!=[raw_identity.get('version_id')]
-                or not context.workspace._receipt_identity_matches(target,identity)
-                or not context.workspace._receipt_identity_matches(result.get('raw_dataset',''),raw_identity)):
-            raise ContractError('operation_input','实际载入对象/原始父版本与原输入效果不符。')
-        if action!='load_sql' and not any(origin.get('file_sha256')==before['input_file']['sha256']
-                and origin.get('source_id')==before['input_file']['source_id'] for origin in raw_identity.get('source_origins',[])):
-            raise ContractError('operation_input_source','实际原始对象不是执行前绑定文件。')
-        if action=='load_sql' and before.get('sql_origin') not in raw_identity.get('source_origins',[]):
-            raise ContractError('operation_input_source','SQL原始对象不是执行前的明确只读查询快照。')
-        obj={'kind':'dataset','name':target,'identity':deepcopy(identity)}
-        if 'source_writes' in result:
-            writes=result['source_writes'];raw_name=result['raw_dataset'];archived=result.get('archived_dataset','')
-            expected={target:identity,raw_name:raw_identity}
-            old=before.get('target_before')
-            if old:
-                if not archived or archived in expected:
-                    raise ContractError('operation_input_archive','原活动对象没有独立归档身份。')
-                expected[archived]=old
-            elif archived:
-                raise ContractError('operation_input_archive','新载入对象不应归档其他来源。')
-            if (len({target,raw_name})!=2 or writes!=expected
-                    or any(not context.workspace._receipt_identity_matches(name,proof) for name,proof in expected.items())):
-                raise ContractError('operation_input_writes','载入原件、分析副本或归档效果与实际来源不一致。')
-            extra['source_writes']=deepcopy(expected)
+        obj,extra=_input_effect(action,args,before,result,context.workspace._receipt_identity_matches)
     elif action in DATASET_OPERATIONS:
         target=result.get("dataset");identity=binding["data_identities"].get(target)
         sources=before.get("source_data_identities",{});names=operation_sources(action,args)

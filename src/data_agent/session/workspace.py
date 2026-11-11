@@ -895,9 +895,11 @@ def _create_workspace_registry(
             except (ValueError,TypeError):return None
         if operation == "persisted_identity_matches":
             if owner is None:return False
-            name,identity=args;snapshot=_read_persisted_snapshot(owner.session_id,name)
+            name,identity,archived_from=args;snapshot=_read_persisted_snapshot(owner.session_id,name)
             return bool(snapshot is not None and snapshot[0].get("data_identity")==identity
-                and snapshot[1].equals(storage.get(name)))
+                and snapshot[1].equals(storage.get(name))
+                and (archived_from is None or snapshot[0].get('version_archive') == {
+                    'archived_from': archived_from, 'archived_version_id': identity['version_id']}))
         if operation == "publication_filter_scope":
             # Storage-private verification returns only bounded provenance.
             # It neither exposes frames nor changes the model's raw-read scope.
@@ -1350,9 +1352,9 @@ class WorkspaceProxy:
         """Storage-owned original decomposition; no raw frame exposure."""
         return self.__operate("publication_contribution_result", arguments)
 
-    def _publication_persisted_identity_matches(self, name, identity):
+    def _publication_persisted_identity_matches(self, name, identity, *, archived_from=None):
         """Host verifies an exact owned durable snapshot; no raw frame leaves storage."""
-        return self.__operate("persisted_identity_matches", name, identity)
+        return self.__operate("persisted_identity_matches", name, identity, archived_from)
 
     def _publication_filter_scope(self, source, child, arguments, source_identity, child_identity):
         """Host-only full native filter proof; no raw-frame or tool grant."""

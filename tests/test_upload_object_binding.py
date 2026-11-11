@@ -407,12 +407,13 @@ def test_real_filename_containing_old_alias_does_not_identify_replacement_target
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
 
 
-def _single_business_upload(loop, amount, filename):
+def _single_business_upload(loop, amount, filename, *, dated=False):
     from data_agent.web.app import create_app
     from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    raw = (f'date,amount\n2026-01-01,{amount // 2}\n2026-01-02,{amount - amount // 2}\n' if dated
+           else f'amount\n{amount}\n').encode()
     with create_app().test_client() as http:
-        response = http.post('/api/upload', data={'file': (io.BytesIO(
-            ('amount\n' + str(amount) + '\n').encode()), filename)}, content_type='multipart/form-data')
+        response = http.post('/api/upload', data={'file': (io.BytesIO(raw), filename)}, content_type='multipart/form-data')
         assert response.status_code == 200
         reference = response.get_json()
     ticket, = bind_uploads_to_session(loop.session_id, [reference])
@@ -470,6 +471,90 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     assert len(model.authorization_requests) == 1
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
     return reference, answer
+
+
+def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equivalent(engine):
+    from pathlib import Path
+
+    from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs, trust_delivery_gap
+    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.source_archives import verified_route_archive
+    from data_agent.session.workspace_metadata import decode_workspace_metadata, encode_workspace_metadata
+
+    loop, cfg = engine
+    state = loop.context.analysis_state
+    folder = cfg.sessions_resolved / loop.session_id
+    name = 'm06_promo'
+    first = _single_business_upload(loop, 180, 'dated-original.csv', dated=True)
+    original_ref, _ = _single_business_publish(loop, first, 180, initial=True)
+    original_path = folder / original_ref['path']
+    original_bytes = original_path.read_bytes()
+    original_routes = [r for r in state.route_proposals if r['dataset'] == name]
+    assert original_routes
+    current = _single_business_upload(loop, 100, 'undated-second.csv')
+    _single_business_publish(loop, current, 100)
+    next_ticket = _single_business_upload(loop, 300, 'undated-third.csv')
+    _single_business_publish(loop, next_ticket, 300, user='本轮第三版附件是同一业务的新版，请继续报告原合计。')
+    assert original_routes == [r for r in state.route_proposals if r['dataset'] == name]
+    assert original_path.read_bytes() == original_bytes
+    owner, = [r for r in state.answer_requirements if r.get('business_changes')]
+    first_change, latest = owner['business_changes']
+    old, new = first_change['old_identity'], latest['new_identity']
+    loop.context.turn_requirement_ids = [owner['id']]
+    metadata_path = folder / 'workspace_meta.json'
+    metadata = json.loads(metadata_path.read_bytes())
+    entries, namespace = decode_workspace_metadata(metadata)
+    archive, = [n for n, r in entries.items() if r['data_identity'] == old
+                and r['version_archive'].get('archived_from') == name]
+    archived_routes = hydrate_refs(original_routes, trust_records=True)
+    assert all(r['dataset'] == archive and r['trust_resolution']['status'] == 'unassessed' for r in archived_routes)
+    assert verified_route_archive(loop.context, name, old, new) == archive
+    delivery = {'kind': 'measurement', 'scope': {'datasets': [name], 'metrics': ['amount'], 'quantity': 'sum'}}
+    assert trust_delivery_gap(state, delivery) is None
+    assert trust_delivery_gap(state, {'kind': 'measurement', 'scope': {'datasets': [archive],
+        'metrics': ['amount'], 'quantity': 'sum'}})['status'] == 'evidence_insufficient'
+
+    reload, = [r for r in state.tool_receipts if r['id'] == first_change['reload_receipt_id']]
+    root, = [r for r in state.answer_requirements if r['id'] == reload['request_requirement_id']]
+    auth_path = folder / root['execution_authorization']['response_ref']['path']
+    wrong_entries = deepcopy(entries)
+    wrong_entries[archive]['version_archive']['archived_from'] = 'different_source'
+    wrong = encode_workspace_metadata(wrong_entries, namespace['lineage'], namespace['transform_log'],
+                                      lineage_known=namespace['lineage_known'])
+    wrong_entries = deepcopy(entries)
+    wrong_entries[name]['data_identity'] = old
+    wrong_current = encode_workspace_metadata(wrong_entries, namespace['lineage'], namespace['transform_log'],
+                                              lineage_known=namespace['lineage_known'])
+    route_path = Path(original_routes[0]['artifact_path'])
+    controls = [
+        (metadata_path, json.dumps(wrong).encode()),
+        (metadata_path, json.dumps(wrong_current).encode()),
+        (route_path, route_path.read_bytes() + b' '),
+        (folder / reload['detail_ref']['path'], b'{}'),
+        (current.path, b'amount\n999\n'),
+        (auth_path, b'{}'),
+    ]
+    for path, changed in controls:
+        raw = path.read_bytes()
+        proof = begin_collect_read_proof(state, loop.session_id)
+        try:
+            assert trust_delivery_gap(state, delivery, read_proof=proof) is None
+            path.write_bytes(changed)
+            assert proof.finish() is False, path
+            assert trust_delivery_gap(state, delivery)['status'] == 'evidence_insufficient', path
+        finally:
+            path.write_bytes(raw)
+            proof.close()
+    scope = original_routes[0]['source_binding']['permission_scope']
+    saved_scope = deepcopy(scope)
+    try:
+        scope.update(phase='execution', allowed_datasets=[])
+        assert trust_delivery_gap(state, delivery)['status'] == 'evidence_insufficient'
+    finally:
+        scope.update(saved_scope)
+    assert trust_delivery_gap(state, delivery) is None
+    assert any(c['value'] == 300 and c.get('target', {}).get('statistic') == 'sum'
+               for c in collect_products(state, loop.session_id)[0])
 
 
 @pytest.mark.parametrize('complete', [True, False])
