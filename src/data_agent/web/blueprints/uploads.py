@@ -447,7 +447,7 @@ def _object_ticket(context, upload_id):
     expected_origin = {"kind": "uploaded_file", "file_sha256": record["sha256"],
                        "source_id": source_id, "session_id": context.session_id}
     if identity.get("source_origins") != [expected_origin]:
-        raise _object_contract("upload_object_ticket", "附件登记对象与本票据的实际来源不一致。")
+        raise _object_contract("upload_object_input", "附件登记对象与本票据的实际来源不一致。")
     return {"upload_id": upload_id, "filename": record["filename"], "sha256": record["sha256"],
             "size": record["size"], "source_id": source_id, "loaded_dataset": dataset, "loaded_identity": identity}
 

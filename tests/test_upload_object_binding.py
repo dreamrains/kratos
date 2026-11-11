@@ -386,6 +386,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None):
     assert len(current) == 1 and current[0]['text'] == user
     outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id'] == roots[0]['id']]
     assert outcome['status'] == 'answered'
+    assert not any(issue['code'] == 'business_effect_missing' for issue in answer['issues'])
     published = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim'
                  and t['disposition'] == 'accepted' and roots[0]['id'] in t['requirement_ids']}
     sums = [c for c in answer['source_snapshot']['claims'] if c['id'] in published

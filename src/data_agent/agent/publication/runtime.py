@@ -822,6 +822,46 @@ def _legacy_hypothesis_pending(loop, requirements, gaps, history):
     return result
 
 
+def _completed_source_change_requests(root, state, projected, get_origins):
+    """Keep already fulfilled same-slot transitions in their own accepted answers."""
+    transition = (root or {}).get('business_request', {})
+    if transition.get('action') != 'replace_current_analysis_source':
+        return set()
+    owner_id = root.get('business_requirement_id')
+    if owner_id != transition.get('owner_id'):
+        return set()
+    owner = next(r for r in state.answer_requirements if r['id'] == owner_id)
+    changes = {c['source_message_ref']: c for c in owner.get('business_changes', [])
+               if c.get('operation') == 'replace_source'
+               and c.get('data') == c.get('replacement') and c.get('reload_receipt_id')}
+    current_id = root['source_message_ref']
+    if current_id not in changes:
+        return set()
+    older = {r['source_turn']: r for r in projected if r.get('request_root') and not r['withdrawn']
+             and r['source_turn'] != current_id and r['source_turn'] in changes}
+    if not older:
+        return set()
+    closed = set()
+    for origin in get_origins():
+        original = older.get(origin.request_id)
+        if original is None or origin.business_id != owner_id:
+            continue
+        answer = origin.answer
+        snapshot = answer['source_snapshot']
+        if not any(r['id'] == original['id'] and r['source_turn'] == origin.request_id
+                   and r['text'] == original['text'] and r.get('business_request') == original.get('business_request')
+                   for r in snapshot['requirements']):
+            continue
+        if not any(o['requirement_id'] == original['id'] and o['status'] == 'answered'
+                   and o['source_turn'] == origin.request_id for o in answer['requirement_outcomes']):
+            continue
+        identity = {'business_requirement_id': owner_id, 'change_sha256': digest(encode(changes[origin.request_id]))}
+        if any(e.get('action') == transition['action'] and e.get('object', {}).get('identity') == identity
+               and e.get('details', {}).get('source_message_ref') == origin.request_id for e in snapshot['effects']):
+            closed.add(original['id'])
+    return closed
+
+
 def snapshot_for_turn(loop, *, _save=True):
     state=loop.context.analysis_state
     if _save:
@@ -948,6 +988,11 @@ def snapshot_for_turn(loop, *, _save=True):
             messages = _expanded_public_history(list(history.messages), loop.session_id)
             origins = list(query.scan(messages, before_request=last_request))
         return origins
+
+    completed_changes = _completed_source_change_requests(root, state, projected, get_origins)
+    if completed_changes:
+        projected = [r for r in projected if r['id'] not in completed_changes]
+        scoped.answer_requirements = [r for r in scoped.answer_requirements if r['id'] not in completed_changes]
 
     for req in projected:
         original=next(r for r in scoped.answer_requirements if r['id']==req['id'])
