@@ -360,8 +360,12 @@ def _create_execution_authorization_owner():
                        r'『([^』\r\n]{1,64})』|"([^"\r\n]{1,64})"|\'([^\'\r\n]{1,64})\'')
         demonstrative = r'(?=\s*那(?:一)?[项份个笔单组])'
         bare = set(re.findall(r'(?<!\w)(\w+?)' + demonstrative, folded_current))
-        quoted = {name for match in re.findall('(?:' + quoted_name + ')' + demonstrative, folded_current)
-                  for name in match if name}
+        named = {name for original in originals.values()
+                 for match in re.findall(quoted_name, original.casefold()) for name in match if name}
+        current_quotes = {name for match in re.findall(quoted_name, folded_current) for name in match if name}
+        quoted = (current_quotes & named) | {
+            name for match in re.findall('(?:' + quoted_name + ')' + demonstrative, folded_current)
+            for name in match if name}
 
         def label_pattern(label):
             token = re.escape(label)
@@ -370,8 +374,6 @@ def _create_execution_authorization_owner():
 
         labels = set(quoted) | bare
         if bare:
-            named = {name for original in originals.values()
-                     for match in re.findall(quoted_name, original.casefold()) for name in match if name}
             for name in named:
                 if any(phrase.endswith(name) and (not name.isascii() or label_pattern(name).search(phrase))
                        for phrase in bare):
@@ -379,6 +381,7 @@ def _create_execution_authorization_owner():
         patterns = [label_pattern(label) for label in labels]
 
         ranks, references = {}, {}
+        literal_reference = False
         for rid, original in originals.items():
             item = by_request[rid]
             title = re.match(r'\s*([^,，。.!！？?;；:：\r\n]+)', original)
@@ -387,6 +390,7 @@ def _create_execution_authorization_owner():
                           and title_text.isalnum() and title_text.casefold() in folded_current)
             spans = {title.span(1)} if full_title else set()
             if any(pattern.search(original) for pattern in patterns):
+                literal_reference = True
                 for sentence in re.finditer(r'[^。！？!?；;\r\n]+[。！？!?；;]*', original):
                     if any(pattern.search(sentence[0]) for pattern in patterns):
                         spans.add(sentence.span())
@@ -395,7 +399,7 @@ def _create_execution_authorization_owner():
                                    for start, end in sorted(spans)]
             ranks[rid] = (2 if full_title else int(bool(spans)),
                           sum(len(owners_by_fragment[match]) == 1 for match in hits[rid]))
-        return ranks, references
+        return ranks, references, literal_reference, bool(current_quotes or bare)
 
 
     def _effective_source_changes(state, owners, sources):
@@ -501,7 +505,8 @@ def _create_execution_authorization_owner():
         if selected and set(originals) != set(by_request):
             raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
         changes = _effective_source_changes(state, owners, sources)
-        referenced, references = _referenced_prior_requests(root['original_text'], originals, by_request)
+        referenced, references, literal_reference, named_reference = _referenced_prior_requests(
+            root['original_text'], originals, by_request)
         ranked_owners = {}
         for rid, rank in referenced.items():
             if rid in references or selected:
@@ -593,7 +598,36 @@ def _create_execution_authorization_owner():
             rows.extend(group_rows)
             remaining -= sum(map(_history_row_size, group_rows))
             exclude.update(row['request_id'] for row in group_rows)
-        return rows, remaining, exclude, incomplete, bindings
+        return rows, remaining, exclude, incomplete, bindings, literal_reference, named_reference
+
+
+    def _offered_answer_refs(request):
+        return {row['answer_ref']['answer_id']:row['answer_ref']
+                for key in ('prior_business','prior_requests') for row in request.get(key, ())
+                if 'answer_ref' in row}
+
+
+    def _attach_prior_answer_refs(loop, expanded, rows):
+        if not rows:
+            return
+        from data_agent.session.history import request_message_owners
+        from .publication.runtime import read_answer
+
+        by_request = {row['request_id']:row for row in rows}
+        registered = {ref['answer_id']:ref for ref in loop.context.analysis_state.accepted_answers}
+        for request_id, message in request_message_owners(expanded):
+            ref = message.get('answer_ref')
+            if (request_id not in by_request or not ref or message.get('inherited_from')
+                    or registered.get(ref['answer_id']) != ref):
+                continue
+            try:
+                answer = read_answer(loop.session_id, ref)
+            except (ValueError, OSError, KeyError, TypeError):
+                continue
+            if answer['body'] == message.get('content') and any(
+                    req.get('request_root') and req['source_turn']==request_id
+                    for req in answer['source_snapshot']['requirements']):
+                by_request[request_id]['answer_ref'] = {k:ref[k] for k in ('answer_id','sha256')}
 
 
     def tool_definition(request):
@@ -615,9 +649,10 @@ def _create_execution_authorization_owner():
             tool['parameters']['properties']['budget_profile'] = {'enum': list(BUDGET_PROFILES)}
         if request.get('history_selection'):
             rows = request['prior_business']
-            tool['parameters']['properties']['history_business_id'] = {
-                'enum':sorted({row['business_id'] for row in rows})}
-            answers = sorted({row['answer_ref']['answer_id'] for row in rows if 'answer_ref' in row})
+            if rows:
+                tool['parameters']['properties']['history_business_id'] = {
+                    'enum':sorted({row['business_id'] for row in rows})}
+            answers = sorted(_offered_answer_refs(request))
             if answers:
                 tool['parameters']['properties']['history_answer_id'] = {'enum':answers}
         return tool
@@ -816,7 +851,10 @@ def _create_execution_authorization_owner():
         return {**record, 'prior_reference_incomplete': request.get('prior_reference_incomplete', False),
                 'historical_bindings': original.get('historical_bindings', {}),
                 'history_business_id': decisions.get('history_business_id'),
-                'history_answer_id': decisions.get('history_answer_id')}
+                'history_answer_id': decisions.get('history_answer_id'),
+                'offered_history_answers': _offered_answer_refs(request),
+                'history_single_answer': original.get('history_single_answer', False),
+                'literal_history_reference': original.get('literal_history_reference', False)}
 
 
     @dataclass(frozen=True)
@@ -912,14 +950,14 @@ def _create_execution_authorization_owner():
         from .publication.turns import prior_request_context
         try:
             expanded, projection = _history_projection(loop, history, root, sources)
-            business, remaining, exclude, incomplete, historical_bindings = projection
+            (business, remaining, exclude, incomplete, historical_bindings,
+             literal_history_reference, named_reference) = projection
             request['prior_business'] = business
             if incomplete:
                 request['prior_reference_incomplete'] = True
-            elif len(historical_bindings) > 1 or any(len(refs) > 1 for refs in historical_bindings.values()):
-                request['history_selection'] = True
             prior_context = prior_request_context(loop.session_id, history, binding['request_id'],
                 expanded=expanded, remaining=remaining, exclude=exclude)
+            _attach_prior_answer_refs(loop, expanded, prior_context)
             while prior_context and len(encode(prior_context).encode('utf-8')) > remaining + 2:
                 prior_context.pop(0)
         except (ValueError, OSError, KeyError, TypeError) as exc:
@@ -927,6 +965,9 @@ def _create_execution_authorization_owner():
                                 '同会话压缩归档不可核，未派发独立许可。') from exc
         if prior_context:
             request['prior_requests'] = prior_context
+        offered_answers = _offered_answer_refs(request)
+        if not incomplete and (offered_answers or len(historical_bindings)>1):
+            request['history_selection'] = True
         if proposed:
             request['proposed_actions'] = actions
         request['reason_sources'] = {'current_request': {
@@ -950,7 +991,10 @@ def _create_execution_authorization_owner():
         request_ref = _write_original(loop, folder, 'request.json',
             {'input': request, 'system': instructions, 'tools': tools,
              'tool_catalog_original': catalog, 'source_identities_original': sources,
-             'historical_bindings': historical_bindings})
+             'historical_bindings': historical_bindings,
+             'literal_history_reference': literal_history_reference,
+             'history_single_answer': not named_reference and
+                 len(offered_answers)==len(loop.context.analysis_state.accepted_answers)==1})
         record = {'schema': schema, 'binding': binding, 'status': 'requested',
                   'input_digest': digest(encode(request)), 'request_ref': request_ref,
                   'allowed_contracts': {}}
@@ -1140,12 +1184,16 @@ def _create_execution_authorization_owner():
         record = _current_record(loop, canonical)
         if record and record.get('prior_reference_incomplete'):
             return {'status':'needs_confirmation', 'reason':'历史业务指代依据不全，相关动作未获许可。'}
-        if record is None and bound_analysis_sources(root) and not root.get('source_answer_id') and (
+        if bound_analysis_sources(root) and not root.get('source_answer_id') and (
                 root.get('business_request', {}).get('action') in {None, 'start_analysis'}):
-            sources = loop.context.workspace._publication_source_identities()
-            _, (_, _, _, incomplete, _) = _history_projection(loop, history, root, sources)
-            if incomplete:
-                return {'status':'needs_confirmation', 'reason':'历史业务义务尚无本轮已核绑定。'}
+            literal = record.get('literal_history_reference', False) if record else False
+            incomplete = False
+            if record is None:
+                sources = loop.context.workspace._publication_source_identities()
+                _, (_, _, _, incomplete, _, literal, _) = _history_projection(loop, history, root, sources)
+            if incomplete or literal:
+                return {'status':'needs_confirmation' if incomplete else 'not_computed',
+                        'reason':'历史业务义务尚无本轮已核绑定。'}
         return None
 
     def require_historical_business(loop, business_id, *, confirmed=False):
@@ -1175,16 +1223,22 @@ def _create_execution_authorization_owner():
                 '本请求还有独立附件分析。请按实际业务和回执提交，单独改写原答不能完成本轮。')
         if record is None or record['status'] != 'decided':
             raise ContractError('execution_reference_unresolved', '独立许可未确定，未选用原答。')
+        if answer_ref is None:
+            return
         bindings = record['historical_bindings']
-        if answer_ref is not None and bindings:
+        selected_answer = record.get('history_answer_id')
+        if bindings:
             selected = record.get('history_business_id')
             if selected is None and len(bindings) == 1:
                 selected, = bindings
             references = bindings.get(selected, ())
-            selected_answer = record.get('history_answer_id')
-            eligible = [ref for ref in references if selected_answer is None or ref['answer_id'] == selected_answer]
-            if len(eligible) != 1 or any(eligible[0][key] != answer_ref[key] for key in ('answer_id', 'sha256')):
-                raise ContractError('execution_reference_unresolved', '选定原答不属于本次已核历史业务，未选用原答。')
+        elif selected_answer or record['history_single_answer']:
+            references = record['offered_history_answers'].values()
+        else:
+            references = ()
+        eligible = [ref for ref in references if selected_answer is None or ref['answer_id'] == selected_answer]
+        if len(eligible) != 1 or any(eligible[0][key] != answer_ref[key] for key in ('answer_id','sha256')):
+            raise ContractError('execution_reference_unresolved', '选定原答不属于本次已核历史业务，未选用原答。')
 
     def rejected_publication_boundary(loop):
         # Only a recorded failure needs this extra projection. Decided normal

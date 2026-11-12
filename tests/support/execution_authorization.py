@@ -7,7 +7,7 @@ def is_authorization_request(tools):
     return names=={'submit_authorization'}
 
 
-def authorization_response(request, *, permitted, budget_profile=None):
+def authorization_response(request, *, permitted, budget_profile=None, history_answer_id=None, history_business_id=None):
     """Return the actual typed channel; never create a root or grant locally.
 
     ``all`` is an explicit maximum-permission fixture for other owners' normal
@@ -26,6 +26,10 @@ def authorization_response(request, *, permitted, budget_profile=None):
     payload={'allowed_slots':[slot for slot,row in request['tool_catalog'].items() if row['name'] in allowed],
              'reason':('current_request' if 'reason_sources' in request else
                        'Frozen original-input permission oracle; natural authorization quality remains unassessed.')}
+    if history_answer_id is not None:
+        payload['history_answer_id'] = history_answer_id
+    if history_business_id is not None:
+        payload['history_business_id'] = history_business_id
     if budget_profile is not None:
         if budget_profile not in {'interactive','analysis','deep'}:
             raise ValueError('An explicit original budget profile is required')

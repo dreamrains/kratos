@@ -38,8 +38,12 @@ def _request_operands(text, uploads, existing_sources):
                        r'\s*[`“「"]?' + filename + r'[`”」"]?(?=\s|的|[，,。]|$)')
             if match := re.search(operand, clause):
                 tail = clause[match.end():].strip()
-                scope = 'rows' if tail in {'的记录数', '的行数', 'row count', 'record count'} else 'analysis'
-                selected[upload['dataset']] = {'filename':upload['filename'], 'scope':scope}
+                measurement = _literal_measurement(tail)
+                if measurement is None and tail and not re.search(r'分析|analy[sz]e', match[0]):
+                    continue  # An unparsed narrow request needs independent C14.
+                binding = selected.setdefault(upload['dataset'], {'filename':upload['filename'], 'measurements':[]})
+                if measurement is not None and measurement not in binding['measurements']:
+                    binding['measurements'].append(measurement)
     if selected:
         return selected
 
@@ -51,7 +55,18 @@ def _request_operands(text, uploads, existing_sources):
     if len(uploads) > 1 and not re.search(
             r'全部(?:当前)?(?:上传的)?(?:附件|来源|数据集)|\ball (?:attached |uploaded )?(?:files|sources|datasets)\b', body):
         return {}
-    return {u['dataset']:{'filename':u['filename'], 'scope':'analysis'} for u in uploads}
+    return {u['dataset']:{'filename':u['filename'], 'measurements':[]} for u in uploads}
+
+
+def _literal_measurement(text):
+    operand = text.removeprefix('的').strip()
+    if operand in {'记录数','行数','row count','record count'}:
+        return {'quantity':'rows', 'metrics':[]}
+    # A verified field literal plus a known whole-source aggregate. More
+    # complex expressions, limits or conditions remain on the C14 route.
+    if match := re.fullmatch(r'(?:[`“"])?([^\s`“”"]+)(?:[`”"])?\s*(?:的\s*)?(?:合计|总额|求和)', operand):
+        return {'quantity':'sum', 'metrics':[match[1]]}
+    return None
 
 
 def bind_analysis_sources(loop, uploads, text):
@@ -73,37 +88,52 @@ def bind_analysis_sources(loop, uploads, text):
                 or origins[0].get('file_sha256') != upload['sha256']
                 or origins[0].get('session_id') != loop.session_id):
             return {}, {}
+        columns = workspace._native_input_schema(name) or {}
+        for measurement in selected[name]['measurements']:
+            for index, metric in enumerate(measurement['metrics']):
+                exact = [column for column in columns if column.casefold()==metric.casefold()]
+                if len(exact)==1:
+                    measurement['metrics'][index] = exact[0]
         bound[name] = identity
     return bound, selected
 
 
 def bound_analysis_sources(root):
     # Legacy attachment-only grants cannot authorize a live action.
-    if not root or not isinstance(root.get('local_analysis_binding'), dict):
+    if not root or root.get('local_analysis_binding_version') != 2:
         return {}
     sources = root.get('local_analysis_sources', {})
     return sources if sources.keys() == root['local_analysis_binding'].keys() else {}
 
 
-def missing_analysis_sources(root, receipts, products):
-    # Publication consumes the original binding through verified products.
-    # The producing method is governed at dispatch, not selected again here.
+def settle_analysis_obligations(root, receipts, products):
+    """Project the original binding onto verified products of this request."""
     bound = bound_analysis_sources(root)
-    pending = set(bound)
     current = {r['id']:r for r in receipts if r.get('request_requirement_id') == root['id']}
+    by_source = {name:[] for name in bound}
     for row in products:
         if (not row['receipt_ids'] or not all(rid in current for rid in row['receipt_ids'])
                 or row['kind'] in {'hypothesis', 'operation'}):
             continue
         for name, identity in row['data_identities'].items():
-            if name not in pending or bound[name] != identity:
-                continue
-            if not any(current[rid].get('data_identities', {}).get(name) == identity for rid in row['receipt_ids']):
-                continue
-            scope = root['local_analysis_binding'][name]['scope']
-            if scope != 'rows' or (row['kind'] == 'measurement' and row['quantity'] == 'rows'):
-                pending.remove(name)
-    return sorted(pending)
+            if name in bound and bound[name] == identity and any(
+                    current[rid].get('data_identities', {}).get(name) == identity for rid in row['receipt_ids']):
+                by_source[name].append(row)
+    missing, required = [], []
+    for name, candidates in by_source.items():
+        binding = root['local_analysis_binding'][name]
+        for measure in binding['measurements']:
+            match = next((row for row in candidates if row['kind']=='measurement'
+                          and row['quantity']==measure['quantity'] and row['metrics']==measure['metrics']
+                          and not row['parameters']), None)
+            if match:
+                required.extend(match['claim_ids'])
+            else:
+                label = '记录数' if measure['quantity']=='rows' else '、'.join(measure['metrics'])+' 合计'
+                missing.append(binding['filename']+' 的 '+label)
+        if not binding['measurements'] and not candidates:
+            missing.append(binding['filename'])
+    return missing, list(dict.fromkeys(required))
 
 
 def current_analysis_sources(loop, bound):
@@ -166,7 +196,7 @@ def local_action_allowed(name, args, sources, *, bindings, receipts=()):
         selected = args.get('datasets')
         return (isinstance(selected, list) and bool(selected)
                 and all(isinstance(item, str) and item in sources for item in selected))
-    row_counts = {dataset for dataset, binding in bindings.items() if binding['scope']=='rows'}
+    exact_sources = {dataset for dataset, binding in bindings.items() if binding.get('measurements')}
     if name == 'create_chart':
         if args.get('data_json'):
             return False
@@ -181,13 +211,19 @@ def local_action_allowed(name, args, sources, *, bindings, receipts=()):
                 return False
             identities = matches[0].get('data_identities', {})
             return len(identities) == 1 and all(
-                name in sources and name not in row_counts and identity == sources[name] and data in ('', name)
+                name in sources and name not in exact_sources and identity == sources[name] and data in ('', name)
                 for name, identity in identities.items())
-        return isinstance(data, str) and data in sources and data not in row_counts
+        return isinstance(data, str) and data in sources and data not in exact_sources
     if not isinstance(args.get('name'), str) or args['name'] not in sources:
         return False
-    if args['name'] in row_counts:
-        return name == 'describe_dataset' and args.get('record_count') is True and args.get('sum_columns') is None
+    if args['name'] in exact_sources:
+        measures = bindings[args['name']]['measurements']
+        sums = {metric for measure in measures if measure['quantity']=='sum' for metric in measure['metrics']}
+        requested = args.get('sum_columns') or []
+        count = args.get('record_count') is True
+        return (name == 'describe_dataset' and isinstance(requested, list)
+                and all(isinstance(metric, str) and metric in sums for metric in requested)
+                and (not count or any(m['quantity']=='rows' for m in measures)) and bool(count or requested))
     if name == 'describe_dataset':
         return isinstance(args.get('sum_columns'), list) or (
             args.get('record_count') is True and args.get('sum_columns') is None)

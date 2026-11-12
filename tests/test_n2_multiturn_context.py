@@ -717,6 +717,97 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
                for c in answer['source_snapshot']['claims'])
 
 
+
+@pytest.mark.parametrize('case', ['rewrite-other','rewrite-exact','rewrite-unbound','history-skipped','wrong-metric','exact-sum'])
+def test_original_obligations_survive_authorization_and_terminal_selection(engine, tmp_path, case):
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.execution_authorization import authorization_response, is_authorization_request
+    from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
+
+    loop, cfg = engine
+    state = loop.context.analysis_state
+    refs = {}
+    if case.startswith('rewrite') or case=='history-skipped':
+        other = '渠道丁退款复核，请把本轮附件加载为 refund_other，并报告 amount 合计。'
+        original = '渠道丙退款方案，请把本轮附件加载为 m06_promo，并报告 amount 合计。后续把这项业务简称为“小雪豹”。'
+        change = '请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'
+        refs['other'], _ = _single_business_publish(loop, _single_business_upload(loop,70,'other.csv'),
+            70, initial=True, user=other, alias='refund_other')
+        _single_business_publish(loop, _single_business_upload(loop,180,'original.csv'),
+            180, initial=True, user=original)
+        refs['current'], _ = _single_business_publish(loop, _single_business_upload(loop,300,'refund-current.csv',dated=True),
+            300, user=change, alias='refund_current', previous_alias='m06_promo')
+    if case.startswith('rewrite'):
+        question = ('请把前面那份正式答复改成简明表述。' if case=='rewrite-unbound'
+                    else '请把“小雪豹”的正式答复改成简明表述。')
+        target = refs['current' if case=='rewrite-exact' else 'other']['answer_id']
+
+        class RewriteAuthor(ReturnAuthor):
+            def chat(self, messages, system='', tools=None, **kwargs):
+                if is_authorization_request(tools):
+                    doc = json.loads(messages[-1]['content'])
+                    return authorization_response(doc, permitted=(), history_answer_id=target
+                                                  if case!='rewrite-unbound' else None)
+                if '</accepted_answer_contract>\n' in system:
+                    view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                    slot, = [k for k, aid in view['answer_slots'].items() if aid==target]
+                    return Response(tool_calls=[ToolCall('rewrite_target','rewrite_answer',dict(
+                        source_answer=slot,scope='turn',audience='plain',content=[]))])
+                return super().chat(messages, system, tools, **kwargs)
+
+        author = RewriteAuthor(question, [], (), [], select=None)
+    else:
+        _single_business_upload(loop,400,'independent.csv',dated=True)
+        history = case=='history-skipped'
+        question = ('继续小雪豹那项，沿用换源后的附件，补记录数。另请计算本轮独立附件 independent.csv 的记录数。'
+                    if history else '请计算本轮独立附件 independent.csv 的 amount 合计。')
+        args = {'sum_columns':['amount'], 'record_count':False} if case=='exact-sum' else {'record_count':True}
+        actions = [('start_analysis',{'datasets':['independent']}),
+                   ('describe_dataset',{'name':'independent',**args})]
+        author = ReturnAuthor(question, actions, (), [], select=None, statistic='sum' if case=='exact-sum' else 'rows')
+
+    before = len(state.accepted_answers), len(state.tool_receipts)
+    captured = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(author,captured)
+    events = list(loop.stream_turn(question))
+    (tmp_path/'obligation-originals.json').write_text(json.dumps(
+        {'sdk':captured,'events':events},ensure_ascii=False),encoding='utf-8')
+    root, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==question]
+    fresh = state.tool_receipts[before[1]:]
+    authorization = [r for r in captured if r['purpose']=='execution_authorization']
+    if case.startswith('rewrite'):
+        c14, = authorization
+        document = json.loads(c14['messages'][-1]['content'])
+        assert document['current_request']['text']==question
+        assert any(row.get('answer_ref',{}).get('answer_id')==target for row in document['prior_business'])
+        assert fresh==[]
+        if case!='rewrite-exact':
+            assert len(state.accepted_answers)==before[0] and 'source_answer_id' not in root
+            assert any(e.get('code')=='execution_reference_unresolved' for e in events)
+            return
+        assert root['source_answer_id']==target
+    else:
+        assert authorization==[]
+        expected = ['start_analysis'] if case=='wrong-metric' else ['start_analysis','describe_dataset']
+        assert [r['tool_name'] for r in fresh]==expected
+    assert len(state.accepted_answers)==before[0]+1
+    answer = read_answer(loop.session_id,state.accepted_answers[-1])
+    outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id']==root['id']]
+    accepted = {r['ref'] for r in answer['render_trace'] if r['kind']=='claim' and r['disposition']=='accepted'}
+    values = {(r['target'].get('dataset'),r['target'].get('statistic'),r['value'])
+              for r in answer['source_snapshot']['claims'] if r['id'] in accepted}
+    if case=='wrong-metric':
+        assert not values and outcome['status']!='answered' and 'amount 合计' in outcome['reason']
+    elif case=='history-skipped':
+        assert values=={('independent','rows',2)}
+        assert outcome['status']=='partial' and '历史业务义务' in outcome['reason']
+    elif case=='exact-sum':
+        assert values=={('independent','sum',400)} and outcome['status']=='answered'
+    else:
+        assert ('refund_current','sum',300) in values and all(value[0]!='refund_other' for value in values)
+
+
 def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
                        attachment_reference=False, heterogeneous=False, switch_attachment=False):
     from data_agent.agent.publication.contracts import encode

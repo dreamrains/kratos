@@ -353,6 +353,12 @@ class ExactContinuationRewrite(_NativeProductModel):
         self.answer = answer
 
     def chat(self, messages, system='', tools=None, **kwargs):
+        from tests.support.execution_authorization import authorization_response, is_authorization_request
+
+        if is_authorization_request(tools):
+            request = json.loads(messages[-1]['content'])
+            return authorization_response(request, permitted=('tool_search','read_file'),
+                history_answer_id=self.answer['answer_id'] if request.get('history_selection') else None)
         marker = '</accepted_answer_contract>\n'
         if marker not in system:
             return super().chat(messages, system=system, tools=tools, **kwargs)

@@ -764,7 +764,8 @@ def ensure_request_root(loop):
             from data_agent.agent.local_analysis_permission import bind_analysis_sources
             sources, bindings = bind_analysis_sources(loop, bound_uploads['uploads'], message['content'])
             if sources:
-                existing.update(local_analysis_sources=sources, local_analysis_binding=bindings)
+                existing.update(local_analysis_sources=sources, local_analysis_binding=bindings,
+                                local_analysis_binding_version=2)
         state.answer_requirements.append(existing)
         state.requirement_revision += 1
         state.save()
