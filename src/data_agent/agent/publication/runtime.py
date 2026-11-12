@@ -1072,9 +1072,10 @@ def snapshot_for_turn(loop, *, _save=True):
                     authorization.get('status')=='decided' and not authorization['allowed_contracts'])):
                 from data_agent.agent.execution_authorization import unresolved_reference_gap
                 req['gap'] = unresolved_reference_gap(loop)
-            missing_analysis = missing_analysis_sources(original, state.tool_receipts)
+            missing_analysis = missing_analysis_sources(original, state.tool_receipts,
+                catalogue(claims, artifacts, state=state)) if local_sources else []
             if missing_analysis:
-                detail = '本轮已授权附件尚未取得同版计算回执：' + '、'.join(missing_analysis) + '。'
+                detail = '本轮已授权附件尚无可核的同版计算结果：' + '、'.join(missing_analysis) + '。'
                 gap = req.get('gap')
                 req['gap'] = ({**gap, 'reason': gap['reason'] + detail} if gap else
                               {'status':'not_computed', 'reason':detail})

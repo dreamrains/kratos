@@ -85,19 +85,25 @@ def bound_analysis_sources(root):
     return sources if sources.keys() == root['local_analysis_binding'].keys() else {}
 
 
-def missing_analysis_sources(root, receipts):
-    # The same exact object binding supplies both dispatch and coverage.
+def missing_analysis_sources(root, receipts, products):
+    # Publication consumes the original binding through verified products.
+    # The producing method is governed at dispatch, not selected again here.
     bound = bound_analysis_sources(root)
-    unresolved = set(bound)
-    for receipt in receipts:
-        if receipt.get('request_requirement_id') != root['id'] or receipt['tool_name'] not in {
-                'describe_dataset', 'compare_periods', 'curve_fitting', 'create_chart'}:
+    pending = set(bound)
+    current = {r['id']:r for r in receipts if r.get('request_requirement_id') == root['id']}
+    for row in products:
+        if (not row['receipt_ids'] or not all(rid in current for rid in row['receipt_ids'])
+                or row['kind'] in {'hypothesis', 'operation'}):
             continue
-        for name, identity in receipt.get('data_identities', {}).items():
-            if (bound.get(name) == identity and local_action_allowed(receipt['tool_name'], receipt['arguments'],
-                    bound, bindings=root.get('local_analysis_binding', {}), receipts=receipts)):
-                unresolved.discard(name)
-    return sorted(unresolved)
+        for name, identity in row['data_identities'].items():
+            if name not in pending or bound[name] != identity:
+                continue
+            if not any(current[rid].get('data_identities', {}).get(name) == identity for rid in row['receipt_ids']):
+                continue
+            scope = root['local_analysis_binding'][name]['scope']
+            if scope != 'rows' or (row['kind'] == 'measurement' and row['quantity'] == 'rows'):
+                pending.remove(name)
+    return sorted(pending)
 
 
 def current_analysis_sources(loop, bound):
