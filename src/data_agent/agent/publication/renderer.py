@@ -31,7 +31,9 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
                 "difference":"差值","relative_change":"相对变化","value":"值"}
     details=[]
     context=requirement.get("gap_context",{})
-    if context:
+    if context.get("code") == "historical_reference_unresolved":
+        details.append("历史业务义务尚无本轮已核交付")
+    elif context:
         labels={"source_version_changed":"来源版本已变化：","dataset_missing":"当前会话缺少数据集：","source_replacement_pending":"新版来源尚未成功加载核验：","execution_failed":"本次执行未完成，诊断保留在审核记录：","source_trust_unavailable":"存在来源尚不能核验的产物："}
         details.append(labels[context["code"]]+", ".join(_cell(n) for n in context["datasets"]))
     details.extend(verified_limit_text(item) for item in requirement.get("verified_limits",[]))

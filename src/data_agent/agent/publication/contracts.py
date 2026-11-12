@@ -540,7 +540,7 @@ class HostSnapshot:
                     else:raise ContractError("public_gap","已核范围类型未知。")
             if "gap_context" in req:
                 fields(req["gap_context"],{"code","datasets"},{"products"})
-                if req["gap_context"]["code"] not in {"source_version_changed","dataset_missing","source_replacement_pending","execution_failed","source_trust_unavailable"}:raise ContractError("public_gap","缺口上下文类型未知。")
+                if req["gap_context"]["code"] not in {"source_version_changed","dataset_missing","source_replacement_pending","execution_failed","source_trust_unavailable","historical_reference_unresolved"}:raise ContractError("public_gap","缺口上下文类型未知。")
                 refs(req["gap_context"]["datasets"])
                 if 'products' in req['gap_context']:
                     from .deliveries import validate_business_scope

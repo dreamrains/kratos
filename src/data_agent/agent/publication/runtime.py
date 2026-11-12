@@ -1061,6 +1061,8 @@ def snapshot_for_turn(loop, *, _save=True):
     canonical={r["id"]:r for r in scoped.answer_requirements}
     for req in projected:
         original=canonical[req["id"]]
+        req["pending_deliveries"]=[]
+        history_gap = None
         if original.get('request_root') and original.get('source_message_ref') == last_request:
             authorization = original.get('execution_authorization', {})
             if authorization.get('status') == 'rejected':
@@ -1071,13 +1073,24 @@ def snapshot_for_turn(loop, *, _save=True):
             if req.get('gap') is None and (local_sources or (
                     authorization.get('status')=='decided' and not authorization['allowed_contracts'])):
                 from data_agent.agent.execution_authorization import unresolved_reference_gap
-                req['gap'] = unresolved_reference_gap(loop)
+                history_gap = unresolved_reference_gap(loop)
+                req['gap'] = history_gap
             if local_sources:
                 missing_analysis, required = settle_analysis_obligations(original, state.tool_receipts,
                     catalogue(claims, artifacts, state=state))
                 req['claim_ids'] = list(dict.fromkeys([*req['claim_ids'], *required]))
                 if missing_analysis:
-                    detail = '本轮已授权附件尚无可核的同版计算结果：' + '、'.join(missing_analysis) + '。'
+                    missing_labels = []
+                    for index, (dataset, filename, measure) in enumerate(missing_analysis):
+                        metrics = measure['metrics'] if measure else []
+                        quantity = measure['quantity'] if measure else None
+                        label = '记录数' if quantity=='rows' else '、'.join(metrics)+' 合计'
+                        missing_labels.append(filename+' 的 '+label if measure else filename)
+                        req['pending_deliveries'].append({
+                            'id': original['id']+'-local-'+str(index), 'kind':'measurement',
+                            'datasets':[dataset], 'metrics':metrics, 'quantity':quantity,
+                            'status':'not_computed', 'hypothesis_ids':[]})
+                    detail = '本轮已授权附件尚无可核的同版计算结果：' + '、'.join(missing_labels) + '。'
                     gap = req.get('gap')
                     req['gap'] = ({**gap, 'reason': gap['reason'] + detail} if gap else
                                   {'status':'not_computed', 'reason':detail})
@@ -1087,7 +1100,7 @@ def snapshot_for_turn(loop, *, _save=True):
         elif original.get("source_binding",{}).get("status")=="pending":req["gap_context"]={"code":"source_replacement_pending","datasets":target_datasets(original)}
         elif changed:req["gap_context"]={"code":"source_version_changed","datasets":changed}
         elif missing:req["gap_context"]={"code":"dataset_missing","datasets":missing}
-        req["pending_deliveries"]=[]
+        elif history_gap:req["gap_context"]={"code":"historical_reference_unresolved","datasets":[]}
         req["verified_limits"]=(deepcopy(lookups) if original.get('request_root')
                                 and original.get('source_message_ref') == last_request else [])
         business = original.get('business_requirement_id', original['id'])

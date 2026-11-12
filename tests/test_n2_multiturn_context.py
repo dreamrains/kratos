@@ -803,9 +803,11 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
               for r in answer['source_snapshot']['claims'] if r['id'] in accepted}
     if case=='wrong-metric':
         assert not values and outcome['status']!='answered' and 'amount 合计' in outcome['reason']
+        assert '测量结果（independent / amount / 合计）：未计算' in answer['body']
     elif case=='history-skipped':
         assert values=={('independent','rows',2)}
         assert outcome['status']=='partial' and '历史业务义务' in outcome['reason']
+        assert '历史业务义务尚无本轮已核交付' in answer['body']
     elif case=='exact-sum':
         assert values=={('independent','sum',400)} and outcome['status']=='answered'
     else:

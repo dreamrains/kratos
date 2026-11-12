@@ -129,10 +129,9 @@ def settle_analysis_obligations(root, receipts, products):
             if match:
                 required.extend(match['claim_ids'])
             else:
-                label = '记录数' if measure['quantity']=='rows' else '、'.join(measure['metrics'])+' 合计'
-                missing.append(binding['filename']+' 的 '+label)
+                missing.append((name, binding['filename'], measure))
         if not binding['measurements'] and not candidates:
-            missing.append(binding['filename'])
+            missing.append((name, binding['filename'], None))
     return missing, list(dict.fromkeys(required))
 
 
