@@ -104,6 +104,11 @@ def _create_execution_authorization_owner():
         if any('text_excerpt' in row for row in request.get('prior_business', ())):
             instructions += (' text_excerpt 是同一历史原文的首尾逐字摘录，tail_start 是尾段起始字符位置，'
                              'original_chars 和 sha256 标识完整原文。中间未显示的条件不得推定；仍只按本次原问授权。')
+        if any(row.get('text_excerpt', {}).get('reference_spans') for row in request.get('prior_business', ())):
+            instructions += (' reference_spans 是同一历史原文中与本次字面指代相符的完整原句及字符位置。'
+                             '相同字面可能出现在不同业务、引用或否定中，由你根据原句消歧。')
+        if request.get('prior_reference_incomplete'):
+            instructions += ' 字面匹配的业务依据超限或不全，不能凭剩余历史确定该指代；需依赖该指代的许可保持未确定。'
         return instructions
 
 
@@ -330,7 +335,7 @@ def _create_execution_authorization_owner():
 
 
     def _referenced_prior_requests(current, originals, by_request):
-        """Rank exact distinguishing text for bounded context, never select a business."""
+        """Use the same original spans to rank and to show literal references."""
         import re
 
         def fragments(text):
@@ -343,37 +348,28 @@ def _create_execution_authorization_owner():
         for rid, matches in hits.items():
             for match in matches:
                 owners_by_fragment.setdefault(match, set()).add(by_request[rid]['business_requirement_id'])
-        titles = {}
+        labels = re.findall(r'(?<!\w)(\w{1,24}?)(?=那(?:一)?[项份个笔单组])', current.casefold())
+        patterns = [re.compile(r'(?<![a-z0-9_])' + re.escape(label) + r'(?![a-z0-9_])'
+                               if label.isascii() else re.escape(label), re.IGNORECASE) for label in labels]
+        folded_current = current.casefold()
+        ranks, references = {}, {}
         for rid, original in originals.items():
             item = by_request[rid]
-            if item['id'] != item['business_requirement_id']:
-                continue
-            title = re.split(r'[,，。.!！？?;；:：\n]', original.casefold(), maxsplit=1)[0].strip()
-            if len(title) < 3 or not title.isalnum():
-                continue
-            titles[rid] = title
-
-        current = current.casefold()
-        # Rank an explicit short reference only if its literal label identifies
-        # one original title. Shared labels remain ambiguous to the caller.
-        labels = re.findall(r'(?<!\w)(\w{1,24}?)(?=那(?:一)?[项份个笔单组])', current)
-        abbreviated = set()
-        for label in labels:
-            token = re.escape(label)
-            pattern = re.compile(r'(?<![a-z0-9_])' + token + r'(?![a-z0-9_])' if label.isascii() else token)
-            matched = [rid for rid, title in titles.items() if pattern.search(title)]
-            if len(matched) == 1:
-                abbreviated.add(matched[0])
-
-        def reference_priority(rid):
-            title = titles.get(rid)
-            if title and title in current:
-                return 2
-            return int(rid in abbreviated)
-
-        return {rid: (reference_priority(rid),
-                      sum(len(owners_by_fragment[match]) == 1 for match in matches))
-                for rid, matches in hits.items()}
+            title = re.match(r'\s*([^,，。.!！？?;；:：\r\n]+)', original)
+            title_text = title[1].strip() if title else ''
+            full_title = (item['id'] == item['business_requirement_id'] and len(title_text) >= 3
+                          and title_text.isalnum() and title_text.casefold() in folded_current)
+            spans = {title.span(1)} if full_title else set()
+            if any(pattern.search(original) for pattern in patterns):
+                for sentence in re.finditer(r'[^。！？!?；;\r\n]+[。！？!?；;]*', original):
+                    if any(pattern.search(sentence[0]) for pattern in patterns):
+                        spans.add(sentence.span())
+            if spans:
+                references[rid] = [{'start': start, 'end': end, 'text': original[start:end]}
+                                   for start, end in sorted(spans)]
+            ranks[rid] = (2 if full_title else int(bool(spans)),
+                          sum(len(owners_by_fragment[match]) == 1 for match in hits[rid]))
+        return ranks, references
 
 
     def _effective_source_changes(state, owners, sources):
@@ -394,12 +390,14 @@ def _create_execution_authorization_owner():
         return changes
 
 
-    def _fit_business_rows(rows, budget, *, allow_excerpt):
-        """Fit a whole business, preserving its references before spending on text."""
-        def size(row):
-            # Charge the row separator too so the encoded array stays bounded.
-            return len(encode(row).encode('utf-8')) + 1
+    def _history_row_size(row):
+        # Charge the separator too so the encoded array stays bounded.
+        return len(encode(row).encode('utf-8')) + 1
 
+
+    def _fit_business_rows(rows, budget, references, *, allow_excerpt):
+        """Fit a whole business, preserving its references before spending on text."""
+        size = _history_row_size
         if sum(map(size, rows)) <= budget:
             return rows
         if not allow_excerpt:
@@ -410,9 +408,11 @@ def _create_execution_authorization_owner():
                 return row
             head = count * 2 // 3
             tail_start = len(text) - (count - head)
-            return {**{key: value for key, value in row.items() if key != 'text'},
-                    'text_excerpt': {'head': text[:head], 'tail': text[tail_start:],
-                                     'tail_start': tail_start, 'original_chars': len(text), 'sha256': sha}}
+            quoted = {'head': text[:head], 'tail': text[tail_start:], 'tail_start': tail_start,
+                      'original_chars': len(text), 'sha256': sha}
+            if row['request_id'] in references:
+                quoted['reference_spans'] = references[row['request_id']]
+            return {**{key: value for key, value in row.items() if key != 'text'}, 'text_excerpt': quoted}
 
         texts = [row['text'] for row in rows]
         shas = [digest(text) for text in texts]
@@ -473,15 +473,16 @@ def _create_execution_authorization_owner():
         if selected and set(originals) != set(by_request):
             raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
         changes = _effective_source_changes(state, owners, sources)
-        referenced = _referenced_prior_requests(root['original_text'], originals, by_request)
-        # Keep the identified original and its effective source changes ahead
-        # of unrelated businesses, without choosing an execution owner.
-        ranked_owners = {by_request[rid]['id']: rank for rid, rank in referenced.items()
-                         if by_request[rid]['id'] in owners and (selected or rank[0])}
+        referenced, references = _referenced_prior_requests(root['original_text'], originals, by_request)
+        ranked_owners = {}
+        for rid, rank in referenced.items():
+            if rid in references or selected:
+                owner_id = by_request[rid]['business_requirement_id']
+                ranked_owners[owner_id] = max(rank, ranked_owners.get(owner_id, (0, 0)))
 
         def priority(rid):
             item = by_request[rid]
-            if item['business_requirement_id'] in ranked_owners and (item['id'] in owners or rid in changes):
+            if item['business_requirement_id'] in ranked_owners and (item['id'] in owners or rid in changes or rid in references):
                 title, overlap = ranked_owners[item['business_requirement_id']]
                 return 0, -title, -overlap, item['id'] not in owners
             title, overlap = referenced[rid]
@@ -527,26 +528,39 @@ def _create_execution_authorization_owner():
         for rid in sorted(originals, key=priority):
             item = by_request[rid]
             owner_row = item['id'] in owners
-            group = ('business', item['business_requirement_id']) if owner_row or rid in changes else ('request', rid)
+            group = ('business', item['business_requirement_id']) if owner_row or rid in changes or rid in references else ('request', rid)
             groups.setdefault(group, []).append(rid)
-        rows, exclude = [], set()
+        explicit, optional, exclude = [], [], set()
+        incomplete = False
         remaining -= 2  # Array brackets for prior_business.
         for (kind, key), request_ids in groups.items():
+            is_referenced = kind == 'business' and ranked_owners.get(key, (0, 0))[0] > 0
             if kind == 'business':
                 request_ids.sort(key=lambda rid: by_request[rid]['id'] != key)
                 has_original = by_request[request_ids[0]]['id'] == key
                 # Prevent generic history from sending one piece of a group
                 # that did not fit or has lost its original request.
-                if len(request_ids) > 1 or not has_original:
+                if is_referenced or len(request_ids) > 1 or not has_original:
                     exclude.update(request_ids)
                 if not has_original:
+                    incomplete |= is_referenced
                     continue
-            group_rows = _fit_business_rows([verified_row(rid) for rid in request_ids], remaining,
+            if is_referenced:
+                explicit.extend(request_ids)
+            else:
+                optional.append((key, request_ids))
+        # Competing literal matches share the budget before any candidate
+        # gets more text or unrelated history is considered.
+        rows = _fit_business_rows([verified_row(rid) for rid in explicit], remaining, references, allow_excerpt=True)
+        incomplete |= bool(explicit and not rows)
+        remaining -= sum(map(_history_row_size, rows))
+        for key, request_ids in optional:
+            group_rows = _fit_business_rows([verified_row(rid) for rid in request_ids], remaining, references,
                                             allow_excerpt=len(request_ids) > 1 or key in ranked_owners)
             rows.extend(group_rows)
-            remaining -= sum(len(encode(row).encode('utf-8')) + 1 for row in group_rows)
+            remaining -= sum(map(_history_row_size, group_rows))
             exclude.update(row['request_id'] for row in group_rows)
-        return rows, remaining, exclude
+        return rows, remaining, exclude, incomplete
 
 
     def tool_definition(request):
@@ -842,8 +856,11 @@ def _create_execution_authorization_owner():
         try:
             expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
             # Reserve the brackets for the supplemental history array too.
-            business, remaining, exclude = _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES - 2, sources)
+            business, remaining, exclude, incomplete = _prior_business(
+                loop, expanded, root, AUXILIARY_HISTORY_BYTES - 2, sources)
             request['prior_business'] = business
+            if incomplete:
+                request['prior_reference_incomplete'] = True
             prior_context = prior_request_context(loop.session_id, history, binding['request_id'],
                 expanded=expanded, remaining=remaining, exclude=exclude)
             while prior_context and len(encode(prior_context).encode('utf-8')) > remaining + 2:

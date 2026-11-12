@@ -479,6 +479,78 @@ def test_c14_packs_original_and_effective_source_change_as_one_business(engine, 
     assert all(r['status']=='answered' for r in fresh['requirement_outcomes']), fresh['issues']
 
 
+@pytest.mark.parametrize('position', ['head', 'middle', 'tail', 'competing', 'insufficient-budget'])
+def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, monkeypatch, position):
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
+    from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
+
+    loop, _ = engine
+    other = '渠道丁退款复核，请把本轮附件加载为 refund_other，并报告 amount 合计。'
+    if position in {'competing', 'insufficient-budget'}:
+        other += ('请保留统计范围和实际业务单位。' * 240
+                  + '不要把这项业务简称为“小雪豹”。' + '报告应保留来源与复核条件。' * 240)
+    other_ref, _ = _single_business_publish(loop, _single_business_upload(loop, 900, 'other.csv'),
+        900, initial=True, user=other, alias='refund_other')
+    title = '渠道丙退款方案，请把本轮附件加载为 m06_promo，并报告 amount 合计。'
+    alias = '后续把这项业务简称为“小雪豹”。'
+    before = '请保留退款原因、受理渠道、统计窗口和单位。' * 160
+    after = '说明业务口径、账期、记录粒度与数据来源。' * 150
+    parts = {'head': (alias,before,after), 'tail': (before,after,alias)}
+    original = title + ''.join(parts.get(position, (before,alias,after)))
+    original_ref, _ = _single_business_publish(loop, _single_business_upload(loop, 180, 'original.csv'),
+        180, initial=True, user=original)
+    amendment = '请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'
+    changed_ref, _ = _single_business_publish(loop, _single_business_upload(loop, 300, 'refund-current.csv', dated=True),
+        300, user=amendment, alias='refund_current', previous_alias='m06_promo')
+    question = '小雪豹那项，沿用当前附件，补记录数。'
+    requests = []
+    if position == 'insufficient-budget':
+        from data_agent.agent.publication import turns
+
+        monkeypatch.setattr(turns, 'AUXILIARY_HISTORY_BYTES', 600)
+        run(loop, ReturnAuthor(question, [], (), [{'purpose':'knowledge','text':'需要确定要补记录数的是哪项业务。'}]),
+            requests, streaming=True)
+        (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
+        c14, = [r for r in requests if r['purpose']=='execution_authorization']
+        doc = json.loads(c14['messages'][-1]['content'])
+        assert doc['prior_reference_incomplete'] is True
+        assert doc['prior_business']==[] and doc.get('prior_requests', [])==[]
+        assert sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==3
+        return
+    answer = run(loop, ReturnAuthor(question, [('continue_analysis', {}),
+        ('describe_dataset', {'name':'refund_current','record_count':True})],
+        ('continue_analysis','describe_dataset'), [], select=original, statistic='rows'), requests, streaming=True)
+    (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
+    c14, = [r for r in requests if r['purpose']=='execution_authorization']
+    assert requests[0] is c14 and requests[1]['purpose']=='main'
+    assert any(m['role']=='user' and m['content']==original for m in requests[1]['messages'])
+    doc = json.loads(c14['messages'][-1]['content'])
+    rows = {r['answer_ref']['sha256']: r for r in doc['prior_business'] if 'answer_ref' in r}
+    base, change = rows[original_ref['sha256']], rows[changed_ref['sha256']]
+    assert base['business_id']==change['business_id'] and base['request_id']!=change['request_id']
+    assert change['text']==amendment
+    assert change['effective_source_identities']=={'refund_current':doc['source_identities']['refund_current']}
+    assert len(encode(doc['prior_business']).encode()) + len(encode(doc.get('prior_requests', [])).encode()) <= AUXILIARY_HISTORY_BYTES
+
+    def check_quote(row, text, quote):
+        excerpt = row.get('text_excerpt', {})
+        visible = [row.get('text', ''), excerpt.get('head', ''), excerpt.get('tail', '')]
+        for span in excerpt.get('reference_spans', []):
+            assert span['text']==text[span['start']:span['end']]
+            visible.append(span['text'])
+        assert any(quote in part for part in visible)
+
+    check_quote(base, original, alias)
+    if position == 'competing':
+        competing = rows[other_ref['sha256']]
+        assert competing['business_id']!=base['business_id']
+        check_quote(competing, other, '不要把这项业务简称为“小雪豹”。')
+    assert all(r['status']=='answered' for r in answer['requirement_outcomes']), answer['issues']
+    assert any(c['value']==2 and c['target'].get('dataset')=='refund_current' and c['target'].get('statistic')=='rows'
+               for c in answer['source_snapshot']['claims'])
+
+
 def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
                        attachment_reference=False, heterogeneous=False, switch_attachment=False):
     from data_agent.agent.publication.contracts import encode
