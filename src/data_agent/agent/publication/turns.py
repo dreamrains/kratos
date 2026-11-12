@@ -1063,10 +1063,12 @@ def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
         frame.validate(loop)
         require_resolved_reference(loop)
         state = loop.context.analysis_state
-        baseline, products = frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
         import json
-        pinned = json.loads(frame.products_json)['baseline_views'][baseline['answer_id']]
-        require_resolved_reference(loop, pinned['answer_ref'])
+        answer_id = json.loads(frame.view_json).get('answer_slots', {}).get(arguments['source_answer'])
+        pinned = json.loads(frame.products_json).get('baseline_views', {}).get(answer_id)
+        if pinned:
+            require_resolved_reference(loop, pinned['answer_ref'])
+        baseline, products = frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
         # Preserve the existing no-new-prose mechanical product re-presentation.
         # Authored rewriting must read its own exact source/scope completely.
         if arguments['content'] and not any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}

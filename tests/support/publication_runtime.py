@@ -504,12 +504,16 @@ class NativeRewriteModel(_NativeProductModel):
         _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
         if _summary_response is not None:
             return _summary_response
-        from tests.support.execution_authorization import is_authorization_request
+        import json
+        from tests.support.execution_authorization import authorization_response, is_authorization_request
         if is_authorization_request(tools):
-            return super().chat(messages,system,tools,**kwargs)
+            doc = json.loads(messages[-1]['content'])
+            answers = {row['answer_ref']['answer_id'] for key in ('prior_business','prior_requests')
+                       for row in doc.get(key, ()) if 'answer_ref' in row}
+            selected, = answers
+            return authorization_response(doc, permitted=self.authorization_permissions, history_answer_id=selected)
         if is_publication_review(system):
             return super().chat(messages, system, tools, **kwargs)
-        import json
         from data_agent.llm.client import Response, ToolCall
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
         assert len(view['reusable_answers']) == 1, 'Fixture requires exactly its original baseline.'

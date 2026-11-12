@@ -718,7 +718,8 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
 
 
 
-@pytest.mark.parametrize('case', ['rewrite-other','rewrite-exact','rewrite-unbound','history-skipped','wrong-metric','exact-sum'])
+@pytest.mark.parametrize('case', ['rewrite-other','rewrite-exact','rewrite-unbound','rewrite-singleton',
+                                  'history-skipped','wrong-metric','exact-sum'])
 def test_original_obligations_survive_authorization_and_terminal_selection(engine, tmp_path, case):
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.runtime import read_answer
@@ -734,13 +735,16 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
         change = '请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'
         refs['other'], _ = _single_business_publish(loop, _single_business_upload(loop,70,'other.csv'),
             70, initial=True, user=other, alias='refund_other')
-        _single_business_publish(loop, _single_business_upload(loop,180,'original.csv'),
-            180, initial=True, user=original)
-        refs['current'], _ = _single_business_publish(loop, _single_business_upload(loop,300,'refund-current.csv',dated=True),
-            300, user=change, alias='refund_current', previous_alias='m06_promo')
+        if case!='rewrite-singleton':
+            _single_business_publish(loop, _single_business_upload(loop,180,'original.csv'),
+                180, initial=True, user=original)
+            refs['current'], _ = _single_business_publish(loop,
+                _single_business_upload(loop,300,'refund-current.csv',dated=True),
+                300, user=change, alias='refund_current', previous_alias='m06_promo')
     if case.startswith('rewrite'):
-        question = ('请把前面那份正式答复改成简明表述。' if case=='rewrite-unbound'
-                    else '请把“小雪豹”的正式答复改成简明表述。')
+        question = {'rewrite-unbound':'请把前面那份正式答复改成简明表述。',
+                    'rewrite-singleton':'请把尚未提供的月度预算正式答复改成简明表述。'}.get(
+                        case,'请把“小雪豹”的正式答复改成简明表述。')
         target = refs['current' if case=='rewrite-exact' else 'other']['answer_id']
 
         class RewriteAuthor(ReturnAuthor):
@@ -748,7 +752,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                 if is_authorization_request(tools):
                     doc = json.loads(messages[-1]['content'])
                     return authorization_response(doc, permitted=(), history_answer_id=target
-                                                  if case!='rewrite-unbound' else None)
+                                                  if case not in {'rewrite-unbound','rewrite-singleton'} else None)
                 if '</accepted_answer_contract>\n' in system:
                     view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                     slot, = [k for k, aid in view['answer_slots'].items() if aid==target]
