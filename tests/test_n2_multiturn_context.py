@@ -415,7 +415,14 @@ def test_c14_prioritizes_middle_label_across_distinct_sources(engine, tmp_path, 
     _c14_shared_budget(engine, tmp_path, question, distinct_sources=True)
 
 
-def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False):
+@pytest.mark.parametrize('heterogeneous', [True, False], ids=['different-titles', 'parallel-titles'])
+def test_c14_short_reference_retains_the_original_attached_source(engine, tmp_path, heterogeneous):
+    _c14_shared_budget(engine, tmp_path, '丙那项，仍按原口径补记录数。', distinct_sources=True,
+                       attachment_reference=True, heterogeneous=heterogeneous)
+
+
+def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
+                       attachment_reference=False, heterogeneous=False):
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
     from tests.test_native_business_contracts import seed
@@ -435,7 +442,10 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False):
     for index, name in enumerate('甲乙丙丁戊', 1):
         dataset = f'orders_{index}' if distinct_sources else 'orders'
         title = f'独立业务{name}方案' if distinct_sources else f'独立业务{name}'
-        original = f'{title}，请计算 {dataset} 的实际记录数。' + '统一保留本项的记录数、源表和口径。'*70
+        if heterogeneous:
+            title = ('电商甲月报', '订阅乙复购', '渠道丙退款方案', '库存丁周报', '销售戊复盘')[index - 1]
+        named_source = '本轮附件' if attachment_reference else dataset
+        original = f'{title}，请计算 {named_source} 的实际记录数。' + '统一保留本项的记录数、源表和口径。'*70
         assert 3_300 <= len(original.encode()) <= 4_100
         actions = [('start_analysis', {'datasets': [dataset]}),
                    ('describe_dataset', {'name': dataset, 'record_count': True})]
@@ -465,6 +475,11 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False):
     if distinct_sources:
         assert {r['arguments']['name'] for r in receipts} == {f'orders_{i}' for i in range(1, 6)}
         assert set(owner['source_data_identities']) == {'orders_3'}
+    if attachment_reference:
+        assert 'orders_3' not in original
+        identity = owner['source_data_identities']['orders_3']
+        assert candidate.get('source_identities') == {'orders_3': {
+            key: identity[key] for key in ('version_id', 'fingerprint', 'role')}}
 
 
 def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_path):

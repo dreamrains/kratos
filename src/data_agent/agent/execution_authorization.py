@@ -96,6 +96,8 @@ def _create_execution_authorization_owner():
         if request['schema'] == SCOPED_SCHEMA:
             instructions = (INSTRUCTION_PREFIX + '仅核 proposed_actions 中实际提出的工具、对象和参数是否为原问授权。'
                             '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
+        if any('source_identities' in row for row in request.get('prior_business', ())):
+            instructions += ' prior_business 行中的 source_identities 对应该条正式答复的来源版本。'
         return instructions
 
 
@@ -335,11 +337,7 @@ def _create_execution_authorization_owner():
         for rid, matches in hits.items():
             for match in matches:
                 owners_by_fragment.setdefault(match, set()).add(by_request[rid]['business_requirement_id'])
-        # Parallel titles can distinguish one business by a short label at
-        # any position. Only use a label when the rest of the title matches
-        # a peer and no other original business title contains that label.
         titles = {}
-        label_owners = {}
         for rid, original in originals.items():
             item = by_request[rid]
             if item['id'] != item['business_requirement_id']:
@@ -348,36 +346,24 @@ def _create_execution_authorization_owner():
             if len(title) < 3 or not title.isalnum():
                 continue
             titles[rid] = title
-            for label in set(title):
-                label_owners.setdefault(label, set()).add(rid)
-
-        from itertools import combinations
-
-        aliases = {}
-        for (left_id, left), (right_id, right) in combinations(titles.items(), 2):
-            if len(left) != len(right):
-                continue
-            differences = ((a, b) for a, b in zip(left, right) if a != b)
-            pair = next(differences, None)
-            if pair is None or next(differences, None) is not None:
-                continue
-            for rid, label in zip((left_id, right_id), pair):
-                if len(label_owners[label]) == 1:
-                    aliases.setdefault(rid, set()).add(label)
 
         current = current.casefold()
+        # Rank an explicit short reference only if its literal label identifies
+        # one original title. Shared labels remain ambiguous to the caller.
+        labels = re.findall(r'(?<!\w)(\w{1,24}?)(?=那(?:一)?[项份个笔单组])', current)
+        abbreviated = set()
+        for label in labels:
+            token = re.escape(label)
+            pattern = re.compile(r'(?<![a-z0-9_])' + token + r'(?![a-z0-9_])' if label.isascii() else token)
+            matched = [rid for rid, title in titles.items() if pattern.search(title)]
+            if len(matched) == 1:
+                abbreviated.add(matched[0])
 
         def reference_priority(rid):
             title = titles.get(rid)
             if title and title in current:
                 return 2
-            for label in aliases.get(rid, ()):
-                if label.isascii():
-                    if re.search(r'(?<![a-z0-9_])' + re.escape(label) + r'(?![a-z0-9_])', current):
-                        return 1
-                elif label in current:
-                    return 1
-            return 0
+            return int(rid in abbreviated)
 
         return {rid: (reference_priority(rid),
                       sum(len(owners_by_fragment[match]) == 1 for match in matches))
@@ -437,6 +423,9 @@ def _create_execution_authorization_owner():
                             for req in answer['source_snapshot']['requirements']):
                         row['answer_ref'] = {'answer_id': answer['answer_id'],
                                              'content_sha256': answer['content_sha256'], 'sha256': ref['sha256']}
+                        identities = answer['source_snapshot']['data_identities']
+                        if identities:
+                            row['source_identities'] = _source_view(identities)
                 except (ValueError, OSError, KeyError, TypeError):
                     pass  # An unavailable answer grants no historical basis.
             size = len(encode(row).encode('utf-8'))

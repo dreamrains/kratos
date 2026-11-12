@@ -477,9 +477,10 @@ def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equival
     from pathlib import Path
 
     from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs, trust_delivery_gap
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication.runtime import collect_products, read_answer
     from data_agent.agent.publication.source_archives import verified_route_archive
     from data_agent.session.workspace_metadata import decode_workspace_metadata, encode_workspace_metadata
+    from tests.test_n2_multiturn_context import ReturnAuthor, fixed_client
 
     loop, cfg = engine
     state = loop.context.analysis_state
@@ -492,15 +493,32 @@ def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equival
     original_routes = [r for r in state.route_proposals if r['dataset'] == name]
     assert original_routes
     current = _single_business_upload(loop, 100, 'undated-second.csv')
-    _single_business_publish(loop, current, 100)
+    replaced_ref, replaced_answer = _single_business_publish(loop, current, 100)
     next_ticket = _single_business_upload(loop, 300, 'undated-third.csv')
     _single_business_publish(loop, next_ticket, 300, user='本轮第三版附件是同一业务的新版，请继续报告原合计。')
+    independent = '另起独立业务，计算现行 m06_promo 的 amount 合计。'
+    independent_actions = [('start_analysis', {'datasets': [name]}),
+                           ('describe_dataset', {'name': name, 'sum_columns': ['amount']})]
+    requests = []
+    model = ReturnAuthor(independent, independent_actions, ('start_analysis', 'describe_dataset'), [], statistic='sum')
+    loop.client = loop.auxiliary_llm_client = fixed_client(model, requests)
+    loop.run_turn_structured(independent)
+    independent_root, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text'] == independent]
+    assert independent_root['business_requirement_id'] == independent_root['id'] and not independent_root.get('business_changes')
+    new_measure, = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'
+                    and r.get('request_requirement_id') == independent_root['id']]
+    independent_answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert all(r['status'] == 'answered' for r in independent_answer['requirement_outcomes']), independent_answer['issues']
+    assert any(c['value'] == 300 and any(b['receipt_id'] == new_measure['id'] for b in c['basis_refs'])
+               for c in independent_answer['source_snapshot']['claims'])
+    assert read_answer(loop.session_id, replaced_ref) == replaced_answer
     assert original_routes == [r for r in state.route_proposals if r['dataset'] == name]
     assert original_path.read_bytes() == original_bytes
     owner, = [r for r in state.answer_requirements if r.get('business_changes')]
     first_change, latest = owner['business_changes']
     old, new = first_change['old_identity'], latest['new_identity']
-    loop.context.turn_requirement_ids = [owner['id']]
+    # Archive provenance is independent of the consumer's selected business.
+    loop.context.turn_requirement_ids = [independent_root['id']]
     metadata_path = folder / 'workspace_meta.json'
     metadata = json.loads(metadata_path.read_bytes())
     entries, namespace = decode_workspace_metadata(metadata)

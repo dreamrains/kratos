@@ -7,7 +7,7 @@ from data_agent.session.history import load_canonical_history
 from .contracts import ContractError, digest
 from .facts import _load_receipt_result_originals
 from .native import _input_effect, _operation_origin
-from .requirements import _source, selected_business_owners
+from .requirements import _source
 
 
 def _read_operation(context, receipt):
@@ -34,7 +34,7 @@ def _reload_archive(context, history, owner, change, dataset, target):
     root, = roots
     args = {'data': dataset, 'replacement': dataset}
     replacement = 'replace_current_analysis_source'
-    if (root.get('business_requirement_id') != owner['id'] or root.get('lifecycle_status') != 'active'
+    if (root.get('business_requirement_id') != owner['id'] or root.get('lifecycle_status') not in {'active', 'withdrawn'}
             or root.get('original_text') != original or root.get('source_start') != 0
             or root.get('source_end') != len(original) or root.get('business_request') != {
                 'action': replacement, 'arguments': args, 'owner_id': owner['id'],
@@ -82,24 +82,26 @@ def _reload_archive(context, history, owner, change, dataset, target):
 
 
 def verified_route_archive(context, dataset, old_identity, current_identity):
-    """Read-only classification, with no archived frame or operation effect returned."""
+    """Follow this dataset's verified physical reloads, irrespective of the consumer."""
     try:
-        owners = selected_business_owners(context.analysis_state, context.turn_requirement_ids)
-        owner, = [row for row in owners.values()
-                  if row.get('source_data_identities', {}).get(dataset) == current_identity]
-        changes = [change for change in owner.get('business_changes', [])
-                   if change.get('operation') == 'replace_source' and change.get('replacement') == dataset]
-        if not changes or changes[-1].get('new_identity') != current_identity:
-            return None
-        if not context.workspace._publication_persisted_identity_matches(dataset, current_identity):
+        incoming = {}
+        for owner in context.analysis_state.answer_requirements:
+            if not owner.get('request_root') or owner.get('business_requirement_id') != owner['id']:
+                continue
+            for change in owner.get('business_changes', []):
+                if (change.get('operation') == 'replace_source' and change.get('data') == dataset
+                        and change.get('replacement') == dataset and change.get('reload_receipt_id')):
+                    incoming.setdefault(change['new_identity']['version_id'], []).append((owner, change))
+        if (current_identity['version_id'] not in incoming
+                or not context.workspace._publication_persisted_identity_matches(dataset, current_identity)):
             return None
         history = load_canonical_history(context.session_id)
-        if _source(history, owner['source_message_ref']) != owner['original_text']:
-            return None
         target, identity = dataset, current_identity
-        for change in reversed(changes):
-            if (change.get('data') != dataset or change.get('new_identity') != identity
-                    or not change.get('reload_receipt_id')):
+        # A withdrawal changes business obligations, not the recorded physical
+        # reload. Each edge still needs its own canonical request and permission.
+        while candidates := incoming.pop(identity['version_id'], []):
+            (owner, change), = [(owner, change) for owner, change in candidates if change['new_identity'] == identity]
+            if _source(history, owner['source_message_ref']) != owner['original_text']:
                 return None
             target = _reload_archive(context, history, owner, change, dataset, target)
             if target is None:
