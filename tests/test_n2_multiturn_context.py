@@ -421,8 +421,13 @@ def test_c14_short_reference_retains_the_original_attached_source(engine, tmp_pa
                        attachment_reference=True, heterogeneous=heterogeneous)
 
 
+def test_c14_keeps_referenced_business_and_effective_attachment_together(engine, tmp_path):
+    _c14_shared_budget(engine, tmp_path, '丙那项，沿用当前附件，补记录数。', distinct_sources=True,
+                       attachment_reference=True, heterogeneous=True, switch_attachment=True)
+
+
 def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
-                       attachment_reference=False, heterogeneous=False):
+                       attachment_reference=False, heterogeneous=False, switch_attachment=False):
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
     from tests.test_native_business_contracts import seed
@@ -454,6 +459,15 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
         owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==original]
         originals[name] = (original, owner, deepcopy(state.accepted_answers[-1]))
     original, owner, reference = originals['丙']
+    if switch_attachment:
+        from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
+
+        replacement = ('把本轮附件载入 refund_current，将 orders_3 业务改用该附件，报告 amount 合计。'
+                       + '合计应保留本次原始窗口、原始单位和实际来源。'*45)
+        replacement_ref, replacement_answer = _single_business_publish(
+            loop, _single_business_upload(loop, 100, 'refund-current.csv'), 100, user=replacement,
+            alias='refund_current', previous_alias='orders_3')
+        assert owner['source_data_identities'].keys() == {'refund_current'}
     offset = len(requests)
     # The named source is necessary context, even when the independent C14 vote denies calculation.
     run(loop, ReturnAuthor(question, [('continue_analysis', {})], ('continue_analysis',), [],
@@ -471,15 +485,28 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
     assert sum(len(encode(row).encode()) for row in document['prior_business']) + sum(
         len(row['text'].encode()) for row in document.get('prior_requests', [])) <= AUXILIARY_HISTORY_BYTES
     receipts = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
-    assert len(receipts)==5
+    assert len(receipts)==(6 if switch_attachment else 5)
     if distinct_sources:
-        assert {r['arguments']['name'] for r in receipts} == {f'orders_{i}' for i in range(1, 6)}
-        assert set(owner['source_data_identities']) == {'orders_3'}
+        names = {f'orders_{i}' for i in range(1, 6)}
+        if switch_attachment:
+            names.add('refund_current')
+        assert {r['arguments']['name'] for r in receipts} == names
     if attachment_reference:
         assert 'orders_3' not in original
-        identity = owner['source_data_identities']['orders_3']
+        identity = document['source_identities']['orders_3']
         assert candidate.get('source_identities') == {'orders_3': {
             key: identity[key] for key in ('version_id', 'fingerprint', 'role')}}
+    if switch_attachment:
+        matched = [row for row in document['prior_business'] if row['text'] == replacement]
+        assert len(matched) == 1, [row['text'][:65] for row in document['prior_business']]
+        change, = matched
+        assert change['business_id'] == owner['id']
+        assert change['answer_ref']['answer_id'] == replacement_ref['answer_id']
+        assert change['answer_ref']['sha256'] == replacement_ref['sha256']
+        assert change['effective_source_identities'] == {'refund_current': document['source_identities']['refund_current']}
+        assert change['request_id'] != candidate['request_id']
+        assert any(r['source_turn'] == change['request_id'] and r.get('request_root')
+                   for r in replacement_answer['source_snapshot']['requirements'])
 
 
 def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_path):

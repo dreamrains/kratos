@@ -473,6 +473,49 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     return reference, answer
 
 
+def test_repeated_historical_ticket_delivers_from_the_latest_reload_occurrence(engine, tmp_path):
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.source_archives import verified_route_archive
+
+    loop, cfg = engine
+    first = _single_business_upload(loop, 180, 'dated-original.csv', dated=True)
+    refs = [_single_business_publish(loop, first, 180, initial=True)]
+    second = _single_business_upload(loop, 100, 'undated-second.csv')
+    refs.append(_single_business_publish(loop, second, 100))
+    for ticket, value in ((first, 180), (second, 100)):
+        question = f'回到原订单业务，把 {ticket.filename} 恢复到 m06_promo，再报告 amount 原合计。'
+        refs.append(_single_business_publish(loop, ticket, value, user=question))
+    state = loop.context.analysis_state
+    owner, = [r for r in state.answer_requirements if r.get('business_changes')]
+    first_change, back, last = owner['business_changes']
+    assert first_change['new_identity'] == last['new_identity'] == back['old_identity']
+    assert first_change['old_identity'] == last['old_identity'] == back['new_identity']
+    old, new = last['old_identity'], last['new_identity']
+    receipts = {r['id']: r for r in state.tool_receipts}
+    folder = cfg.sessions_resolved / loop.session_id
+    path = folder / receipts[last['reload_receipt_id']]['detail_ref']['path']
+    raw = path.read_bytes()
+    latest_archive = json.loads(raw)['archived_dataset']
+    assert latest_archive != json.loads((folder / receipts[first_change['reload_receipt_id']]['detail_ref']['path'])
+                                        .read_bytes())['archived_dataset']
+    assert verified_route_archive(loop.context, 'm06_promo', old, new) == latest_archive
+    # Damage or remove just the newest business proof. An older reload into the
+    # same exact identity must never be chosen as the current occurrence.
+    try:
+        path.write_bytes(raw + b' ')
+        assert verified_route_archive(loop.context, 'm06_promo', old, new) is None
+    finally:
+        path.write_bytes(raw)
+    owner['business_changes'].pop()
+    try:
+        assert verified_route_archive(loop.context, 'm06_promo', old, new) is None
+    finally:
+        owner['business_changes'].append(last)
+    assert [read_answer(loop.session_id, ref) for ref, _ in refs] == [answer for _, answer in refs]
+    (tmp_path / 'repeated-reload-answers.json').write_text(
+        json.dumps(refs, ensure_ascii=False), encoding='utf-8')
+
+
 def test_same_name_reload_delivers_sum_when_older_routes_have_no_current_equivalent(engine):
     from pathlib import Path
 

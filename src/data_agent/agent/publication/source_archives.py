@@ -84,24 +84,26 @@ def _reload_archive(context, history, owner, change, dataset, target):
 def verified_route_archive(context, dataset, old_identity, current_identity):
     """Follow this dataset's verified physical reloads, irrespective of the consumer."""
     try:
-        incoming = {}
+        changes = {}
         for owner in context.analysis_state.answer_requirements:
             if not owner.get('request_root') or owner.get('business_requirement_id') != owner['id']:
                 continue
             for change in owner.get('business_changes', []):
                 if (change.get('operation') == 'replace_source' and change.get('data') == dataset
                         and change.get('replacement') == dataset and change.get('reload_receipt_id')):
-                    incoming.setdefault(change['new_identity']['version_id'], []).append((owner, change))
-        if (current_identity['version_id'] not in incoming
-                or not context.workspace._publication_persisted_identity_matches(dataset, current_identity)):
+                    changes.setdefault(change['reload_receipt_id'], []).append((owner, change))
+        if not changes or not context.workspace._publication_persisted_identity_matches(dataset, current_identity):
             return None
         history = load_canonical_history(context.session_id)
         target, identity = dataset, current_identity
-        # A withdrawal changes business obligations, not the recorded physical
-        # reload. Each edge still needs its own canonical request and permission.
-        while candidates := incoming.pop(identity['version_id'], []):
-            (owner, change), = [(owner, change) for owner, change in candidates if change['new_identity'] == identity]
-            if _source(history, owner['source_message_ref']) != owner['original_text']:
+        # A version can recur when the same ticket is loaded again. Walk the
+        # physical reload occurrences in reverse receipt order. An unproved
+        # occurrence breaks the chain even if an older receipt has the same version.
+        for receipt in reversed(context.analysis_state.tool_receipts):
+            if receipt.get('tool_name') != 'reload_data' or receipt.get('arguments', {}).get('name') != dataset:
+                continue
+            (owner, change), = changes.get(receipt['id'], ())
+            if change['new_identity'] != identity or _source(history, owner['source_message_ref']) != owner['original_text']:
                 return None
             target = _reload_archive(context, history, owner, change, dataset, target)
             if target is None:

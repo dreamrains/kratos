@@ -98,6 +98,9 @@ def _create_execution_authorization_owner():
                             '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
         if any('source_identities' in row for row in request.get('prior_business', ())):
             instructions += ' prior_business 行中的 source_identities 对应该条正式答复的来源版本。'
+        if any('effective_source_identities' in row for row in request.get('prior_business', ())):
+            instructions += (' effective_source_identities 是该业务经本行原换源生效、且与本次目录同版的来源。'
+                             'text_sha256 标记因预算只提供原文引用的换源行。这些历史依据只用于消歧。')
         return instructions
 
 
@@ -370,7 +373,25 @@ def _create_execution_authorization_owner():
                 for rid, matches in hits.items()}
 
 
-    def _prior_business(loop, expanded, root, remaining):
+    def _effective_source_changes(state, owners, sources):
+        changes = {}
+        for owner in state.answer_requirements:
+            if owner['id'] not in owners:
+                continue
+            current = owner.get('source_data_identities', {})
+            remaining = set(current)
+            for change in reversed(owner.get('business_changes', [])):
+                if change.get('operation') != 'replace_source':
+                    continue
+                name, identity = change['replacement'], change['new_identity']
+                if name in remaining:
+                    remaining.remove(name)
+                    if current[name] == identity == sources.get(name):
+                        changes.setdefault(change['source_message_ref'], {})[name] = change
+        return changes
+
+
+    def _prior_business(loop, expanded, root, remaining, sources):
         """Offer verified old business candidates independently of conversational recency."""
         from data_agent.session.history import request_message_owners
         from .publication.runtime import read_answer
@@ -400,12 +421,20 @@ def _create_execution_authorization_owner():
         if selected and set(originals) != set(by_request):
             raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
         rows = []
-        # Old task originals survive a long interlude. Later exact amendments
-        # are offered separately and remain evidence only for the current vote.
+        changes = _effective_source_changes(state, owners, sources)
         referenced = _referenced_prior_requests(root['original_text'], originals, by_request)
+        # Keep the identified original and its effective source changes ahead
+        # of unrelated businesses, without choosing an execution owner.
+        ranked_owners = {by_request[rid]['id']: rank for rid, rank in referenced.items()
+                         if by_request[rid]['id'] in owners and (selected or rank[0])}
+
         def priority(rid):
+            item = by_request[rid]
+            if item['business_requirement_id'] in ranked_owners and (item['id'] in owners or rid in changes):
+                title, overlap = ranked_owners[item['business_requirement_id']]
+                return 0, -title, -overlap, item['id'] not in owners
             title, overlap = referenced[rid]
-            return -title, -overlap, by_request[rid]['id'] not in owners
+            return 1, -title, -overlap, item['id'] not in owners
 
         order = sorted(originals, key=priority)
         for request_id in order:
@@ -418,17 +447,34 @@ def _create_execution_authorization_owner():
                 ref, body = prior_answer
                 try:
                     answer = read_answer(loop.session_id, ref)
+                    snapshot = answer['source_snapshot']
                     if answer['body'] == body and any(
                             req.get('request_root') and req['source_turn'] == request_id
-                            for req in answer['source_snapshot']['requirements']):
+                            for req in snapshot['requirements']):
                         row['answer_ref'] = {'answer_id': answer['answer_id'],
                                              'content_sha256': answer['content_sha256'], 'sha256': ref['sha256']}
-                        identities = answer['source_snapshot']['data_identities']
+                        identities = snapshot['data_identities']
                         if identities:
                             row['source_identities'] = _source_view(identities)
+                        if request_id in changes and any(
+                                req.get('request_root') and req['id'] == item['id'] and req['source_turn'] == request_id
+                                and req.get('business_request') == item.get('business_request')
+                                for req in snapshot['requirements']):
+                            proved = {effect['object']['identity'].get('change_sha256')
+                                      for effect in snapshot['effects']
+                                      if effect.get('action') == 'replace_current_analysis_source'
+                                      and effect['details']['source_message_ref'] == request_id
+                                      and effect['object']['identity'].get('business_requirement_id') == row['business_id']}
+                            effective = {name: change['new_identity'] for name, change in changes[request_id].items()
+                                         if digest(encode(change)) in proved and identities.get(name) == change['new_identity']}
+                            if effective:
+                                row['effective_source_identities'] = _source_view(effective)
                 except (ValueError, OSError, KeyError, TypeError):
                     pass  # An unavailable answer grants no historical basis.
             size = len(encode(row).encode('utf-8'))
+            if size > remaining and 'effective_source_identities' in row:
+                row['text_sha256'] = digest(row.pop('text'))
+                size = len(encode(row).encode('utf-8'))
             if size <= remaining:
                 rows.append(row)
                 remaining -= size
@@ -727,7 +773,7 @@ def _create_execution_authorization_owner():
         from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
         try:
             expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
-            business, remaining = _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES)
+            business, remaining = _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES, sources)
             request['prior_business'] = business
             prior_context = prior_request_context(loop.session_id, history, binding['request_id'],
                 expanded=expanded, remaining=remaining, exclude={row['request_id'] for row in business})
