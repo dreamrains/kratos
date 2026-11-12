@@ -72,6 +72,7 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
     if task_id and task_id not in binding['task_ids']:
         raise ContractError('business_task_ref','业务引用不属于本次有效原业务目录。',recoverability='correct_proposal')
     selected=next((r for r in roots if r['id']==selected_id),None)
+    confirmed=False
     if selected is None and len(roots)==1:selected=roots[0]
     if selected is None and not roots:
         raise ContractError('business_task_missing','没有当前可继续或变更的原业务任务。',recoverability='finalize')
@@ -86,7 +87,9 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
             and r.resolution_params.get('business_task_binding')==binding and r.response in binding['task_ids']]
         if valid:
             chosen={r.response for r in valid}
-            if len(chosen)==1:selected=next(r for r in roots if r['id'] in chosen)
+            if len(chosen)==1:
+                selected=next(r for r in roots if r['id'] in chosen)
+                confirmed=True
         if selected is None:
             fingerprint=digest(encode(binding))
             candidate=QuestionCandidate(confirmation_id='business_'+fingerprint[-24:],session_id=loop.session_id,
@@ -102,6 +105,8 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
             request=UserConfirmationRequired(candidate.question,[o.to_dict() for o in candidate.options])
             request.business_candidate=candidate
             raise request
+    from data_agent.agent.execution_authorization import require_historical_business
+    require_historical_business(loop, selected['id'], confirmed=confirmed)
     return loop,frame,selected
 
 

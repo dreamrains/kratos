@@ -996,9 +996,9 @@ class AgentLoop:
         datasets = workspace.list_datasets()
         from data_agent.agent.publication.turns import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
-        if root and root.get('local_analysis_sources'):
-            from data_agent.agent.local_analysis_permission import current_analysis_sources
-            sources = current_analysis_sources(self, root['local_analysis_sources'])
+        from data_agent.agent.local_analysis_permission import bound_analysis_sources, current_analysis_sources
+        if bound := bound_analysis_sources(root):
+            sources = current_analysis_sources(self, bound)
             datasets = {name: info for name, info in datasets.items() if name in sources}
         context_parts = []
         if self._forked_from:
@@ -1104,7 +1104,8 @@ class AgentLoop:
                     break
             from data_agent.agent.publication.turns import current_request_root
             root = current_request_root(state, self.messages) if state is not None else None
-            local_sources = (root or {}).get('local_analysis_sources', {})
+            from data_agent.agent.local_analysis_permission import bound_analysis_sources
+            local_sources = bound_analysis_sources(root)
             cache_key = (scope.fingerprint, bundle_fingerprint, tuple(sorted(local_sources)))
             if self._prompt_cache_dirty or not self._prompt_cache or cache_key != self._prompt_cache_key:
                 self._prompt_cache = self._build_system_prompt()
@@ -1404,7 +1405,8 @@ class AgentLoop:
                  'start_analysis', 'continue_analysis', 'withdraw_current_analysis',
                  'replace_current_analysis_source', 'propose_hypotheses', 'record_evidence_record'}
         root = current_request_root(self.context.analysis_state, self.messages)
-        if root and root.get('local_analysis_sources'):
+        from data_agent.agent.local_analysis_permission import bound_analysis_sources
+        if bound_analysis_sources(root):
             names.discard('ask_user_question')
         turn_state = self.context.turn_state
         if turn_state is not None:
@@ -1428,9 +1430,9 @@ class AgentLoop:
         from data_agent.agent.publication.turns import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
         tools = [registry.get(name).to_llm_schema() for name in registry.tool_names if name in names]
-        if root and root.get('local_analysis_sources'):
-            from data_agent.agent.local_analysis_permission import project_analysis_tools
-            project_analysis_tools(self, tools, root['local_analysis_sources'])
+        from data_agent.agent.local_analysis_permission import bound_analysis_sources, project_analysis_tools
+        if local_sources := bound_analysis_sources(root):
+            project_analysis_tools(self, tools, local_sources)
         from data_agent.agent.execution_scope import tools_for_scope
         # Native admission starts an execution step for each current-business
         # call. A completed step can leave Workspace in synthesis between
@@ -3635,12 +3637,15 @@ class AgentLoop:
                     final_text = prepare_terminal_draft(self, response)
                 except ContractError as exc:
                     shell_errors = {'typed_terminal_required', 'typed_terminal_envelope', 'invalid_json', 'duplicate_json_key',
-                                    'invalid_unicode', 'typed_terminal_schema', 'terminal_parts_repair'}
+                                    'invalid_unicode', 'typed_terminal_schema', 'terminal_parts_repair',
+                                    'execution_rewrite_scope'}
                     if (exc.code not in shell_errors or self._turn_finalization_recovery_used):
                         yield {"type": "error", "message": str(exc), "code": exc.code, "path": exc.path}
                         return
                     self._turn_finalization_recovery_used = True
-                    self._turn_finalization_mode = True
+                    # A premature one-source rewrite may leave executable
+                    # independent obligations. Reuse the original one retry.
+                    self._turn_finalization_mode = exc.code != 'execution_rewrite_scope'
                     self._prompt_cache_dirty = True
                     from data_agent.agent.publication.turns import terminal_submission_record
                     self.messages.append({"role": "system", "context_kind": "terminal_feedback",

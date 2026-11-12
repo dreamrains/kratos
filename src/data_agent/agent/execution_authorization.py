@@ -14,6 +14,7 @@ def _create_execution_authorization_owner():
 
     from .publication.contracts import ContractError, digest, encode, fields, strict_loads
     from .execution_control import ToolExecutionBudget as BudgetDefinition
+    from .local_analysis_permission import bound_analysis_sources
 
 
     LEGACY_SCHEMA = 'request_execution_authorization.v1'
@@ -107,6 +108,9 @@ def _create_execution_authorization_owner():
         if any(row.get('text_excerpt', {}).get('reference_spans') for row in request.get('prior_business', ())):
             instructions += (' reference_spans 是同一历史原文中与本次字面指代相符的完整原句及字符位置。'
                              '相同字面可能出现在不同业务、引用或否定中，由你根据原句消歧。')
+        if request.get('history_selection'):
+            instructions += (' 历史动作要绑定所指对象时，从 prior_business 核本次原问确指的 history_business_id。'
+                             '改写须同时给准确 history_answer_id。仅选择能独立确定的对象，依据不足留空。')
         if request.get('prior_reference_incomplete'):
             instructions += ' 字面匹配的业务依据超限或不全，不能凭剩余历史确定该指代；需依赖该指代的许可保持未确定。'
         return instructions
@@ -471,6 +475,8 @@ def _create_execution_authorization_owner():
         from .publication.runtime import read_answer
 
         selected = root.get('business_requirement_id')
+        if selected == root['id']:
+            selected = None
         state = loop.context.analysis_state
         members = [r for r in state.answer_requirements if r.get('request_root')
                    and r.get('lifecycle_status') == 'active' and r['id'] != root['id']]
@@ -575,6 +581,11 @@ def _create_execution_authorization_owner():
         # gets more text or unrelated history is considered.
         rows = _fit_business_rows([verified_row(rid) for rid in explicit], remaining, references, allow_excerpt=True)
         incomplete |= bool(explicit and not rows)
+        bindings = {}
+        for row in rows:
+            answers = bindings.setdefault(row['business_id'], [])
+            if 'answer_ref' in row:
+                answers.append(row['answer_ref'])
         remaining -= sum(map(_history_row_size, rows))
         for key, request_ids in optional:
             group_rows = _fit_business_rows([verified_row(rid) for rid in request_ids], remaining, references,
@@ -582,7 +593,7 @@ def _create_execution_authorization_owner():
             rows.extend(group_rows)
             remaining -= sum(map(_history_row_size, group_rows))
             exclude.update(row['request_id'] for row in group_rows)
-        return rows, remaining, exclude, incomplete
+        return rows, remaining, exclude, incomplete, bindings
 
 
     def tool_definition(request):
@@ -602,6 +613,13 @@ def _create_execution_authorization_owner():
                 'required': [key, 'reason'], 'properties': {key: selection, 'reason': _reason_schema(request)}}}
         if _budget_policy(request) is not None:
             tool['parameters']['properties']['budget_profile'] = {'enum': list(BUDGET_PROFILES)}
+        if request.get('history_selection'):
+            rows = request['prior_business']
+            tool['parameters']['properties']['history_business_id'] = {
+                'enum':sorted({row['business_id'] for row in rows})}
+            answers = sorted({row['answer_ref']['answer_id'] for row in rows if 'answer_ref' in row})
+            if answers:
+                tool['parameters']['properties']['history_answer_id'] = {'enum':answers}
         return tool
 
 
@@ -761,6 +779,7 @@ def _create_execution_authorization_owner():
                 or digest(encode(original.get('source_identities_original'))) != request.get('source_identities_sha256')
                 or _source_view(original['source_identities_original']) != request.get('source_identities')):
             raise ContractError('execution_authorization_original', '授权请求原件与本次原根不一致。')
+        decisions = {}
         if record['status'] == 'decided':
             response = _read_original(loop, record.get('response_ref'))
             decisions = _parse_decisions(request, response)
@@ -794,9 +813,10 @@ def _create_execution_authorization_owner():
                 # or let a cold/resumed loop continue to a new main request.
                 raise ContractError('execution_authorization_unclosed',
                     '本请求的前置调用未取得可用闭合响应；停止本轮，保留原请求及失败原件。')
-        if request.get('prior_reference_incomplete'):
-            return {**record, 'prior_reference_incomplete': True}
-        return record
+        return {**record, 'prior_reference_incomplete': request.get('prior_reference_incomplete', False),
+                'historical_bindings': original.get('historical_bindings', {}),
+                'history_business_id': decisions.get('history_business_id'),
+                'history_answer_id': decisions.get('history_answer_id')}
 
 
     @dataclass(frozen=True)
@@ -835,7 +855,7 @@ def _create_execution_authorization_owner():
         record = _current_record(loop, canonical)
         if record is not None:
             _apply_budget(loop, record, initial=True)
-        return record is None and not canonical[1].get('local_analysis_sources')
+        return record is None and not bound_analysis_sources(canonical[1])
 
 
     def _research_allowed(source, name):
@@ -855,6 +875,15 @@ def _create_execution_authorization_owner():
         if operation_requested(name, arguments):
             return operation_spec(name, arguments)
         return {'name': name, 'arguments': deepcopy(arguments)}
+
+
+    def _history_projection(loop, history, root, sources):
+        from data_agent.session.public_messages import _expanded_public_history
+        from .publication.turns import AUXILIARY_HISTORY_BYTES
+
+        expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
+        # Reserve the brackets for the supplemental history array too.
+        return expanded, _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES - 2, sources)
 
 
     def authorize_once(loop, *, proposed=()):
@@ -880,16 +909,15 @@ def _create_execution_authorization_owner():
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
             'current_uploads': current_request_uploads(loop, binding['request_id']),
             'tool_catalog': _catalog_view(catalog, schema)}
-        from data_agent.session.public_messages import _expanded_public_history
-        from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
+        from .publication.turns import prior_request_context
         try:
-            expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
-            # Reserve the brackets for the supplemental history array too.
-            business, remaining, exclude, incomplete = _prior_business(
-                loop, expanded, root, AUXILIARY_HISTORY_BYTES - 2, sources)
+            expanded, projection = _history_projection(loop, history, root, sources)
+            business, remaining, exclude, incomplete, historical_bindings = projection
             request['prior_business'] = business
             if incomplete:
                 request['prior_reference_incomplete'] = True
+            elif len(historical_bindings) > 1 or any(len(refs) > 1 for refs in historical_bindings.values()):
+                request['history_selection'] = True
             prior_context = prior_request_context(loop.session_id, history, binding['request_id'],
                 expanded=expanded, remaining=remaining, exclude=exclude)
             while prior_context and len(encode(prior_context).encode('utf-8')) > remaining + 2:
@@ -921,7 +949,8 @@ def _create_execution_authorization_owner():
         instructions = _request_instructions(request)
         request_ref = _write_original(loop, folder, 'request.json',
             {'input': request, 'system': instructions, 'tools': tools,
-             'tool_catalog_original': catalog, 'source_identities_original': sources})
+             'tool_catalog_original': catalog, 'source_identities_original': sources,
+             'historical_bindings': historical_bindings})
         record = {'schema': schema, 'binding': binding, 'status': 'requested',
                   'input_digest': digest(encode(request)), 'request_ref': request_ref,
                   'allowed_contracts': {}}
@@ -1016,7 +1045,7 @@ def _create_execution_authorization_owner():
         source = canonical[2]
         record = _current_record(loop, canonical)
         _apply_budget(loop, record)
-        if (record is None or record['schema'] == SCOPED_SCHEMA) and canonical[1].get('local_analysis_sources'):
+        if (record is None or record['schema'] == SCOPED_SCHEMA) and bound_analysis_sources(canonical[1]):
             from .local_analysis_permission import LOCAL_TOOLS
             discovered = getattr(loop.context.turn_state, 'discovered_tools', ())
             return LOCAL_TOOLS | {name for name in discovered if _research_allowed(source, name)}
@@ -1027,7 +1056,7 @@ def _create_execution_authorization_owner():
         from data_agent.tools.registry import registry
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
-        names = (registry.tool_names if canonical[1].get('local_analysis_sources')
+        names = (registry.tool_names if bound_analysis_sources(canonical[1])
                  and (record is None or record['schema'] == SCOPED_SCHEMA)
                  else _allowed_names(record))
         return frozenset(name for name in names if _research_allowed(canonical[2], name))
@@ -1046,8 +1075,9 @@ def _create_execution_authorization_owner():
             root = canonical[1]
             receipts = (r for r in loop.context.analysis_state.tool_receipts
                         if r.get('request_requirement_id') == root['id'])
-            sources = current_analysis_sources(loop, root.get('local_analysis_sources', {}))
-            if local_action_allowed(name, arguments, sources, receipts=receipts):
+            sources = current_analysis_sources(loop, bound_analysis_sources(root))
+            if local_action_allowed(name, arguments, sources,
+                                    bindings=root.get('local_analysis_binding', {}), receipts=receipts):
                 check_unit_proposal(loop, name, arguments)
                 return
         if record is not None and record['schema'] == SCOPED_SCHEMA:
@@ -1060,6 +1090,10 @@ def _create_execution_authorization_owner():
                         return
             deny_action()
         expected = record['allowed_contracts'].get(name) if record is not None else None
+        if name == 'start_analysis' and record and record['historical_bindings']:
+            # A historical tool-name grant cannot create an independent
+            # business. A separately evidenced local upload was checked above.
+            deny_action()
         tool = registry.get(name)
         if expected is None or tool is None or digest(encode(_tool_contract(tool))) != expected:
             raise ContractError('execution_not_authorized',
@@ -1072,7 +1106,7 @@ def _create_execution_authorization_owner():
         from data_agent.tools.registry import registry
         canonical = _canonical(loop)
         source = canonical[2]
-        if _current_record(loop, canonical) is not None or not canonical[1].get('local_analysis_sources'):
+        if _current_record(loop, canonical) is not None or not bound_analysis_sources(canonical[1]):
             return ()
         return tuple(call for call in calls if call.name not in LOCAL_TOOLS and registry.get(call.name) is not None
                      and _research_allowed(source, call.name) and not registry.get(call.name).argument_errors(call.arguments))
@@ -1097,7 +1131,7 @@ def _create_execution_authorization_owner():
         record = _current_record(loop, canonical)
         unresolved = (' 历史业务指代依据不全，相关动作未获许可。'
                       if record and record.get('prior_reference_incomplete') else '')
-        if (record is None or record['schema'] == SCOPED_SCHEMA) and canonical[1].get('local_analysis_sources'):
+        if (record is None or record['schema'] == SCOPED_SCHEMA) and bound_analysis_sources(canonical[1]):
             return ('当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。'
                     '必要结果由原回执直接交付。' + unresolved)
         return encode({'status': record['status'] if record else 'not_requested',
@@ -1105,14 +1139,59 @@ def _create_execution_authorization_owner():
                        'boundary': '仅以上动作可派发；不授来源/字段/方法或完成，不扩大工具合同。' + unresolved})
 
     def unresolved_reference_gap(loop):
-        record = _current_record(loop)
+        canonical = _canonical(loop)
+        history, root, _, _ = canonical
+        record = _current_record(loop, canonical)
         if record and record.get('prior_reference_incomplete'):
             return {'status':'needs_confirmation', 'reason':'历史业务指代依据不全，相关动作未获许可。'}
+        if bound_analysis_sources(root) and not root.get('source_answer_id') and (
+                root.get('business_request', {}).get('action') in {None, 'start_analysis'}):
+            bindings = record.get('historical_bindings', {}) if record else {}
+            incomplete = False
+            if record is None:
+                sources = loop.context.workspace._publication_source_identities()
+                _, (_, _, _, incomplete, bindings) = _history_projection(loop, history, root, sources)
+            if incomplete or bindings:
+                return {'status':'needs_confirmation', 'reason':'历史业务义务尚无本轮已核绑定。'}
         return None
 
-    def require_resolved_reference(loop):
-        if unresolved_reference_gap(loop):
+    def require_historical_business(loop, business_id, *, confirmed=False):
+        record = _current_record(loop)
+        bindings = record.get('historical_bindings', {}) if record else {}
+        if not bindings:
+            return
+        # Scoped C14 already decided the exact proposed action. A tool-name
+        # vote can resolve only a single evidenced business or a real card.
+        scoped = record['schema'] == SCOPED_SCHEMA
+        selected = record.get('history_business_id')
+        if business_id not in bindings or (not confirmed and (
+                (selected is not None and selected != business_id)
+                or (len(bindings) > 1 and selected is None and not scoped))):
+            raise ContractError('execution_reference_unresolved', '本动作未绑定本次原问的明确历史业务。',
+                                fault_scope='call', recoverability='correct_proposal')
+
+    def require_resolved_reference(loop, answer_ref=None):
+        canonical = _canonical(loop)
+        record = _current_record(loop, canonical)
+        if record and record.get('prior_reference_incomplete'):
             raise ContractError('execution_reference_unresolved', '历史业务指代依据不全，未选用原答。')
+        if bound_analysis_sources(canonical[1]):
+            # A single-source rewrite cannot settle an independent upload
+            # obligation. The ordinary submission consumes those receipts.
+            raise ContractError('execution_rewrite_scope',
+                '本请求还有独立附件分析。请按实际业务和回执提交，单独改写原答不能完成本轮。')
+        if record is None or record['status'] != 'decided':
+            raise ContractError('execution_reference_unresolved', '独立许可未确定，未选用原答。')
+        bindings = record['historical_bindings']
+        if answer_ref is not None and bindings:
+            selected = record.get('history_business_id')
+            if selected is None and len(bindings) == 1:
+                selected, = bindings
+            references = bindings.get(selected, ())
+            selected_answer = record.get('history_answer_id')
+            eligible = [ref for ref in references if selected_answer is None or ref['answer_id'] == selected_answer]
+            if len(eligible) != 1 or any(eligible[0][key] != answer_ref[key] for key in ('answer_id', 'sha256')):
+                raise ContractError('execution_reference_unresolved', '选定原答不属于本次已核历史业务，未选用原答。')
 
     def rejected_publication_boundary(loop):
         # Only a recorded failure needs this extra projection. Decided normal
@@ -1179,8 +1258,8 @@ def _create_execution_authorization_owner():
     permission_owner_codes = tuple((fn, fn.__code__) for fn in
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
          _canonical, _current_record, _read_original, _tool_contract, _parse_decisions, _allowed, _record_identity))
-    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission, require_resolved_reference, unresolved_reference_gap
+    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission, require_resolved_reference, unresolved_reference_gap, require_historical_business
 
 
-(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission, require_resolved_reference, unresolved_reference_gap) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission, require_resolved_reference, unresolved_reference_gap, require_historical_business) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

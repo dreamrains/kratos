@@ -399,6 +399,8 @@ def _selected_rewrite_basis(loop, history, effective_requirements):
     refs = [ref for ref in loop.context.analysis_state.accepted_answers if ref['answer_id'] == answer_id]
     if len(refs) != 1:
         raise ContractError('answer_baseline', '当前改写没有唯一原接受对象。')
+    from data_agent.agent.execution_authorization import require_resolved_reference
+    require_resolved_reference(loop, refs[0])
     answer = read_answer(loop.session_id, refs[0])
     source_ids = {r['id'] for r in answer['source_snapshot']['requirements'] if not r['withdrawn']}
     if not {r['requirement_id'] for r in root['context_sources']}.issubset(source_ids):
@@ -1064,10 +1066,18 @@ def snapshot_for_turn(loop, *, _save=True):
             if authorization.get('status') == 'rejected':
                 from data_agent.agent.execution_authorization import rejected_publication_boundary
                 req['execution_boundary'] = rejected_publication_boundary(loop)
-            if (authorization.get('status')=='decided' and not authorization['allowed_contracts']
-                    and req.get('gap') is None):
+            from data_agent.agent.local_analysis_permission import bound_analysis_sources, missing_analysis_sources
+            local_sources = bound_analysis_sources(original)
+            if req.get('gap') is None and (local_sources or (
+                    authorization.get('status')=='decided' and not authorization['allowed_contracts'])):
                 from data_agent.agent.execution_authorization import unresolved_reference_gap
                 req['gap'] = unresolved_reference_gap(loop)
+            missing_analysis = missing_analysis_sources(original, state.tool_receipts)
+            if missing_analysis:
+                detail = '本轮已授权附件尚未取得同版计算回执：' + '、'.join(missing_analysis) + '。'
+                gap = req.get('gap')
+                req['gap'] = ({**gap, 'reason': gap['reason'] + detail} if gap else
+                              {'status':'not_computed', 'reason':detail})
         changed=[n for n,i in original.get("source_data_identities",{}).items() if not loop.context.workspace._receipt_identity_matches(n,i)]
         missing=[n for n in target_datasets(original) if not loop.context.workspace._publication_dataset_exists(n)]
         if (req.get("gap") or {}).get("status")=="failed":req["gap_context"]={"code":"execution_failed","datasets":target_datasets(original)}

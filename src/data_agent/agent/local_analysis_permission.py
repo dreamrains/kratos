@@ -1,4 +1,6 @@
 """Host permission for bounded analysis of this request's verified uploads."""
+import re
+
 from .publication.contracts import ContractError
 from .request_language import keyword_group_state
 
@@ -9,24 +11,60 @@ LOCAL_TOOLS = frozenset({
 })
 
 
-def bind_analysis_sources(loop, uploads, text):
+def _request_operands(text, uploads, existing_sources):
     from .intent import _EXECUTION_REQUEST_MARKERS
 
-    # These signals only select the bounded path. Authority comes from the
-    # actual upload, exact current object and the individual action below.
-    text = text.casefold()
     read_requests = _EXECUTION_REQUEST_MARKERS + ('请比较', '请分别比较', '请统计', '帮我统计')
-    if keyword_group_state(text, read_requests) != 'affirmative':
+    filenames = {u['filename'] for u in uploads}
+    # The Web composer also renders the attachment list into the canonical
+    # message. A ticket caption is intake metadata, never an action operand.
+    captions = {'分析文件: ' + name for name in filenames}
+    body = '\n'.join(line for line in text.splitlines() if line.strip() not in captions).casefold()
+    if len(filenames) != len(uploads) or keyword_group_state(body, read_requests) != 'affirmative':
         return {}
-    if any(term in text for term in ('不使用数据', '不读取附件', '不要读取', 'do not use the data', 'without using the data')):
+    if any(term in body for term in ('不使用数据', '不读取附件', '不要读取', 'do not use the data', 'without using the data')):
         return {}
-    if not uploads:
+
+    # Bind the literal object of an execution imperative. A filename in
+    # another clause, or merely in the upload list, is not that object.
+    selected = {}
+    imperative = '|'.join(map(re.escape, sorted(read_requests, key=len, reverse=True)))
+    for clause in re.split(r'[。！？；;，,\n]', body):
+        if keyword_group_state(clause, read_requests) != 'affirmative':
+            continue
+        for upload in uploads:
+            filename = re.escape(upload['filename'].casefold())
+            operand = (r'^\s*(?:另(?:外)?\s*)?(?:' + imperative + r')\s*(?:本轮(?:独立)?附件|(?:本轮|新|当前)上传的|this attachment\s+)?'
+                       r'\s*[`“「"]?' + filename + r'[`”」"]?(?=\s|的|[，,。]|$)')
+            if match := re.search(operand, clause):
+                tail = clause[match.end():].strip()
+                scope = 'rows' if tail in {'的记录数', '的行数', 'row count', 'record count'} else 'analysis'
+                selected[upload['dataset']] = {'filename':upload['filename'], 'scope':scope}
+    if selected:
+        return selected
+
+    # A sole intake source/set supplies the implicit object of a first data
+    # request. A separately named file or another available source cannot
+    # acquire permission from that implicit binding.
+    if existing_sources or any(name.casefold() in body for name in filenames):
         return {}
+    if len(uploads) > 1 and not re.search(
+            r'全部(?:当前)?(?:上传的)?(?:附件|来源|数据集)|\ball (?:attached |uploaded )?(?:files|sources|datasets)\b', body):
+        return {}
+    return {u['dataset']:{'filename':u['filename'], 'scope':'analysis'} for u in uploads}
+
+
+def bind_analysis_sources(loop, uploads, text):
     workspace = loop.context.workspace
     sources = workspace._publication_source_identities()
+    intake = {u['dataset'] for u in uploads}
+    intake |= {name + '__raw' for name in intake}
+    selected = _request_operands(text, uploads, sources.keys() - intake)
     bound = {}
     for upload in uploads:
         name = upload['dataset']
+        if name not in selected:
+            continue
         identity = sources.get(name)
         origins = (identity or {}).get('source_origins', [])
         if (not identity or workspace.get_metadata(name, '_upload_id') != upload['upload_id']
@@ -34,9 +72,32 @@ def bind_analysis_sources(loop, uploads, text):
                 or len(origins) != 1 or origins[0].get('kind') != 'uploaded_file'
                 or origins[0].get('file_sha256') != upload['sha256']
                 or origins[0].get('session_id') != loop.session_id):
-            return {}
+            return {}, {}
         bound[name] = identity
-    return bound
+    return bound, selected
+
+
+def bound_analysis_sources(root):
+    # Legacy attachment-only grants cannot authorize a live action.
+    if not root or not isinstance(root.get('local_analysis_binding'), dict):
+        return {}
+    sources = root.get('local_analysis_sources', {})
+    return sources if sources.keys() == root['local_analysis_binding'].keys() else {}
+
+
+def missing_analysis_sources(root, receipts):
+    # The same exact object binding supplies both dispatch and coverage.
+    bound = bound_analysis_sources(root)
+    unresolved = set(bound)
+    for receipt in receipts:
+        if receipt.get('request_requirement_id') != root['id'] or receipt['tool_name'] not in {
+                'describe_dataset', 'compare_periods', 'curve_fitting', 'create_chart'}:
+            continue
+        for name, identity in receipt.get('data_identities', {}).items():
+            if (bound.get(name) == identity and local_action_allowed(receipt['tool_name'], receipt['arguments'],
+                    bound, bindings=root.get('local_analysis_binding', {}), receipts=receipts)):
+                unresolved.discard(name)
+    return sorted(unresolved)
 
 
 def current_analysis_sources(loop, bound):
@@ -89,7 +150,7 @@ def check_unit_proposal(loop, name, arguments):
             path=['source_unit_columns'], fault_scope='call', recoverability='correct_proposal')
 
 
-def local_action_allowed(name, args, sources, *, receipts=()):
+def local_action_allowed(name, args, sources, *, bindings, receipts=()):
     """Check the precise read shape, before the original field/method guards."""
     if not sources or name not in LOCAL_TOOLS or not isinstance(args, dict):
         return False
@@ -99,6 +160,7 @@ def local_action_allowed(name, args, sources, *, receipts=()):
         selected = args.get('datasets')
         return (isinstance(selected, list) and bool(selected)
                 and all(isinstance(item, str) and item in sources for item in selected))
+    row_counts = {dataset for dataset, binding in bindings.items() if binding['scope']=='rows'}
     if name == 'create_chart':
         if args.get('data_json'):
             return False
@@ -113,11 +175,13 @@ def local_action_allowed(name, args, sources, *, receipts=()):
                 return False
             identities = matches[0].get('data_identities', {})
             return len(identities) == 1 and all(
-                name in sources and identity == sources[name] and data in ('', name)
+                name in sources and name not in row_counts and identity == sources[name] and data in ('', name)
                 for name, identity in identities.items())
-        return isinstance(data, str) and data in sources
+        return isinstance(data, str) and data in sources and data not in row_counts
     if not isinstance(args.get('name'), str) or args['name'] not in sources:
         return False
+    if args['name'] in row_counts:
+        return name == 'describe_dataset' and args.get('record_count') is True and args.get('sum_columns') is None
     if name == 'describe_dataset':
         return isinstance(args.get('sum_columns'), list) or (
             args.get('record_count') is True and args.get('sum_columns') is None)

@@ -762,9 +762,9 @@ def ensure_request_root(loop):
             source_history_revision=history.revision, source_history_digest=history.sha256)
         if data_context:
             from data_agent.agent.local_analysis_permission import bind_analysis_sources
-            sources = bind_analysis_sources(loop, bound_uploads['uploads'], message['content'])
+            sources, bindings = bind_analysis_sources(loop, bound_uploads['uploads'], message['content'])
             if sources:
-                existing['local_analysis_sources'] = sources
+                existing.update(local_analysis_sources=sources, local_analysis_binding=bindings)
         state.answer_requirements.append(existing)
         state.requirement_revision += 1
         state.save()
@@ -1064,6 +1064,8 @@ def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
         state = loop.context.analysis_state
         baseline, products = frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
         import json
+        pinned = json.loads(frame.products_json)['baseline_views'][baseline['answer_id']]
+        require_resolved_reference(loop, pinned['answer_ref'])
         # Preserve the existing no-new-prose mechanical product re-presentation.
         # Authored rewriting must read its own exact source/scope completely.
         if arguments['content'] and not any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
