@@ -101,6 +101,9 @@ def _create_execution_authorization_owner():
         if any('effective_source_identities' in row for row in request.get('prior_business', ())):
             instructions += (' effective_source_identities 是该业务经本行原换源生效、且与本次目录同版的来源。'
                              'text_sha256 标记因预算只提供原文引用的换源行。这些历史依据只用于消歧。')
+        if any('text_excerpt' in row for row in request.get('prior_business', ())):
+            instructions += (' text_excerpt 是同一历史原文的首尾逐字摘录，tail_start 是尾段起始字符位置，'
+                             'original_chars 和 sha256 标识完整原文。中间未显示的条件不得推定；仍只按本次原问授权。')
         return instructions
 
 
@@ -391,6 +394,55 @@ def _create_execution_authorization_owner():
         return changes
 
 
+    def _fit_business_rows(rows, budget, *, allow_excerpt):
+        """Fit a whole business, preserving its references before spending on text."""
+        def size(row):
+            # Charge the row separator too so the encoded array stays bounded.
+            return len(encode(row).encode('utf-8')) + 1
+
+        if sum(map(size, rows)) <= budget:
+            return rows
+        if not allow_excerpt:
+            return []
+
+        def excerpt(row, text, sha, count):
+            if count >= len(text):
+                return row
+            head = count * 2 // 3
+            tail_start = len(text) - (count - head)
+            return {**{key: value for key, value in row.items() if key != 'text'},
+                    'text_excerpt': {'head': text[:head], 'tail': text[tail_start:],
+                                     'tail_start': tail_start, 'original_chars': len(text), 'sha256': sha}}
+
+        texts = [row['text'] for row in rows]
+        shas = [digest(text) for text in texts]
+        minimum = 144
+        packed = [excerpt(row, text, sha, minimum) for row, text, sha in zip(rows, texts, shas)]
+        spare = budget - sum(map(size, packed))
+        if spare < 0:
+            return []
+        # Keep shorter originals whole whenever possible, then fill out the
+        # longer ones without taking away the other requests' literal excerpts.
+        for i in sorted(range(len(rows)), key=lambda i: size(rows[i])):
+            allowance = size(packed[i]) + spare
+            if size(rows[i]) <= allowance:
+                fitted = rows[i]
+            else:
+                fitted = packed[i]
+                low, high = minimum + 1, len(texts[i]) - 1
+                while low <= high:
+                    count = (low + high) // 2
+                    candidate = excerpt(rows[i], texts[i], shas[i], count)
+                    if size(candidate) <= allowance:
+                        fitted = candidate
+                        low = count + 1
+                    else:
+                        high = count - 1
+            packed[i] = fitted
+            spare = allowance - size(fitted)
+        return packed
+
+
     def _prior_business(loop, expanded, root, remaining, sources):
         """Offer verified old business candidates independently of conversational recency."""
         from data_agent.session.history import request_message_owners
@@ -420,7 +472,6 @@ def _create_execution_authorization_owner():
 
         if selected and set(originals) != set(by_request):
             raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
-        rows = []
         changes = _effective_source_changes(state, owners, sources)
         referenced = _referenced_prior_requests(root['original_text'], originals, by_request)
         # Keep the identified original and its effective source changes ahead
@@ -436,8 +487,7 @@ def _create_execution_authorization_owner():
             title, overlap = referenced[rid]
             return 1, -title, -overlap, item['id'] not in owners
 
-        order = sorted(originals, key=priority)
-        for request_id in order:
+        def verified_row(request_id):
             item = by_request[request_id]
             row = {'request_id': request_id, 'text': originals[request_id],
                    'business_id': item['business_requirement_id'],
@@ -471,14 +521,32 @@ def _create_execution_authorization_owner():
                                 row['effective_source_identities'] = _source_view(effective)
                 except (ValueError, OSError, KeyError, TypeError):
                     pass  # An unavailable answer grants no historical basis.
-            size = len(encode(row).encode('utf-8'))
-            if size > remaining and 'effective_source_identities' in row:
-                row['text_sha256'] = digest(row.pop('text'))
-                size = len(encode(row).encode('utf-8'))
-            if size <= remaining:
-                rows.append(row)
-                remaining -= size
-        return rows, remaining
+            return row
+
+        groups = {}
+        for rid in sorted(originals, key=priority):
+            item = by_request[rid]
+            owner_row = item['id'] in owners
+            group = ('business', item['business_requirement_id']) if owner_row or rid in changes else ('request', rid)
+            groups.setdefault(group, []).append(rid)
+        rows, exclude = [], set()
+        remaining -= 2  # Array brackets for prior_business.
+        for (kind, key), request_ids in groups.items():
+            if kind == 'business':
+                request_ids.sort(key=lambda rid: by_request[rid]['id'] != key)
+                has_original = by_request[request_ids[0]]['id'] == key
+                # Prevent generic history from sending one piece of a group
+                # that did not fit or has lost its original request.
+                if len(request_ids) > 1 or not has_original:
+                    exclude.update(request_ids)
+                if not has_original:
+                    continue
+            group_rows = _fit_business_rows([verified_row(rid) for rid in request_ids], remaining,
+                                            allow_excerpt=len(request_ids) > 1 or key in ranked_owners)
+            rows.extend(group_rows)
+            remaining -= sum(len(encode(row).encode('utf-8')) + 1 for row in group_rows)
+            exclude.update(row['request_id'] for row in group_rows)
+        return rows, remaining, exclude
 
 
     def tool_definition(request):
@@ -773,10 +841,13 @@ def _create_execution_authorization_owner():
         from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
         try:
             expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
-            business, remaining = _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES, sources)
+            # Reserve the brackets for the supplemental history array too.
+            business, remaining, exclude = _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES - 2, sources)
             request['prior_business'] = business
             prior_context = prior_request_context(loop.session_id, history, binding['request_id'],
-                expanded=expanded, remaining=remaining, exclude={row['request_id'] for row in business})
+                expanded=expanded, remaining=remaining, exclude=exclude)
+            while prior_context and len(encode(prior_context).encode('utf-8')) > remaining + 2:
+                prior_context.pop(0)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise ContractError('execution_authorization_origin',
                                 '同会话压缩归档不可核，未派发独立许可。') from exc

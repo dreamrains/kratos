@@ -426,6 +426,59 @@ def test_c14_keeps_referenced_business_and_effective_attachment_together(engine,
                        attachment_reference=True, heterogeneous=True, switch_attachment=True)
 
 
+@pytest.mark.parametrize(('padding', 'amendment_padding'), [(2, 0), (167, 0), (178, 0), (178, 178)],
+                         ids=['short', '11116-bytes', '11842-bytes', 'both-long'])
+def test_c14_packs_original_and_effective_source_change_as_one_business(engine, tmp_path, padding, amendment_padding):
+    from data_agent.agent.publication.contracts import digest, encode
+    from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
+    from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
+
+    loop, _ = engine
+    original = ('渠道丙退款方案，请将本轮附件加载为 m06_promo，并报告 amount 原合计。\n'
+                + '退款方案需保留来源、窗口、单位和原统计口径。' * padding)
+    amendment = ('请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'
+                 + '保留本次换源条件、统计窗口与附件实际单位。' * amendment_padding)
+    original_ref, _ = _single_business_publish(loop, _single_business_upload(loop, 180, 'original.csv'),
+                                              180, initial=True, user=original)
+    new_ref, new_answer = _single_business_publish(loop,
+        _single_business_upload(loop, 300, 'refund-current.csv', dated=True), 300, user=amendment,
+        alias='refund_current', previous_alias='m06_promo')
+    question = '丙那项，沿用当前附件，补记录数。'
+    requests = []
+    fresh = run(loop, ReturnAuthor(question, [('continue_analysis', {}),
+        ('describe_dataset', {'name':'refund_current','record_count':True})],
+        ('continue_analysis', 'describe_dataset'), [], select=original, statistic='rows'),
+        requests, streaming=True)
+    (tmp_path/'c14-group-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
+    c14, = [r for r in requests if r['purpose']=='execution_authorization']
+    assert requests[0] is c14 and requests[1]['purpose']=='main'
+    assert any(m['role']=='user' and m['content']==original for m in requests[1]['messages'])
+    doc = json.loads(c14['messages'][-1]['content'])
+    owner, change = doc['prior_business']
+    assert owner['business_id']==change['business_id'] and owner['request_id']!=change['request_id']
+    assert owner['answer_ref']['sha256']==original_ref['sha256']
+    assert change['answer_ref']['sha256']==new_ref['sha256']
+    assert set(owner['source_identities'])=={'m06_promo'} and 'effective_source_identities' not in owner
+    assert change['effective_source_identities']=={'refund_current':doc['source_identities']['refund_current']}
+    assert any(r.get('request_root') and r['source_turn']==change['request_id']
+               for r in new_answer['source_snapshot']['requirements'])
+    assert doc['current_request']['text']==question
+    assert len(encode(doc['prior_business']).encode()) + len(encode(doc.get('prior_requests', [])).encode()) <= AUXILIARY_HISTORY_BYTES
+    assert not {owner['request_id'],change['request_id']} & {r['request_id'] for r in doc.get('prior_requests', [])}
+    for row, text, shortened in ((owner,original,padding>2),(change,amendment,amendment_padding>0)):
+        if not shortened:
+            assert row['text']==text
+            continue
+        excerpt = row['text_excerpt']
+        assert excerpt['sha256']==digest(text) and excerpt['original_chars']==len(text)
+        assert text.startswith(excerpt['head']) and text[excerpt['tail_start']:]==excerpt['tail']
+        assert len(excerpt['head'])<excerpt['tail_start']<len(text)
+    assert (owner.get('text') or owner['text_excerpt']['head']).startswith('渠道丙退款方案，')
+    assert any(c['value']==2 and c['target'].get('dataset')=='refund_current' and c['target'].get('statistic')=='rows'
+               for c in fresh['source_snapshot']['claims'])
+    assert all(r['status']=='answered' for r in fresh['requirement_outcomes']), fresh['issues']
+
+
 def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
                        attachment_reference=False, heterogeneous=False, switch_attachment=False):
     from data_agent.agent.publication.contracts import encode
