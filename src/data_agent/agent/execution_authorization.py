@@ -366,8 +366,13 @@ def _create_execution_authorization_owner():
         bare = set(re.findall(r'(?<!\w)(\w+?)' + demonstrative, folded_current))
         named = {name for original in originals.values()
                  for match in re.findall(quoted_name, original.casefold()) for name in match if name}
-        current_quotes = {name for match in re.findall(quoted_name, folded_current) for name in match if name}
-        quoted = (current_quotes & named) | {
+        # Quoted names are references only where they act as an operand
+        # of the current noun phrase. A quote that declares a name does
+        # not bind an older business that happens to use the same label.
+        possessive = r'(?=\s*的)'
+        known_possessive = {name for match in re.findall('(?:' + quoted_name + ')' + possessive, folded_current)
+                            for name in match if name in named}
+        quoted = known_possessive | {
             name for match in re.findall('(?:' + quoted_name + ')' + demonstrative, folded_current)
             for name in match if name}
 
