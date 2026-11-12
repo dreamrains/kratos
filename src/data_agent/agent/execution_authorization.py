@@ -348,10 +348,32 @@ def _create_execution_authorization_owner():
         for rid, matches in hits.items():
             for match in matches:
                 owners_by_fragment.setdefault(match, set()).add(by_request[rid]['business_requirement_id'])
-        labels = re.findall(r'(?<!\w)(\w{1,24}?)(?=那(?:一)?[项份个笔单组])', current.casefold())
-        patterns = [re.compile(r'(?<![a-z0-9_])' + re.escape(label) + r'(?![a-z0-9_])'
-                               if label.isascii() else re.escape(label), re.IGNORECASE) for label in labels]
         folded_current = current.casefold()
+        # Quotation delimiters belong to the reference, not the name. A
+        # prefix in an unquoted phrase can be separated only at a name already
+        # quoted in the canonical history. Keep all matching businesses.
+        quoted_name = (r'“([^”\r\n]{1,64})”|‘([^’\r\n]{1,64})’|「([^」\r\n]{1,64})」|'
+                       r'『([^』\r\n]{1,64})』|"([^"\r\n]{1,64})"|\'([^\'\r\n]{1,64})\'')
+        demonstrative = r'(?=\s*那(?:一)?[项份个笔单组])'
+        bare = set(re.findall(r'(?<!\w)(\w+?)' + demonstrative, folded_current))
+        quoted = {name for match in re.findall('(?:' + quoted_name + ')' + demonstrative, folded_current)
+                  for name in match if name}
+
+        def label_pattern(label):
+            token = re.escape(label)
+            return re.compile(r'(?<![a-z0-9_])' + token + r'(?![a-z0-9_])'
+                              if label.isascii() else token, re.IGNORECASE)
+
+        labels = set(quoted) | bare
+        if bare:
+            named = {name for original in originals.values()
+                     for match in re.findall(quoted_name, original.casefold()) for name in match if name}
+            for name in named:
+                if any(phrase.endswith(name) and (not name.isascii() or label_pattern(name).search(phrase))
+                       for phrase in bare):
+                    labels.add(name)
+        patterns = [label_pattern(label) for label in labels]
+
         ranks, references = {}, {}
         for rid, original in originals.items():
             item = by_request[rid]
@@ -701,6 +723,11 @@ def _create_execution_authorization_owner():
 
 
     def _allowed(request, catalog, decisions):
+        if request.get('prior_reference_incomplete'):
+            # Neither a tool-name vote nor a pinned model proposal proves
+            # independence from the missing business. Existing host-bound
+            # actions use their separate source/parameter guard at dispatch.
+            return {}
         slots = (decisions['allowed_slots'] if request['schema'] != LEGACY_SCHEMA else
                  [slot for slot, choice in decisions['decisions'].items() if choice == 'allow'])
         if request['schema'] == SCOPED_SCHEMA:
@@ -767,6 +794,8 @@ def _create_execution_authorization_owner():
                 # or let a cold/resumed loop continue to a new main request.
                 raise ContractError('execution_authorization_unclosed',
                     '本请求的前置调用未取得可用闭合响应；停止本轮，保留原请求及失败原件。')
+        if request.get('prior_reference_incomplete'):
+            return {**record, 'prior_reference_incomplete': True}
         return record
 
 
@@ -1066,11 +1095,24 @@ def _create_execution_authorization_owner():
     def prompt_hint(loop):
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
+        unresolved = (' 历史业务指代依据不全，相关动作未获许可。'
+                      if record and record.get('prior_reference_incomplete') else '')
         if (record is None or record['schema'] == SCOPED_SCHEMA) and canonical[1].get('local_analysis_sources'):
-            return '当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。必要结果由原回执直接交付。'
+            return ('当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。'
+                    '必要结果由原回执直接交付。' + unresolved)
         return encode({'status': record['status'] if record else 'not_requested',
                        'permitted_tools': sorted(_allowed_names(record)),
-                       'boundary': '仅以上动作可派发；不授来源/字段/方法或完成，不扩大工具合同。'})
+                       'boundary': '仅以上动作可派发；不授来源/字段/方法或完成，不扩大工具合同。' + unresolved})
+
+    def unresolved_reference_gap(loop):
+        record = _current_record(loop)
+        if record and record.get('prior_reference_incomplete'):
+            return {'status':'needs_confirmation', 'reason':'历史业务指代依据不全，相关动作未获许可。'}
+        return None
+
+    def require_resolved_reference(loop):
+        if unresolved_reference_gap(loop):
+            raise ContractError('execution_reference_unresolved', '历史业务指代依据不全，未选用原答。')
 
     def rejected_publication_boundary(loop):
         # Only a recorded failure needs this extra projection. Decided normal
@@ -1137,8 +1179,8 @@ def _create_execution_authorization_owner():
     permission_owner_codes = tuple((fn, fn.__code__) for fn in
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
          _canonical, _current_record, _read_original, _tool_contract, _parse_decisions, _allowed, _record_identity))
-    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission
+    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission, require_resolved_reference, unresolved_reference_gap
 
 
-(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission, require_resolved_reference, unresolved_reference_gap) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

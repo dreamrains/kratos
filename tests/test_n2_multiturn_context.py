@@ -49,6 +49,36 @@ class ReturnAuthor(_NativeProductModel):
         return result
 
 
+class UnresolvedReferenceAuthor(ReturnAuthor):
+    """Propose a wrong continuation despite an incomplete C14 history."""
+    def __init__(self, original, other, *, independent=None):
+        actions = [('start_analysis', {'datasets':[independent]}),
+                   ('describe_dataset', {'name':independent, 'record_count':True})] if independent else []
+        super().__init__(original, actions, ('continue_analysis','describe_dataset'),
+            [{'purpose':'limitation','text':'所指的历史业务尚未确认，本轮未计算该业务的记录数。'}],
+            statistic='rows')
+        self.other = other
+        self.discover = bool(independent)
+        self.attempted = False
+
+    def chat(self, messages, system='', tools=None, **kwargs):
+        from data_agent.llm.client import ToolCall
+
+        if '</accepted_answer_contract>\n' in system:
+            if self.discover:
+                self.discover = False
+                return Response(tool_calls=[ToolCall('search_continuation','tool_search',{'keyword':'continue_analysis'})])
+            if not self.attempted:
+                self.attempted = True
+                view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                other, = [task for task in view['business_tasks']['tasks'] if task['original_text']==self.other]
+                return Response(tool_calls=[
+                    ToolCall('wrong_business','continue_analysis',{'task_id':other['id']}),
+                    ToolCall('wrong_measurement','describe_dataset',{'name':'refund_other','record_count':True}),
+                ])
+        return super().chat(messages, system=system, tools=tools, **kwargs)
+
+
 def fixed_client(author, requests, *, model_id='private/context-test'):
     transport = _sdk_transport(author)
 
@@ -479,17 +509,20 @@ def test_c14_packs_original_and_effective_source_change_as_one_business(engine, 
     assert all(r['status']=='answered' for r in fresh['requirement_outcomes']), fresh['issues']
 
 
-@pytest.mark.parametrize('position', ['head', 'middle', 'tail', 'competing', 'insufficient-budget'])
+@pytest.mark.parametrize('position', ['head', 'middle', 'tail', 'competing', 'insufficient-budget',
+                                       'quoted', 'prefixed', 'wrong-vote', 'mixed'])
 def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, monkeypatch, position):
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
     from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
 
-    loop, _ = engine
+    loop, cfg = engine
     other = '渠道丁退款复核，请把本轮附件加载为 refund_other，并报告 amount 合计。'
     if position in {'competing', 'insufficient-budget'}:
         other += ('请保留统计范围和实际业务单位。' * 240
                   + '不要把这项业务简称为“小雪豹”。' + '报告应保留来源与复核条件。' * 240)
+    if position in {'wrong-vote','mixed'}:
+        other += '不得把本业务简称为“小雪豹”' + '，报告须写明退款来源和统计范围' * 310 + '。'
     other_ref, _ = _single_business_publish(loop, _single_business_upload(loop, 900, 'other.csv'),
         900, initial=True, user=other, alias='refund_other')
     title = '渠道丙退款方案，请把本轮附件加载为 m06_promo，并报告 amount 合计。'
@@ -503,7 +536,8 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
     amendment = '请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'
     changed_ref, _ = _single_business_publish(loop, _single_business_upload(loop, 300, 'refund-current.csv', dated=True),
         300, user=amendment, alias='refund_current', previous_alias='m06_promo')
-    question = '小雪豹那项，沿用当前附件，补记录数。'
+    reference = {'quoted':'“小雪豹”', 'prefixed':'继续小雪豹'}.get(position,'小雪豹')
+    question = f'{reference}那项，沿用当前附件，补记录数。'
     requests = []
     if position == 'insufficient-budget':
         from data_agent.agent.publication import turns
@@ -517,6 +551,48 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         assert doc['prior_reference_incomplete'] is True
         assert doc['prior_business']==[] and doc.get('prior_requests', [])==[]
         assert sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==3
+        return
+    if position in {'wrong-vote','mixed'}:
+        mixed = position == 'mixed'
+        independent = 'independent' if mixed else None
+        if mixed:
+            _single_business_upload(loop, 400, 'independent.csv', dated=True)
+            question += '另外请计算本轮独立附件 independent.csv 的记录数。'
+        author = UnresolvedReferenceAuthor(question, other, independent=independent)
+        answer = run(loop, author, requests, streaming=True)
+        (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
+        c14, = [r for r in requests if r['purpose']=='execution_authorization']
+        assert requests.index(c14) == (2 if mixed else 0)
+        doc = json.loads(c14['messages'][-1]['content'])
+        assert doc['prior_reference_incomplete'] is True
+        assert doc['schema'].endswith('.v3' if mixed else '.v2')
+        state = loop.context.analysis_state
+        root, = [r for r in state.answer_requirements if r.get('request_root')
+                 and r.get('source_message_ref')==doc['binding']['request_id']]
+        record = root['execution_authorization']
+        assert record['allowed_contracts']=={}
+        raw = json.loads((cfg.sessions_resolved/loop.session_id/record['response_ref']['path']).read_bytes())
+        response, = raw['tool_calls']
+        assert {doc['tool_catalog'][slot]['name'] for slot in response['arguments']['allowed_slots']} == (
+            {'continue_analysis'} if mixed else {'continue_analysis','describe_dataset'})
+        measurements = [r for r in state.tool_receipts if r.get('request_requirement_id')==root['id']
+                        and r['tool_name']!='tool_search']
+        assert [r['tool_name'] for r in measurements] == (['start_analysis','describe_dataset'] if mixed else [])
+        assert not root.get('business_request') or root['business_request']['action']=='start_analysis'
+        accepted = {part['ref'] for part in answer['render_trace']
+                    if part['kind']=='claim' and part['disposition']=='accepted'}
+        claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
+        assert {(c['target']['dataset'],c['target']['statistic'],c['value']) for c in claims} == (
+            {('independent','rows',2)} if mixed else set())
+        outcome, = [item for item in answer['requirement_outcomes'] if item['requirement_id']==root['id']]
+        assert outcome['status'] in {'needs_confirmation','partial'}
+        assert '历史业务指代依据不全' in outcome['reason']
+        from data_agent.agent.execution_authorization import require_resolved_reference
+        from data_agent.agent.publication.contracts import ContractError
+
+        with pytest.raises(ContractError) as unresolved:
+            require_resolved_reference(loop)
+        assert unresolved.value.code=='execution_reference_unresolved'
         return
     answer = run(loop, ReturnAuthor(question, [('continue_analysis', {}),
         ('describe_dataset', {'name':'refund_current','record_count':True})],

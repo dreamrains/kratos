@@ -1051,6 +1051,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
 
 def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
     """Fresh qualify first, then apply one staged original-owner transition."""
+    from data_agent.agent.execution_authorization import require_resolved_reference
     from data_agent.session.history import load_canonical_history
     from .requirements import update_requirements
     from copy import copy
@@ -1059,6 +1060,7 @@ def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
     # same-session requests additionally use the existing SessionBusy owner.
     with loop._tool_lock:
         frame.validate(loop)
+        require_resolved_reference(loop)
         state = loop.context.analysis_state
         baseline, products = frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
         import json

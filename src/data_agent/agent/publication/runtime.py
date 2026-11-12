@@ -1059,10 +1059,15 @@ def snapshot_for_turn(loop, *, _save=True):
     canonical={r["id"]:r for r in scoped.answer_requirements}
     for req in projected:
         original=canonical[req["id"]]
-        if (original.get('request_root') and original.get('source_message_ref') == last_request
-                and original.get('execution_authorization', {}).get('status') == 'rejected'):
-            from data_agent.agent.execution_authorization import rejected_publication_boundary
-            req['execution_boundary'] = rejected_publication_boundary(loop)
+        if original.get('request_root') and original.get('source_message_ref') == last_request:
+            authorization = original.get('execution_authorization', {})
+            if authorization.get('status') == 'rejected':
+                from data_agent.agent.execution_authorization import rejected_publication_boundary
+                req['execution_boundary'] = rejected_publication_boundary(loop)
+            if (authorization.get('status')=='decided' and not authorization['allowed_contracts']
+                    and req.get('gap') is None):
+                from data_agent.agent.execution_authorization import unresolved_reference_gap
+                req['gap'] = unresolved_reference_gap(loop)
         changed=[n for n,i in original.get("source_data_identities",{}).items() if not loop.context.workspace._receipt_identity_matches(n,i)]
         missing=[n for n in target_datasets(original) if not loop.context.workspace._publication_dataset_exists(n)]
         if (req.get("gap") or {}).get("status")=="failed":req["gap_context"]={"code":"execution_failed","datasets":target_datasets(original)}
