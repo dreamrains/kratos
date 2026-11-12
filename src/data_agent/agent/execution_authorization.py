@@ -1090,10 +1090,6 @@ def _create_execution_authorization_owner():
                         return
             deny_action()
         expected = record['allowed_contracts'].get(name) if record is not None else None
-        if name == 'start_analysis' and record and record['historical_bindings']:
-            # A historical tool-name grant cannot create an independent
-            # business. A separately evidenced local upload was checked above.
-            deny_action()
         tool = registry.get(name)
         if expected is None or tool is None or digest(encode(_tool_contract(tool))) != expected:
             raise ContractError('execution_not_authorized',
@@ -1144,14 +1140,11 @@ def _create_execution_authorization_owner():
         record = _current_record(loop, canonical)
         if record and record.get('prior_reference_incomplete'):
             return {'status':'needs_confirmation', 'reason':'历史业务指代依据不全，相关动作未获许可。'}
-        if bound_analysis_sources(root) and not root.get('source_answer_id') and (
+        if record is None and bound_analysis_sources(root) and not root.get('source_answer_id') and (
                 root.get('business_request', {}).get('action') in {None, 'start_analysis'}):
-            bindings = record.get('historical_bindings', {}) if record else {}
-            incomplete = False
-            if record is None:
-                sources = loop.context.workspace._publication_source_identities()
-                _, (_, _, _, incomplete, bindings) = _history_projection(loop, history, root, sources)
-            if incomplete or bindings:
+            sources = loop.context.workspace._publication_source_identities()
+            _, (_, _, _, incomplete, _) = _history_projection(loop, history, root, sources)
+            if incomplete:
                 return {'status':'needs_confirmation', 'reason':'历史业务义务尚无本轮已核绑定。'}
         return None
 
