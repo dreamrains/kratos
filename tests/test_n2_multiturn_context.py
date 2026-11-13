@@ -403,7 +403,8 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
     assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     audit, = [r for r in requests[offset:] if r['purpose'] == 'publication_review']
-    delivery, = json.loads(audit['messages'][-1]['content'])['historical_delivery']
+    view = json.loads(audit['messages'][-1]['content'])
+    delivery, = view['historical_delivery']
     links = [row['answer_ref'] for row in answer['render_trace'] if row['kind'] == 'continuation']
     (tmp_path / 'confirmed-readback.json').write_text(json.dumps({
         'card': card, 'requests': requests, 'expected': sum_ref, 'answer': answer},
@@ -412,7 +413,15 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
     assert len([r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'
                 and r['arguments'].get('sum_columns')]) == 1
     assert delivery['answer_id'] == sum_ref['answer_id'] != count_ref['answer_id']
+    claim_slots = {view['products'][slot]['source'] for slot in delivery['products']
+                   if view['products'][slot]['kind'] == 'claim'}
+    assert [c['value'] for c in view['claims'] if c['id'] in claim_slots] == [180]
     assert links == [sum_ref]
+
+    from data_agent.agent.publication.runtime import resumed_answer
+    assert resumed_answer(loop, card['confirmation_id']) == {
+        'body': answer['body'], 'reply_id': loop.messages[-1]['reply_id'],
+    }
 
 
 @pytest.mark.parametrize('binding_changed', [False, True], ids=['still-current', 'changed-business-binding'])
@@ -477,7 +486,8 @@ def test_historical_card_public_projection_checks_original_and_binding(engine, b
     assert len(requests) == before
 
 
-def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(engine, tmp_path):
+def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(engine, tmp_path, monkeypatch):
+    from data_agent.agent.publication import runtime
     from tests.test_native_business_contracts import seed
 
     loop, _ = engine
@@ -488,13 +498,23 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     state = loop.context.analysis_state
     original, = state.accepted_answers
     a_root, = [r for r in state.answer_requirements if r.get('request_root')]
-    for i in range(8):
+    for i in range(9):
         question = f'独立概念问答 {i}，什么是右偏分布？'
         run(loop, ReturnAuthor(question, [], 'none',
             [{'purpose': 'knowledge', 'text': '右偏分布的右尾较长。'}]), requests, streaming=True)
+    unrelated = state.accepted_answers[1]['answer_id']
+    opened = set()
+    real_read = runtime.read_answer
+
+    def observed_read(session_id, ref):
+        opened.add(ref['answer_id'])
+        return real_read(session_id, ref)
+
+    monkeypatch.setattr(runtime, 'read_answer', observed_read)
     offset = len(requests)
     run(loop, ReturnAuthor(C, [('continue_analysis', {}), SUM],
         ('continue_analysis', 'describe_dataset'), []), requests, streaming=True)
+    assert original['answer_id'] in opened and unrelated not in opened
     new_requests = requests[offset:]
     authorization, = [r for r in new_requests if r['purpose'] == 'execution_authorization']
     document = json.loads(authorization['messages'][-1]['content'])

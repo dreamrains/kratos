@@ -5,7 +5,6 @@ import json
 
 def load_result_reference(reference, *, expected_receipt_id=None):
     from data_agent.tools.file_ops import _safe_path
-    from data_agent.tools._utils import sanitize_filename
     from data_agent.agent.context import get_current_context
 
     path = _safe_path(reference)
@@ -14,32 +13,23 @@ def load_result_reference(reference, *, expected_receipt_id=None):
     if state is None or path.parent.name != "tool_outputs":
         raise ValueError("Expected a current-session tool output with a successful receipt")
     payload = json.loads(path.read_text(encoding="utf-8"))
-    digest = "sha256:" + hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
-    normalised_reference = str(reference).replace("\\", "/")
-    def matches_receipt_path(receipt):
-        receipt_reference = str(
-            (receipt.get("detail_ref") or {}).get("path") or ""
-        ).replace("\\", "/")
-        if receipt_reference:
-            return normalised_reference == receipt_reference
-        return False
-
-    matches = [
-        receipt
-        for receipt in state.tool_receipts
-        if receipt.get("structured_result_sha256") == digest
-        and matches_receipt_path(receipt)
-    ]
+    normalized = str(reference).replace("\\", "/")
+    digest = structured_result_digest(payload)
+    matches = [r for r in state.tool_receipts if r.get("structured_result_sha256") == digest
+               and str((r.get("detail_ref") or {}).get("path") or "").replace("\\", "/") == normalized
+               and (expected_receipt_id is None or r.get("id") == expected_receipt_id)]
     if not matches:
         raise ValueError("Result file does not match its successful tool receipt")
-    if expected_receipt_id is not None:
-        matches = [
-            receipt for receipt in matches
-            if str(receipt.get("id") or "") == str(expected_receipt_id)
-        ]
-        if not matches:
-            raise ValueError("Result file does not match the selected successful tool receipt")
-    receipt = matches[-1]
+    return payload, verify_result_binding(context, matches[-1], payload, reference, digest)
+
+
+def structured_result_digest(payload):
+    return "sha256:" + hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+
+
+def verify_result_binding(context, receipt, payload, reference, digest):
+    if receipt.get("structured_result_sha256") != digest:
+        raise ValueError("Result file does not match its successful tool receipt")
     identities = receipt.get("data_identities", {})
     for name, identity in identities.items():
         # Comparing an existing host receipt does not expose raw data. A
@@ -72,7 +62,7 @@ def load_result_reference(reference, *, expected_receipt_id=None):
         from data_agent.tools.mcp_tools import _verify_mcp_catalog_binding
         _verify_mcp_catalog_binding(context,receipt,payload)
     elif mcp_binding is not None:raise ValueError("Only list_mcp_servers can bind MCP catalogue metadata")
-    return payload, {**({"mcp_binding":mcp_binding} if mcp_binding is not None else {}),**({"skills_binding":skills_binding} if skills_binding is not None else {}),**({"file_binding":file_binding} if file_binding is not None else {}),**({"catalog_binding":catalog} if catalog is not None else {}),"receipt_id": receipt["id"], "result_ref": reference,
+    return {**({"mcp_binding":mcp_binding} if mcp_binding is not None else {}),**({"skills_binding":skills_binding} if skills_binding is not None else {}),**({"file_binding":file_binding} if file_binding is not None else {}),**({"catalog_binding":catalog} if catalog is not None else {}),"receipt_id": receipt["id"], "result_ref": reference,
                      "result_sha256": digest, "data_identities": identities}
 
 def load_chart_result_reference(reference, *, dataset=""):

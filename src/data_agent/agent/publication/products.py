@@ -9,7 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from .contracts import ContractError, digest, encode
+from .contracts import ContractError, accepted_render_rows, digest, encode
 
 CONTRACT = "receipt_products.v2"
 SEALABLE_TOOLS = frozenset({"describe_dataset", "compare_periods"})
@@ -95,7 +95,6 @@ def read_products(state, receipt):
     """Check original bytes, ownership, current source and verifier; never execute."""
     from data_agent.config import get_config
     from data_agent.session.workspace import persisted_receipt_identity_matches
-    ref = receipt.get("product_ref")
     if sum(r.get("id") == receipt.get("id") for r in state.tool_receipts) != 1:
         raise ContractError("product_receipt_identity", "当前产品必须属于唯一原工具回执。")
     from .native import resolve_native_products
@@ -145,15 +144,25 @@ def read_products(state, receipt):
                         or not context.workspace._receipt_identity_matches(name, identity)):
                     raise ContractError('product_source_stale', '原计算来源版本或原件不可核，不能冷读为当前产品。')
             return read_products(context.analysis_state, receipt)
-    if not ref:
-        return resolve_native_products(session_id=state.session_id,receipt_id=receipt['id'],result_paths=())
-    # Reuse arithmetic, never the original plan, path, permission or source
-    # decision. Reopen those exact originals on every current use.
     from .facts import load_receipt_result
-    _, actual_receipt, _, _ = load_receipt_result(session_id=state.session_id, receipt_id=receipt['id'])
+    return _read_current_products(receipt, load_receipt_result(session_id=state.session_id, receipt_id=receipt['id']))
+
+
+def _read_current_products(receipt, original):
+    from data_agent.config import get_config
+    from data_agent.session.workspace import persisted_receipt_identity_matches
+    from .native import _native_products
+
+    current, actual_receipt, _, _ = original
+    state = current.analysis_state
     if actual_receipt != receipt:
         raise ContractError('product_receipt_identity', 'Current receipt owner changed.')
+    ref = receipt.get('product_ref')
+    if not ref:
+        return _native_products(*original)
     root = (get_config().sessions_resolved / state.session_id).resolve()
+    if not (root / receipt['detail_ref']['path']).resolve().is_relative_to(root):
+        raise ContractError('product_result_original', '原计算结果不属于当前会话。')
     path = (root / ref["path"]).resolve()
     if not path.is_relative_to(root / "tool_outputs") or not path.is_file() or path.stat().st_size > 8_000_000:
         raise ContractError("product_original", "当前产品原回执文件不可核。")
@@ -161,18 +170,15 @@ def read_products(state, receipt):
     if "sha256:" + hashlib.sha256(raw).hexdigest() != ref["sha256"]:
         raise ContractError("product_digest", "当前产品原回执摘要不一致。")
     sealed = json.loads(raw)
-    original = {k: v for k, v in receipt.items() if k != "product_ref"}
+    sealed_receipt = {k: v for k, v in receipt.items() if k != "product_ref"}
     if (sealed.get("schema") != CONTRACT or sealed.get("session_id") != state.session_id
-            or sealed.get("receipt") != original):
+            or sealed.get("receipt") != sealed_receipt):
         raise ContractError("product_contract", "原回执、归属或核验合同变化。")
     if sealed.get('implementation') != _implementation():
         # An old seal no longer reuses verification. Rebuild from its original
         # receipt with today's verifier and source/permission fences; never run
         # a tool or trust the sealed payload's historical admission decision.
-        return resolve_native_products(session_id=state.session_id,receipt_id=receipt['id'],result_paths=())
-    from .facts import artifact_identity_matches
-    if not artifact_identity_matches(state.session_id, {"session_id": state.session_id, **receipt["detail_ref"]}):
-        raise ContractError("product_result_original", "原计算结果字节不可核。")
+        return _native_products(*original)
     if not receipt.get("data_identities") or any(not persisted_receipt_identity_matches(state.session_id, n, identity)
                                                 for n, identity in receipt["data_identities"].items()):
         raise ContractError("product_source_stale", "原计算来源版本或权限已变化。")
@@ -212,8 +218,7 @@ def current_results(state, *, current_request=None, accepted_answers=None):
     completed_receipts = set()
     receipt_owners = {r['id']:r.get('request_requirement_id') for r in state.tool_receipts}
     for answer in accepted_answers:
-        accepted_claims.update(t["ref"] for t in answer["render_trace"]
-                               if t.get("kind") == "claim" and t.get("disposition") == "accepted")
+        accepted_claims.update(t['ref'] for t in accepted_render_rows(answer, {'claim'}))
         answered = {o['requirement_id'] for o in answer['requirement_outcomes'] if o['status']=='answered'}
         completed_roots = {req['id'] for req in answer['source_snapshot']['requirements']
                            if req.get('request_root') and req['id'] in answered}

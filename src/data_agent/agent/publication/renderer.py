@@ -926,6 +926,14 @@ class Renderer:
         value = "\n\n".join(pieces)
         self._append_claim_group(value,pending)
 
+    def add_product(self, kind, product, *, context, part_id, requirement_ids):
+        ref = product['id']
+        if kind == 'claim':
+            self.add_claim(product, context=context, part_id=part_id, ref=ref, requirement_ids=requirement_ids)
+        else:
+            value = artifact_text(product) if kind == 'artifact' else effect_text(product)
+            self.add(value, part_id=part_id, kind=kind, ref=ref, requirement_ids=requirement_ids)
+
     def _append_claim_group(self,value,pending):
         start = self._length + (2 if self._pieces else 0)
         end = start + len(value)
@@ -968,9 +976,8 @@ def candidate_text(context, claims):
     emitted=set()
     def product(kind,ref,pid,rids=()):
         if (kind,ref) in emitted or (kind,ref) not in selected:return
-        emitted.add((kind,ref));p=maps[kind][ref]
-        if kind=='claim':renderer.add_claim(p,context=claims,part_id=pid,ref=ref,requirement_ids=rids)
-        else:renderer.add(artifact_text(p) if kind=='artifact' else effect_text(p),part_id=pid,kind=kind,ref=ref,requirement_ids=rids)
+        emitted.add((kind, ref))
+        renderer.add_product(kind, maps[kind][ref], context=claims, part_id=pid, requirement_ids=rids)
     for node in context.get('nodes',()):
         if 'error' in node:continue
         if node['kind'] in maps:product(node['kind'],node['ref'],node['part_id'],node['requirement_ids'])

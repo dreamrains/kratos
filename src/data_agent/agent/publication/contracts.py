@@ -1159,6 +1159,14 @@ def claim_is_result_product(claim, requirement=None):
     return True
 
 
+def accepted_render_rows(answer, kinds=None, *, visible=False):
+    """Read the producer's accepted trace in saved order."""
+    return (row for row in answer.get('render_trace', ())
+            if row.get('disposition') == 'accepted'
+            and (kinds is None or row.get('kind') in kinds)
+            and (not visible or row.get('rendered_text')))
+
+
 def continuation_requirement_identity(requirement):
     """Original duty identity, separate from offered execution candidates."""
     keys = ('id', 'text', 'source_turn', 'source_request', 'withdrawn', 'request_root',

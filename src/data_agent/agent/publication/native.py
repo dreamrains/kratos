@@ -704,8 +704,8 @@ def resolve_operation_effect(*,session_id,receipt_id):
         target=result.get("dataset");identity=binding["data_identities"].get(target)
         sources=before.get("source_data_identities",{});names=operation_sources(action,args)
         if action=="transform_data":_validate_transform_result(receipt,result,binding)
-        if action=="top_n":_validate_top_n_result(context,receipt,result)
-        if action=="synthesize_time_series":_validate_time_synthesis_result(context,receipt,result)
+        if action in {"top_n", "synthesize_time_series"}:
+            _validate_workspace_result(context, receipt, result)
         source_matches=(result.get("source_datasets")==names if action=="synthesize_time_series" else result.get("source_dataset")==args["name"])
         if not identity or target in before.get("existing_objects",[]) or not source_matches or not sources or set(sources)!=set(names) or identity.get("parent_version_ids")!=[sources.get(n,{}).get("version_id") for n in names] or any(binding["data_identities"].get(n)!=i for n,i in sources.items()):
             raise ContractError("operation_parent","实际新对象与执行前来源/父版本不一致。")
@@ -954,7 +954,11 @@ def _claim(receipt,binding,path,value,label,unit=None,scope="",limitations=(),de
 
 def resolve_native_products(*,session_id,receipt_id,result_paths=()):
     """Resolve the receipt's verified facts and gaps independently."""
-    context,receipt,result,binding=load_receipt_result(session_id=session_id,receipt_id=receipt_id)
+    return _native_products(*load_receipt_result(session_id=session_id, receipt_id=receipt_id), result_paths=result_paths)
+
+
+def _native_products(context, receipt, result, binding, *, result_paths=()):
+    session_id, receipt_id = context.session_id, receipt['id']
     if receipt["tool_name"] in DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
     binding=dict(binding,session_id=session_id)
     if not isinstance(result,dict): raise ContractError("native_shape", "原生结果不是结构化对象。")
@@ -1210,24 +1214,8 @@ def resolve_native_products(*,session_id,receipt_id,result_paths=()):
             _validate_did_result(receipt,result)
         if receipt["tool_name"]=="correlation_analysis":
             _validate_correlation_result(receipt,result)
-        if receipt["tool_name"]=="forecast":
-            _validate_forecast_result(context,receipt,result)
-        if receipt["tool_name"]=="analyze_time_series":
-            _validate_time_series_result(context,receipt,result)
-        if receipt["tool_name"]=="synthesize_time_series":
-            _validate_time_synthesis_result(context,receipt,result)
-        if receipt["tool_name"]=="attribution_analysis":
-            _validate_factor_result(context,receipt,result)
-        if receipt["tool_name"]=="contribute_decomposition":
-            _validate_contribution_result(context,receipt,result)
-        if receipt["tool_name"]=="top_n":
-            _validate_top_n_result(context,receipt,result)
-        if receipt["tool_name"]=="segmentation_analysis":
-            _validate_segmentation_result(context,receipt,result)
-        if receipt["tool_name"]=="cohort_analysis":
-            _validate_cohort_result(context,receipt,result)
-        if receipt["tool_name"]=="funnel_analysis":
-            _validate_funnel_result(context,receipt,result)
+        if receipt["tool_name"] in _EXACT_WORKSPACE_RESULTS:
+            _validate_workspace_result(context, receipt, result)
         if receipt["tool_name"]=="distribution_analysis":
             _validate_distribution_result(context,receipt,result)
             selected=[key for key in result if key!="_suggested_next"]
@@ -1958,58 +1946,27 @@ def _validate_did_result(receipt,result):
             reject("DID独立四格近似的区间或p值与原测量不一致。")
 
 
-def _validate_forecast_result(context,receipt,result):
-    actual=context.workspace._publication_forecast_result(receipt["arguments"])
-    if actual is None or result!=actual:
-        raise ContractError("result_contract_mismatch","预测时间戳、点值、留出误差、残差启发带、真实筛样或参数与原来源不一致。")
+_EXACT_WORKSPACE_RESULTS = {
+    "forecast": ("_publication_forecast_result", "预测时间戳、点值、留出误差、残差启发带、真实筛样或参数与原来源不一致。"),
+    "analyze_time_series": ("_publication_time_series_result", "时间序列原统计、逐记录趋势、完整窗口、自相关候选或有效范围与实际来源不一致。"),
+    "synthesize_time_series": ("_publication_time_synthesis_result", "多来源日聚合原值、有限范围、参数、来源身份或实际派生对象与原回执不一致。"),
+    "attribution_analysis": ("_publication_factor_result", "因素系数、HC3/Holm 推断、VIF、真实筛样或单位/时间范围与原来源不一致。"),
+    "contribute_decomposition": ("_publication_contribution_result", "贡献分解的原算法、均值/条数、窗口、百分比分母或排除范围与真实来源不一致。"),
+    "top_n": ("_publication_top_n_result", "TopN 原值、排序范围、参数或真实派生对象与来源不一致。"),
+    "segmentation_analysis": ("_publication_segmentation_result", "分群实际簇数、原特征/算法参数、样本描述或缺失排除范围与真实来源不一致。"),
+    "cohort_analysis": ("_publication_cohort_result", "留存月份轴、原参数、去重人数/比例或观测排除范围与真实来源不一致。"),
+    "funnel_analysis": ("_publication_funnel_result", "漏斗路径、总体/分组、计数/比例与原派发和实际范围不一致。"),
+}
 
 
-def _validate_time_synthesis_result(context,receipt,result):
-    actual=context.workspace._publication_time_synthesis_result(receipt["arguments"])
-    if actual is None or actual!=result:
-        raise ContractError("result_contract_mismatch","多来源日聚合原值、有限范围、参数、来源身份或实际派生对象与原回执不一致。")
-
-
-def _validate_time_series_result(context,receipt,result):
-    actual=context.workspace._publication_time_series_result(receipt["arguments"])
-    if actual is None or result!=actual:
-        raise ContractError("result_contract_mismatch","时间序列原统计、逐记录趋势、完整窗口、自相关候选或有效范围与实际来源不一致。")
-
-
-def _validate_factor_result(context,receipt,result):
-    actual=context.workspace._publication_factor_result(receipt["arguments"])
-    if actual is None or result!=actual:
-        raise ContractError("result_contract_mismatch","因素系数、HC3/Holm 推断、VIF、真实筛样或单位/时间范围与原来源不一致。")
-
-
-def _validate_contribution_result(context,receipt,result):
-    actual=context.workspace._publication_contribution_result(receipt["arguments"])
-    if actual is None or result!=actual:
-        raise ContractError("result_contract_mismatch","贡献分解的原算法、均值/条数、窗口、百分比分母或排除范围与真实来源不一致。")
-
-
-def _validate_top_n_result(context,receipt,result):
-    actual=context.workspace._publication_top_n_result(receipt["arguments"])
-    if actual is None or result!=actual:
-        raise ContractError("result_contract_mismatch","TopN 原值、排序范围、参数或真实派生对象与来源不一致。")
-
-
-def _validate_segmentation_result(context,receipt,result):
-    actual=context.workspace._publication_segmentation_result(receipt["arguments"])
-    if actual is None or result!=actual:
-        raise ContractError("result_contract_mismatch","分群实际簇数、原特征/算法参数、样本描述或缺失排除范围与真实来源不一致。")
-
-
-def _validate_cohort_result(context,receipt,result):
-    actual=context.workspace._publication_cohort_result(receipt["arguments"])
-    if actual is None or "error" in actual or result!=actual:
-        raise ContractError("result_contract_mismatch","留存月份轴、原参数、去重人数/比例或观测排除范围与真实来源不一致。")
-
-
-def _validate_funnel_result(context,receipt,result):
-    actual=context.workspace._publication_funnel_result(receipt["arguments"])
-    if actual is None or {k:v for k,v in result.items() if k!="_suggested_next"}!=actual:
-        raise ContractError("result_contract_mismatch","漏斗路径、总体/分组、计数/比例与原派发和实际范围不一致。")
+def _validate_workspace_result(context, receipt, result):
+    tool = receipt["tool_name"]
+    owner, reason = _EXACT_WORKSPACE_RESULTS[tool]
+    actual = getattr(context.workspace, owner)(receipt["arguments"])
+    if tool == "funnel_analysis":
+        result = {key: value for key, value in result.items() if key != "_suggested_next"}
+    if actual is None or result != actual or (tool == "cohort_analysis" and "error" in actual):
+        raise ContractError("result_contract_mismatch", reason)
 
 
 def _validate_distribution_result(context,receipt,result):
@@ -2607,9 +2564,8 @@ def hypothesis_role_action_current(state, answer, requirement, trace):
         return False
 
 
-def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records):
+def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records, measurements=None):
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.hypotheses import receipt_verified_hypothesis_measurements, receipt_verified_descriptive_directions, update_hypotheses_from_evidence
     ctx=get_current_context()
     if ctx is None or ctx.session_id!=session_id or ctx.analysis_state is None:
         raise ContractError("hypothesis_session", "假设没有当前执行上下文。")
@@ -2680,7 +2636,8 @@ def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records):
         if hypothesis_set['dataset'] not in receipt.get('data_identities', {}):
             continue
         try:
-            measured.extend(resolve_native_products(session_id=session_id, receipt_id=receipt['id'])[0])
+            measured.extend(measurements.get(receipt['id'], ()) if measurements is not None
+                            else resolve_native_products(session_id=session_id, receipt_id=receipt['id'])[0])
         except (ValueError, OSError, KeyError, TypeError):
             continue
     refs = list(dict.fromkeys(c['id'] for c in measured))

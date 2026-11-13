@@ -60,8 +60,8 @@ def current_baseline_metadata_owner(context=None):
     """
     from data_agent.agent.context import get_current_context
     from data_agent.session.history import load_canonical_history
-    from data_agent.session.public_messages import public_messages
-    from .runtime import _selected_rewrite_basis, read_answer
+    from data_agent.session.public_messages import _expanded_public_history
+    from .runtime import _selected_rewrite_basis
     from .requirements import _source
     from types import SimpleNamespace
     ctx = context or get_current_context()
@@ -76,11 +76,11 @@ def current_baseline_metadata_owner(context=None):
     if root is None or not root.get('source_answer_id'):
         return None
     proxy = SimpleNamespace(session_id=ctx.session_id, context=ctx)
-    ref = _selected_rewrite_basis(proxy, history, state.answer_requirements)
-    if ref is None:
+    selection = _selected_rewrite_basis(proxy, history, state.answer_requirements)
+    if selection is None:
         return None
-    answer = read_answer(ctx.session_id, ref)
-    owners = [m for m in public_messages(list(history.messages), ctx.session_id)
+    ref, answer = selection
+    owners = [m for m in _expanded_public_history(list(history.messages), ctx.session_id)
               if m.get('answer_ref') == ref]
     if len(owners) != 1 or owners[0].get('content') != answer['body']:
         raise ContractError('answer_baseline', '本次已选原答案没有唯一规范正文归属。')
@@ -113,11 +113,10 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref):
     """Associate only this selected historical source; never grant raw access."""
     import asyncio
     import threading
-    from .runtime import _baseline_expected_views
     frame.validate(loop)
-    manifest, _ = _baseline_expected_views(loop, answer_ref)
     import json
-    if manifest != json.loads(frame.products_json).get('baseline_views', {}).get(baseline['answer_id']):
+    pinned = json.loads(frame.products_json).get('baseline_views', {}).get(baseline['answer_id'])
+    if not pinned or pinned['answer_ref'] != answer_ref:
         raise ContractError('stale_answer_baseline', '选择的原答案期望与冻结原件不一致。')
     state = loop.context.analysis_state
     roots = [r for r in state.answer_requirements if r['id'] in baseline['source_requirement_ids']
@@ -580,7 +579,7 @@ class RequestFrame:
 
     def answer_baseline(self, loop, answer_slot, *, with_products=False):
         import json
-        from .runtime import answer_baselines, _baseline_expected_views, _baseline_product_views, _archive_product_failure
+        from .runtime import answer_baselines, _baseline_product_views, _archive_product_failure, read_answer
         offered = json.loads(self.view_json).get('reusable_answers', [])
         if len({b['answer_id'] for b in offered}) != len(offered):
             raise ContractError('answer_baseline','实际提供的原接受答案身份重复。')
@@ -592,19 +591,24 @@ class RequestFrame:
         pinned = json.loads(self.products_json).get('baseline_views', {}).get(baseline['answer_id'])
         try:
             from .continuation_view import answer_summary
-            exact = [row for row in answer_baselines(loop, answer_id=baseline['answer_id'])
+            if pinned is None:
+                raise ContractError('stale_answer_baseline', '本次原答案没有冻结原件。')
+            ref = pinned['answer_ref']
+            original = read_answer(loop.session_id, ref)
+
+            def selected(ref_to_read):
+                if ref_to_read != ref:
+                    raise ContractError('stale_answer_baseline', '规范原答登记与本次冻结原件不一致。')
+                return original
+
+            exact = [row for row in answer_baselines(loop, answer_id=baseline['answer_id'], read=selected)
                      if answer_summary(row) == baseline]
-            if len(exact) != 1 or pinned is None:
+            if len(exact) != 1:
                 raise ContractError('stale_answer_baseline', '本次原答案身份摘要与完整原对象不一致。')
             baseline = exact[0]
-            manifest, products = _baseline_expected_views(loop, pinned['answer_ref'])
-            if manifest != pinned:
-                raise ContractError('stale_answer_baseline', '准确原答案视图与本次冻结引用不一致。')
             if with_products:
-                with selected_baseline_metadata(loop, self, baseline, pinned['answer_ref']):
-                    manifest, products = _baseline_product_views(loop, pinned['answer_ref'])
-                    if manifest != pinned:
-                        raise ContractError('stale_answer_baseline', '选择后fresh视图与原期望不一致。')
+                with selected_baseline_metadata(loop, self, baseline, ref):
+                    _, products = _baseline_product_views(loop, ref, read=selected)
         except (ValueError, OSError, KeyError, TypeError) as cause:
             exc = (cause if isinstance(cause, ContractError) and cause.code == 'stale_answer_baseline'
                    else ContractError('stale_answer_baseline', '准确原答案原件或完整视图不能重新核定。'))

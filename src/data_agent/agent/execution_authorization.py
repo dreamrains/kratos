@@ -358,14 +358,10 @@ def _create_execution_authorization_owner():
         """Use the same original spans to rank and to show literal references."""
         import re
         from .request_language import (HISTORICAL_DEMONSTRATIVE, QUOTED_HISTORY_NAME, has_affirmative_keyword,
-                                       history_action, history_operand, literal_business_title)
+                                       history_action, history_operand, literal_business_title, reference_terms)
 
-        def fragments(text):
-            return {word[i:i + 4] for word in re.findall(r'\w{4,}', text.casefold())
-                    for i in range(len(word) - 3)}
-
-        wanted = fragments(current)
-        hits = {rid: wanted.intersection(fragments(text)) for rid, text in originals.items()}
+        wanted = reference_terms(current)
+        hits = {rid: wanted.intersection(reference_terms(text)) for rid, text in originals.items()}
         owners_by_fragment = {}
         for rid, matches in hits.items():
             for match in matches:

@@ -6,7 +6,7 @@ of the existing canonical answer; delivery evidence lives on original messages.
 from copy import deepcopy
 import json
 
-from .contracts import ContractError, digest, encode, public_claim_target
+from .contracts import ContractError, accepted_render_rows, digest, encode, public_claim_target
 
 MODE = 'accepted_answer'
 PAGE = 'accepted_answer_source_page.v1'
@@ -22,9 +22,8 @@ def build_view(answer, scope):
     rendered = set()
     quantities = set()
     parts = []
-    for trace in answer['render_trace']:
-        if trace['disposition'] != 'accepted' or not trace.get('rendered_text'):
-            continue
+    traces = list(accepted_render_rows(answer, visible=True))
+    for trace in traces:
         if trace['kind'] == 'claim':
             rendered.add(trace['ref'])
         bindings = trace.get('host_bindings', [])
@@ -45,9 +44,7 @@ def build_view(answer, scope):
             'claims': [{k: public_claim_target(c[k]) if k == 'target' else deepcopy(c[k])
                         for k in ('id', 'label', 'value', 'unit', 'scope', 'target', 'limitations')}
                        for cid, c in claims.items() if cid in ids],
-            'products': [{'kind': t['kind'], 'ref': t['ref']} for t in answer['render_trace']
-                         if t['disposition'] == 'accepted' and t.get('rendered_text')
-                         and t['kind'] in {'claim', 'artifact', 'effect'}]}
+            'products': [{'kind': t['kind'], 'ref': t['ref']} for t in traces if t['kind'] in {'claim', 'artifact', 'effect'}]}
     return view, catalog
 
 
@@ -118,8 +115,7 @@ def inherited_source_read(loop, frame, root, arguments):
     if arguments.get('path') == refs[0]['path']:
         return checksum == refs[0]['sha256'].removeprefix('sha256:')
     original = read_answer(loop.session_id, refs[0])
-    rendered = {row['ref'] for row in original['render_trace'] if row['kind'] == 'claim'
-                and row['disposition'] == 'accepted' and owner in row['requirement_ids']}
+    rendered = {row['ref'] for row in accepted_render_rows(original, {'claim'}) if owner in row['requirement_ids']}
     receipt_ids = {proof['receipt_id'] for claim in original['source_snapshot']['claims'] if claim['id'] in rendered
                    for proof in claim['basis_refs']}
     return any(r['id'] in receipt_ids and r.get('detail_ref', {}).get('path') == arguments.get('path')

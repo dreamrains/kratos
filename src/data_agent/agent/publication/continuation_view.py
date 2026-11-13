@@ -129,33 +129,28 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     if not receipts and not whole_comparison:
         return
     from .runtime import snapshot_for_turn
-    snapshot, baselines = snapshot_for_turn(loop, with_baselines=True)
+    snapshot = snapshot_for_turn(loop)
     host = snapshot.as_dict()
-    current = {}
-    for claim in host['claims']:
-        if claim.get('target', {}).get('completion_gap'):
+    current = {claim['id'] for claim in host['claims']
+               if not claim.get('target', {}).get('completion_gap')
+               and (any(proof['receipt_id'] in receipts for proof in claim['basis_refs'])
+                    or whole_comparison and _covers_whole_comparison(
+                        claim, host['claims'], owner_receipts, expected, parameters))}
+    for req in host['requirements']:
+        rid = req['id']
+        if rid not in members:
             continue
-        if any(proof['receipt_id'] in receipts for proof in claim['basis_refs']):
-            current[claim['id']] = claim
-        elif whole_comparison and _covers_whole_comparison(claim, host['claims'], owner_receipts, expected, parameters):
-            current[claim['id']] = claim
-    completed = {r['id']: r['inherited_answer']['answer_ref']['answer_id'] for r in host['requirements']
-                 if r.get('inherited_answer')}
-    partial = {r['id']: r['prior_delivery'] for r in host['requirements'] if r.get('prior_delivery')}
-    for baseline in baselines:
-        answer_id = baseline['answer_id']
-        for row in baseline['published_products']:
-            claim = current.get(row['ref']) if row['kind'] == 'claim' else None
-            if claim is None or row.get('product_sha256') != digest(encode(claim)):
-                continue
-            for rid in sorted(members.intersection(row.get('requirement_ids', ()))):
-                carried = partial.get(rid, {})
-                if (completed.get(rid) == answer_id or carried.get('answer_id') == answer_id
-                        and row['ref'] in carried['products']['claim']):
-                    raise ContractError('calculation_already_delivered',
-                        '相同来源、版本及参数的计算已交付在本次可读取的原答。请保留旧结果，只继续真正未决的义务。',
-                        path=['prior_delivery', answer_id, rid, row['ref']],
-                        fault_scope='call', recoverability='correct_proposal')
+        inherited = req.get('inherited_answer', {})
+        prior = req.get('prior_delivery', {})
+        refs = {row['ref'] for row in inherited.get('support', ())
+                if row['kind'] == 'claim' and row.get('rendered_sha256')}
+        refs.update(prior.get('products', {}).get('claim', ()))
+        if matches := current & refs:
+            answer_id = inherited['answer_ref']['answer_id'] if inherited else prior['answer_id']
+            raise ContractError('calculation_already_delivered',
+                '相同来源、版本及参数的计算已交付在本次可读取的原答。请保留旧结果，只继续真正未决的义务。',
+                path=['prior_delivery', answer_id, rid, min(matches)],
+                fault_scope='call', recoverability='correct_proposal')
 
 
 def repeated_calculation_readback(messages):
@@ -211,18 +206,10 @@ def answer_summary(baseline):
 
 
 def completed_requirement_ids(host, request_id, baselines):
-    current = {r['id']: r for r in host['requirements'] if not r['withdrawn']}
-    completed = set()
-    for baseline in baselines:
-        old = {r['id']: r for r in baseline['requirements']}
-        completed.update(o['requirement_id'] for o in baseline['requirement_outcomes']
-            if o['status'] == 'answered' and o['requirement_id'] in old
-            and o['requirement_id'] in current
-            and current[o['requirement_id']].get('inherited_answer', {}).get('answer_ref', {}).get('answer_id') == baseline['answer_id']
-            and current[o['requirement_id']]['source_turn'] != request_id
-            and continuation_requirement_identity(old[o['requirement_id']]) ==
-                continuation_requirement_identity(current[o['requirement_id']]))
-    return completed
+    original_ids = {row['answer_id'] for row in baselines}
+    return {r['id'] for r in host['requirements']
+            if not r['withdrawn'] and r['source_turn'] != request_id
+            and r.get('inherited_answer', {}).get('answer_ref', {}).get('answer_id') in original_ids}
 
 
 def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()):

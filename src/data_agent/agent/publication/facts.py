@@ -10,7 +10,7 @@ import hashlib
 from data_agent.agent.context import get_current_context
 from data_agent.config import get_config
 from data_agent.tools.file_ops import _safe_path
-from data_agent.tools.result_reference import load_result_reference
+from data_agent.tools.result_reference import structured_result_digest, verify_result_binding
 
 from .contracts import ContractError, encode, text
 
@@ -164,10 +164,12 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
 
 def load_receipt_result(*, session_id, receipt_id, operation=False):
     """Default original fresh reader, including all original current checks."""
-    context, receipt, _, _, _ = _load_receipt_result_originals(
+    context, receipt, _, raw, _ = _load_receipt_result_originals(
         session_id=session_id, receipt_id=receipt_id, operation=operation)
     detail = receipt['detail_ref']
-    payload,binding = load_result_reference(detail["path"],expected_receipt_id=receipt_id)
+    import json
+    payload = json.loads(raw)
+    binding = verify_result_binding(context, receipt, payload, detail["path"], structured_result_digest(payload))
     if isinstance(payload,dict) and (payload.get("error_type") or isinstance(payload.get("error"),str) and payload["error"]):
         raise ContractError("failed_result", "失败工具结果不能形成已核事实。")
     return context, receipt, payload, binding
@@ -199,7 +201,7 @@ def load_filter_historical_basis(claim, receipt_id):
     payload = json.loads(raw)
     if isinstance(payload,dict) and (payload.get("error_type") or isinstance(payload.get("error"),str) and payload["error"]):
         raise ContractError("failed_result", "失败工具结果不能形成已核事实。")
-    result_sha = 'sha256:' + hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')).hexdigest()
+    result_sha = structured_result_digest(payload)
     if result_sha != receipt.get('structured_result_sha256') or result_sha != proof['producer_result_sha256']:
         raise ContractError('filter_historical_basis', '历史筛选结构化原件摘要与原回执不一致。')
     identities = receipt['data_identities']

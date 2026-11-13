@@ -61,11 +61,16 @@ def test_old_seal_rebuilds_original_proof_without_reexecuting_tool(engine,monkey
     with use_agent_context(loop.context):
         expected=products.read_products(state,receipt)
         monkeypatch.setattr(products,'_implementation',lambda:'different-verifier')
-        original=native.resolve_native_products;rebuilt=[]
-        def verify(**kw):rebuilt.append(kw);return original(**kw)
-        monkeypatch.setattr(native,'resolve_native_products',verify)
-        assert products.read_products(state,receipt)==expected
-    assert rebuilt and state.tool_receipts==before
+        original = native._native_products
+        rebuilt = []
+
+        def verify(context, actual, result, binding):
+            rebuilt.append(actual['id'])
+            return original(context, actual, result, binding)
+
+        monkeypatch.setattr(native, '_native_products', verify)
+        assert products.read_products(state, receipt) == expected
+    assert rebuilt == [receipt['id']] and state.tool_receipts == before
 
 
 def test_long_reason_is_preserved_in_actual_saved_answer(engine):

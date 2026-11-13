@@ -7,7 +7,7 @@ from copy import deepcopy
 from .audit import review_parts, source_gap_products, AGGREGATE_KINDS, AUDIT_REQUEST_SCHEMA
 from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, parse_draft, text_unit_spans
 from .deliveries import chart_publication_gap, formal_product_owners, product_admissions
-from .renderer import Renderer, STATUS_LABELS, artifact_text, effect_text
+from .renderer import Renderer, STATUS_LABELS
 
 
 def supported_open_goals(requirements, goal_ids, purpose, *, pure_consultation=False):
@@ -509,7 +509,7 @@ class PublicationService:
         render_context = [c for cid, c in claims.items() if cid in render_context_ids]
         renderer = Renderer()
         renderer.bind_products([c for cid,c in claims.items() if ('claim',cid) in product_owners])
-        published_claims, published_artifacts, published_effects = set(), set(), set()
+        published = {kind: set() for kind in available_products}
         delivered_purposes = {rid:set() for rid in active}
         coverage_gaps = {rid:[] for rid in active}
         reviewed_missing_spans = {rid:[] for rid in active}
@@ -568,25 +568,19 @@ class PublicationService:
                 disposition,reason = "rejected",node["error"]
             elif kind in {'claim','artifact','effect'} and not rids:
                 disposition='not_selected'
-            elif kind == "claim":
-                renderer.add_claim(claims[node["ref"]], context=render_context, part_id=pid, ref=node["ref"], requirement_ids=rids)
-                published_claims.add(node["ref"])
-                continue
-            elif kind == "effect":
-                if node["ref"] not in published_effects:
-                    value=effect_text(effects[node["ref"]]);published_effects.add(node["ref"])
-                else:disposition="duplicate_reference"
-            elif kind == "artifact":
-                if node["ref"] not in published_artifacts:
-                    value = artifact_text(artifacts[node["ref"]])
-                    published_artifacts.add(node["ref"])
-                else:
-                    disposition = "duplicate_reference"
+            elif kind in available_products:
+                ref = node['ref']
+                if kind == 'claim' or ref not in published[kind]:
+                    renderer.add_product(kind, available_products[kind][ref], context=render_context,
+                                         part_id=pid, requirement_ids=rids)
+                    published[kind].add(ref)
+                    continue
+                disposition = "duplicate_reference"
             else:
                 decision = decisions[pid]
                 if decision["disposition"] == "accept":
                     value = node["text"]
-                    published_claims.update(node.get('inline_claim_refs', []))
+                    published['claim'].update(node.get('inline_claim_refs', []))
                     reason = decision['reason']
                     for rid in rids:
                         # Gap guidance explains a missing delivery; it does not
@@ -650,21 +644,14 @@ class PublicationService:
         for trace in renderer.trace:
             if trace.get('inline') and trace['disposition'] == 'accepted':
                 inline_delivered.setdefault(trace['ref'], set()).update(trace['requirement_ids'])
-        for cid,claim in claims.items():
-            rids = product_owners.get(('claim',cid))
-            inline = inline_delivered.get(cid)
-            if rids and (cid not in published_claims or inline and not set(rids) <= inline):
-                renderer.add_claim(claim, context=render_context, part_id="host:"+cid, ref=cid, requirement_ids=rids)
-                published_claims.add(cid)
-        for aid,artifact in artifacts.items():
-            rids = product_owners.get(('artifact',aid))
-            if rids and aid not in published_artifacts:
-                renderer.add(artifact_text(artifact),part_id="host:"+aid,kind="artifact",ref=aid,requirement_ids=rids)
-                published_artifacts.add(aid)
-        for eid,effect in effects.items():
-            rids = product_owners.get(('effect',eid))
-            if rids and eid not in published_effects:
-                renderer.add(effect_text(effect),part_id="host:"+eid,kind="effect",ref=eid,requirement_ids=rids);published_effects.add(eid)
+        for kind, products in available_products.items():
+            for ref, product in products.items():
+                rids = product_owners.get((kind, ref))
+                inline = inline_delivered.get(ref) if kind == 'claim' else None
+                if rids and (ref not in published[kind] or inline and not set(rids) <= inline):
+                    renderer.add_product(kind, product, context=render_context,
+                                         part_id='host:'+ref, requirement_ids=rids)
+                    published[kind].add(ref)
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body
@@ -804,7 +791,7 @@ class PublicationService:
                    "snapshot_digest":self.snapshot.digest,"draft_digest":raw_digest,"source_snapshot":host,
                    "body":renderer.body,"content_sha256":digest(renderer.body),"render_trace":renderer.trace,
                    "requirement_outcomes":outcomes,"audit_status":audit_status,"issues":issues,
-                   "artifact_refs":[artifacts[aid] for aid in sorted(published_artifacts)],
+                   "artifact_refs":[artifacts[aid] for aid in sorted(published['artifact'])],
                    "review_context":{"schema":AUDIT_REQUEST_SCHEMA,"rule_context":deepcopy(self.rule_context)}}
         from .live_review import PROTOCOL
         payload['review_context']['wire_protocol'] = PROTOCOL

@@ -1,5 +1,6 @@
 """Workbench projection of exact accepted answers and explicit gaps."""
 from data_agent.agent.publication.runtime import read_answer, _claim_current_identities
+from data_agent.agent.publication.contracts import accepted_render_rows
 from data_agent.agent.publication.renderer import claim_text, STATUS_LABELS
 
 
@@ -17,12 +18,11 @@ def _reviewed_guidance(answer, requirement, current_claim_ids, sources_current, 
     result = []
     if not sources_current:
         return result
-    for trace in answer["render_trace"]:
+    for trace in accepted_render_rows(answer, {'text'}, visible=True):
         value = trace.get("rendered_text")
         start, end = trace.get("start"), trace.get("end")
         refs = trace.get("claim_refs")
-        if (trace.get("kind") != "text" or trace.get("disposition") != "accepted"
-                or trace.get("semantic_reviewed") is not True
+        if (trace.get("semantic_reviewed") is not True
                 or trace.get("purpose") not in {"limitation", "conditional_action"}
                 or requirement["id"] not in trace.get("requirement_ids", [])
                 or not isinstance(value, str) or not value
@@ -146,9 +146,8 @@ def build_workbench_view(state, *, current_request=None):
             accepted_answers.append(answer)
             host = answer["source_snapshot"]
             accepted = {}
-            for trace in answer['render_trace']:
-                if trace['kind'] == 'claim' and trace['disposition'] == 'accepted' and trace.get('rendered_text'):
-                    accepted.setdefault(trace['ref'], []).append(trace)
+            for trace in accepted_render_rows(answer, {'claim'}, visible=True):
+                accepted.setdefault(trace['ref'], []).append(trace)
             original_requirements = {r['id']: r for r in host['requirements']}
             from data_agent.agent.hypotheses import candidate_evidence_snapshot
             reviewed = {t['ref']: t for t in answer['render_trace'] if t.get('kind') == 'hypothesis'}
