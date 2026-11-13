@@ -66,13 +66,14 @@ class ReturnAuthor(_NativeProductModel):
 
 class UnresolvedReferenceAuthor(ReturnAuthor):
     """Propose a wrong continuation despite an incomplete C14 history."""
-    def __init__(self, original, other, *, independent=None):
+    def __init__(self, original, other, *, independent=None, vote_describe=True):
         quote = '请计算本轮独立附件 independent.csv 的记录数。'
         actions = [('start_analysis', {'datasets':[independent], 'obligations':[{
                         'dataset':independent,'source_text':quote,
                         'scope':{'datasets':[independent],'quantity':'rows'}}]}),
                    ('describe_dataset', {'name':independent, 'record_count':True})] if independent else []
-        super().__init__(original, actions, ('continue_analysis','describe_dataset'),
+        permissions = ('continue_analysis', *(('describe_dataset',) if vote_describe else ()))
+        super().__init__(original, actions, permissions,
             [{'purpose':'limitation','text':'所指的历史业务尚未确认，本轮未计算该业务的记录数。'}],
             statistic='rows')
         self.other = other
@@ -691,7 +692,8 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
             if not mixed:
                 question = '请计算小雪豹那项换源后旧附件的记录数。'
             question += '另附 spare.csv，仅作备用。\n分析文件: spare.csv'
-        author = UnresolvedReferenceAuthor(question, other, independent=independent)
+        author = UnresolvedReferenceAuthor(question, other, independent=independent,
+            vote_describe=position == 'wrong-vote')
         if reserve:
             author.attempt_historical = mixed
             author.untrusted_measurements = [('start_analysis', {'datasets':['spare']}),

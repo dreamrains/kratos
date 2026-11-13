@@ -1316,7 +1316,6 @@ def _create_execution_authorization_owner():
         if _current_record(loop, canonical) is not None:
             return ()
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
-        incomplete_history = root.get('local_history_reference', {}).get('incomplete')
         proposed = []
         for call in calls:
             tool = registry.get(call.name)
@@ -1335,8 +1334,10 @@ def _create_execution_authorization_owner():
                     _continuation_target(loop, root, call.arguments)
                 except ContractError:
                     continue  # Dispatch returns the original target fault.
-            if not incomplete_history or call.name != 'describe_dataset':
-                proposed.append(call)
+            # Catalog visibility is not authorization. Every well-formed
+            # proposal of this response stays visible to the one SDK decision;
+            # the dispatch-side guards own each precise rejection.
+            proposed.append(call)
         # A closed measurement in the actual business proposal can authorize
         # the same exact native call in a later main round.
         if not root.get('local_history_reference', {}).get('incomplete'):
