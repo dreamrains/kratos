@@ -3192,7 +3192,8 @@ class AgentLoop:
                         if repeats >= turn_state.budget.max_repeated_tool_errors:
                             raise BudgetExceeded('重复提议同一未获许可动作，保留已核结果。',
                                                  code='repeated_nonblocking_permission') from exc
-                    if exc.code != 'execution_not_authorized':
+                    if exc.code != 'execution_not_authorized' or tc.name not in {
+                            'describe_dataset', 'compare_periods', 'curve_fitting'}:
                         raise
                     permission_error = exc
                 if tc.name not in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis', 'replace_current_analysis_source'}:

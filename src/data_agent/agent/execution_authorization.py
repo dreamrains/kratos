@@ -922,18 +922,26 @@ def _create_execution_authorization_owner():
         return True
 
 
-    def _research_allowed(source, name):
-        # The candidate tool may be proposed from an open business request.
-        # C14 and native admission still verify the actual registered owner,
-        # current source and the proposed hypotheses before dispatch.
-        if name != 'record_evidence_record':
+    def _research_allowed(source, name, loop=None):
+        if name not in {'record_evidence_record', 'propose_hypotheses'}:
             return True
         from .request_language import keyword_group_state
         terms = ('竞争假设', '竞争性假设', 'competing hypotheses',
                  '竞争原因', '竞争性原因', '竞争解释', '竞争性解释',
                  'competing causes', 'competing explanations')
-        terms += ('研究备注', '记录证据', '登记证据', 'evidence note')
-        return keyword_group_state(source['text'].casefold(), terms) == 'affirmative'
+        if name == 'record_evidence_record':
+            terms += ('研究备注', '记录证据', '登记证据', 'evidence note')
+        if keyword_group_state(source['text'].casefold(), terms) == 'affirmative':
+            return True
+        if name == 'propose_hypotheses' and loop is not None:
+            # Re-judging the already-registered hypothesis business after a
+            # version change stays inside that business's own scope. A fresh
+            # registration on any other business keeps the original terms.
+            from .publication.turns import current_business_owner
+            owner = current_business_owner(loop)
+            return bool(owner and any(r.get('business_requirement_id') == owner['id']
+                                      for r in loop.context.analysis_state.hypothesis_sets))
+        return False
 
 
     def _action(name, arguments, *, canonical=False):
@@ -1180,7 +1188,7 @@ def _create_execution_authorization_owner():
         """Registry metadata remains separate from permission to execute a proposal."""
         from data_agent.tools.registry import registry
         _, _, source, _ = _canonical(loop)
-        return frozenset(name for name in registry.tool_names if _research_allowed(source, name))
+        return frozenset(name for name in registry.tool_names if _research_allowed(source, name, loop))
 
 
     def _advance_input_sources(loop, root, record, current):
@@ -1221,7 +1229,7 @@ def _create_execution_authorization_owner():
         if isinstance(arguments, dict):
             arguments = canonical_action_arguments(loop, name, arguments)
         _apply_budget(loop, record)
-        if not _research_allowed(source, name):
+        if not _research_allowed(source, name, loop):
             deny_action()
         child_permission = scoped_child_permission(loop, root, name, arguments)
         if child_permission is False:
@@ -1284,7 +1292,7 @@ def _create_execution_authorization_owner():
         proposed = []
         for call in calls:
             tool = registry.get(call.name)
-            if tool is None or not _research_allowed(source, call.name) or tool.argument_errors(call.arguments):
+            if tool is None or not _research_allowed(source, call.name, loop) or tool.argument_errors(call.arguments):
                 continue
             if (current_request_local_permission(loop, root, call.name, call.arguments, bound)
                     or scoped_child_permission(loop, root, call.name, call.arguments) is True):
