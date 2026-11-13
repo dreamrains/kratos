@@ -783,6 +783,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
                                   'implicit-wrong-metric','implicit-sum','wrong-window','wrong-day','exact-window',
                                   'whole-for-day-wording','exact-day-wording','unknown-restriction','unknown-alternate-result',
                                   'whole-for-inline-day','exact-inline-day','wrong-inline-day','opaque-inline-day',
+                                  'same-clause-explanation','separate-clause-explanation',
                                   'whole-for-column-wording','exact-column-wording','opaque-restriction','opaque-alternate-result',
                                   'reuse-as-restriction',
                                   'history-title-declared'])
@@ -838,8 +839,9 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
         opaque = case in {'opaque-restriction','opaque-alternate-result','opaque-inline-day'}
         inline = case in {'whole-for-inline-day','exact-inline-day','wrong-inline-day','opaque-inline-day'}
         alternate = case in {'unknown-alternate-result','opaque-alternate-result'}
-        exact_window = case in {'exact-window','exact-day-wording','exact-column-wording','exact-inline-day'}
-        window = inline or column_wording or opaque or case in {
+        explanation = case in {'same-clause-explanation','separate-clause-explanation'}
+        exact_window = explanation or case in {'exact-window','exact-day-wording','exact-column-wording','exact-inline-day'}
+        window = explanation or inline or column_wording or opaque or case in {
             'wrong-window','wrong-day','exact-window','whole-for-day-wording','exact-day-wording',
             'unknown-restriction','unknown-alternate-result','reuse-as-restriction'}
         if case in history_labels:
@@ -863,6 +865,9 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                 suffix = '，只统计 2026-01-01 当天的记录。'
             question = ('请计算本轮独立附件 independent.csv 在 2026-01-01 当天的 ' + measurement + '。'
                         if inline else '请计算本轮独立附件 independent.csv 的 ' + measurement + suffix)
+        if explanation:
+            join = '，并' if case == 'same-clause-explanation' else '。另请'
+            question = question.rstrip('。') + join + '解释口径。'
         statistic = 'sum' if window or case in {'exact-sum','implicit-sum'} else 'rows'
         args = {'sum_columns':['amount'], 'record_count':False} if statistic=='sum' else {'record_count':True}
         start = {'datasets':['independent']}
@@ -953,8 +958,12 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
         assert '历史业务义务尚无本轮已核交付' in answer['body']
     elif case in {'exact-sum','implicit-sum'}:
         assert values=={('independent','sum',400)} and outcome['status']=='answered'
-    elif case in {'exact-window','exact-day-wording','exact-column-wording','exact-inline-day'}:
-        assert values=={('independent','sum',200)} and outcome['status']=='answered'
+    elif exact_window:
+        assert values=={('independent','sum',200)}
+        if explanation:
+            assert outcome['status']=='partial' and '解释口径' in answer['body']
+        else:
+            assert outcome['status']=='answered'
         assert '2026-01-01' in answer['body']
         claim, = [r for r in answer['source_snapshot']['claims'] if r['id'] in accepted]
         assert claim['target']['source_scope']['parameters']=={
