@@ -1332,6 +1332,7 @@ def publication_prompt(loop, *, base_prompt=""):
     snapshot, baselines = snapshot_for_turn(loop, with_baselines=True)
     instruction = """<accepted_answer_contract>
 选择实际提供的业务工具并给出其真实参数；宿主在执行前登记正式步骤，返回真实结果、来源与限制。工具发现不授予执行权限。
+来源未通过明确原文绑定时，如需在本轮附件上拟合，先给出所选附件的 start_analysis 和同批实际 curve_fitting 参数，让本轮一次独立许可逐项核定。
 描述、比较、拟合和制图的正式结果由原问及有效修订确定展示范围，再用真实回执证明产出。研究备注只用于用户需要的记录或实际竞争假设；同一个计算结果无需另登记一次才能交付。
 完成计算后调用submit_answer提交终稿，解释、限制和条件建议放入content的原purpose/text项；直接散文不会进入审核、保存或正式答案。rewrite_answer选择本次answer_slots提供的source_answer、audience和scope。同一响应只提交一个终稿，不与执行工具混批。
 只有product_slots中included_by_default=true的产品由宿主按真实确认及实际回执直接交付；其他需要展示的合法产品须在submit_answer.products显式选择真实身份。类型、指标、窗口、单位与来源由宿主从该回执绑定，不重复描述以取得发表资格。原问词语不自动产生默认选择。槽位可见不等于已发表，content复述结果不能替代产品交付。额外完整产品保留工作台。纯咨询、合法未知或无合格产品仍可省略并给有用说明，原必需结果未取得仍保留缺口。不得造槽、自动全选或放宽来源/版本/方法/范围。rewrite_answer保留所选原答案实际交付的产品。

@@ -148,6 +148,13 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     if scenario == 'M03':
         main.coalesce_tools = {'compare_periods', 'create_chart'}
     app, manager = _app(main, reviewer)
+    sdk = []
+    if scenario == 'M02':
+        from tests.test_n2_multiturn_context import fixed_client
+
+        reviewer.authorization_permissions = ('start_analysis', 'curve_fitting')
+        manager._client_factory = lambda **_: fixed_client(main, sdk)
+        manager._auxiliary_client_factory = lambda: fixed_client(reviewer, sdk)
     sid = 'simplification_'+scenario.lower()
     started = time.monotonic()
     samples = []
@@ -224,8 +231,23 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         response.response = observed_stream()
         events = _events(response)
         (tmp_path/'http-events.json').write_text(json.dumps(events,ensure_ascii=False),encoding='utf-8')
+        if sdk:
+            (tmp_path/'actual-sdk.json').write_text(json.dumps(sdk, ensure_ascii=False), encoding='utf-8')
         assert not main.errors, main.errors
         loop, saved, answer = _answer(http, manager, sid, events, audit_status='unavailable' if unavailable or reduced else 'reviewed')
+    if scenario == 'M02':
+        authorization, = [row for row in sdk if row['purpose'] == 'execution_authorization']
+        wire = json.loads(authorization['messages'][-1]['content'])
+        assert wire['current_request']['text'] == prompt
+        dataset = 'M02-retention'
+        uploaded, = wire['current_uploads']['uploads']
+        assert uploaded['upload_id'] == tickets[dataset]['upload_id']
+        assert uploaded['sha256'].removeprefix('sha256:') == hashlib.sha256(sealed_file(dataset+'.csv')).hexdigest()
+        assert [item['name'] for item in wire['proposed_actions'].values()] == ['start_analysis', 'curve_fitting']
+        fit, = [row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'curve_fitting']
+        assert fit['arguments'] == actions[1][1]
+        assert fit['data_identities'] == answer['source_snapshot']['data_identities']
+        assert fit['data_identities'][dataset]['version_id'] == wire['source_identities'][dataset]['version_id']
     elapsed = time.monotonic()-started
     assert len(main.submissions) == len(reviewer.wire) == 1
     assert main.submissions[0]['products']

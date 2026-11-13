@@ -318,11 +318,11 @@ class HostSnapshot:
             fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","response_projection","uncovered_request_spans"})
             if 'uncovered_request_spans' in req:
                 spans = req['uncovered_request_spans']
-                if (not req.get('request_root') or not req['gap'] or not isinstance(spans, list)
+                if (not req.get('request_root') or not isinstance(spans, list)
                         or not 1 <= len(spans) <= 65 or any(
                             not isinstance(span, str) or not span.strip() or span not in req.get('source_request', '')
                             for span in spans)):
-                    raise ContractError('public_gap', '未核片段须属于有缺口的完整原请求。')
+                    raise ContractError('public_gap', '未覆盖片段须属于完整原请求。')
             if 'prior_delivery' in req:
                 prior = req['prior_delivery']
                 fields(prior, {'answer_id', 'products'}, {'text_parts', 'outcome'})
@@ -615,7 +615,7 @@ class HostSnapshot:
                 if not isinstance(pending,list) or len(pending)>128: raise ContractError("public_gap","缺口清单无效。")
                 for delivery in pending:
                     fields(delivery,{"id","kind","datasets","metrics","quantity","status","hypothesis_ids"},
-                           {"day", "restriction_unverified", "measurement_unverified"})
+                           {"day", "restriction_unverified", "restriction_text", "measurement_unverified"})
                     from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
                     if delivery["kind"] not in DELIVERY_KINDS or delivery["status"] not in GAP_STATUSES: raise ContractError("public_gap","缺口类型未知。")
                     text(delivery["id"],limit=128);refs(delivery["datasets"]);refs(delivery["metrics"])
@@ -628,6 +628,11 @@ class HostSnapshot:
                     if 'restriction_unverified' in delivery and (
                             delivery['restriction_unverified'] is not True or delivery['kind'] != 'measurement' or 'day' in delivery):
                         raise ContractError('public_gap', '未交付测量的待核范围无效。')
+                    if 'restriction_text' in delivery:
+                        restriction = delivery['restriction_text']
+                        if (not delivery.get('restriction_unverified') or not isinstance(restriction, str)
+                                or not restriction.strip() or restriction not in req.get('source_request', '')):
+                            raise ContractError('public_gap', '待核范围须属于完整原请求。')
                     if 'day' in delivery:
                         from datetime import date
                         try:

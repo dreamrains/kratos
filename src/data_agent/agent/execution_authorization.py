@@ -98,6 +98,10 @@ def _create_execution_authorization_owner():
             instructions += (' 本次reason是reason_sources中精确的原文依据引用，只返回current_request，'
                 '不另写自由长理由。该引用定位本次完整原问，不授予许可')
             instructions += '；所有实际裁决仍须逐槽完整返回。' if legacy else '。'
+        if request.get('attachment_analysis'):
+            instructions += (' attachment_analysis 仅把实际提议的业务登记和拟合槽与本轮真实票据一起呈现。'
+                             '核原问确实使用该附件、未指向其他对象，并核实际列、拟合及情景点。'
+                             '备用附件、否定或来源不明确时不选；只有两项都符合原问才同时选择。')
         if request.get('proposed_rewrite'):
             instructions += ' 本次仅有指定原答和表达范围提议。仅当原问授权这份准确原答及范围时选其 history_answer_id。'
         if any('source_identities' in row for row in request.get('prior_business', ())):
@@ -1076,6 +1080,8 @@ def _create_execution_authorization_owner():
             if offered_answers:
                 request['rewrite_authorization'] = True
         request['proposed_actions'] = actions
+        if attachment := _attachment_analysis(root, actions):
+            request['attachment_analysis'] = attachment
         if rewrite:
             request['proposed_rewrite'] = rewrite
         request['reason_sources'] = {'current_request': {
@@ -1218,6 +1224,51 @@ def _create_execution_authorization_owner():
         return expected
 
 
+    def _attachment_analysis(root, actions):
+        # Link the actual proposed registration to its actual producer. The
+        # ticket pins identity; the independent vote supplies semantic scope.
+        uploads = root.get('request_upload_sources', {})
+        if len(uploads) != 1:
+            return None
+        dataset = next(iter(uploads))
+        if dataset in bound_analysis_sources(root):
+            return None
+        starts = [slot for slot, item in actions.items() if item['name'] == 'start_analysis'
+                  and item['action']['arguments']['datasets'] == [dataset]]
+        fits = [slot for slot, item in actions.items() if item['name'] == 'curve_fitting'
+                and item['action']['arguments']['name'] == dataset]
+        if len(starts) == len(fits) == 1:
+            return {'dataset': dataset, 'start_slot': starts[0], 'fit_slot': fits[0]}
+        return None
+
+
+    def _authorized_attachment(loop, root, name, arguments, record):
+        if name not in {'start_analysis', 'curve_fitting'} or record is None or not isinstance(arguments, dict):
+            return None
+        original = record['request_original']
+        request = original['input']
+        pair = request.get('attachment_analysis')
+        if not pair or pair != _attachment_analysis(root, request['proposed_actions']):
+            return None
+        dataset = pair['dataset']
+        ticket = root['request_upload_sources'][dataset]
+        identity = ticket['identity']
+        if (not {pair['start_slot'], pair['fit_slot']} <= record['allowed_contracts'].keys()
+                or original['source_identities_original'].get(dataset) != identity
+                or not loop.context.workspace._receipt_identity_matches(dataset, identity)):
+            return None
+        from data_agent.tools.registry import registry
+        slot = pair['start_slot'] if name == 'start_analysis' else pair['fit_slot']
+        if (not _same_tool_contract(registry.get(name), original['tool_catalog_original'][slot])
+                or _action(name, arguments, canonical=True) != request['proposed_actions'][slot]['action']):
+            return None
+        if name == 'curve_fitting' and (root.get('business_request', {}).get('action') != 'start_analysis'
+                or root.get('business_requirement_id') != root['id']
+                or root.get('source_data_identities', {}).get(dataset) != identity):
+            return None
+        return dataset
+
+
     def require_tool_permission(loop, name, arguments=None):
         from data_agent.tools.registry import registry
         from .local_analysis_permission import (check_scoped_analysis_proposal, check_unit_proposal,
@@ -1234,9 +1285,10 @@ def _create_execution_authorization_owner():
         child_permission = scoped_child_permission(loop, root, name, arguments)
         if child_permission is False:
             deny_action()
-        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child_permission)
-        if (name == 'read_file' and record
-                and record['status'] == 'decided' and not record['prior_reference_incomplete']):
+        authorized_upload = _authorized_attachment(loop, root, name, arguments, record)
+        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child_permission,
+                                       authorized_upload=authorized_upload)
+        if name == 'read_file' and record and record['status'] == 'decided':
             from .publication.answer_source import inherited_source_read
             if inherited_source_read(loop, getattr(loop, '_active_request_frame', None), root, arguments):
                 return
@@ -1249,6 +1301,13 @@ def _create_execution_authorization_owner():
             if tool is not None and isinstance(arguments, dict):
                 if _scoped_permitted(loop, root, tool, arguments, record):
                     original = record['request_original']
+                    if name == 'describe_dataset' and any(
+                            arguments['name'] in (proposal.get('business_target') or {}).get('source_data_identities', {})
+                            for proposal in original['input']['proposed_actions'].values()):
+                        from .publication.requirements import request_business_owners
+                        owners = request_business_owners(loop.context.analysis_state, root)
+                        if not any(arguments['name'] in owner.get('source_data_identities', {}) for owner in owners.values()):
+                            deny_action()
                     before = original['source_identities_original']
                     current = loop.context.workspace._publication_source_identities()
                     frame = getattr(loop, '_active_request_frame', None)
@@ -1349,15 +1408,12 @@ def _create_execution_authorization_owner():
     def prompt_hint(loop):
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
-        unresolved = (' 历史业务指代依据不全，相关动作未获许可。'
-                      if record and record.get('prior_reference_incomplete') else '')
         if bound_analysis_sources(canonical[1]):
             return ('当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。'
-                    '必要结果由原回执直接交付。' + unresolved)
+                    '必要结果由原回执直接交付。')
         return ('本轮受控动作逐个核原问、对象版本及参数。目录、附件与业务登记均不授予计算权限。'
                 + ('已明确的相关动作可在同批逐项提议。' if record is None
-                   else '本轮独立许可已使用。仅能派发获准的精确动作或宿主可独立核定的动作。')
-                + unresolved)
+                   else '本轮独立许可已使用。仅能派发获准的精确动作或宿主可独立核定的动作。'))
 
 
     def require_historical_business(loop, business_id, *, confirmed=False):
@@ -1376,8 +1432,6 @@ def _create_execution_authorization_owner():
         if record is None:
             raise ContractError('execution_rewrite_scope',
                 '原答尚未获本轮精确许可。请先明确本轮业务提议或核实原答。')
-        if record and record.get('prior_reference_incomplete'):
-            raise ContractError('execution_reference_unresolved', '历史业务指代依据不全，未选用原答。')
         if analysis_obligation_sources(canonical[1]):
             # A single-source rewrite cannot settle an independent upload
             # obligation. The ordinary submission consumes those receipts.
@@ -1462,7 +1516,7 @@ def _create_execution_authorization_owner():
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
          _canonical, _current_record, _read_original, _tool_contract, _same_tool_contract,
          canonical_action_arguments, _action, _scoped_permitted, _advance_input_sources,
-         _parse_decisions, _allowed, _record_identity))
+         _parse_decisions, _allowed, _attachment_analysis, _authorized_attachment, _record_identity))
     return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments
 
 

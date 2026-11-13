@@ -20,6 +20,7 @@ INSTRUCTIONS = (
     '无法在本段原证据和现有绑定内修正时给gap，不能追加作者、审核或重试。'
     'request槽必须分别给accept/gap和reason，不能fix原问。segments与products由宿主固定，不能重选或回填。'
     'request的accept表示：本回包预期保留的正文和实际产品完整回应原问，包括全部AND、否定、触发、停止及展示限制。'
+    'uncovered_request_spans列出机械核验之外的原文，按实际语义核是否还有必要交付。'
     'text的gap表示不依靠该段完成原问；可选坏段被gap时，其他内容确实完整仍可接受request。'
     '缺原结果、方法、操作或必要条件时对request给gap并具名缺项；解释不能代替真实执行。'
     'purpose只是表达元数据，词语和D标签出现不证明完整性。未知尺度不变百分比，拟合情景不是验证预测。'
@@ -241,7 +242,7 @@ def review_view(request):
     parts = {}
     for slot, part in decision_slots(request).items():
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
-                                         'limitations', 'measurement_scope') if key in part}
+                                         'limitations', 'measurement_scope', 'uncovered_request_spans') if key in part}
         row['sources'] = part.get('_model_claim_refs', part.get('review_claim_refs', part['claim_refs']))
         row['return_contract'] = {disposition: {'required':sorted(required),'optional':sorted(optional)}
             for disposition in (('accept','fix','gap') if part['kind']=='text' else ('accept','gap'))

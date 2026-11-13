@@ -416,6 +416,8 @@ class PublicationService:
                 else ([], []))
             if len(owners) == 1 and not part.get('retained_obligations'):
                 part['unsettled_ranges'] = remainder
+                if remainder and (spans := owners[0].get('uncovered_request_spans')):
+                    part['uncovered_request_spans'] = spans
             if settled:
                 host_checks[part['part_id']] = settled
             if not settled or remainder:

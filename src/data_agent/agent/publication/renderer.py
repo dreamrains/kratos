@@ -38,8 +38,7 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
         details.append(labels[context["code"]]+", ".join(_cell(n) for n in context["datasets"]))
     details.extend(verified_limit_text(item) for item in requirement.get("verified_limits",[]))
     details.extend("尚未交付的原问片段「"+_cell(span)+"」"
-                   for span in dict.fromkeys([*requirement.get('uncovered_request_spans', []),
-                                             *requirement.get('reviewed_missing_spans', [])]) if len(span) <= 512)
+                   for span in dict.fromkeys(requirement.get('reviewed_missing_spans', [])) if len(span) <= 512)
     for d in requirement.get("pending_deliveries",[]):
         scope=" / ".join([*d["datasets"],*d["metrics"],*d["hypothesis_ids"], *([quantities.get(d["quantity"],d["quantity"])] if d["quantity"] else [])])
         if d.get('measurement_unverified'):
@@ -48,6 +47,8 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
             scope += ' / 仅 ' + d['day']
         elif d.get('restriction_unverified'):
             scope += ' / 原问限定范围待核'
+            if restriction := d.get('restriction_text'):
+                scope += '「' + restriction[:512] + '」'
         details.append(kinds.get(d["kind"],"必要交付")+("（"+_cell(scope)+"）" if scope else "")+"："+STATUS_LABELS[d["status"]])
     purposes={"knowledge":"知识说明未核","interpretation":"方法与结果解释未核",
               "limitation":"限制说明未核","conditional_action":"条件性建议未核"}

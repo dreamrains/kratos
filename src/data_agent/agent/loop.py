@@ -1412,7 +1412,7 @@ class AgentLoop:
                  'replace_current_analysis_source', 'propose_hypotheses', 'record_evidence_record'}
         root = current_request_root(self.context.analysis_state, self.messages)
         if root and root.get('request_upload_sources'):
-            names.update(('load_data', 'reload_data'))
+            names.update(('load_data', 'reload_data', 'curve_fitting'))
         elif root and self.context.workspace_scope is not None and self.context.workspace_scope.phase == 'synthesis':
             names.add('reload_data')
         turn_state = self.context.turn_state

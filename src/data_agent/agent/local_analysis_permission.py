@@ -72,7 +72,7 @@ def scoped_child_permission(loop, root, name, arguments):
     return _measurement_arguments(arguments, scoped_measurements(loop, root, proof['source_dataset'], proof['parameters']))
 
 
-def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None):
+def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None, authorized_upload=None):
     """Check the actual inputs even when C14 grants the tool slot."""
     if not isinstance(arguments, dict):
         return
@@ -102,6 +102,8 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
                                     if o.get('source_id') in origins})
                     and not (dataset in original or dataset in replacement or all(
                         upload_input_requested(root, ticket, 'load_data', dataset) for ticket in tickets))}
+    if authorized_upload is not None:
+        unauthorized.discard(authorized_upload)
     if name == 'start_analysis' and (unauthorized.intersection(arguments.get('datasets', ()))
             or original and set(arguments.get('datasets', ())) != original.keys()):
         deny_action()
