@@ -705,9 +705,9 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     _, source = _conversation_source(sid, True)
     reads = []
     helper_calls = []
-    def observed_artifacts(item, owner_sid):
+    def observed_artifacts(item, owner_sid, **kwargs):
         helper_calls.append((owner_sid, deepcopy(item.get('answer_ref')), item.get('content')))
-        return accepted_chart_artifacts(item, owner_sid)
+        return accepted_chart_artifacts(item, owner_sid, **kwargs)
     original_read = runtime.read_answer
     def observed_read(session_id, reference):
         reads.append((session_id, deepcopy(reference)))
@@ -726,6 +726,11 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
         assert Context().run(accepted_chart_artifacts, message, sid) == expected
         assert reads == [(sid, message['answer_ref'])]
     assert _conversation_source(sid, True, source)[1] == source
+    # Progress for an unselected chart must never enter the accepted reply's export.
+    tool_progress = {'role':'tool','content':'Chart saved: ' + unselected['path']}
+    grouped, = assistant_replies([{'role':'assistant','tool_calls':[{'id':'chart'}]},
+                                  tool_progress, message], sid)
+    assert grouped['answer_ref'] == message['answer_ref'] and grouped['chart_paths'] == []
 
     # Truly cold GET: empty manager and detached Context, not the live workspace.
     app = create_app()

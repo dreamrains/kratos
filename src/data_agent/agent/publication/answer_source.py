@@ -308,7 +308,7 @@ def complete_reads(loop, request_id):
     return complete
 
 
-def source_context(loop, request_id, canonical_products, *, complete=None):
+def source_context(loop, request_id, canonical_products, *, complete=None, read=None):
     """Presentation-only operands from deliberately and completely read AA."""
     from .runtime import read_answer, _baseline_expected_views, answer_sources_current
     products = {kind: {} for kind in ('claim', 'artifact', 'effect')}
@@ -324,7 +324,9 @@ def source_context(loop, request_id, canonical_products, *, complete=None):
             if scope == 'raw':
                 read_paths.add((path, sha))
             continue  # ordinary files are not answer-source authority
-        answer = read_answer(loop.session_id, refs[0])
+        answer = read_answer(loop.session_id, refs[0]) if read is None else read(refs[0])
+        if answer is None:
+            raise ContractError('answer_source_changed', '完整读取所指的原答当前不可核。')
         view, catalog = build_view(answer, 'turn' if scope == 'raw' else scope)
         if scope != 'raw' and digest(encode(view)) != view_sha:
             raise ContractError('answer_source_changed', '来源视图与完整读取证明不一致。')

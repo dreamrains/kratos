@@ -102,9 +102,20 @@ def _expanded_public_history(messages: list[dict], session_id: str, *, strict=Fa
     return expanded
 
 
-def accepted_chart_artifacts(message: dict, session_id: str) -> list[dict]:
-    """Display only this saved reply's selected, still exact owned chart files."""
+def read_accepted_reply(message: dict, session_id: str) -> dict:
+    """Verify the canonical reply and its exact persisted accepted answer."""
     from data_agent.agent.publication.runtime import read_answer
+
+    answer = read_answer(session_id, message["answer_ref"])
+    if (answer["body"] != message.get("content")
+            or message.get("answer_id", answer["answer_id"]) != answer["answer_id"]
+            or message.get("answer_sha256", answer["content_sha256"]) != answer["content_sha256"]):
+        raise ValueError("Accepted answer body or identity mismatch")
+    return answer
+
+
+def accepted_chart_artifacts(message: dict, session_id: str, *, answer=None) -> list[dict]:
+    """Display the accepted reply's exact selected chart files."""
     from data_agent.agent.publication.facts import artifact_identity_matches
     from data_agent.session.artifact_paths import resolve_reference
     from data_agent.session.history import list_artifacts
@@ -116,12 +127,7 @@ def accepted_chart_artifacts(message: dict, session_id: str) -> list[dict]:
         charts = (own / "charts").resolve()
         if own.parent != sessions or own.name != session_id or charts != own / "charts":
             return []
-        answer = read_answer(session_id, message["answer_ref"])
-        if (answer["body"] != message.get("content")
-                or message.get("answer_id", answer["answer_id"]) != answer["answer_id"]
-                or message.get("answer_sha256", answer["content_sha256"]) != answer["content_sha256"]):
-            return []
-        selected = answer["artifact_refs"]
+        selected = (read_accepted_reply(message, session_id) if answer is None else answer)["artifact_refs"]
         manifest = list_artifacts(session_id)
         if not isinstance(selected, list) or not isinstance(manifest, list):
             return []
@@ -235,6 +241,7 @@ def assistant_replies(messages: list[dict], session_id: str = "") -> list[dict]:
                 current["answer_sha256"] = message["answer_sha256"]
                 # One accepted terminal body owns the export, never pre-tool prose.
                 current["content"] = message["content"]
-        elif role == "tool" and current is not None and isinstance(content, str):
+                current["chart_paths"] = []
+        elif role == "tool" and current is not None and not current.get("answer_ref") and isinstance(content, str):
             current["chart_paths"].extend(re.findall(r"Chart saved:\s*(sessions/\S+\.html)", content))
     return [reply for reply in replies if reply["content"].strip() or reply["chart_paths"]]

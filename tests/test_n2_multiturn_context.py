@@ -1020,7 +1020,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
         assert f'继续{history_labels[case]}' in answer['body']
     elif case in {'exact-sum','implicit-sum'}:
         assert values=={('independent','sum',400)} and outcome['status']=='answered'
-    elif exact_window:
+    elif not case.startswith('rewrite') and exact_window:
         assert values=={('independent','sum',200)}
         if explanation:
             assert outcome['status']=='partial' and '解释口径' in answer['body']

@@ -485,7 +485,7 @@ def _conversation_outputs(session_id, result):
 
 def export_assistant_reply(session_id: str, content: str = "", format: str = "markdown", *, reply_id: str = "", title: str = "Assistant Reply", include_charts: bool = True, _in_transaction: bool = False) -> dict:
     from data_agent.session.history import load_session
-    from data_agent.session.public_messages import assistant_replies, accepted_chart_artifacts
+    from data_agent.session.public_messages import assistant_replies
     if format not in {"html", "md", "markdown"} or (not reply_id and (not isinstance(content, str) or not content.strip())):
         return {"error": "Expected a non-empty persisted reply and html/markdown format"}
     data = load_session(session_id) or {}
@@ -497,23 +497,14 @@ def export_assistant_reply(session_id: str, content: str = "", format: str = "ma
     if len(matches) != 1:
         return {"error": "Reply text is ambiguous; use the conversation export", "error_type": "ambiguous_reply"}
     reply = matches[0]
-    chart_paths = list(reply["chart_paths"])
-    if include_charts and reply.get("answer_ref"):
-        for artifact in accepted_chart_artifacts(reply, session_id):
-            if artifact["path"] not in chart_paths:
-                chart_paths.append(artifact["path"])
-    message = {"role": "assistant", "content": reply["content"], "answer_ref": reply.get("answer_ref")}
     return json.loads(_export_public_messages(
-        session_id, title, format, [message], include_charts, chart_paths, _in_transaction=_in_transaction
+        session_id, title, format, [{"role": "assistant", **reply}], include_charts, reply["chart_paths"],
+        _in_transaction=_in_transaction, reply_only=True
     ))
 
 
-def _publication_appendix(session_id, *, answer_ref=None):
-    """Use only the same persisted accepted answer; historical prose has no grant."""
-    if not answer_ref:
-        return ""
-    from data_agent.agent.publication.runtime import read_answer
-    answer = read_answer(session_id, answer_ref)
+def _publication_appendix(answer):
+    """Use only the verified persisted answer from this export."""
     proofs = {p["receipt_id"]: p for c in answer["source_snapshot"]["claims"] for p in c["basis_refs"]}
     proofs.update({e["receipt_id"]:{"tool_name":e["action"],"result_sha256":e["result_sha256"]} for e in answer["source_snapshot"].get("effects",[])})
     sources = "\n".join("- " + rid + " / " + p["tool_name"] + " / " + p["result_sha256"] for rid, p in proofs.items())
@@ -521,16 +512,21 @@ def _publication_appendix(session_id, *, answer_ref=None):
     return "### 接受答案来源\n\n" + answer["answer_id"] + "\n\n" + sources + "\n\n### 原需求交付\n\n" + outcomes
 
 
-def _export_public_messages(session_id, title, format, messages, include_charts=True, chart_paths=None, *, _in_transaction=False):
+def _export_public_messages(session_id, title, format, messages, include_charts=True, chart_paths=None, *,
+                            _in_transaction=False, reply_only=False):
     from data_agent.utils.atomic_files import rollback_atomic_writes,_pending_writes
     if _in_transaction:
         if _pending_writes.get() is None:raise RuntimeError("Reply export requires its existing host transaction")
-        return _render_public_messages(session_id, title, _conversation_format(format), messages, include_charts, chart_paths)
+        return _render_public_messages(session_id, title, _conversation_format(format), messages, include_charts,
+                                       chart_paths, reply_only=reply_only)
     with rollback_atomic_writes():
-        return _render_public_messages(session_id, title, _conversation_format(format), messages, include_charts, chart_paths)
+        return _render_public_messages(session_id, title, _conversation_format(format), messages, include_charts,
+                                       chart_paths, reply_only=reply_only)
 
 
-def _render_public_messages(session_id, title, format, messages, include_charts=True, chart_paths=None):
+def _render_public_messages(session_id, title, format, messages, include_charts=True, chart_paths=None, *, reply_only=False):
+    from data_agent.session.public_messages import accepted_chart_artifacts, read_accepted_reply
+
     _conversation_reports_root(session_id)
     blocks: list[str] = []
     assistant_count = sum(1 for message in messages if message.get("role") == "assistant")
@@ -546,13 +542,12 @@ def _render_public_messages(session_id, title, format, messages, include_charts=
         if role == "assistant":
             reference = message.get("answer_ref")
             if reference:
-                from data_agent.agent.publication.runtime import read_answer
                 try:
-                    accepted = read_answer(session_id, reference)
-                    if accepted["body"] != content:
-                        raise ValueError("Accepted answer body mismatch")
+                    accepted = read_accepted_reply(message, session_id)
                     block = f"## {speaker}\n\n{accepted['body']}"
-                    appendix = _publication_appendix(session_id, answer_ref=reference)
+                    appendix = _publication_appendix(accepted)
+                    if reply_only and include_charts:
+                        chart_paths = [row["path"] for row in accepted_chart_artifacts(message, session_id, answer=accepted)]
                 except (ValueError, OSError, KeyError, TypeError):
                     return _json_result({"error": "Accepted answer source cannot be verified", "error_type": "unbound_reply"})
             else:

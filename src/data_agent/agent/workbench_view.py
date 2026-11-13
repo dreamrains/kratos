@@ -139,9 +139,11 @@ def build_workbench_view(state, *, current_request=None):
                                         for row in catalogue([claim], state=state))):
                         return trace
         return None
+    accepted_answers = []
     for reference in reversed(state.accepted_answers):
         try:
             answer = read_answer(state.session_id, reference)
+            accepted_answers.append(answer)
             host = answer["source_snapshot"]
             accepted = {}
             for trace in answer['render_trace']:
@@ -270,4 +272,5 @@ def build_workbench_view(state, *, current_request=None):
         except (OSError, ValueError, KeyError, TypeError):
             continue
     from data_agent.agent.publication.products import current_results
-    return {"current_results": current_results(state, current_request=current_request), "verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending}
+    return {"current_results": current_results(state, current_request=current_request, accepted_answers=accepted_answers),
+            "verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending}

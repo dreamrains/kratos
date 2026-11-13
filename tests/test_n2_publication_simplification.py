@@ -75,7 +75,8 @@ def curve(row):
                  or product.get('parameters', {}).get('curve_output') == 'sensitivity'))
 
 
-def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False):
+def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
+                 review_budget=None):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     _, cfg = engine
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
@@ -149,12 +150,27 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         main.coalesce_tools = {'compare_periods', 'create_chart'}
     app, manager = _app(main, reviewer)
     sdk = []
-    if scenario == 'M02':
+    if scenario == 'M02' or review_budget is not None:
         from tests.test_n2_multiturn_context import fixed_client
 
-        reviewer.authorization_permissions = ('start_analysis', 'curve_fitting')
+        if scenario == 'M02':
+            reviewer.authorization_permissions = ('start_analysis', 'curve_fitting')
         manager._client_factory = lambda **_: fixed_client(main, sdk)
-        manager._auxiliary_client_factory = lambda: fixed_client(reviewer, sdk)
+        def auxiliary_client():
+            client = fixed_client(reviewer, sdk)
+            if review_budget is not None:
+                fork_client = client.for_purpose
+
+                def for_purpose(**kwargs):
+                    fork = fork_client(**kwargs)
+                    if kwargs.get('max_tokens') is not None:
+                        fork._budget_config = cfg.model_copy(update={'model_max_input_tokens': review_budget})
+                    return fork
+
+                client.for_purpose = for_purpose
+            return client
+
+        manager._auxiliary_client_factory = auxiliary_client
     sid = 'simplification_'+scenario.lower()
     started = time.monotonic()
     samples = []
@@ -234,7 +250,9 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         if sdk:
             (tmp_path/'actual-sdk.json').write_text(json.dumps(sdk, ensure_ascii=False), encoding='utf-8')
         assert not main.errors, main.errors
-        loop, saved, answer = _answer(http, manager, sid, events, audit_status='unavailable' if unavailable or reduced else 'reviewed')
+        audit_unavailable = unavailable or reduced or review_budget is not None
+        loop, saved, answer = _answer(http, manager, sid, events,
+                                      audit_status='unavailable' if audit_unavailable else 'reviewed')
     if scenario == 'M02':
         authorization, = [row for row in sdk if row['purpose'] == 'execution_authorization']
         wire = json.loads(authorization['messages'][-1]['content'])
@@ -249,14 +267,21 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         assert fit['data_identities'] == answer['source_snapshot']['data_identities']
         assert fit['data_identities'][dataset]['version_id'] == wire['source_identities'][dataset]['version_id']
     elapsed = time.monotonic()-started
-    assert len(main.submissions) == len(reviewer.wire) == 1
-    assert main.submissions[0]['products']
+    assert len(main.submissions) == 1 and main.submissions[0]['products']
     assert not any(row['included_by_default'] for row in main.views[-1]['product_slots'].values())
-    assert [p['text'] for p in reviewer.wire[0]['parts'].values() if p['kind'] == 'request'] == [prompt]
-    assert not any(p.get('request') for p in reviewer.wire[0]['parts'].values())
-    assert all('basis_refs' not in c and 'target' not in c for c in reviewer.wire[0]['claims'])
-    assert reviewer.wire[0]['rendered_candidate']
-    assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (not omit_points and not unavailable and not reduced)
+    if review_budget is None:
+        assert len(reviewer.wire) == 1
+        view, = reviewer.wire
+        assert [p['text'] for p in view['parts'].values() if p['kind'] == 'request'] == [prompt]
+        assert not any(p.get('request') for p in view['parts'].values())
+        assert all('basis_refs' not in c and 'target' not in c for c in view['claims'])
+        assert view['rendered_candidate']
+    else:
+        assert not reviewer.wire and not any(r['purpose'] == 'publication_review' for r in sdk)
+        assert any(i['code'] == 'request_context_capacity' for i in answer['issues']), answer['issues']
+    assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (
+        not omit_points and not audit_unavailable)
+
     cold = _cold_refresh_export(cfg, sid, saved, answer)
     required = {'M01':['700.0','770.0','560.0','595.0','2.2727'],
                 'M02':['实际观测\n\n','0.55','0.42','0.31','0.24','0.18','0.13','0.1'],
@@ -372,6 +397,18 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         message, = [m for m in messages if m.get('answer_id') == answer['answer_id']]
         from tests.test_shared_contract_normal_chains import _cold_refresh_export
         assert _cold_refresh_export(engine[1],loop.session_id,message,answer)['export']['status'] == 'exported'
+
+
+def test_original_six_source_http_reaches_real_review_capacity(engine, tmp_path, monkeypatch):
+    from plotly.graph_objects import Figure
+
+    def png_unavailable(*args, **kwargs):
+        raise OSError('Optional PNG unavailable; actual HTML remains required.')
+    monkeypatch.setattr(Figure, 'to_image', png_unavailable)
+    _, _, answer, _, _ = run_original(engine, tmp_path, 'M03', review_budget=1024)
+    assert len(answer['artifact_refs']) == 6 and len(published_refs(answer, 'claim')) == 6
+    assert all(r['status'] == 'partial' for r in answer['requirement_outcomes'])
+    assert '本轮发布前语义审核不可用' in answer['body']
 
 
 def test_unselected_seven_points_remain_a_named_gap_despite_available_receipts(engine, tmp_path):

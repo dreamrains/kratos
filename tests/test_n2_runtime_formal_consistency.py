@@ -6,14 +6,17 @@ def test_current_results_render_the_published_formal_claims(engine):
     from data_agent.agent.trust_view import build_trust_view
     from data_agent.agent.publication.runtime import read_answer
     from tests.test_native_business_contracts import seed
-    from tests.support.publication_runtime import _NativeProductModel
+    from tests.test_n2_publication_simplification import ReceiptAuthor
+    from tests.test_n2_request_delivery import RemainingReview
     loop, _ = engine
     seed(loop)
     # This author selects only the actual current rows identity; an available
     # sum or an omitted terminal selection cannot manufacture a formal fact.
-    loop.client = loop.auxiliary_llm_client = _NativeProductModel('', 'orders',
-        'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, [],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
+    loop.client = ReceiptAuthor(
+        [('start_analysis', {'datasets':['orders']}),
+         ('describe_dataset', {'name':'orders','record_count':True})],
+        lambda row: row.get('target', {}).get('statistic') == 'rows')
+    loop.auxiliary_llm_client = RemainingReview()
     loop.run_turn_structured('只报告当前orders记录数。')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     claims = {c['id']: c for c in answer['source_snapshot']['claims']}
