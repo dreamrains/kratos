@@ -311,29 +311,56 @@ def _host_comparison_chart_evidence(dataset, x_col, y_col, frame_data):
     from decimal import Decimal
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.turns import current_turn_owner
+    from data_agent.agent.publication.turns import current_request_root, current_turn_owner
     from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.products import read_products
 
     context = get_current_context()
     if context is None or not dataset or len(frame_data) != 2 or x_col not in frame_data or y_col not in frame_data:
-        return []
+        return {}
     try:
-        _, frame = current_turn_owner()
+        loop, frame = current_turn_owner()
     except ContractError:
-        return []
+        return {}
     state = context.analysis_state
     receipts = {r['id']:r for r in state.tool_receipts}
     pinned = json.loads(frame.products_json).get('claim', {})
     offered = {row['ref'] for row in json.loads(frame.view_json).get('product_slots', {}).values()
                if row['kind']=='claim'}
+    originals = {ref:pinned[ref] for ref in offered & pinned.keys()}
+    # An exact chart action can follow its producer in the same response.
+    # Use the paired successful tool replies only for host-derived proof.
+    # Model-supplied evidence IDs still resolve against the frozen SDK view.
+    completed = set()
+    for message in reversed(loop.messages):
+        if message.get('role') != 'tool':
+            if message.get('role') == 'assistant':
+                completed.intersection_update(call['id'] for call in message.get('tool_calls', []))
+            else:
+                completed.clear()
+            break
+        if message.get('name') == 'compare_periods' and not message.get('tool_issue'):
+            completed.add(message['tool_call_id'])
+    if completed:
+        root = current_request_root(state, loop.messages)
+        for rid in context.turn_receipt_ids:
+            receipt = receipts.get(rid, {})
+            if (root and root['source_message_ref'] == frame.request_id
+                    and receipt.get('request_requirement_id') == root['id']
+                    and receipt.get('tool_call_id') in completed
+                    and receipt.get('tool_name') == 'compare_periods'
+                    and receipt.get('arguments', {}).get('name') == dataset):
+                claims, _ = read_products(state, receipt)
+                for claim in claims:
+                    originals.setdefault(claim['id'], claim)
     identity = workspace.get_data_identity(dataset)
-    candidates = []
-    for ref in sorted(offered & pinned.keys()):
-        original = pinned[ref]
+    candidates = {}
+    recorded = {r['id'] for r in state.evidence_records}
+    for ref, original in originals.items():
         target = original.get('target', {})
         product = target.get('business_product', {})
         parameters = product.get('parameters', {})
-        if (original.get('scope', {}).get('dataset') != dataset or target.get('tool') != 'compare_periods'
+        if (ref in recorded or original.get('scope', {}).get('dataset') != dataset or target.get('tool') != 'compare_periods'
                 or product.get('kind') != 'table' or parameters.get('comparison_output') != 'comparison'
                 or parameters.get('comparison_dimensions') or parameters.get('comparison_formulas')
                 or parameters.get('filters') or y_col not in product.get('metrics', [])
@@ -342,7 +369,7 @@ def _host_comparison_chart_evidence(dataset, x_col, y_col, frame_data):
             continue
         try:
             rid = original['basis_refs'][0]['receipt_id']
-            _, claim = _chart_product_proof(state, receipts, ref, [rid], dataset, identity, None)
+            proof, claim = _chart_product_proof(state, receipts, ref, [rid], dataset, identity, None)
             if claim != original or receipts[rid]['arguments'].get('date_col') != x_col:
                 continue
             _, _, result, _ = load_receipt_result(session_id=state.session_id,receipt_id=rid)
@@ -362,10 +389,10 @@ def _host_comparison_chart_evidence(dataset, x_col, y_col, frame_data):
                     valid = False
                     break
             if valid:
-                candidates.append(ref)
+                candidates[ref] = proof
         except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
             continue
-    return candidates if len(candidates)==1 else []
+    return candidates if len(candidates)==1 else {}
 
 
 def _chart_evidence(evidence_ids, dataset, result_binding):
@@ -1100,10 +1127,12 @@ def create_chart(
                 metadata["data_identity"] = {}
             if result_binding is not None:
                 metadata["result_binding"] = result_binding
+            host_evidence = {}
             if (normalized_purpose == 'evidence' and not metadata['evidence_ids']
                     and result_binding is None and not aggregation
                     and scale_mode == 'raw' and chart_type in {'bar','line'}):
-                metadata['evidence_ids'] = _host_comparison_chart_evidence(data_name,x_col,y_col,df)
+                host_evidence = _host_comparison_chart_evidence(data_name,x_col,y_col,df)
+                metadata['evidence_ids'] = list(host_evidence)
             if normalized_purpose in {"evidence", "insight"} and not metadata["evidence_ids"]:
                 # This branch precedes every chart write. Only a registered,
                 # current input identity grants proposal correction; inline or
@@ -1121,7 +1150,8 @@ def create_chart(
                     ["data_json may be used for exploratory charts only"],
                 )
             if normalized_purpose in {"evidence", "insight"}:
-                products, unresolved_ids, unbound_ids = _chart_evidence(metadata['evidence_ids'], data_name, result_binding)
+                products, unresolved_ids, unbound_ids = ((host_evidence, [], []) if host_evidence else
+                    _chart_evidence(metadata['evidence_ids'], data_name, result_binding))
                 if unresolved_ids:
                     return _chart_error(
                         "evidence_ids do not resolve in the active session",

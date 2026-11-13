@@ -894,6 +894,13 @@ def verified_filter_scope_producer(context, dataset, describe_receipt):
     """
     if context is None or context.session_id != describe_receipt.get('operation_binding', {}).get('session_id', context.session_id):
         return False, None
+    from data_agent.agent.publication.requirements import business_receipt_current
+    filtered, proof = verified_filter_scope(context, dataset, describe_receipt.get('requirement_ids', []))
+    return filtered, proof if proof and business_receipt_current(context.analysis_state, describe_receipt) else None
+
+
+def verified_filter_scope(context, dataset, requirement_ids, *, request_requirement_id=None):
+    """Verify the original filter and current subject before reading its child."""
     identity = context.workspace._publication_data_identity(dataset)
     if not identity:
         return False, None
@@ -912,10 +919,11 @@ def verified_filter_scope_producer(context, dataset, describe_receipt):
     if effect is None or effect['action'] != 'transform_data' or effect['arguments'].get('operation') != 'filter':
         return True, None
     from data_agent.agent.publication.requirements import selected_business_owners, business_receipt_current
-    consumer_owners = selected_business_owners(state, describe_receipt.get('requirement_ids', []))
+    consumer_owners = selected_business_owners(state, requirement_ids)
     producer_owners = selected_business_owners(state, producer.get('requirement_ids', []))
     if (not consumer_owners or set(consumer_owners) != set(producer_owners)
-            or not business_receipt_current(state, producer) or not business_receipt_current(state, describe_receipt)):
+            or not business_receipt_current(state, producer)
+            or request_requirement_id is not None and producer.get('request_requirement_id') != request_requirement_id):
         return True, None
     sources = effect['before'].get('source_data_identities', {})
     source = effect['arguments'].get('name')

@@ -25,7 +25,12 @@ def _s3_original_authorization(model,messages,tools,*,permitted):
     """A named original-input oracle on the real independent typed call."""
     assert is_authorization_request(tools)
     value=json.loads(messages[-1]['content'])
-    assert value['schema']=='request_execution_authorization.v2'
+    if value['schema']=='request_execution_authorization.v3':
+        assert value['proposed_actions'].keys()==value['tool_catalog'].keys()
+        assert all(item['name']==value['tool_catalog'][slot]['name']
+                   for slot,item in value['proposed_actions'].items())
+    else:
+        assert value['schema']=='request_execution_authorization.v2'
     model.authorization_requests.append(deepcopy(value))
     return authorization_response(value,permitted=permitted)
 
@@ -587,15 +592,17 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
                 return _s3_original_authorization(self,messages,tools,permitted=permitted)
             if not is_publication_review(system) and self.second and not self.continued:
                 self.continued=True;self.bind_new_business=False
+                self.batch_actions=True
+                self.coalesce_tools={'continue_analysis','compare_periods'}
                 self.actions=[('continue_analysis',{}),('compare_periods',{'name':'experiment','date_col':'day','metrics':'amount','period_a':params['period_a'],'period_b':params['period_b']})]
             response=super().chat(messages,system=system,tools=tools,**kw)
             if not is_publication_review(system) and response.tool_calls[0].name=='submit_answer':
                 from tests.support.publication_runtime import public_product_slots
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 slots=public_product_slots(view,_comparison_products('experiment'))
-                if self.second:slots=[slot for slot in slots if (view['product_slots'][slot]['kind'],view['product_slots'][slot]['ref']) not in self.first_public_products]
-                else:self.first_public_products={(p['kind'],p['ref']) for p in view['product_slots'].values()}
-                assert len(slots)==1
+                # A repeated exact calculation supplies an original answer
+                # reference through the existing readback, without a new slot.
+                assert len(slots)==int(not self.second)
                 response.tool_calls[0].arguments['products']=slots
             return response
     question={'question':'请选择experiment的比较范围。','confirmation_type':'time_window','blocking_reason':'两期窗口决定比较量，原请求尚未选择。',
@@ -641,11 +648,14 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
     assert [e[1]["status"] for e in second if e[0]=="turn_end"] == ["completed"]
     assert refreshed["active_confirmation"] is None
     assert answer["body"] == last["content"] and all(r["status"]=="answered" for r in answer["requirement_outcomes"])
+    original_ref=saved_first["messages"][-1]["answer_ref"]
+    readback, = [part for part in answer['render_trace'] if part['kind']=='continuation']
+    assert readback['answer_ref']==original_ref and read_answer(sid,original_ref)==accepted_first
+    assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods'])==1
     with use_agent_context(loop.context):
-        ambiguous=export_assistant_reply(sid,answer["body"],"md")
+        original_export=export_assistant_reply(sid,accepted_first["body"],"md",reply_id=saved_first["messages"][-1]["reply_id"])
         exported=export_assistant_reply(sid,answer["body"],"md",reply_id=last["reply_id"])
-    assert ambiguous["error_type"] == "ambiguous_reply"
-    assert exported["status"] == "exported"
+    assert original_export["status"] == exported["status"] == "exported"
     (out/("normal_auto_window_"+str(restart)+".md")).write_bytes((cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_bytes())
 
 
@@ -842,6 +852,7 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
         [('start_analysis',{'datasets':['experiment']}),('ask_user_question',dict(question,necessary_scope=encode(scope_choice('experiment',params))))],product_filters=_comparison_products('experiment'))
     factory=lambda:AgentManager(client_factory=lambda **kw:model, auxiliary_client_factory=lambda:model)
     manager=factory();app=create_app();app.config["agent_manager"]=manager
+    model.coalesce_tools = frozenset({'compare_periods'})
     sid=f"related_upload_{restart}_{prior_answer}"
     raw=("day,amount\n"+"".join(f"2026-10-{i:02d},{10 if i<=7 else 20}\n" for i in range(1,15))).encode()
     newer=("day,amount\n"+"".join(f"2026-10-{i:02d},{30 if i<=21 else 50}\n" for i in range(15,29))).encode()
@@ -1150,9 +1161,12 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine
         actions.extend([('ask_user_question',{'questions':json.dumps([child],ensure_ascii=False),'confirmation_type':'metric_scope'})]*2)
     proposal={'results':[{'source_ref':'$original_message','meaning':'仅计算experiment全表记录数，不筛选时间，不计算窗口指标',
                          'scope':scope}], 'explicit_limit_refs':['$original_message']}
-    model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},specs,actions,
+    model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment','sum_columns':[]},specs,actions,
+        batch_actions=not injected,
         necessary_scope_proposal=proposal if injected else None,
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
+    if not injected:
+        model.coalesce_tools = {'quick_profile', 'describe_dataset'}
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config["agent_manager"]=manager;sid="q12_rows_"+str(injected)
     raw=b"day,amount\n2026-10-01,10\n2026-10-08,20\n2026-10-14,30\n"
@@ -1408,7 +1422,8 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
         if case=='unrelated_rows' else _comparison_products('experiment'))
 
     model = _NativeProductModel(content, "experiment", tool, args, specs,
-        preparatory_calls=[('quick_profile',{'name':'experiment'})],product_filters=filters)
+        preparatory_calls=[('quick_profile',{'name':'experiment'})],product_filters=filters,batch_actions=True)
+    model.coalesce_tools = {'quick_profile', tool}
     manager = AgentManager(client_factory=lambda **kw:model, auxiliary_client_factory=lambda:model)
     app = create_app(); app.config["agent_manager"] = manager
     sid = 'q12_'+hashlib.sha256(case.encode('utf-8')).hexdigest()[:8]

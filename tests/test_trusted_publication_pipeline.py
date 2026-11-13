@@ -93,6 +93,19 @@ def test_bad_reference_is_local_and_independent_host_facts_survive():
     assert any(i["code"] == "unknown_claim_ref" for i in answer["issues"])
 
 
+def test_rendered_result_only_settles_owners_with_a_current_display_binding():
+    value = claim()
+    independent = requirement('independent', claims=['total'])
+    outside = dict(requirement('outside', claims=['total']), request_root=True,
+                   source_request='交付指定范围内的结果。', display_product_refs=[])
+    snap = snapshot(requirements=[independent, outside], claims=[value])
+    answer = publish(snap, draft(snap, [{'kind': 'claim', 'ref': 'total'}], refs=['independent']))
+    rows = [row for row in answer['render_trace'] if row.get('ref') == 'total' and row['rendered_text']]
+    assert [row['requirement_ids'] for row in rows] == [['independent']]
+    assert outcomes(answer)['independent']['status'] == 'answered'
+    assert outcomes(answer)['outside']['status'] == 'not_computed'
+
+
 @pytest.mark.parametrize("mutation", [
     lambda obj: obj.update(snapshot_digest="sha256:" + "b" * 64),
     lambda obj: obj.update(schema="answer_bindings.v1"),

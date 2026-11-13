@@ -431,6 +431,15 @@ class ToolDefinition:
             schema["additionalProperties"] = False
         return schema
 
+    def effective_arguments(self, arguments):
+        signature = inspect.signature(self.func)
+        bound = signature.bind(**arguments)
+        bound.apply_defaults()
+        return {**{name: value for name, value in bound.arguments.items()
+                   if signature.parameters[name].kind is not inspect.Parameter.VAR_KEYWORD},
+                **next((value for name, value in bound.arguments.items()
+                        if signature.parameters[name].kind is inspect.Parameter.VAR_KEYWORD), {})}
+
     def argument_errors(self, params, *, partial=False) -> list[dict]:
         import inspect
         schema = self.argument_schema()
@@ -806,6 +815,19 @@ class ToolRegistry:
                 "error_type": "invalid_tool_arguments", "code": "invalid_tool_arguments", "phase": "proposal",
                 "fault_scope": "call", "recoverability": "correct_proposal",
                 "details": errors}, ensure_ascii=False))
+
+        from data_agent.agent.publication.contracts import ContractError
+        from data_agent.agent.publication.turns import current_turn_owner
+        try:
+            loop, _ = current_turn_owner()
+        except ContractError as exc:
+            if exc.code != 'request_frame':
+                raise
+        else:
+            # Registry and tool-internal consumers use the same canonical
+            # action and original decision as the normal dispatch boundary.
+            from data_agent.agent.execution_authorization import require_tool_permission
+            require_tool_permission(loop, name, params)
 
         # 前置条件检查
         if tool.requires:

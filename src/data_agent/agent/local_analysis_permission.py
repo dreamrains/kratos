@@ -1,85 +1,17 @@
 """Host permission for bounded analysis of this request's verified uploads."""
-import re
-
-from .publication.contracts import ContractError
-from .request_language import keyword_group_state
-
-
-LOCAL_TOOLS = frozenset({
-    'tool_search', 'ask_user_question', 'start_analysis', 'describe_dataset',
-    'preview_data', 'compare_periods', 'curve_fitting', 'create_chart',
-})
+from .publication.contracts import ContractError, digest
+from .publication.requirements import (analysis_obligation_sources, _restricted,
+                                       _confirmed_restriction_deliveries, request_analysis_delivery_bindings,
+                                       upload_input_requested)
 
 
-def _request_operands(text, uploads, existing_sources):
-    from .intent import _EXECUTION_REQUEST_MARKERS
-
-    read_requests = _EXECUTION_REQUEST_MARKERS + ('请比较', '请分别比较', '请统计', '帮我统计')
-    filenames = {u['filename'] for u in uploads}
-    # The Web composer also renders the attachment list into the canonical
-    # message. A ticket caption is intake metadata, never an action operand.
-    captions = {'分析文件: ' + name for name in filenames}
-    body = '\n'.join(line for line in text.splitlines() if line.strip() not in captions).casefold()
-    if len(filenames) != len(uploads) or keyword_group_state(body, read_requests) != 'affirmative':
-        return {}
-    if any(term in body for term in ('不使用数据', '不读取附件', '不要读取', 'do not use the data', 'without using the data')):
-        return {}
-
-    # Bind the literal object of an execution imperative. A filename in
-    # another clause, or merely in the upload list, is not that object.
-    selected = {}
-    imperative = '|'.join(map(re.escape, sorted(read_requests, key=len, reverse=True)))
-    for clause in re.split(r'[。！？；;，,\n]', body):
-        if keyword_group_state(clause, read_requests) != 'affirmative':
-            continue
-        for upload in uploads:
-            filename = re.escape(upload['filename'].casefold())
-            operand = (r'^\s*(?:另(?:外)?\s*)?(?:' + imperative + r')\s*(?:本轮(?:独立)?附件|(?:本轮|新|当前)上传的|this attachment\s+)?'
-                       r'\s*[`“「"]?' + filename + r'[`”」"]?(?=\s|的|[，,。]|$)')
-            if match := re.search(operand, clause):
-                tail = clause[match.end():].strip()
-                measurement = _literal_measurement(tail)
-                if measurement is None and tail and not re.search(r'分析|analy[sz]e', match[0]):
-                    continue  # An unparsed narrow request needs independent C14.
-                binding = selected.setdefault(upload['dataset'], {'filename':upload['filename'], 'measurements':[]})
-                if measurement is not None and measurement not in binding['measurements']:
-                    binding['measurements'].append(measurement)
-    if selected:
-        return selected
-
-    # A sole intake source/set supplies the implicit object of a first data
-    # request. A separately named file or another available source cannot
-    # acquire permission from that implicit binding.
-    if existing_sources or any(name.casefold() in body for name in filenames):
-        return {}
-    if len(uploads) > 1 and not re.search(
-            r'全部(?:当前)?(?:上传的)?(?:附件|来源|数据集)|\ball (?:attached |uploaded )?(?:files|sources|datasets)\b', body):
-        return {}
-    return {u['dataset']:{'filename':u['filename'], 'measurements':[]} for u in uploads}
-
-
-def _literal_measurement(text):
-    operand = text.removeprefix('的').strip()
-    if operand in {'记录数','行数','row count','record count'}:
-        return {'quantity':'rows', 'metrics':[]}
-    # A verified field literal plus a known whole-source aggregate. More
-    # complex expressions, limits or conditions remain on the C14 route.
-    if match := re.fullmatch(r'(?:[`“"])?([^\s`“”"]+)(?:[`”"])?\s*(?:的\s*)?(?:合计|总额|求和)', operand):
-        return {'quantity':'sum', 'metrics':[match[1]]}
-    return None
-
-
-def bind_analysis_sources(loop, uploads, text):
+def verified_upload_sources(loop, uploads):
+    """Verify request tickets against the actual current source objects."""
     workspace = loop.context.workspace
     sources = workspace._publication_source_identities()
-    intake = {u['dataset'] for u in uploads}
-    intake |= {name + '__raw' for name in intake}
-    selected = _request_operands(text, uploads, sources.keys() - intake)
-    bound = {}
+    verified = {}
     for upload in uploads:
         name = upload['dataset']
-        if name not in selected:
-            continue
         identity = sources.get(name)
         origins = (identity or {}).get('source_origins', [])
         if (not identity or workspace.get_metadata(name, '_upload_id') != upload['upload_id']
@@ -87,52 +19,142 @@ def bind_analysis_sources(loop, uploads, text):
                 or len(origins) != 1 or origins[0].get('kind') != 'uploaded_file'
                 or origins[0].get('file_sha256') != upload['sha256']
                 or origins[0].get('session_id') != loop.session_id):
-            return {}, {}
-        columns = workspace._native_input_schema(name) or {}
-        for measurement in selected[name]['measurements']:
-            for index, metric in enumerate(measurement['metrics']):
-                exact = [column for column in columns if column.casefold()==metric.casefold()]
-                if len(exact)==1:
-                    measurement['metrics'][index] = exact[0]
-        bound[name] = identity
-    return bound, selected
+            continue
+        verified[name] = identity
+    return verified
 
 
 def bound_analysis_sources(root):
-    # Legacy attachment-only grants cannot authorize a live action.
-    if not root or root.get('local_analysis_binding_version') != 2:
-        return {}
-    sources = root.get('local_analysis_sources', {})
-    return sources if sources.keys() == root['local_analysis_binding'].keys() else {}
+    """Only independently verified whole-source actions get local permission."""
+    return {name: identity for name, identity in analysis_obligation_sources(root).items()
+            if any(not _restricted(m) for m in root['local_analysis_binding'][name]['measurements'])}
 
 
-def settle_analysis_obligations(root, receipts, products):
-    """Project the original binding onto verified products of this request."""
-    bound = bound_analysis_sources(root)
-    current = {r['id']:r for r in receipts if r.get('request_requirement_id') == root['id']}
-    by_source = {name:[] for name in bound}
-    for row in products:
-        if (not row['receipt_ids'] or not all(rid in current for rid in row['receipt_ids'])
-                or row['kind'] in {'hypothesis', 'operation'}):
+def scoped_measurements(loop, root, dataset, parameters):
+    measures = root['local_analysis_binding'][dataset]['measurements']
+    accepted = [measure for measure in measures if measure.get('parameters') == parameters]
+    pending = [measure for measure in measures if _restricted(measure) and 'parameters' not in measure]
+    if pending:
+        current = _effective_requirement(loop, root)
+        confirmed = {need for measure in pending
+                     for need in _confirmed_restriction_deliveries(current, dataset, measure, parameters)}
+        accepted.extend(d['scope'] for d in current.get('necessary_deliveries', []) if d['id'] in confirmed)
+    return accepted
+
+
+def _effective_requirement(loop, root):
+    from .publication.requirements import load_confirmed_scope_requirements
+    from data_agent.session.history import load_canonical_history
+    return next(req for req in load_confirmed_scope_requirements(
+        loop.context.analysis_state, load_canonical_history(loop.session_id)) if req['id'] == root['id'])
+
+
+def scoped_child_permission(loop, root, name, arguments):
+    """An actual same-request filter may supply only the bound child measurement."""
+    if name != 'describe_dataset' or not isinstance(arguments, dict) or not isinstance(arguments.get('name'), str):
+        return None
+    bound = analysis_obligation_sources(root)
+    restricted = {dataset for dataset in bound
+                  if any(_restricted(m) for m in root['local_analysis_binding'][dataset]['measurements'])}
+    if not restricted:
+        return None
+    child = arguments['name']
+    identity = loop.context.workspace._publication_data_identity(child)
+    ancestors = set((identity or {}).get('ancestor_version_ids', []))
+    parents = {dataset for dataset in restricted if bound[dataset].get('version_id') in ancestors}
+    if not parents:
+        return None
+    from .artifact_refs import verified_filter_scope
+    _, proof = verified_filter_scope(loop.context, child, [root['id']], request_requirement_id=root['id'])
+    if (proof is None or parents != {proof['source_dataset']}
+            or bound[proof['source_dataset']] != proof['source_data_identity']):
+        return False
+    return _measurement_arguments(arguments, scoped_measurements(loop, root, proof['source_dataset'], proof['parameters']))
+
+
+def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None):
+    """Check the actual inputs even when C14 grants the tool slot."""
+    if not isinstance(arguments, dict):
+        return
+    original = analysis_obligation_sources(root)
+    uploads = root.get('request_upload_sources', {})
+    replacement = replacement_analysis_sources(loop, root) if uploads else {}
+    identities = loop.context.workspace._publication_source_identities() if uploads else {}
+    origins = {o['source_id']: dataset for dataset, ticket in uploads.items()
+               for o in ticket['identity'].get('source_origins', ()) if o.get('source_id')}
+    if name in {'load_data', 'reload_data', 'read_file'} and origins:
+        from data_agent.agent.context import use_agent_context
+        from data_agent.tools.data_io import _resolve_source
+        from data_agent.tools.file_ops import _safe_path
+        argument = arguments.get('path' if name == 'read_file' else 'source')
+        try:
+            with use_agent_context(loop.context):
+                path = (_safe_path if name == 'read_file' else _resolve_source)(argument).resolve()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            path = None
+        dataset = origins.get(digest(str(path))) if path else None
+        if dataset and not upload_input_requested(root, dataset, name, arguments.get('name', 'main')):
+            from data_agent.web.blueprints.uploads import confirmed_upload_input
+            if not confirmed_upload_input(loop.context, dataset, arguments.get('name'), action=name):
+                deny_action()
+    unauthorized = {dataset for dataset, identity in identities.items()
+                    if (tickets := {origins[o['source_id']] for o in identity.get('source_origins', ())
+                                    if o.get('source_id') in origins})
+                    and not (dataset in original or dataset in replacement or all(
+                        upload_input_requested(root, ticket, 'load_data', dataset) for ticket in tickets))}
+    if name == 'start_analysis' and (unauthorized.intersection(arguments.get('datasets', ()))
+            or original and set(arguments.get('datasets', ())) != original.keys()):
+        deny_action()
+    if name == 'replace_current_analysis_source' and arguments.get('replacement') in unauthorized:
+        from data_agent.web.blueprints.uploads import confirmed_upload_input
+        target = arguments.get('replacement')
+        tickets = {origins[o['source_id']] for o in identities[target].get('source_origins', ())
+                   if o.get('source_id') in origins}
+        if not all(upload_input_requested(root, ticket, 'reload_data', target)
+                   or confirmed_upload_input(loop.context, ticket, arguments.get('data'), action=name)
+                   for ticket in tickets):
+            deny_action()
+    if name in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis',
+                'replace_current_analysis_source'}:
+        return
+    sources, bindings = request_analysis_delivery_bindings(root)
+    if (name == 'describe_dataset' and arguments.get('name') in original
+            and root.get('business_requirement_id') != root['id']):
+        deny_action()
+    historical = root.get('business_continuation', {}).get('measurement_binding', {}).get('bindings', {})
+    restricted = {dataset for dataset, binding in bindings.items()
+                  if dataset in historical or any(_restricted(m) for m in binding['measurements'])}
+    scoped = restricted or any(binding['measurements'] for binding in bindings.values())
+    if not scoped and not unauthorized:
+        return
+    from data_agent.agent.execution_scope import dataset_arguments_for_tool
+    from data_agent.tools.registry import registry
+    tool = registry.get(name)
+    if tool is None or tool.argument_errors(arguments):
+        return
+    declarations = tool.declare(loop.context, arguments) if tool.declare else []
+    inputs = set(dataset_arguments_for_tool(registry, name, arguments))
+    inputs.update(dataset for declaration in declarations for dataset in declaration['scope'].get('datasets', []))
+    if child_permission is not True and (inputs & unauthorized or scoped and inputs - sources.keys()):
+        deny_action()
+    if any(not loop.context.workspace._receipt_identity_matches(dataset, sources[dataset])
+           for dataset in inputs & sources.keys()):
+        deny_action()
+    if name == 'describe_dataset' and (dataset := arguments.get('name')) in original.keys() - restricted:
+        measures = bindings[dataset]['measurements']
+        if measures and not _measurement_arguments(arguments, measures):
+            deny_action()
+    for dataset in inputs & restricted:
+        measures = bindings[dataset]['measurements']
+        if name == 'describe_dataset' and _measurement_arguments(
+                arguments, [m for m in measures if not _restricted(m)]):
             continue
-        for name, identity in row['data_identities'].items():
-            if name in bound and bound[name] == identity and any(
-                    current[rid].get('data_identities', {}).get(name) == identity for rid in row['receipt_ids']):
-                by_source[name].append(row)
-    missing, required = [], []
-    for name, candidates in by_source.items():
-        binding = root['local_analysis_binding'][name]
-        for measure in binding['measurements']:
-            match = next((row for row in candidates if row['kind']=='measurement'
-                          and row['quantity']==measure['quantity'] and row['metrics']==measure['metrics']
-                          and not row['parameters']), None)
-            if match:
-                required.extend(match['claim_ids'])
-            else:
-                missing.append((name, binding['filename'], measure))
-        if not binding['measurements'] and not candidates:
-            missing.append((name, binding['filename'], None))
-    return missing, list(dict.fromkeys(required))
+        if dataset not in historical and name == 'transform_data' and arguments.get('name') == dataset:
+            from data_agent.tools.data_transform import literal_date_filter_scope
+            actual = literal_date_filter_scope(arguments)
+            if actual and scoped_measurements(loop, root, dataset, actual['parameters']):
+                continue
+        deny_action()
 
 
 def current_analysis_sources(loop, bound):
@@ -140,6 +162,18 @@ def current_analysis_sources(loop, bound):
     workspace = loop.context.workspace
     return {name: identity for name, identity in bound.items()
             if workspace._receipt_identity_matches(name, identity)}
+
+
+def current_request_local_permission(loop, root, name, arguments, sources):
+    """The same named local rule for collecting proposals and dispatching them."""
+    if not root.get('request_upload_sources') and name == 'tool_search':
+        return True
+    replaced = replacement_analysis_sources(loop, root) if name in {
+        'ask_user_question', 'tool_search', 'compare_periods'} else {}
+    return (bool(replaced) and (name == 'tool_search' or name == 'ask_user_question'
+            and isinstance(arguments, dict) and bool(arguments.get('necessary_scope')))
+        or local_registration_allowed(root, name, arguments, sources)
+        or local_action_allowed(loop, root, name, arguments, sources, replaced=replaced))
 
 
 def _text_unit_columns(loop, name):
@@ -152,13 +186,8 @@ def project_analysis_tools(loop, tools, sources):
     """Show one canonical proposal shape while preserving native tool contracts."""
     current = current_analysis_sources(loop, sources)
     unit_columns = sorted({col for name in current for col in _text_unit_columns(loop, name)})
-    if not current:
-        tools[:] = [tool for tool in tools if tool['name'] != 'start_analysis']
     for tool in tools:
         parameters = tool['parameters']['properties']
-        if tool['name'] == 'start_analysis':
-            parameters['datasets']['items']['enum'] = sorted(current)
-            parameters['datasets']['description'] = '只选择本轮验票绑定的当前分析数据集。原始血缘对象不属于可选业务来源。'
         if tool['name'] not in {'describe_dataset', 'compare_periods'}:
             continue
         if tool['name'] == 'compare_periods':
@@ -185,53 +214,99 @@ def check_unit_proposal(loop, name, arguments):
             path=['source_unit_columns'], fault_scope='call', recoverability='correct_proposal')
 
 
-def local_action_allowed(name, args, sources, *, bindings, receipts=()):
-    """Check the precise read shape, before the original field/method guards."""
-    if not sources or name not in LOCAL_TOOLS or not isinstance(args, dict):
+def replacement_analysis_sources(loop, root):
+    """Current attachment assigned by this request's committed source transaction."""
+    from .publication.requirements import request_business_owners
+    uploads = root.get('request_upload_sources', {})
+    if not uploads:
+        return {}
+    owners = request_business_owners(loop.context.analysis_state, root)
+    bound = {}
+    for owner in owners.values():
+        for change in owner.get('business_changes', ()):
+            if change['operation'] != 'replace_source' or change['source_message_ref'] != root['source_message_ref']:
+                continue
+            name, identity = change['replacement'], change['new_identity']
+            if (any(ticket['identity'].get('source_origins') == identity.get('source_origins')
+                    for ticket in uploads.values())
+                    and owner['source_data_identities'].get(name) == identity):
+                bound[name] = identity
+    return current_analysis_sources(loop, bound)
+
+
+def local_action_allowed(loop, root, name, args, sources, *, replaced=None):
+    """Check actual arguments against the original or user-confirmed delivery."""
+    dataset = args.get('name') if isinstance(args, dict) else None
+    if not isinstance(dataset, str):
         return False
-    if name in {'tool_search', 'ask_user_question'}:
-        return True  # The owners still constrain metadata access and confirmation.
-    if name == 'start_analysis':
-        selected = args.get('datasets')
-        return (isinstance(selected, list) and bool(selected)
-                and all(isinstance(item, str) and item in sources for item in selected))
-    exact_sources = {dataset for dataset, binding in bindings.items() if binding.get('measurements')}
-    if name == 'create_chart':
-        if args.get('data_json'):
-            return False
-        data, result_ref = args.get('data', ''), args.get('result_ref', '')
-        if result_ref:
-            if not isinstance(result_ref, str):
-                return False
-            path = result_ref.replace('\\', '/')
-            matches = [receipt for receipt in receipts
-                       if str((receipt.get('detail_ref') or {}).get('path', '')).replace('\\', '/') == path]
-            if len(matches) != 1:
-                return False
-            identities = matches[0].get('data_identities', {})
-            return len(identities) == 1 and all(
-                name in sources and name not in exact_sources and identity == sources[name] and data in ('', name)
-                for name, identity in identities.items())
-        return isinstance(data, str) and data in sources and data not in exact_sources
-    if not isinstance(args.get('name'), str) or args['name'] not in sources:
-        return False
-    if args['name'] in exact_sources:
-        measures = bindings[args['name']]['measurements']
-        sums = {metric for measure in measures if measure['quantity']=='sum' for metric in measure['metrics']}
-        requested = args.get('sum_columns') or []
-        count = args.get('record_count') is True
-        return (name == 'describe_dataset' and isinstance(requested, list)
-                and all(isinstance(metric, str) and metric in sums for metric in requested)
-                and (not count or any(m['quantity']=='rows' for m in measures)) and bool(count or requested))
     if name == 'describe_dataset':
-        return isinstance(args.get('sum_columns'), list) or (
-            args.get('record_count') is True and args.get('sum_columns') is None)
-    if name == 'compare_periods':
-        return (isinstance(args.get('metrics'), list)
-                and all(args.get(key) for key in ('date_col', 'metrics', 'period_a', 'period_b')))
-    if name == 'curve_fitting':
-        return bool(args.get('series_columns') or args.get('x_col') and args.get('y_col'))
-    return True
+        if dataset in sources and _measurement_arguments(args, [m for m in
+                root['local_analysis_binding'][dataset]['measurements'] if not _restricted(m)]) and not args.get('source_unit_columns'):
+            return True
+        if (args.get('source_unit_columns') or not root.get('business_requirement_id')
+                or root.get('request_upload_sources') and dataset not in sources):
+            return False
+        count = args.get('record_count') is True
+        columns = args.get('sum_columns') or []
+        if count == bool(columns):
+            return False
+        identity = loop.context.workspace._publication_data_identity(dataset)
+        expected = {'datasets': [dataset], 'quantity': 'rows' if count else 'sum'}
+        if columns:
+            expected['metrics'] = columns
+    elif name == 'compare_periods' and dataset in (replaced or {}):
+        expected = _confirmed_comparison_scope(loop, dataset, args)
+        if not expected:
+            return False
+        identity = replaced[dataset]
+    else:
+        return False
+    current = _effective_requirement(loop, root)
+    return (identity and current.get('source_data_identities', {}).get(dataset) == identity
+            and any(d['scope'] == expected
+                    for d in current.get('confirmed_necessary_scope', {}).get('results', [])))
+
+
+def _confirmed_comparison_scope(loop, dataset, args):
+    from pandas.api.types import is_datetime64_any_dtype
+    from data_agent.tools.eda import comparison_deliveries
+
+    if not all(args.get(key) for key in ('metrics', 'period_a', 'period_b', 'date_col')):
+        return None
+    scope = comparison_deliveries(loop.context, args)[0]['scope']
+    params = scope['parameters']
+    date_col = params['comparison_date_col']
+    schema = loop.context.workspace._native_input_schema(dataset)
+    if ({name for name, dtype in schema.items() if is_datetime64_any_dtype(dtype)} != {date_col}
+            or params['comparison_dimensions'] or params['comparison_formulas']
+            or args.get('source_unit_columns') or args.get('formula_unit_columns')):
+        return None
+    return {'datasets':[dataset], 'quantity':'difference', 'metrics':scope['metrics'],
+            'parameters':{key:params[key] for key in ('period_a', 'period_b')}}
+
+
+def local_registration_allowed(root, name, arguments, sources):
+    """Register source metadata or invoke the existing host-owned object card."""
+    if name == 'tool_search' and sources:
+        return True
+    if (name == 'ask_user_question' and (not root.get('request_upload_sources') or analysis_obligation_sources(root))
+            and isinstance(arguments, dict) and arguments.get('necessary_scope')):
+        return True
+    if (name == 'ask_user_question' and root.get('request_upload_sources')
+            and isinstance(arguments, dict) and arguments.keys() == {'upload_object_binding'}):
+        # The card builder verifies the actual frame, all options and ticket
+        # versions. Its record-only selection cannot run an action.
+        return bool(arguments['upload_object_binding'])
+    return (name == 'start_analysis' and bool(sources) and isinstance(arguments, dict)
+            and set(arguments.get('datasets', ())) == set(sources))
+
+
+def _measurement_arguments(args, measures):
+    sums = {metric for measure in measures if measure['quantity']=='sum' for metric in measure['metrics']}
+    requested = args.get('sum_columns') or []
+    count = args.get('record_count') is True
+    return (isinstance(requested, list) and all(isinstance(metric, str) and metric in sums for metric in requested)
+            and (not count or any(m['quantity']=='rows' for m in measures)) and bool(count or requested))
 
 
 def deny_action():

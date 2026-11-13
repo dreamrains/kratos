@@ -428,7 +428,6 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
         raise AssertionError('A same-public-view codec/author cannot consult canonical answers or raw readers')
     with monkeypatch.context() as patch:
         patch.setattr(runtime,'answer_baselines',no_private_fallback)
-        patch.setattr(runtime,'business_answer_baselines',no_private_fallback)
         patch.setattr(runtime,'read_answer',no_private_fallback)
         compact = legacy['actual-reusable-55']
         restored = runtime.expand_reusable_answer_requirements(compact,session_id=sid)

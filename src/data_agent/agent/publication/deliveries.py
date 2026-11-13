@@ -288,45 +288,58 @@ def declared_product_refs(requirements, nodes=(), *, requirement_ids=None):
     return result
 
 
-def candidate_products(requirements, available):
-    """The selection-agnostic admission universe under the current owners.
-
-    Every product at least one active requirement could legitimately own:
-    required ids, direct and prior-carried refs, effect-derived refs and the
-    declared optional product_* selections. Claims stay gated by the scope
-    owner (display set) and result-product shape; withdrawn-only claims never
-    return. Draft admission consumes this pool instead of a second rule.
-    """
+def product_admissions(requirements, available):
+    """Project offered, explicitly selectable and default products together."""
     from .contracts import claim_is_result_product
-    from .presentation_scope import request_effect_refs
+    requirements = list(requirements)
     active = [req for req in requirements if not req['withdrawn'] and not req.get('answer_constraint')]
     withdrawn_only = {cid for req in requirements if req['withdrawn'] for cid in req['claim_ids']} - {
         cid for req in active for cid in req['claim_ids']}
-    pool = set()
+    admissions = {}
     for req in active:
         inherits = bool(req.get('inherited_answer'))
-        direct = set(req.get('direct_product_refs', []))
         carried = req.get('prior_delivery', {}).get('products', {})
         display = req.get('display_product_refs')
         for kind, products in available.items():
             key = kind + '_ids'
-            refs = set(req.get(key, [])) | set(req.get('product_' + key, [])) | direct | set(carried.get(kind, ()))
-            if kind == 'effect' and products and not inherits:
-                refs.update(request_effect_refs(req, products.values()))
-            declared = set(req.get(key, [])) | set(req.get('product_' + key, []))
-            for ref in refs:
+            prior = carried.get(kind, ())
+            declared = req.get(key, []) + req.get('product_' + key, [])
+            declared_set = set(declared)
+            formal = declared_set.union(prior)
+            required = set(req.get(key, [])).union(req.get('direct_product_refs', ()), prior)
+            for ref in dict.fromkeys([*declared, *prior, *sorted(required - formal)]):
                 if ref not in products:
                     continue
-                if kind != 'effect' and display is not None and ref not in display and ref not in carried.get(kind, ()):
+                roles = admissions.setdefault((kind, ref), {}).setdefault(req['id'], set())
+                if ref in declared_set:
+                    roles.add('declared')
+                displayed = display is None or ref in display
+                if kind != 'effect' and not displayed and ref not in prior:
                     continue
                 if kind == 'claim':
-                    owner_req = req if ref in declared else None
-                    if ref in withdrawn_only or not claim_is_result_product(products[ref], owner_req):
+                    owner_req = req if ref in declared_set else None
+                    if not claim_is_result_product(products[ref], owner_req):
                         continue
+                    if owner_req is not None and displayed:
+                        roles.add('inline')
                 if kind == 'artifact' and chart_publication_gap(products[ref]):
                     continue
-                pool.add((kind, ref))
-    return pool
+                offered = kind != 'claim' or ref not in withdrawn_only
+                selectable = ref in formal and (kind != 'claim' or ref in declared_set)
+                if offered:
+                    roles.add('candidate')
+                if selectable:
+                    roles.add('selected')
+                    if offered and not inherits and ref in required:
+                        roles.add('default')
+    return admissions
+
+
+def candidate_products(requirements, available, *, admissions=None):
+    if admissions is None:
+        admissions = product_admissions(requirements, available)
+    return {key for key, owners in admissions.items()
+            if any('candidate' in roles for roles in owners.values())}
 
 
 def chart_publication_gap(artifact):
@@ -343,42 +356,28 @@ def chart_publication_gap(artifact):
     return {'status':'evidence_insufficient', 'reason':'该图仅为探索级或缺少可核的正式证据绑定，不能作为正式图表交付。'}
 
 
-def formal_product_owners(requirements, available, *, selected=None):
+def matches_withdrawn_scope(business, row, *, include_request_withdrawals=False, declared=False):
+    expected = business.get('source_data_identities', {})
+    delivery_id = next(iter(row['declared_delivery_ids']), '') if declared else ''
+    return any(matches({'id': delivery_id, 'kind': row['kind'], 'scope': change['scope']},
+                       row, expected, explicit=True)
+               for change in business.get('business_changes', ())
+               if change.get('operation') == 'withdraw' and change.get('scope')
+               and (include_request_withdrawals or not change.get('source_request')))
+
+
+def formal_product_owners(requirements, available, *, selected=None, admissions=None):
     """Project products eligible for formal presentation under the current owners.
 
     A model can select an eligible optional product. The same projection, with
     no selections, determines what the host can publish independently.
     """
-    from .contracts import claim_is_result_product
-    from .presentation_scope import request_effect_refs
     selected = selected or {}
-    active = [req for req in requirements if not req['withdrawn'] and not req.get('answer_constraint')]
-    withdrawn_only = {cid for req in requirements if req['withdrawn'] for cid in req['claim_ids']} - {
-        cid for req in active for cid in req['claim_ids']}
-    owners = {}
-    for req in active:
-        rid = req['id']
-        inherits = bool(req.get('inherited_answer'))
-        direct = set(req.get('direct_product_refs', []))
-        prior = req.get('prior_delivery', {}).get('products', {})
-        for kind, products in available.items():
-            key = kind + '_ids'
-            required = set(req.get(key, [])) | direct | set(prior.get(kind, ()))
-            if kind == 'effect' and products and not inherits:
-                required.update(request_effect_refs(req, products.values()))
-            for ref in dict.fromkeys(req.get(key, []) + req.get('product_' + key, []) + list(prior.get(kind, ()))):
-                if kind != 'effect' and 'display_product_refs' in req and ref not in req['display_product_refs'] and ref not in prior.get(kind, ()):
-                    continue
-                chosen = rid in selected.get((kind, ref), ())
-                if not chosen and (inherits or ref not in required
-                        or kind == 'claim' and ref in withdrawn_only):
-                    continue
-                if ref not in products or kind == 'claim' and not claim_is_result_product(products[ref], req):
-                    continue
-                if kind == 'artifact' and chart_publication_gap(products[ref]):
-                    continue
-                owners.setdefault((kind, ref), []).append(rid)
-    return owners
+    if admissions is None:
+        admissions = product_admissions(requirements, available)
+    return {key: eligible for key, owners in admissions.items()
+            if (eligible := [rid for rid, roles in owners.items()
+                             if 'default' in roles or ('selected' in roles and rid in selected.get(key, ()))])}
 
 
 def subject_row(delivery, row, expected):
@@ -503,20 +502,27 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
     ctx=get_current_context()
     owner=state if state is not None else getattr(ctx,'analysis_state',None)
     receipts={r['id']:r for r in getattr(owner,'tool_receipts',[])}
-    by_id={r['id']:r for r in getattr(owner,'business_roots',getattr(owner,'answer_requirements',requirements))}
     amendment_owner=(owner if ctx is not None and owner is ctx.analysis_state
         and getattr(owner,'session_id',None)==ctx.session_id else None)
     amendment_ownership=None
+    business_receipts = {}
+    paths = {c['id']: c['basis_refs'][0]['result_path'] for c in claims}
+    explicit_ids = {c['id'] for c in claims if c.get('target', {}).get('business_product', {}).get('kind')}
+    def current_receipts(business):
+        if business not in business_receipts:
+            from .requirements import business_receipt_current
+            business_receipts[business] = {rid for rid, receipt in receipts.items()
+                if business_receipt_current(owner, receipt, business_id=business)}
+        return business_receipts[business]
+
     for req in requirements:
         if req.get("lifecycle_status")!="active": continue
         expected=req.get("source_data_identities",{})
-        selected=req.get("catalogue_bindings",{})
+        # Only archived pre-root contracts used the manual catalogue editor.
+        selected = {} if req.get('request_root') else req.get('catalogue_bindings', {})
         scope_owned=set()
         if req.get('confirmed_necessary_scope') and req.get('business_requirement_id'):
-            from .requirements import business_receipt_current
-            business=req['business_requirement_id']
-            scope_owned={rid for rid,r in receipts.items() if business_receipt_current(owner,r)
-                and any(by_id.get(q,{}).get('business_requirement_id')==business for q in r.get('requirement_ids',[]))}
+            scope_owned = current_receipts(req['business_requirement_id'])
         for delivery in req.get("necessary_deliveries",[]):
             if delivery["kind"] in OPEN_KINDS: continue
             delivery_scope_owned=scope_owned
@@ -540,15 +546,11 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                         and all(req.get(k)==v for k,v in proof['request_source'].items())
                         and proof['source_data_identities']=={n:expected.get(n)
                             for n in delivery['scope']['datasets']}):
-                    from .requirements import business_receipt_current
-                    business=proof['business_requirement_id']
-                    delivery_scope_owned={rid for rid,r in receipts.items() if business_receipt_current(owner,r)
-                        and any(by_id.get(q,{}).get('business_requirement_id')==business for q in r.get('requirement_ids',[]))}
+                    delivery_scope_owned = current_receipts(proof['business_requirement_id'])
             candidates=[r for r in rows if matches(delivery,r,expected,explicit=delivery["id"] in selected
                 or bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
                 and (not r.get("source_message_ref") or r["source_message_ref"]==req["source_message_ref"])]
             if delivery["id"] not in selected:
-                paths={c["id"]:c["basis_refs"][0]["result_path"] for c in claims}
                 # Whole products cover their internal cells; retain a specific
                 # child only when its business type/scope excludes the parent.
                 candidates=[r for r in candidates if not any(other["id"]!=r["id"] and other["receipt_ids"]==r["receipt_ids"]
@@ -556,8 +558,6 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                     and paths[r["id"]][:len(paths[other["id"]])]==paths[other["id"]] for other in candidates)]
             if delivery["id"] in selected:
                 candidates=[r for r in candidates if r["id"] in selected[delivery["id"]]]
-            from data_agent.agent.context import get_current_context
-            ctx = get_current_context()
             from data_agent.agent.artifact_refs import trust_delivery_gap
             trust_gap = trust_delivery_gap(getattr(ctx, "analysis_state", None), delivery, **trust_options) if ctx else None
             if trust_gap:
@@ -569,17 +569,11 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                 scope=delivery["scope"]
                 missing=[g for g in product_gaps if g.get("hypothesis_id") and g.get("dataset") in scope["datasets"] and (not scope.get("hypothesis_ids") or g["hypothesis_id"] in scope["hypothesis_ids"])]
                 gaps.extend({"status":"evidence_insufficient","reason":g["hypothesis_id"]+"："+g["reason"]} for g in missing)
-            from data_agent.agent.context import get_current_context
-            ctx=get_current_context()
-            owner = state if state is not None else getattr(ctx, "analysis_state", None)
-            associated={r["id"] for r in getattr(owner,"tool_receipts",[]) if delivery["id"] in r.get("required_delivery_ids",[])}
-            associated.update(rid for rid in delivery_scope_owned if any(
-                d.get('kind')==delivery['kind'] and d.get('scope')==delivery['scope']
-                for d in receipts[rid].get('execution_deliveries',[])))
+            associated={r["id"] for r in receipts.values() if delivery["id"] in r.get("required_delivery_ids",[])}
             aliases={rid:{d['id'] for d in receipts[rid].get('execution_deliveries',[])
                 if d.get('kind')==delivery['kind'] and d.get('scope')==delivery['scope']}
                 for rid in delivery_scope_owned}
-            receipts={r["id"]:r for r in getattr(owner,"tool_receipts",[])}
+            associated.update(rid for rid, ids in aliases.items() if ids)
             def concerns_source(gap):
                 receipt=receipts.get(gap.get("receipt_id"),{})
                 sources=set(receipt.get("dataset_refs",[])) | set(receipt.get("data_identities",{}))
@@ -591,7 +585,6 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                 and (not g.get("delivery_ids") or delivery["id"] in g["delivery_ids"]
                      or bool(set(g['delivery_ids']) & aliases.get(g.get('receipt_id'),set()))) and concerns_source(g)]
             gaps.extend({"status":"failed" if g.get("code")=="result_contract_mismatch" else "evidence_insufficient","reason":"产物核验 ["+g.get("code","receipt_unavailable")+"]："+g["reason"]} for g in invalid)
-            explicit_ids={c["id"] for c in claims if c.get("target",{}).get("business_product",{}).get("kind")}
             incompatible=[r for r in rows if r["id"] in explicit_ids and r["kind"]==delivery["kind"]
                 and delivery["id"] in r["declared_delivery_ids"]
                 and set(delivery["scope"].get("metrics",[])).issubset(r["metrics"])
@@ -623,3 +616,91 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                 "effect_ids":list(dict.fromkeys(e for r in candidates for e in r.get("effect_ids",[]))),
                 "gap":dict(gaps[0],reason=delivery["label"]+"（"+", ".join(delivery["scope"].get("hypothesis_ids",[]))+"）："+gaps[0]["reason"]) if gaps else None if candidates else {"status":"not_computed","reason":"尚无当前同来源、指标、窗口和类型的交付："+delivery["label"]+"（"+", ".join(delivery["scope"].get("hypothesis_ids",delivery["scope"].get("datasets",[])))+"）。"}}
     return rows,result
+
+
+def project_original_measurements(root, receipts, products, deliveries, gaps):
+    """Match original unconfirmed measurements against the same receipt catalogue."""
+    from .requirements import (request_analysis_delivery_bindings, _confirmed_restriction_deliveries,
+                               _restricted, request_measurement_scope, uncovered_request_measurements)
+
+    bound, bindings = request_analysis_delivery_bindings(root)
+    if not bound:
+        return
+    current = {r['id']:r for r in receipts.values() if r.get('request_requirement_id') == root['id']
+               and not r.get('exploration_only')}
+    by_source = {name:[] for name in bound}
+    for row in products:
+        if (not row['receipt_ids'] or not all(rid in current for rid in row['receipt_ids'])
+                or row['kind'] in {'hypothesis', 'operation'}):
+            continue
+        scope = row.get('source_scope')
+        if scope and scope['producer_receipt_id'] not in current:
+            continue
+        subjects = row.get('subject_data_identities') or row['data_identities']
+        if scope:
+            subjects = {**subjects, scope['source_dataset']:scope['source_data_identity']}
+        for name, identity in subjects.items():
+            if name in bound and bound[name] == identity and (scope or any(
+                    current[rid].get('data_identities', {}).get(name) == identity for rid in row['receipt_ids'])):
+                by_source[name].append(row)
+    pending, required, settled_scope_spans = [], [], set()
+    incompatible, compatible = set(), set()
+    for name, candidates in by_source.items():
+        binding = bindings[name]
+        for measure in binding['measurements'] or ([None] if not candidates else []):
+            if measure is None:
+                pending.append((name, None))
+                continue
+            scoped = _restricted(measure)
+            opaque = 'unresolved_operand' in measure
+            parameters = measure.get('parameters') if scoped else {}
+            confirmed = {claim for need in _confirmed_restriction_deliveries(root, name, measure)
+                         if need in deliveries and deliveries[need]['gap'] is None
+                         for claim in deliveries[need]['claim_ids']} if parameters is None else set()
+            delivery = None if parameters is None else {
+                'id': '', 'kind': 'measurement', 'scope': request_measurement_scope(name, measure)}
+            matching = []
+            for row in candidates:
+                if row.get('completion_gap') or row['kind']!='measurement':
+                    continue
+                if not opaque and (row['quantity']!=measure['quantity'] or row['metrics']!=measure['metrics']):
+                    continue
+                refs = row['claim_ids']
+                if (delivery is not None and (scoped or not row['source_scope'])
+                        and matches(delivery, row, {name: bound[name]}, explicit=True)
+                        or refs and set(refs) <= confirmed):
+                    matching.append(refs)
+                    compatible.update(refs)
+                elif scoped:
+                    incompatible.update(refs)
+            if matching:
+                required.extend(matching[0])
+                settled_scope_spans.update(measure.get('unverified_scope', ()))
+            else:
+                pending.append((name, measure))
+    failed = {name for gap in gaps if gap.get('code') == 'source_trust' and gap.get('receipt_id') in current
+              for name in gap.get('datasets', ())}
+    missing, labels = [], []
+    for index, (name, measure) in enumerate(pending):
+        day = measure.get('day') if measure else None
+        if measure is None:
+            labels.append(bindings[name]['filename'])
+        else:
+            metric = '测量描述待核' if 'unresolved_operand' in measure else (
+                '记录数' if measure['quantity'] == 'rows' else '、'.join(measure['metrics']) + ' 合计')
+            labels.append(bindings[name]['filename'] + ' 的 ' + metric + (f'（仅 {day}）' if day else ''))
+        missing.append({'id': root['id']+'-local-'+str(index), 'kind':'measurement', 'datasets':[name],
+            'metrics':measure['metrics'] if measure else [], 'quantity':measure['quantity'] if measure else None,
+            'status':'evidence_insufficient' if measure is None and name in failed else 'not_computed',
+            'hypothesis_ids':[], **({'day':day} if day else {}),
+            **({'measurement_unverified':True} if measure and 'unresolved_operand' in measure and not measure['quantity'] else {}),
+            **({'restriction_unverified':True} if measure and not day and
+               (measure.get('restriction') or measure.get('unverified_scope') or measure.get('unresolved_operand')) else {})})
+    uncovered = [span for span in uncovered_request_measurements(root) if span not in settled_scope_spans]
+    reason = ('尚无可核的同版计算结果：' + '、'.join(labels) + '。' if labels else '')
+    if uncovered:
+        reason += '原问仍有未绑定的片段。'
+    return {'claim_ids':list(dict.fromkeys(required)),
+        'excluded_claims':incompatible - compatible, 'pending_deliveries':missing, 'uncovered_request_spans':uncovered,
+        'gap': {'status': 'evidence_insufficient' if any(d['status'] == 'evidence_insufficient' for d in missing)
+                else 'not_computed', 'reason':reason} if reason else None}

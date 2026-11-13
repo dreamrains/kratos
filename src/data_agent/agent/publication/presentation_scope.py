@@ -26,7 +26,7 @@ def row_quantity(row):
     return 'rows' if row.get('quantity') == 'count' else row.get('quantity')
 
 
-def presentation_products(root, rows, receipts, *, business=None):
+def presentation_products(root, rows, receipts, *, business=None, receipt_owners=None):
     """One projection for live, author, final and cold readers.
 
     Unconfirmed descriptions, including saved historical response_projection,
@@ -35,14 +35,14 @@ def presentation_products(root, rows, receipts, *, business=None):
     """
     if not root:
         return [], []
-    from .deliveries import matches
+    from .deliveries import matches, matches_withdrawn_scope
+    from .requirements import confirmed_delivery
     business = business or root
     expected = business.get('source_data_identities', {})
-    confirmed = bool(root.get('confirmed_necessary_scope') or root.get('necessary_scope'))
-    obligations = root.get('necessary_deliveries', []) if confirmed else []
+    confirmed = root.get('confirmed_necessary_scope') or root.get('necessary_scope')
+    obligations = [item for result in (confirmed or {}).get('results', [])
+                   if (item := confirmed_delivery(result)) is not None]
     current = {row['id']: row for row in receipts if not row.get('exploration_only')}
-    withdrawn = [change['scope'] for change in business.get('business_changes', [])
-                 if change.get('operation') == 'withdraw' and change.get('scope') and not change.get('source_request')]
     amended = root.get('recorded_scope_amendments', [])
     allowed, direct = [], []
     for row in rows:
@@ -51,8 +51,11 @@ def presentation_products(root, rows, receipts, *, business=None):
         owners = [current.get(rid) for rid in row['receipt_ids']]
         if not owners or any(owner is None for owner in owners):
             continue
-        if any(matches({'id': '', 'kind': row['kind'], 'scope': scope}, row, expected, explicit=True)
-               for scope in withdrawn):
+        scoped = [business] if receipt_owners is None else {
+            owner['id']: owner for owner in receipt_owners[row['receipt_ids'][0]]
+            if all(any(other['id'] == owner['id'] for other in receipt_owners[rid])
+                   for rid in row['receipt_ids'][1:])}.values()
+        if not any(not matches_withdrawn_scope(owner, row) for owner in scoped):
             continue
         changed = [entry for entry in amended
                    if entry['before'].get('quantity') == row_quantity(row)
@@ -62,13 +65,34 @@ def presentation_products(root, rows, receipts, *, business=None):
                                for entry in changed for scope in entry['effective_after']):
             continue
         exact = any(matches(item, row, expected, explicit=True) for item in obligations)
-        if confirmed and not exact:
+        if confirmed and not exact and not _companion_comparison(row, obligations, owners, expected):
             continue
         refs = row['claim_ids'] + row['artifact_ids']
         allowed.extend(refs)
         if exact:
             direct.extend(refs)
     return list(dict.fromkeys(allowed)), list(dict.fromkeys(direct))
+
+
+def _companion_comparison(row, obligations, owners, expected):
+    """Permit an exact whole-window table alongside its confirmed measurement."""
+    from .deliveries import matches
+    parameters = row['parameters']
+    if (row['kind'] != 'table' or len(owners) != 1 or owners[0]['tool_name'] != 'compare_periods'
+            or parameters.get('comparison_output') != 'comparison'
+            or parameters.get('comparison_dimensions') or parameters.get('comparison_formulas')):
+        return False
+    for item in obligations:
+        scope = item['scope']
+        window = scope.get('parameters', {})
+        if (scope.get('quantity') != 'difference' or set(row['metrics']) != set(scope.get('metrics', ()))
+                or set(row['data_identities']) != set(scope.get('datasets', ()))
+                or not {'period_a', 'period_b'} <= window.keys()):
+            continue
+        table = {'id':item['id'], 'kind':'table', 'scope':{k:v for k,v in scope.items() if k != 'quantity'}}
+        if matches(table, row, expected, explicit=True):
+            return True
+    return False
 
 
 def complete_comparison_metrics(claim, claims, observations=None):
@@ -120,14 +144,6 @@ def comparison_observations(claims):
             observations[basis['receipt_id']] = (basis['data_identities'], claim['value'])
     return observations
 
-
-
-def request_effect_refs(requirement, effects):
-    """Effects already bound by the original owners, never a prose pattern."""
-    # Available context is not a required operation. Optional effects need an
-    # explicit terminal selection; confirmed required effects remain direct.
-    scoped = set(requirement.get('effect_ids', ())) | set(requirement.get('direct_product_refs', ()))
-    return [effect['id'] for effect in effects if effect['id'] in scoped and not effect.get('completion_gap')]
 
 
 def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effects=()):

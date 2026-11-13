@@ -5,6 +5,7 @@ not their linguistic interpretation. This module does not decide completion.
 """
 from copy import deepcopy
 import hashlib
+import re
 
 from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
 from .contracts import ContractError, fields, text, encode, digest
@@ -401,6 +402,21 @@ def subtract_necessary_results(results, wanted):
     return kept,changed
 
 
+def _replace_scope_source(scope, change, *, conflict):
+    old, new = change['data'], change['replacement']
+    if old in scope.get('datasets', ()):
+        names = [new if name == old else name for name in scope['datasets']]
+        if len(set(names)) != len(names):
+            raise ContractError(conflict, '换源不能合并原必要项的两个来源角色。')
+        scope['datasets'] = names
+
+
+def _replace_scope_identity(identities, change):
+    if change['data'] in identities:
+        identities.pop(change['data'])
+        identities[change['replacement']] = deepcopy(change['new_identity'])
+
+
 def _necessary_replacement_remainder(result, before_scopes):
     """Subtract disjoint typed slices together, never in a changing ID space."""
     for index,scope in enumerate(before_scopes):
@@ -719,14 +735,8 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
             owner=by_id[goal['owner']]
             if owner.get('business_requirement_id',owner['id'])!=business:continue
             if change.get('operation')=='replace_source':
-                old,new=change['data'],change['replacement'];scope=goal['result']['scope']
-                if old in scope.get('datasets',[]):
-                    names=[new if n==old else n for n in scope['datasets']]
-                    if len(set(names))!=len(names):
-                        raise ContractError('necessary_scope_source_roles','换源不能静默合并原必要项的两个来源角色。')
-                    scope['datasets']=names
-                if old in goal['identities']:
-                    goal['identities'].pop(old);goal['identities'][new]=deepcopy(change['new_identity'])
+                _replace_scope_source(goal['result']['scope'], change, conflict='necessary_scope_source_roles')
+                _replace_scope_identity(goal['identities'], change)
             elif change.get('operation')=='withdraw' and change.get('scope') and not change.get('source_request'):
                 kept,changed=subtract_necessary_results([goal['result']],change['scope'])
                 if not changed:continue
@@ -807,10 +817,10 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
             results.append(result)
             names=set(result['scope'].get('datasets',[]))
             identities.update({n:deepcopy(i) for n,i in goal['identities'].items() if n in names})
-            if 'quantity' in result['scope']:
+            delivery = confirmed_delivery(result)
+            if delivery:
                 if goal['owner']==rid:
-                    owned.append({'id':nid,'requirement_id':rid,'kind':'measurement',
-                        'label':result['meaning'],'scope':deepcopy(result['scope'])})
+                    owned.append(delivery)
                 else:refs.append(nid)
         root['confirmed_necessary_scope']={**view['base'],'results':results}
         root['necessary_deliveries']=owned;root['necessary_delivery_refs']=refs
@@ -820,15 +830,32 @@ def confirmed_scope_requirements(state, history, records, *, resolution_order=No
     return staged
 
 
+def confirmed_delivery(result):
+    """Project the result selected on the durable original card."""
+    scope = result['scope']
+    if 'quantity' in scope:
+        kind = 'measurement'
+    elif (scope.get('datasets') and scope.get('metrics')
+          and {'period_a', 'period_b'} <= scope.get('parameters', {}).keys()):
+        kind = 'table'
+        scope = {**scope, 'parameters':{**scope['parameters'], 'comparison_output':'comparison'}}
+    else:
+        return None
+    return {'id':result['need_id'], 'requirement_id':result['owner_requirement_id'],
+            'kind':kind, 'label':result['meaning'], 'scope':scope}
+
+
 def choices_for_record(payload):
     """Stable original choice/result positions, independent of later selection."""
     return necessary_scope_choices(payload)
 
 
-def load_confirmed_scope_requirements(state, history, *, exclude_confirmation_id=None):
-    from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.config import get_config
-    loaded=ConfirmationStore(get_config().sessions_resolved,state.session_id).read_only()
+def load_confirmed_scope_requirements(state, history, *, exclude_confirmation_id=None, confirmation_records=None):
+    if confirmation_records is None:
+        from data_agent.agent.confirmation.store import ConfirmationStore
+        from data_agent.config import get_config
+        confirmation_records = ConfirmationStore(get_config().sessions_resolved, state.session_id).read_only()
+    loaded = confirmation_records
     if loaded.integrity_status!='ok':
         raise ContractError('necessary_scope_store','原确认记录完整性不可核；不能推定必要范围已确认。')
     order={event.confirmation_id:index for index,event_id in enumerate(loaded.event_ids)
@@ -1003,7 +1030,7 @@ def project_requirements(state, snapshot, bindings):
         if req.get("origin") != ORIGIN:
             raise ContractError("legacy_requirements", "旧需求不转换为当前运行协议。")
         binding = deepcopy(bindings.get(req["id"], {}))
-        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context"})
+        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context","pending_deliveries","uncovered_request_spans"})
         try:
             source = _source(snapshot, req["source_message_ref"])
             if source[req["source_start"]:req["source_end"]] != req["original_text"]:
@@ -1052,6 +1079,9 @@ def project_requirements(state, snapshot, bindings):
             projected['business_request']=deepcopy(transition)
             if transition['action'] in {'replace_current_analysis_source','withdraw_current_analysis'}:
                 projected['required_business_effects']=[deepcopy(transition)]
+        if req.get('business_continuation'):
+            projected['business_continuation'] = {key: deepcopy(value)
+                for key, value in req['business_continuation'].items() if key != 'measurement_binding'}
         if req.get('request_root') and business_id:
             business=next((r for r in state.answer_requirements if r['id']==business_id),None)
             if business:
@@ -1079,7 +1109,7 @@ def project_requirements(state, snapshot, bindings):
                     if r.get('request_root') and r.get('business_requirement_id')==r['id']
                     and r.get('lifecycle_status')=='active' and r['source_message_ref']!=req['source_message_ref']]
         if req.get('request_root'): projected['request_root'] = True
-        if req.get('response_projection'):
+        if not req.get('request_root') and req.get('response_projection'):
             projected['response_projection'] = deepcopy(req['response_projection'])
         if req.get('confirmed_necessary_scope'):
             projected['necessary_scope']=deepcopy(req['confirmed_necessary_scope'])
@@ -1087,6 +1117,9 @@ def project_requirements(state, snapshot, bindings):
             if binding.get(key):projected[key] = binding[key]
         if 'display_product_refs' in binding:
             projected['display_product_refs'] = binding['display_product_refs']
+        for key in ('pending_deliveries', 'uncovered_request_spans'):
+            if binding.get(key):
+                projected[key] = binding[key]
         if is_style:
             projected['answer_style']={'style':req.get('presentation_style','plain'),
                 'scope':req.get('presentation_scope','turn'),
@@ -1158,6 +1191,31 @@ def business_task_binding(context, *, unfinished=False, data=None):
         'sources':{n:context.workspace._publication_data_identity(n) for n in sorted({n for r in roots for n in target_datasets(r)})}}
 
 
+def selected_business_task(root, binding, task_id=None):
+    """Resolve only the current task binding or the original card decision."""
+    tasks = binding['task_ids']
+    if task_id is not None:
+        if task_id not in tasks:
+            raise ContractError('business_task_ref','业务引用不属于本次有效原业务目录。',recoverability='correct_proposal')
+        return task_id, False
+    selected = root.get('business_requirement_id')
+    if selected in tasks and selected != root['id']:
+        return selected, False
+    if len(tasks) < 2:
+        return (tasks[0] if tasks else None), False
+    from data_agent.agent.confirmation.store import ConfirmationStore
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+    from data_agent.config import get_config
+    store = ConfirmationStore(get_config().sessions_resolved,binding['session_id']).load()
+    if store.integrity_status != 'ok':
+        raise ContractError('confirmation_integrity','业务选择确认原件不可核。')
+    choices = {r.response for r in store.records.values() if r.source=='native_business'
+        and r.status==ConfirmationStatus.RESOLVED and r.response_id
+        and r.resolution_action=='record_confirmation_answer'
+        and r.resolution_params.get('business_task_binding')==binding and r.response in tasks}
+    return (next(iter(choices)), True) if len(choices)==1 else (None, False)
+
+
 def record_execution_targets(state, history, workspace, payload):
     """Bind existing delivery IDs to freshly verified host catalogue IDs."""
     from .deliveries import catalogue, matches
@@ -1174,7 +1232,8 @@ def record_execution_targets(state, history, workspace, payload):
     for index, row in enumerate(rows):
         fields(row,{"delivery_id","catalogue_ids"})
         did=text(row["delivery_id"],limit=128)
-        owners=[(req,d) for req in staged if req.get("lifecycle_status")=="active" for d in req.get("necessary_deliveries",[]) if d["id"]==did]
+        owners=[(req,d) for req in staged if req.get("lifecycle_status")=="active" and not req.get('request_root')
+                for d in req.get("necessary_deliveries",[]) if d["id"]==did]
         if len(owners)!=1 or did in seen: raise ContractError("delivery_identity","交付未知、重复或已撤回。",path=['bindings',index,'delivery_id'],fault_scope='call',recoverability='correct_proposal')
         req,delivery=owners[0];seen.add(did)
         original=_source(history,req["source_message_ref"])
@@ -1212,7 +1271,7 @@ def _context_claim_ids(requirement, claims, owned, prior_ids):
     for claim in claims:
         if claim["id"] in owned or prior_ids is not None and claim["id"] in prior_ids:
             allowed.append(claim["id"]);continue
-        if prior_ids is not None: continue
+        if prior_ids is not None or requirement.get('request_root'): continue
         sources={n for p in claim["basis_refs"] for n in p["data_identities"]}
         if not sources or not sources.issubset(scope): continue
         parameters=claim.get("target",{}).get("parameters",{})
@@ -1245,7 +1304,87 @@ def selected_business_owners(state, requirement_ids):
             and roots[owner].get('business_requirement_id') == owner}
 
 
-def business_receipt_current(state, receipt, _seen=frozenset()):
+def request_business_owners(state, root):
+    """Return the businesses actually registered by this canonical request."""
+    continuation = root.get('business_continuation', {})
+    ids = [root['id']]
+    if continuation.get('source_message_ref') == root['source_message_ref']:
+        ids.append(continuation['owner_id'])
+    return selected_business_owners(state, ids)
+
+
+def admitted_business_receipts(state, request, original):
+    """Associate candidate receipts with the exact current business of each result."""
+    continuation = request.get('business_continuation', {})
+    business = request.get('business_requirement_id')
+    members = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'
+               and (r['id'] == request['id'] or business and r.get('business_requirement_id') == business)}
+    other = next((r for r in state.answer_requirements if r['id'] == continuation.get('owner_id')
+                  and continuation.get('source_message_ref') == request['source_message_ref']), None)
+    admitted = {}
+    for receipt in getattr(state, 'tool_receipts', []):
+        ids = receipt.get('requirement_ids', [])
+        if not members.intersection(ids):
+            continue
+        owners = [owner for owner, bid in ((original, business), (other, continuation.get('owner_id')))
+                  if owner and business_receipt_current(state, receipt, business_id=bid)]
+        if owners:
+            admitted[receipt['id']] = (receipt, owners)
+    return admitted
+
+
+def independent_continuation(root, owner, *, proposed=False):
+    sources = analysis_obligation_sources(root) or (root.get('request_upload_sources', {}) if proposed else {})
+    historical = owner.get('source_data_identities', {})
+    return (bool(sources and historical) and owner['id'] != root['id']
+            and not sources.keys() & historical.keys()
+            and root.get('business_request', {}).get('action') in {None, 'start_analysis'}
+            and (not root.get('business_requirement_id')
+                 or root.get('business_requirement_id') == root['id']
+                 and root.get('source_data_identities', {}).keys() <= sources.keys()))
+
+
+def qualify_continued_measurements(loop, root, owner, proposals):
+    """Bind a continuation's proposed results to that business's live sources."""
+    from .deliveries import validate_business_scope
+    if not isinstance(proposals, list) or not 1 <= len(proposals) <= 32:
+        raise ContractError('business_obligations', '续用义务提议必须为有界清单。', recoverability='correct_proposal')
+    bindings = {}
+    identities = {}
+    for proposal in proposals:
+        fields(proposal, {'dataset', 'source_text', 'scope'})
+        dataset, quote = proposal['dataset'], text(proposal['source_text'], limit=128000)
+        scope = validate_business_scope(proposal['scope'], required=True, measurement=True)
+        original = root['original_text']
+        offset = original.find(quote)
+        expected = owner.get('source_data_identities', {}).get(dataset)
+        if (offset < 0 or original.find(quote, offset + 1) >= 0 or scope['datasets'] != [dataset]
+                or not expected or not loop.context.workspace._receipt_identity_matches(dataset, expected)):
+            raise ContractError('business_obligation_origin', '续用义务没有唯一原文及同版业务来源。',
+                                recoverability='correct_proposal')
+        # This closed shortcut is only a verification of the exact literal
+        # measurement proposed on the selected business, never selection.
+        measure = _continued_measurement(root, quote)
+        if (not measure or _restricted(measure) or scope.get('parameters') or
+                scope['quantity'] != measure['quantity'] or scope.get('metrics', []) != measure['metrics']):
+            measure = {'quantity':scope['quantity'], 'metrics':scope.get('metrics', []),
+                       'unresolved_operand':quote}
+        measure.update(original_text=quote, source_start=offset)
+        identities[dataset] = expected
+        bindings.setdefault(dataset, {'filename':dataset, 'measurements':[]})['measurements'].append(measure)
+    remainder = _uncovered_measurement_spans(root, [
+        m for binding in bindings.values() for m in binding['measurements'] if not _restricted(m)])
+    unknown = [span for span in remainder if not any(
+        (m := _verify_proposed_measurement(span, ticket['filename'], False)) and not _restricted(m)
+        for ticket in root.get('request_upload_sources', {}).values())]
+    if unknown:
+        for binding in bindings.values():
+            for measure in binding['measurements']:
+                measure['unverified_scope'] = unknown
+    return {'source_data_identities': identities, 'bindings': bindings}
+
+
+def business_receipt_current(state, receipt, _seen=frozenset(), *, business_id=None):
     """Current business/source membership, separate from product-byte proof."""
     if receipt.get('exploration_only') or receipt.get('id') in _seen or len(_seen)>=64:return False
     seen=_seen | {receipt.get('id')}
@@ -1257,13 +1396,18 @@ def business_receipt_current(state, receipt, _seen=frozenset()):
                 or original not in receipt.get('requirement_ids',[])):
             return False
     owners = [by_id[rid] for rid in receipt.get('requirement_ids', []) if rid in by_id]
+    if original and request.get('business_continuation') and receipt_input_identities(receipt):
+        declared = {d['requirement_id'] for d in receipt.get('execution_deliveries', [])}
+        owners = [owner for owner in owners if owner['id'] in declared]
+        if not owners:
+            return False
     if not owners:
-        return True  # Host-only isolated receipts retain their original proof boundary.
+        return business_id is None  # Host-only isolated receipts retain their original proof boundary.
     for owner in owners:
         if owner.get('lifecycle_status') != 'active':
             continue
         business = by_id.get(owner.get('business_requirement_id', owner['id']), owner)
-        if business.get('lifecycle_status') != 'active':
+        if business.get('lifecycle_status') != 'active' or business_id not in (None, business['id']):
             continue
         expected = business.get('source_data_identities', {})
         sources = receipt_input_identities(receipt)
@@ -1284,7 +1428,11 @@ def business_input_current(state, business, name, identity, _seen=frozenset()):
     return any(identity and receipt.get('data_identities', {}).get(name) == identity
         and receipt_input_identities(receipt).get(name) != identity
         and members.intersection(receipt.get('requirement_ids', []))
-        and business_receipt_current(state, receipt, _seen) for receipt in state.tool_receipts)
+        and (not any(r.get('business_continuation') for r in state.answer_requirements
+                     if r['id'] == receipt.get('request_requirement_id'))
+             or business['id'] in {d['requirement_id'] for d in receipt.get('execution_deliveries', [])})
+        and business_receipt_current(state, receipt, _seen, business_id=business['id'])
+        for receipt in state.tool_receipts)
 
 
 def require_business_effects(requirement, effects):
@@ -1324,9 +1472,13 @@ def project_current_uses(state, bindings, delivery_projection):
     return uses
 
 
-def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=()):
-    from .deliveries import project_deliveries, OPEN_KINDS
-    _,projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,product_gaps=product_gaps)
+def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=(),catalogue_projection=None,
+                      request_id=None):
+    from .deliveries import matches_withdrawn_scope, project_deliveries, project_original_measurements, OPEN_KINDS
+    if catalogue_projection is None:
+        catalogue_projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,
+                                               product_gaps=product_gaps,state=state)
+    catalogue_rows, projection = catalogue_projection
     bindings={}
     for req in state.answer_requirements:
         if req.get("lifecycle_status")!="active": continue
@@ -1334,13 +1486,10 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
         if req.get("presentation_role") == "constraint": continue
         if req.get('request_root') and not req.get('source_answer_id'):
             business = req.get('business_requirement_id', req['id'])
-            owners = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'
-                      and (r['id'] == req['id'] or r.get('business_requirement_id') == business)}
             original = next((r for r in state.answer_requirements if r['id'] == business), req)
-            expected = original.get('source_data_identities', {})
-            stale = original.get('source_binding', {}).get('stale_source_dependencies', {}).get('datasets', [])
-            owned = {r['id'] for r in getattr(state, 'tool_receipts', [])
-                     if owners.intersection(r.get('requirement_ids', [])) and business_receipt_current(state, r)}
+            owned = admitted_business_receipts(state, req, original)
+            owner_receipts = [r for r, _ in owned.values()]
+            receipt_owners = {rid: owners for rid, (_, owners) in owned.items()}
             unavailable = [g for g in product_gaps if g.get('code') == 'source_trust' and g.get('receipt_id') in owned]
             if unavailable:
                 # Provenance of an attempted product is context, never a new
@@ -1356,34 +1505,43 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 if products:binding['gap_context']['products']=list(products.values())
             binding['context_claim_ids'] = [c['id'] for c in claims if c['basis_refs']
                 and all(p['receipt_id'] in owned for p in c['basis_refs'])]
-            from .deliveries import catalogue, matches
-            withdrawn = [change['scope'] for change in original.get('business_changes', [])
-                         if change.get('operation') == 'withdraw' and change.get('scope') and not change.get('source_request')]
-            if withdrawn:
-                excluded = {row['id'] for row in catalogue(claims) for scope in withdrawn
-                    if matches({'id': next(iter(row['declared_delivery_ids']), ''), 'kind': row['kind'], 'scope': scope}, row, expected, explicit=True)}
-                binding['context_claim_ids'] = [cid for cid in binding['context_claim_ids'] if cid not in excluded]
+            excluded = {row['id'] for row in catalogue_rows
+                        if row['claim_ids'] and any(
+                            all(matches_withdrawn_scope(owner, row, declared=True) for owner in owned[rid][1])
+                            for rid in row['receipt_ids'] if rid in owned)}
+            binding['context_claim_ids'] = [cid for cid in binding['context_claim_ids'] if cid not in excluded]
             binding['product_artifact_ids'] = [a['id'] for a in artifacts if a.get('target', {}).get('receipt_id') in owned]
             binding['product_effect_ids'] = [e['id'] for e in effects if e['receipt_id'] in owned
                 and e['action'] not in {'start_analysis','continue_analysis'}]
-            # Only pre-existing explicit requirements participate in completion.
+            # A selected revision can retain the original delivery identity.
             explicit = [projection[d['id']] for d in req.get('necessary_deliveries', []) if d['kind'] not in OPEN_KINDS]
+            explicit.extend(projection[need] for need in req.get('necessary_delivery_refs', []))
             binding['claim_ids'] = list(dict.fromkeys(cid for p in explicit for cid in p['claim_ids']))
             binding['artifact_ids'] = list(dict.fromkeys(aid for p in explicit for aid in p['artifact_ids']))
             binding['effect_ids'] = list(dict.fromkeys(eid for p in explicit for eid in p['effect_ids']))
+            original_duties = project_original_measurements(req, {rid:r for rid, (r, _) in owned.items()},
+                catalogue_rows, projection, product_gaps) if req['source_message_ref'] == request_id else None
+            if original_duties:
+                excluded = original_duties['excluded_claims']
+                binding['context_claim_ids'] = [ref for ref in binding['context_claim_ids'] if ref not in excluded]
+                binding['claim_ids'] = list(dict.fromkeys([*(ref for ref in binding['claim_ids'] if ref not in excluded),
+                                                          *original_duties['claim_ids']]))
+                binding.update({key: original_duties[key] for key in ('pending_deliveries', 'uncovered_request_spans')})
+                if original_duties['gap']:
+                    binding['gap'] = original_duties['gap']
             # Same-owner verified products may be selected for the body even
             # when a producer declared a larger compound output. Neither step
             # deliveries nor the original necessary denominator filters these
             # choices. Scope/source/withdrawal checks above remain authoritative;
             # the same one review judges what the retained body actually covers.
             allowed = set(binding['context_claim_ids'])
-            products = catalogue(claims, artifacts, state=state)
             binding['product_claim_ids'] = list(dict.fromkeys(cid
-                for row in products
+                for row in catalogue_rows
                 for cid in row['claim_ids'] if cid in allowed))
             visible = allowed | set(binding['product_artifact_ids'])
             from .presentation_scope import presentation_products
-            display, direct = presentation_products(req, products, [r for r in state.tool_receipts if r['id'] in owned], business=original)
+            display, direct = presentation_products(req, catalogue_rows, owner_receipts, business=original,
+                                                    receipt_owners=receipt_owners)
             binding['display_product_refs'] = [ref for ref in display if ref in visible]
             binding['direct_product_refs'] = [ref for ref in direct if ref in visible]
             if unavailable and not (binding['context_claim_ids'] or binding['product_artifact_ids']):
@@ -1393,8 +1551,8 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 # private rows come only from this collect's trust failure and
                 # are never published as usable claims or durable proof grants.
                 failed_rows=[g['_source_product'] for g in unavailable if '_source_product' in g]
-                _,requested_failed=presentation_products(req,failed_rows,
-                    [r for r in state.tool_receipts if r['id'] in owned],business=original)
+                _,requested_failed=presentation_products(req,failed_rows,owner_receipts,business=original,
+                                                         receipt_owners=receipt_owners)
                 if requested_failed:
                     binding['gap']={'status':'evidence_insufficient',
                         'reason':'原请求所需实际产物的当前来源证明不可核，不能把未核原件当作可用结果。'}
@@ -1776,20 +1934,12 @@ def _project_scope_amendments(state,history,requirements,records,order):
         def apply(change):
             for row in subjects:
                 if change.get('operation')=='replace_source':
-                    old,new=change['data'],change['replacement']
-                    for scope in [row['subject'],*[p['scope'] for p in row['parts']]]:
-                        if old in scope['datasets']:
-                            names=[new if n==old else n for n in scope['datasets']]
-                            if len(names)!=len(set(names)):raise ContractError('scope_amendment_source','换源不能合并两个原来源角色。')
-                            scope['datasets']=names
+                    _replace_scope_source(row['subject'], change, conflict='scope_amendment_source')
                     for part in row['parts']:
-                        if old in part['identities']:
-                            part['identities'].pop(old);part['identities'][new]=deepcopy(change['new_identity'])
+                        _replace_scope_source(part['scope'], change, conflict='scope_amendment_source')
+                        _replace_scope_identity(part['identities'], change)
                 elif change.get('operation')=='withdraw' and change.get('scope') and not change.get('source_request'):
-                    kept=[]
-                    for part in row['parts']:
-                        pieces,_=subtract_necessary_results([part],change['scope']);kept.extend(pieces)
-                    row['parts']=kept
+                    row['parts'], _ = subtract_necessary_results(row['parts'], change['scope'])
         for prefix,_,record,payload,binding in sorted(decisions,key=lambda r:(r[0],r[1])):
             for change in changes[stage:prefix]:apply(change)
             stage=prefix
@@ -1859,3 +2009,429 @@ def validate_scope_amendment_view(entries):
                 fields(part,{'meaning','scope'});text(part['meaning'],limit=512)
                 validate_business_scope(part['scope'],required=True,measurement=True)
         for key in ('confirmation_id','response_id','owner_requirement_id'):text(entry[key],limit=128)
+
+
+_ATTACHMENT = r'本轮(?:独立)?附件|新附件|(?:本轮|新|当前)上传的|this attachment'
+_CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
+_REQUEST = r'(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:单独\s*)?'
+# An implied input clause must be a positive request whose grammatical operand
+# names no data object: no attachment word, no literal file mention, no other
+# source, and no standby or explicitly-not-computing wording.
+_IMPLIED_INPUT_EXCLUDE = re.compile(
+    r'[\w.-]+\.[A-Za-z0-9]+|' + _ATTACHMENT +
+    r'|旧附件|旧数据|旧表|换源|换版|新版本|历史|上一个|先前|之前|已有|那项|该来源|该业务|该数据'
+    r'|其他来源|另一个来源|其他文件|备用|仅供参考'
+    r'|不必计算|不计算|不要计算|无需计算|暂不计算', re.IGNORECASE)
+_IMPLIED_INPUT_CLAUSE = re.compile(
+    _REQUEST + r'(?:计算|统计|分析|读取|查看|报告|对比|比较|汇总|calculate|compute|analyze)', re.IGNORECASE)
+_DAY_CLAUSE = (r'(?:请\s*)?(?:仅|只)(?:统计|计算)\s*(\d{4}-\d{2}-\d{2})'
+               r'\s*(?:(?:当天|当日)\s*)?(?:的记录)?')
+_DAY_SCOPE = re.compile(_DAY_CLAUSE)
+_INLINE_DAY = re.compile(r'在\s*(\d{4}-\d{2}-\d{2})\s*(?:当天|当日)\s*的\s*')
+_SCOPE_CLAUSE = re.compile(r'(?:^|[，,。；;\n])\s*(?P<scope>(?:请\s*)?'
+                           r'(?:(?:仅|只)(?:统计|计算|取|保留|纳入|包含)|仅限(?:于)?|(?:统计|计算)范围(?:为|是)|'
+                           r'(?:仅|只)\s*(?=\d)|only\s+(?:include|count|sum)\b)[\s\S]+)', re.IGNORECASE)
+
+
+def _literal_measurement(text):
+    match = re.fullmatch(r'(?:(?:记录数|行数|row count|record count)|'
+                         r'[`“"]?([^\s`“”"，,。；;]+?)[`”"]?(?:\s+列|(?<=[`”"])列)?'
+                         r'\s*(?:的\s*)?(?:合计|总额|求和))'
+                         r'(?P<scope>[\s\S]*)', text, re.IGNORECASE)
+    if not match:
+        return None
+    metric = match[1]
+    measure = {'quantity':'sum' if metric else 'rows', 'metrics':[metric] if metric else []}
+    if not match['scope'].strip():
+        return measure
+    # Recognition of a metric and proof of its scope are separate. A suffix
+    # the host cannot translate still belongs to the original measurement.
+    measure['restriction'] = match['scope'].lstrip(' \t\r\n，,。；;：:、') or match['scope'].strip()
+    _record_day(measure, _DAY_SCOPE.fullmatch(measure['restriction']))
+    return measure
+
+
+def _record_day(measure, day):
+    from datetime import date
+
+    if day:
+        try:
+            measure['day'] = date.fromisoformat(day[1]).isoformat()
+        except ValueError:
+            pass
+
+
+def bind_proposed_analysis_obligations(loop, root, arguments):
+    """Check the actual start action against its proposed original source spans."""
+    from .deliveries import validate_business_scope
+
+    intake = root.get('request_upload_sources', {})
+    datasets = arguments['datasets']
+    proposals = arguments.get('obligations')
+    if proposals is not None and (not isinstance(proposals, list) or not 1 <= len(proposals) <= 32):
+        raise ContractError('business_obligations', '原问义务提议必须为有界清单。', recoverability='correct_proposal')
+    original = root['original_text']
+    request_text = _without_upload_footer(original, intake)
+    # A uniquely named operand in the bounded original request still belongs
+    # to that request if the proposed business drops it or adds a standby.
+    # This only retains the original obligation. Actual start/read admission
+    # still requires its own independently checked business and arguments.
+    clauses_by_name = {name: original_analysis_clauses(root, name)
+                       for name in dict.fromkeys([*datasets, *intake])}
+    named = [name for name, upload in intake.items() if any(_verify_proposed_measurement(clause, upload['filename'], False)
+             for clause in clauses_by_name[name])]
+    original_operand = named[0] if len(named) == 1 else None
+    if original_operand and (original_operand not in datasets or proposals and
+                             not any(p.get('dataset') == original_operand for p in proposals if isinstance(p, dict))):
+        proposals = [{'dataset': original_operand, 'source_text': clause}
+                     for clause in clauses_by_name[original_operand]]
+    proposed_names = dict.fromkeys([*datasets, *([original_operand] if original_operand else [])])
+    proposals = proposals or [{'dataset': name, 'source_text': clause}
+                              for name in proposed_names for clause in clauses_by_name[name]]
+    sources, bindings = {}, {}
+    workspace = loop.context.workspace
+    for proposal in proposals:
+        fields(proposal, {'dataset', 'source_text'}, {'scope'})
+        name = text(proposal['dataset'], limit=128)
+        quote = text(proposal['source_text'], limit=128000)
+        offset = original.find(quote)
+        if (name not in datasets and name != original_operand
+                or offset < 0 or original.find(quote, offset + 1) >= 0):
+            raise ContractError('business_obligation_origin', '义务未绑定该业务的唯一原问片段。', recoverability='correct_proposal')
+        if request_text[offset:offset + len(quote)] != quote:
+            raise ContractError('business_obligation_origin', '上传附注不能充当原问义务。', recoverability='correct_proposal')
+        upload = intake.get(name, {})
+        identity = upload.get('identity') or workspace._publication_data_identity(name)
+        quoted_action = quote.strip().rstrip('。！？!?；;')
+        filename = upload.get('filename', name)
+        sole_upload = bool(upload) and len(intake) == 1
+        if not identity or not any(
+                clause.rstrip('。！？!?；;') == quoted_action or (
+                    _positive_source_clause(quoted_action, filename, sole_upload)
+                    and clause.removeprefix('另外').removeprefix('另').lstrip().startswith(quoted_action))
+                for clause in clauses_by_name[name]):
+            continue
+        if not workspace._receipt_identity_matches(name, identity):
+            raise ContractError('business_obligation_version', '本轮附件版本已变化。', recoverability='correct_proposal')
+        measures = _verify_source_measurements(quote, filename, sole_upload)
+        if not measures or not upload and all(not m['quantity'] and not m.get('restriction') for m in measures):
+            sources[name] = identity
+            bindings.setdefault(name, {'filename':filename, 'measurements':[]})
+            continue  # An open method still needs an actual C14 slot.
+        for measure in measures:
+            measure.update(original_text=quote, source_start=offset)
+            if measure['quantity']:
+                _bind_measurement_columns(measure, workspace._native_input_schema(name) or {})
+            if 'scope' in proposal:
+                scope = validate_business_scope(proposal['scope'], required=True, measurement=True)
+                scope.setdefault('metrics', [])
+                scope.setdefault('parameters', {})
+                if scope != request_measurement_scope(name, measure):
+                    measure['unresolved_operand'] = quote
+                    measure.pop('parameters', None)
+        sources[name] = identity
+        bindings.setdefault(name, {'filename':filename, 'measurements':[]})['measurements'].extend(measures)
+    remainder = _uncovered_measurement_spans(root, [
+        item for dataset in bindings.values() for item in dataset['measurements']
+        if item['quantity'] and ('parameters' in item or not _restricted(item))])
+    # A separate reference to another upload cannot change an explicitly
+    # identified dataset's measurement unless it also refers to that dataset.
+    for name, binding in bindings.items():
+        for measure in binding['measurements']:
+            if not measure['quantity'] or _restricted(measure) and 'parameters' not in measure:
+                continue
+            unresolved = [span for span in remainder
+                          if not _independent_measurement_span(root, span, name, bindings)]
+            if unresolved:
+                measure['unverified_scope'] = unresolved
+                measure.pop('parameters', None)
+    return sources, bindings
+
+
+def _bind_measurement_columns(measure, columns):
+    exact = [[column for column in columns if column.casefold() == metric.casefold()]
+             for metric in measure['metrics']]
+    if any(len(values) != 1 for values in exact):
+        measure['unresolved_operand'] = measure['original_text']
+        return
+    measure['metrics'] = [values[0] for values in exact]
+    if measure.get('day') and 'unresolved_operand' not in measure:
+        from pandas.api.types import is_datetime64_any_dtype
+        dates = [column for column, dtype in columns.items() if is_datetime64_any_dtype(dtype)]
+        if len(dates) == 1:
+            day = measure['day']
+            measure['parameters'] = {'start_date':day, 'end_date':day, 'filters':{'date_column':dates[0]}}
+
+
+def _upload_reference_lines(intake):
+    return {'分析文件: ' + ticket['filename'] for ticket in intake.values()}
+
+
+def _without_upload_footer(original, intake):
+    """Blank the browser's file annotations, preserving canonical offsets."""
+    footers = _upload_reference_lines(intake)
+    return ''.join(re.sub(r'[^\r\n]', ' ', line) if line.rstrip('\r\n') in footers else line
+                   for line in original.splitlines(keepends=True))
+
+
+def _uncovered_measurement_spans(root, measures):
+    """Return exact original ranges outside the verified proposals."""
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    covered = sorted((m['source_start'], m['source_start'] + len(m['original_text'])) for m in measures)
+    uncovered = []
+    end = 0
+    heading = root.get('local_history_reference', {}).get('heading_span')
+    for start, stop in [*covered, (len(original), len(original))]:
+        if end < start:
+            raw = original[end:start].strip()
+            gap = re.sub(r'(?:^|(?<=[。；;！？!?，,]))\s*另(?:外)?$', '', raw) if start < len(original) else raw
+            joined = gap != raw
+            gap = gap.strip(' \t\r\n，,。；;！？!?')
+            contextual = heading and not end and joined and gap == original[slice(*heading)].strip()
+            if gap and not contextual:
+                uncovered.append(gap)
+        end = max(end, stop)
+    return uncovered
+
+
+def _source_operand(name):
+    return r'[`“「"]?' + re.escape(name) + r'[`”」"]?(?![A-Za-z0-9_.-])'
+
+
+def _positive_source_clause(clause, name, attachment):
+    subject = _source_operand(name)
+    named = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + subject
+    if attachment:
+        named = r'(?:' + named + r'|(?:' + _ATTACHMENT + r')(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+))'
+    return bool(re.match(_REQUEST + r'(?:计算|统计|分析|读取|查看|报告|对比|比较|汇总|calculate|compute|analyze)\s*'
+                         r'(?:(?:现有|当前|已加载的)\s*)?' + named, clause.strip(), re.IGNORECASE))
+
+
+def original_analysis_clauses(root, name):
+    """Positive original actions whose grammatical operand is this object."""
+    intake = root.get('request_upload_sources', {})
+    upload = intake.get(name)
+    original = _without_upload_footer(root['original_text'], intake)
+    heading = root.get('local_history_reference', {}).get('heading_span')
+    if heading and heading[0] == 0 and original[heading[1]:].lstrip().startswith(('，', ',')):
+        original = original[heading[1]:].lstrip(' ，,')
+    clauses = [match[0].strip() for match in _CLAUSES.finditer(original) if match[0].strip()]
+    named = [clause for clause in clauses if _positive_source_clause(
+             clause, upload['filename'] if upload else name, bool(upload) and len(intake) == 1)]
+    if named or not upload:
+        return named
+    # The user's explicit attachment-set operand can bind the named input set.
+    # An annotation supplies identity only. A general calculation request with
+    # a ticket attached leaves its data source unbound.
+    count = len(intake)
+    counts = [str(count)]
+    if count < 10:
+        counts.append('零一二三四五六七八九'[count])
+    if count == 2:
+        counts.append('两')
+    current_set = r'(?:当前|本轮)\s*(?:上传的|(?:' + '|'.join(counts) + r')个来源)'
+    all_sources = re.compile(_REQUEST + r'(?:分别)?(?:分析|对比|比较)\s*' + current_set + r'(?P<detail>[^，,。；;\n]*)')
+    references = _upload_reference_lines(intake) & set(root['original_text'].splitlines())
+    if references != _upload_reference_lines(intake):
+        return []
+    if any(re.search(_source_operand(upload['filename']), clause, re.IGNORECASE) for clause in clauses):
+        return []  # A separate file mention must be resolved by its own clause.
+    current_set = [clause for clause in clauses if (match := all_sources.match(clause))
+                   and not re.search(r'\.[A-Za-z0-9]+', match['detail'])]
+    return current_set or _implied_fresh_upload_clauses(root)
+
+
+def _implied_fresh_upload_clauses(root):
+    """Positive clauses whose sole possible data object is this request's upload.
+
+    The browser's attachment annotation supplies identity only. When the
+    request carries exactly one verified upload, every literal attachment
+    mention stays inside that annotation, and a positive calculation clause's
+    grammatical operand names no data object at all, the clause binds the
+    upload as the implied input of this request's own new business. Standby
+    attachments, explicitly-not-computing requests and any named or
+    attachment-set clause keep their own original boundaries.
+    """
+    intake = root.get('request_upload_sources', {})
+    if len(intake) != 1:
+        return []
+    original = _without_upload_footer(root['original_text'], intake)
+    clauses = [match[0].strip() for match in _CLAUSES.finditer(original) if match[0].strip()]
+    if not clauses or any(re.search(_source_operand(ticket['filename']), clause, re.IGNORECASE)
+                          for ticket in intake.values() for clause in clauses):
+        return []  # A separate file mention must be resolved by its own clause.
+    return [clause for clause in clauses
+            if _IMPLIED_INPUT_CLAUSE.match(clause) and not _IMPLIED_INPUT_EXCLUDE.search(clause)]
+
+
+def upload_input_requested(root, name, action, target=None):
+    """Verify the original attachment operand and, for a new alias, its name."""
+    uploads = root.get('request_upload_sources', {})
+    filename = _source_operand(uploads[name]['filename'])
+    operand = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + filename
+    if len(uploads) == 1:
+        operand = r'(?:' + operand + r'|(?:' + _ATTACHMENT + r')(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+))'
+    original = _without_upload_footer(root['original_text'], uploads)
+    if action == 'read_file':
+        return bool(original_analysis_clauses(root, name))
+    if action == 'load_data' and target == name:
+        # The fresh sole-upload business binds its implied input through the
+        # same clause owner; the attachment is already loaded under this name.
+        return bool(_implied_fresh_upload_clauses(root))
+    change = r'(?:(?:把|将)\s*[^，,。；;]+?\s*)?改用\s*' + operand
+    load = r'(?:加载|载入|导入)(?:为|到|至|成)?\s*'
+    if action == 'load_data':
+        requested = (operand + r'(?:\s*请先)?\s*' + load + _source_operand(target)
+                     + r'|' + change + r'\s*[，,]\s*' + load + _source_operand(target))
+    else:
+        requested = (r'(?:(?:把|将)\s*)?' + operand + r'\s*(?:替换|更新|回载|恢复到|载入|加载)|'
+                     + change + r'|' + operand + r'\s*是[^，,。；;]*新版')
+    return bool(re.search(r'(?:^|[，,。；;！？!\n])\s*' + _REQUEST + r'(?:(?:把|将)\s*)?(?:' + requested + r')', original, re.IGNORECASE))
+
+
+def _independent_measurement_span(root, span, name, bindings):
+    """Prove separation only for a closed operation on an explicit subject."""
+    upload_subjects = {dataset for dataset, ticket in root.get('request_upload_sources', {}).items()
+                       if re.match(r'(?:另附\s*)?' + _source_operand(ticket['filename']), span, re.IGNORECASE)}
+    if upload_subjects and name not in upload_subjects and not re.search(_source_operand(name), span, re.IGNORECASE):
+        return True
+    sibling = re.fullmatch(r'另(?:外)?\s*(?:请\s*)?(?:给出|计算|统计)\s*同一附件的\s*(.+)', span)
+    if sibling and bindings.keys() == {name}:
+        measure = _literal_measurement(sibling[1])
+        return bool(measure and not _restricted(measure))
+    measure = _continued_measurement(root, span, require_subject=True)
+    subject = _history_subject(root)
+    return bool(measure and not _restricted(measure) or subject and re.fullmatch(
+        r'请把' + subject + r'的(?:旧答|正式答复)改成[^，,。；;\n]+', span, re.IGNORECASE))
+
+
+def _history_subject(root):
+    from ..request_language import HISTORICAL_DEMONSTRATIVE, history_operand
+
+    names = root.get('local_history_reference', {}).get('names', [])
+    if not names:
+        return ''
+    subject = history_operand('(?:' + '|'.join(map(re.escape, names)) + ')')
+    return subject + r'(?:' + HISTORICAL_DEMONSTRATIVE + r')?'
+
+
+def _continued_measurement(root, span, *, require_subject=False):
+    subject = _history_subject(root)
+    prefix = (r'(?:沿用|继续|计算)?' + subject
+              + r'(?:的当前附件|，沿用(?:换源后的|当前)附件)?[，,]\s*') if subject else ''
+    if require_subject and not prefix:
+        return None
+    if prefix and not require_subject:
+        prefix = '(?:' + prefix + ')?'
+    match = re.fullmatch(prefix + r'(?:补|再计算|计算|统计)\s*(?:当前附件(?:的)?)?(?P<measure>.+)',
+                         span.strip().rstrip('。！？!?；;'), re.IGNORECASE)
+    return _literal_measurement(match['measure'].strip()) if match else None
+
+
+def uncovered_request_measurements(root):
+    """Preserve the original remainder until another verified business binds it."""
+    _, bindings = request_analysis_delivery_bindings(root)
+    if not analysis_obligation_sources(root):
+        return []
+    measures = [m for binding in bindings.values() for m in binding['measurements']]
+    return _uncovered_measurement_spans(root, measures) if measures else []
+
+
+def _verify_proposed_measurement(quote, filename, sole_upload):
+    measures = _verify_source_measurements(quote, filename, sole_upload)
+    return measures[0] if measures else None
+
+
+def _verify_source_measurements(quote, filename, sole_upload):
+    # Only verify a bounded calculation on the object chosen by the action.
+    # The quote cannot select an upload or manufacture another business.
+    name = _source_operand(filename)
+    source = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + name
+    if sole_upload:
+        source = '(?:' + source + '|' + _ATTACHMENT + ')'
+    prefix = re.match(r'\s*' + _REQUEST + r'(?:计算|统计|报告|给出|calculate|compute)\s*(?:(?:现有|当前|已加载的)\s*)?'
+                      + source + r'\s*', quote, re.IGNORECASE)
+    if not prefix:
+        return []
+    tail = re.sub(r'^\s*(?:表|数据集)?\s*(?:的\s*)?(?:实际\s*)?', '', quote[prefix.end():])
+    tail = tail.strip().rstrip('。！？!?；;，,').strip()
+    day = _INLINE_DAY.match(tail)
+    if not day and (parts := re.split(r'\s*(?:和|及|与|以及)\s*', tail)) and len(parts) > 1:
+        measures = [_literal_measurement(part) for part in parts]
+        if all(measure and not _restricted(measure) for measure in measures):
+            return measures
+    measure = _literal_measurement(tail[day.end():] if day else tail)
+    if day:
+        if measure is None:
+            measure = {'quantity':None, 'metrics':[], 'unresolved_operand':tail}
+        if 'restriction' in measure:
+            measure['unresolved_operand'] = tail
+        measure['restriction'] = tail
+        _record_day(measure, day)
+    if measure is None:
+        measure = {'quantity':None, 'metrics':[], 'unresolved_operand':tail}
+        if limit := _SCOPE_CLAUSE.search(tail):
+            measure['restriction'] = limit['scope']
+            _record_day(measure, _DAY_SCOPE.fullmatch(limit['scope']))
+    return [measure]
+
+
+def analysis_obligation_sources(root):
+    if not root or root.get('local_analysis_binding_version') != 4:
+        return {}
+    sources = root.get('local_analysis_sources', {})
+    return sources if sources.keys() == root['local_analysis_binding'].keys() else {}
+
+
+def request_analysis_delivery_bindings(root):
+    sources = analysis_obligation_sources(root)
+    bindings = root.get('local_analysis_binding', {}) if sources else {}
+    proof = root.get('business_continuation', {}).get('measurement_binding', {})
+    return {**sources, **proof.get('source_data_identities', {})}, {**bindings, **proof.get('bindings', {})}
+
+
+def _restricted(measure):
+    return any(key in measure for key in ('restriction', 'day', 'unresolved_operand', 'unverified_scope'))
+
+
+def scoped_analysis_deliveries(root):
+    sources = analysis_obligation_sources(root)
+    return [request_measurement_scope(name, measure)
+            for name in sources for measure in root['local_analysis_binding'][name]['measurements']
+            if 'parameters' in measure]
+
+
+def request_measurement_scope(name, measure):
+    return {'datasets': [name], 'quantity': measure['quantity'],
+            'metrics': measure['metrics'], 'parameters': measure.get('parameters', {})}
+
+
+def _confirmed_restriction_deliveries(root, name, measure, parameters=None):
+    """Reuse the existing effective-scope projection after a real confirmation."""
+    confirmed = root.get('confirmed_necessary_scope', {})
+    original = analysis_obligation_sources(root).get(name)
+    if not original or root.get('source_data_identities', {}).get(name) != original:
+        return set()
+    opaque = 'unresolved_operand' in measure
+    restriction = measure.get('unresolved_operand', measure.get('restriction'))
+    spans = measure.get('unverified_scope', []) + ([restriction] if restriction else [])
+    if not spans or not all(any(
+            ref['source_message_ref'] == root['source_message_ref'] and span in ref['original_text']
+            for ref in confirmed.get('explicit_limits', [])) for span in spans):
+        return set()
+    deliveries = set()
+    for result in confirmed['results']:
+        scope = result['scope']
+        if scope.get('datasets') != [name] or not scope.get('quantity'):
+            continue
+        if not opaque and (scope['quantity'] != measure['quantity'] or scope.get('metrics', []) != measure['metrics']):
+            continue
+        scope_parameters = scope.get('parameters', {})
+        day = measure.get('day')
+        if day and (scope_parameters.get('start_date') != day or scope_parameters.get('end_date') != day):
+            continue
+        if parameters is not None and any(scope_parameters.get(k) != v for k, v in parameters.items()):
+            continue
+        if any(scope_parameters.get(key) for key in ('start_date', 'end_date', 'period_a', 'period_b', 'filters')):
+            deliveries.add(result['need_id'])
+    return deliveries

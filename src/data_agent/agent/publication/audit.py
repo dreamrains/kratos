@@ -191,12 +191,6 @@ def _bind_review_return(request, response, frame, envelope_fields):
     return AuditSubmission(frame.request_digest, raw)
 
 
-def _resolve_references(value, slots):
-    if not isinstance(value,dict) or len(value)>128 or any(k not in slots or v is not True for k,v in value.items()):
-        raise ContractError('audit_evidence', '审核证据须选择本次宿主字典中的集合槽位。')
-    return [slots[k] for k in value]
-
-
 def review_parts(request, auditor):
     """Admit verdicts on this turn's segments, then settle the original duties."""
     from .live_review import PROTOCOL, prepare_decisions, settle_reviewed_duties

@@ -1148,7 +1148,10 @@ class ScriptedClient:
             request = None
         from tests.support.execution_authorization import is_authorization_request,authorization_response
         if is_authorization_request(tools):
-            assert isinstance(request,dict) and request['schema']=='request_execution_authorization.v2'
+            # The shared fixed author answers the host's actual current schema;
+            # v2 remains accepted for sealed earlier-request replays.
+            assert isinstance(request,dict) and request['schema'] in {
+                'request_execution_authorization.v2', 'request_execution_authorization.v3'}
             if self._authorization_oracle is not None:
                 permitted=fixed_g3_permission(request,self._authorization_oracle,self.trace)
             else:

@@ -47,6 +47,37 @@ def test_original_competing_reason_synonyms_preserve_independent_permission_boun
     assert not loop.context.analysis_state.tool_receipts
 
 
+def test_scoped_action_matches_executable_defaults_and_rejects_changed_argument(engine):
+    from data_agent.agent.execution_authorization import authorization_needed, authorize_once, require_tool_permission
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.llm.client import ToolCall
+    from data_agent.session.history import save_session
+    from tests.support.execution_authorization import FixedAuthorizationClient
+
+    loop, _ = engine
+    loop._reset_turn_tracking()
+    loop.messages.append({'role': 'user', 'request_id': 'canonical_preview', 'content': '预览 orders 的前十条记录。'})
+    save_session(loop.messages, loop.session_id, merge_protect=False)
+    ensure_request_root(loop)
+    assert authorization_needed(loop)
+    author = FixedAuthorizationClient(permitted=('preview_data',))
+    loop.auxiliary_llm_client = author
+    authorize_once(loop, proposed=[ToolCall('preview', 'preview_data', {'name': 'orders'})])
+    assert author.requests[0]['proposed_actions']['tool_0']['action']['arguments']['n'] == 10
+    require_tool_permission(loop, 'preview_data', {'name': 'orders', 'n': 10})
+    with pytest.raises(ContractError, match='没有本次独立执行许可'):
+        require_tool_permission(loop, 'preview_data', {'name': 'orders', 'n': 11})
+    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.tools.registry import registry
+    from tests.support.publication_runtime import kernel_request_frame
+    frame = kernel_request_frame(loop, ['preview_data'])
+    with bind_turn_owner(loop, frame):
+        with pytest.raises(ContractError, match='没有本次独立执行许可'):
+            registry.execute('preview_data', {'name': 'orders', 'n': 11})
+    assert not loop.context.analysis_state.tool_receipts
+
+
 @pytest.mark.parametrize('fault', ['byte_sha', 'foreign_path'])
 def test_prior_business_after_compaction_rejects_unverified_original_before_authorization(engine, fault):
     from types import SimpleNamespace

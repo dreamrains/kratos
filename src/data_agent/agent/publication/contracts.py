@@ -314,7 +314,14 @@ class HostSnapshot:
             if len(items) > limit:
                 raise ContractError("manifest_size", "宿主清单超过上限。")
         for req in requirements:
-            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","response_projection"})
+            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","response_projection","uncovered_request_spans"})
+            if 'uncovered_request_spans' in req:
+                spans = req['uncovered_request_spans']
+                if (not req.get('request_root') or not req['gap'] or not isinstance(spans, list)
+                        or not 1 <= len(spans) <= 65 or any(
+                            not isinstance(span, str) or not span.strip() or span not in req.get('source_request', '')
+                            for span in spans)):
+                    raise ContractError('public_gap', '未核片段须属于有缺口的完整原请求。')
             if 'prior_delivery' in req:
                 prior = req['prior_delivery']
                 fields(prior, {'answer_id', 'products'}, {'text_parts', 'outcome'})
@@ -428,12 +435,19 @@ class HostSnapshot:
                 validate_confirmed_necessary_scope(req['necessary_scope'])
                 if not req.get('request_root') or req['necessary_scope']['requirement_id']!=req['id']:
                     raise ContractError('necessary_scope_owner','已确认必要范围不属于本规范原请求。')
-            if 'business_request' in req:
-                transition=req['business_request']
+            for key in ('business_request', 'business_continuation'):
+                if key not in req:
+                    continue
+                transition=req[key]
                 fields(transition,{'action','arguments','owner_id','source_message_ref'})
                 if not isinstance(transition['arguments'],dict):
                     raise ContractError('business_request','业务事务参数无效。')
                 for name in ('action','owner_id','source_message_ref'):text(transition[name],limit=128)
+                if key == 'business_continuation' and (not req.get('request_root')
+                        or transition['action'] != 'continue_analysis'
+                        or transition['source_message_ref'] != req['source_turn']
+                        or transition['owner_id'] == req['id']):
+                    raise ContractError('business_request', '续用事务与规范原问不一致。')
             required_effects=req.get('required_business_effects',[])
             if not isinstance(required_effects,list) or len(required_effects)>16:
                 raise ContractError('business_request','必要业务效果须为有界原事务清单。')
@@ -599,12 +613,28 @@ class HostSnapshot:
                 pending=req["pending_deliveries"]
                 if not isinstance(pending,list) or len(pending)>128: raise ContractError("public_gap","缺口清单无效。")
                 for delivery in pending:
-                    fields(delivery,{"id","kind","datasets","metrics","quantity","status","hypothesis_ids"})
+                    fields(delivery,{"id","kind","datasets","metrics","quantity","status","hypothesis_ids"},
+                           {"day", "restriction_unverified", "measurement_unverified"})
                     from data_agent.agent.analysis_plan_contracts import DELIVERY_KINDS
                     if delivery["kind"] not in DELIVERY_KINDS or delivery["status"] not in GAP_STATUSES: raise ContractError("public_gap","缺口类型未知。")
                     text(delivery["id"],limit=128);refs(delivery["datasets"]);refs(delivery["metrics"])
                     refs(delivery["hypothesis_ids"])
                     if delivery["quantity"] is not None:text(delivery["quantity"],limit=128)
+                    if 'measurement_unverified' in delivery and (
+                            delivery['measurement_unverified'] is not True or delivery['kind'] != 'measurement'
+                            or delivery['quantity'] is not None or delivery['metrics']):
+                        raise ContractError('public_gap', '未交付测量的待核描述无效。')
+                    if 'restriction_unverified' in delivery and (
+                            delivery['restriction_unverified'] is not True or delivery['kind'] != 'measurement' or 'day' in delivery):
+                        raise ContractError('public_gap', '未交付测量的待核范围无效。')
+                    if 'day' in delivery:
+                        from datetime import date
+                        try:
+                            day = delivery['day']
+                            if date.fromisoformat(day).isoformat() != day:
+                                raise ValueError
+                        except (TypeError, ValueError) as exc:
+                            raise ContractError('public_gap', '未交付测量的日期范围无效。') from exc
             if "effect_ids" in req:
                 refs(req["effect_ids"])
                 if not set(req["effect_ids"]).issubset({e["id"] for e in effects}):raise ContractError("effect_ref","操作效果引用不属于当前宿主清单。")
@@ -1127,7 +1157,7 @@ def continuation_requirement_identity(requirement):
     """Original duty identity, separate from offered execution candidates."""
     keys = ('id', 'text', 'source_turn', 'source_request', 'withdrawn', 'request_root',
         'answer_constraint', 'answer_style', 'necessary_scope',
-        'business_request', 'required_business_effects', 'response_projection')
+        'business_request', 'business_continuation', 'required_business_effects', 'response_projection')
     identity = {key: deepcopy(requirement[key]) for key in keys if key in requirement}
     # Necessary definitions precede execution. Candidate product IDs change
     # when another legal producer runs and cannot redefine the original duty.

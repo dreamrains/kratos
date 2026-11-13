@@ -123,7 +123,7 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
                 external.submit(lambda:Context().run(lambda:ctx.workspace.add('orders',changed))).result()
             assert ctx.workspace.get_data_identity('orders')!=before
             declined=original(dataset,x_col,y_col,changed)
-            assert declined==[]
+            assert not declined
             observed['changed_source_declined']=True
             return declined
         monkeypatch.setattr(visualization,'_host_comparison_chart_evidence',source_changed_at_producer)

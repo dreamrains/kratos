@@ -16,7 +16,24 @@ _NEGATION = re.compile(
     re.IGNORECASE,
 )
 _BOUNDARY = re.compile(r"[，,、。；;！？!?\n]|但是|然而|\b(?:but|however)\b", re.IGNORECASE)
+HISTORICAL_DEMONSTRATIVE = r'那(?:一)?[项份个笔单组]'
+QUOTED_HISTORY_NAME = (r'“([^”\r\n]{1,64})”|‘([^’\r\n]{1,64})’|「([^」\r\n]{1,64})」|'
+                       r'『([^』\r\n]{1,64})』|"([^"\r\n]{1,64})"|\'([^\'\r\n]{1,64})\'')
 
+
+def literal_business_title(text):
+    match = re.match(r'\s*([^,，。.!！？?;；:：\r\n]+)', text)
+    title = match[1].strip() if match else ''
+    return match if len(title) >= 3 and title.isalnum() else None
+
+
+def history_operand(label_pattern):
+    return r'[“‘「『"\']?' + label_pattern + r'[”’」』"\']?'
+
+
+def history_action(operand_pattern):
+    """The operand supplies the historical subject of these actions."""
+    return r'(?:继续|回到|沿用)\s*(?:' + operand_pattern + r')'
 
 def has_affirmative_keyword(text: str, keywords) -> bool:
     for keyword in keywords:

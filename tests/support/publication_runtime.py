@@ -27,7 +27,7 @@ def public_request_original(view):
     return source['message_ref'], original[0]
 
 
-def kernel_request_frame(loop, tool_names, content='执行当前明确的测试操作；保持原来源、权限与确认约束。'):
+def kernel_request_frame(loop, tool_names, content='执行当前明确的测试操作；保持原来源、权限与确认约束。', *, proposed=()):
     """Canonical inputs for kernel tests; no model or execution bypass.
 
     Normal SDK/app fixtures still exercise their own request construction.
@@ -55,13 +55,13 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     loop._last_jsonl_idx=len(loop.messages)
     ensure_request_root(loop)
     from data_agent.agent.execution_authorization import authorization_needed,authorize_once
-    if authorization_needed(loop):
+    if authorization_needed(loop) and proposed:
         from tests.support.execution_authorization import FixedAuthorizationClient
         oracle=FixedAuthorizationClient(permitted='all')
         auxiliary=loop.auxiliary_llm_client
         try:
             loop.auxiliary_llm_client=oracle
-            authorize_once(loop)
+            authorize_once(loop, proposed=proposed)
         finally:
             loop.auxiliary_llm_client=auxiliary
         assert len(oracle.requests)==1
@@ -88,7 +88,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
 def kernel_response(loop, calls):
     """Bind a controlled kernel response with the same local frame binder."""
     from data_agent.llm.client import Response,bind_request_frame
-    frame=kernel_request_frame(loop,[call.name for call in calls])
+    frame=kernel_request_frame(loop,[call.name for call in calls], proposed=calls)
     with bind_request_frame(frame):
         return Response(tool_calls=calls)
 
@@ -99,9 +99,9 @@ def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.turns import admit_native_call, bind_turn_owner
     from data_agent.agent.publication.contracts import ContractError
-    frame=kernel_request_frame(loop,[name])
     from uuid import uuid4
     call=ToolCall('cross_interface_'+uuid4().hex,name,arguments)
+    frame=kernel_request_frame(loop,[name], proposed=[call])
     before={r['id'] for r in loop.context.analysis_state.tool_receipts}
     if route=='automatic':
         loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
@@ -160,14 +160,14 @@ def native_tool_receipt(loop, route, name, arguments, _scope_guard=_native_scope
             return '',error.as_tool_error(phase='admission')
 
 
-def native_operation_request(loop, content, tool_names):
+def native_operation_request(loop, content, tool_names, *, proposed=()):
     """Original canonical operation for kernel effect tests; no fixture plan."""
     from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
     from data_agent.agent.publication.turns import ensure_request_root
     loop._reset_turn_tracking()
     loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
     loop.messages.append({'role':'user','content':content,'request_id':'native_operation_'+str(len(loop.messages))})
-    frame=kernel_request_frame(loop,tool_names,content)
+    frame=kernel_request_frame(loop,tool_names,content,proposed=proposed)
     loop._publication_turn_id=frame.request_id
     if type(loop.client) is object:
         loop.client=_NativeProductModel('',None,None,{},[],expected_root_kind='operation')
@@ -293,6 +293,8 @@ class _NativeProductModel:
         self.product_filters=deepcopy(product_filters)
         self.necessary_scope_proposal=deepcopy(necessary_scope_proposal)
         self.batch_actions=batch_actions
+        self.coalesce_tools=frozenset()
+        self.group_discoveries=set()
         self.authorization_permissions=authorization_permissions
         self.reload_targets=frozenset(reload_targets)
         self.authorization_requests=[]
@@ -446,10 +448,22 @@ class _NativeProductModel:
                 self.business_started = True
                 self.calls.append('start_analysis')
                 return Response(tool_calls=[ToolCall('native_start_'+str(self.step),'start_analysis',{'datasets':names})])
-        if name not in offered:
-            assert 'tool_search' in offered, (name,offered)
+        missing = name if name not in offered else None
+        if not loading and name in self.coalesce_tools:
+            for candidate, _ in self.actions:
+                if candidate not in self.coalesce_tools:
+                    break
+                if candidate not in offered:
+                    missing = candidate
+                    break
+            if missing is not None:
+                key = (self.original_request_source['message_ref'], missing)
+                assert key not in self.group_discoveries, (missing, offered)
+                self.group_discoveries.add(key)
+        if missing is not None:
+            assert 'tool_search' in offered, (missing,offered)
             self.calls.append('tool_search')
-            return Response(tool_calls=[ToolCall('native_search_'+str(self.step),'tool_search',{'keyword':name})])
+            return Response(tool_calls=[ToolCall('native_search_'+str(self.step),'tool_search',{'keyword':missing})])
         if loading:
             self.loaded=True
             self.loaded_names.add(args['name'])
@@ -479,6 +493,7 @@ class _NativeProductModel:
             # An authored SDK response may carry several normal calls. The
             # actual loop still admits every call and commits writes serially.
             while (self.actions and self.actions[0][0] in offered
+                    and (self.actions[0][0] in self.coalesce_tools) == (name in self.coalesce_tools)
                     and not (self.bind_new_business and not self.business_started
                         and self.actions[0][0] not in {'load_data','reload_data','load_sql','list_data','ask_user_question'})):
                 next_name,next_args=self.actions.pop(0)

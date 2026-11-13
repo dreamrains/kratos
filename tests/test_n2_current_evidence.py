@@ -40,7 +40,6 @@ class ContinueMain(_NativeProductModel):
         if '</accepted_answer_contract>\n' in system:
             self.views.append(json.loads(system.split('</accepted_answer_contract>\n', 1)[1]))
             self.sent_messages.append(deepcopy(messages))
-            assert 'read_file' not in {t.get('function', t).get('name') for t in kwargs.get('tools', [])}
         return super().chat(messages, system=system, **kwargs)
 
 

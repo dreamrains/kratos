@@ -110,49 +110,53 @@ def build_workbench_view(state, *, current_request=None):
     def identities_current(identities):
         return all(workspace._receipt_identity_matches(n, i) if ctx is not None and ctx.session_id == state.session_id
                    else persisted_receipt_identity_matches(state.session_id, n, i) for n, i in identities.items())
-    def business_product_current(claim):
-        """A preserved workspace object does not keep a retired task current."""
-        from data_agent.agent.publication.deliveries import catalogue,matches
-        by_id={r['id']:r for r in state.answer_requirements}
-        owners=[by_id[rid] for p in claim['basis_refs'] for receipt in receipts.get(p['receipt_id'],[])
-                for rid in receipt.get('requirement_ids',[]) if rid in by_id]
-        businesses={r['business_requirement_id'] for r in owners if r.get('business_requirement_id')}
-        if not businesses:return True  # Original host-only records retain their original proof boundary.
-        active={bid for bid in businesses if by_id.get(bid,{}).get('lifecycle_status')=='active'}
-        sources = {n:i for p in claim['basis_refs'] for n,i in p['data_identities'].items()}
-        for r in state.answer_requirements:
-            if not r.get('request_root') or r['id'] not in active:
-                continue
-            from data_agent.agent.publication.requirements import business_receipt_current
-            if not all(business_receipt_current(state, receipt) for p in claim['basis_refs']
-                       for receipt in receipts.get(p['receipt_id'], [])):
-                continue
-            withdrawn = [c['scope'] for c in r.get('business_changes', []) if c.get('operation') == 'withdraw' and c.get('scope')]
-            rows = catalogue([claim], state=state)
-            if any(matches({'id': next(iter(row['declared_delivery_ids']), ''), 'kind': row['kind'], 'scope': scope},
-                    row, r.get('source_data_identities', {}), explicit=True) for row in rows for scope in withdrawn):
-                continue
-            return True
-        rows=catalogue([claim],state=state)
-        return any(matches(d,row,r.get('source_data_identities',{}),explicit=True)
-            for r in state.answer_requirements if r.get('lifecycle_status')=='active'
-            and r.get('business_requirement_id') in active and not r.get('source_binding',{}).get('stale_source_dependencies')
-            for d in r.get('necessary_deliveries',[]) for row in rows)
+    from data_agent.agent.publication.deliveries import catalogue, matches_withdrawn_scope
+    from data_agent.agent.publication.requirements import business_receipt_current
+    live = {r['id']: r for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
+
+    def current_product_trace(claim, traces, requirements):
+        """Keep the accepted ownership, subject to current source and withdrawal checks."""
+        original_receipts = [receipts[p['receipt_id']][0] for p in claim['basis_refs']]
+        for trace in reversed(traces):
+            for rid in trace['requirement_ids']:
+                if rid not in live:
+                    continue
+                original = requirements[rid]
+                owner_id = original.get('business_context', {}).get('owner_id')
+                if not original.get('request_root'):
+                    owner_id = live[rid].get('business_requirement_id', owner_id)
+                continuation = original.get('business_continuation', {}).get('owner_id')
+                owners = [bid for bid in (owner_id, continuation) if bid]
+                if not owners:
+                    if all(business_receipt_current(state, receipt) for receipt in original_receipts):
+                        return trace
+                    continue
+                for bid in owners:
+                    owner = live.get(bid)
+                    if (owner and all(business_receipt_current(state, receipt, business_id=bid)
+                                      for receipt in original_receipts)
+                            and not any(matches_withdrawn_scope(owner, row, include_request_withdrawals=True, declared=True)
+                                        for row in catalogue([claim], state=state))):
+                        return trace
+        return None
     for reference in reversed(state.accepted_answers):
         try:
             answer = read_answer(state.session_id, reference)
             host = answer["source_snapshot"]
-            accepted = {t["ref"]: t["rendered_text"] for t in answer["render_trace"] if t["kind"] == "claim" and t["disposition"] == "accepted"}
+            accepted = {}
+            for trace in answer['render_trace']:
+                if trace['kind'] == 'claim' and trace['disposition'] == 'accepted' and trace.get('rendered_text'):
+                    accepted.setdefault(trace['ref'], []).append(trace)
+            original_requirements = {r['id']: r for r in host['requirements']}
             from data_agent.agent.hypotheses import candidate_evidence_snapshot
             reviewed = {t['ref']: t for t in answer['render_trace'] if t.get('kind') == 'hypothesis'}
-            by_business = {r['id']: r for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
             for part in host.get('hypotheses', []):
                 hid = part['hypothesis_id']
                 if hid in seen or hid not in reviewed:
                     continue
                 seen.add(hid)
                 trace = reviewed[hid]
-                business = by_business.get(part['business_requirement_id'], {})
+                business = live.get(part['business_requirement_id'], {})
                 source = part['source_data_identity']
                 current = bool(business and business.get('source_data_identities', {}).get(part['dataset']) == source
                     and identities_current({part['dataset']: source}) and artifact_identity_matches(state.session_id, part['source_artifact']))
@@ -203,13 +207,16 @@ def build_workbench_view(state, *, current_request=None):
                     metadata_unknown = unknown_metadata(claim["basis_refs"])
                     pending.append({"id": claim["id"], "claim": claim["label"], "status": "unassessed" if metadata_unknown else "stale", "status_label": "元数据当前性未核实" if metadata_unknown else "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(claim), "gap": "缺少同会话实际元数据运行所有者；原目录仅作历史，不授当前结论" if metadata_unknown else "数据版本、授权范围、目录快照、原回执或原假设产物身份已变化/无法核实", "next_step": "在实际会话中核对当前元数据范围" if metadata_unknown else "在当前数据范围重新计算"})
                     continue
-                if not business_product_current(claim):
+                trace = current_product_trace(claim, accepted[claim['id']], original_requirements)
+                if trace is None:
                     pending.append({'id':claim['id'],'claim':claim['label'],'status':'stale',
                         'status_label':'历史交付（已退出当前业务范围）','basis':'原已接受结果：'+_basis_text(claim),
                         'gap':'原业务义务已换源、撤回或等待新源派生重建；原结果保留审计，不作为当前业务结论。','next_step':''})
                     continue
                 bases[claim["id"]] = _basis_text(claim)
-                conclusions.append({"id": claim["id"], "claim": claim["label"], "summary": accepted[claim["id"]], "confidence": "host_verified", "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
+                conclusions.append({"id": claim["id"], "claim": claim["label"],
+                    "summary": trace['rendered_text'], "confidence": "host_verified",
+                    "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
             for outcome in answer["requirement_outcomes"]:
                 rid = outcome["requirement_id"]
                 if rid in seen:

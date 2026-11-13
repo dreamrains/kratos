@@ -107,10 +107,13 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
     else:actions.append(('run_python',args))
     legal=mode in {'native','python'}
     class Author(ReceiptAuthor):
+        permitted_catalogue_seen = False
+
         def chat(self,messages,system='',tools=None,**kw):
             if '<tool_catalogue>' in system:
                 catalogue=json.loads(system.split('<tool_catalogue>\n',1)[1].split('\n仅为',1)[0])
-                assert any(r['name']=='compare_periods' and 'ratio_of_sums' in r['description'] for r in catalogue)
+                if any(r['name']=='compare_periods' and 'ratio_of_sums' in r['description'] for r in catalogue):
+                    self.permitted_catalogue_seen = True
             self.offered.append(deepcopy(tools))
             return super().chat(messages,system=system,tools=tools,**kw)
     def selected(row):
@@ -138,6 +141,11 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
         main.tickets={'M01-action':ticket}
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]}))
         assert not main.errors,main.errors
+        assert main.permitted_catalogue_seen
+        permission, = reviewer.authorization_requests
+        method = 'compare_periods' if mode=='native' else 'run_python'
+        action, = permission['proposed_actions'].values()
+        assert action['name'] == method
         loop=manager.get(sid)
         messages=[m for m in loop.messages if m.get('name')=='run_python' and m['role']=='tool']
         if not legal:

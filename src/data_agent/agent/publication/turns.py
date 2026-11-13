@@ -592,7 +592,8 @@ class RequestFrame:
         pinned = json.loads(self.products_json).get('baseline_views', {}).get(baseline['answer_id'])
         try:
             from .continuation_view import answer_summary
-            exact = [row for row in answer_baselines(loop) if answer_summary(row) == baseline]
+            exact = [row for row in answer_baselines(loop, answer_id=baseline['answer_id'])
+                     if answer_summary(row) == baseline]
             if len(exact) != 1 or pinned is None:
                 raise ContractError('stale_answer_baseline', '本次原答案身份摘要与完整原对象不一致。')
             baseline = exact[0]
@@ -640,29 +641,17 @@ class RequestFrame:
         self.validate_admission(loop)
         if _inspect.__code__ is not _inspect_code:
             raise ContractError('execution_authorization_owner', '真实许可检查所有者已变化。')
-        denied = _inspect(loop, json.loads(self.permission_json), name)
+        _inspect(loop, json.loads(self.permission_json), name)
         prerequisites = json.loads(self.prerequisites_json)
         current = registry.get(name)
         if name in prerequisites and (current is None or current.requires != prerequisites[name]):
             raise ContractError('tool_contract_changed', '本帧钉扎的工具派发前提已变化。')
         offered = next((t for t in json.loads(self.tools_json) if t["name"] == name), None)
         if offered is None:
-            if denied:
-                from data_agent.session.history import load_canonical_history
-                if (load_canonical_history(loop.session_id).sha256 != self.history_digest
-                        or encode(getattr(loop, '_effective_rule_context', {})) != self.rules_json
-                        or encode(loop.context.workspace._publication_source_identities()) != self.sources_json):
-                    raise ContractError('stale_request_frame', '未许可提议的原帧、规则或来源已变化。')
-                refusal = ContractError('execution_not_authorized', '本请求未许可该动作，未执行；只能继续交付原获准内容。',
-                    fault_scope='call', recoverability='correct_proposal')
-                refusal.closed_denial_proof = denied
-                raise refusal
             raise ContractError("tool_not_offered", "该工具未在本次实际请求中提供；不能执行或自动扩组。")
         current_view = next((t for t in loop._tools_for_current_round() if t['name'] == name), None)
         if current is None or encode(current_view) != encode(offered):
             raise ContractError('tool_contract_changed', '本次提供的工具合同已变化。')
-        return {}
-
     def _validate_owner(self, loop):
         if (getattr(loop, "_active_request_frame", None) is not self
                 or self.session_id != loop.session_id or self.turn_id != loop._publication_turn_id
@@ -672,8 +661,12 @@ class RequestFrame:
     def validate(self, loop):
         from data_agent.session.history import load_canonical_history
         self._validate_owner(loop)
-        if (loop.context.analysis_state.requirement_revision != self.requirement_revision
-                or load_canonical_history(loop.session_id).sha256 != self.history_digest):
+        late = getattr(loop, '_late_authorization', None)
+        if late and late[0] is self:
+            self.validate_admission(loop)
+        elif loop.context.analysis_state.requirement_revision != self.requirement_revision:
+            raise ContractError("stale_request_frame", "请求期间需求发生未声明变化。")
+        if load_canonical_history(loop.session_id).sha256 != self.history_digest:
             raise ContractError("stale_request_frame", "请求期间原消息或需求发生未声明变化。")
         import json
         if encode(getattr(loop,'_effective_rule_context',{}))!=self.rules_json:
@@ -682,7 +675,7 @@ class RequestFrame:
         if current != json.loads(self.sources_json):
             raise ContractError("stale_request_source", "请求期间来源版本发生变化。")
         goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
-        if encode(goals) != self.goals_json:
+        if (not late or late[0] is not self) and encode(goals) != self.goals_json:
             raise ContractError('stale_request_goal', '请求期间原目标或范围发生未声明变化。')
         if encode(loop.context.analysis_state.analysis_plan or {}) != self.plan_state_json:
             raise ContractError('stale_request_plan', '请求期间原计划或方法参数发生未声明变化。')
@@ -761,11 +754,11 @@ def ensure_request_root(loop):
             source_message_ref=message['request_id'], source_start=0, source_end=len(message['content']),
             source_history_revision=history.revision, source_history_digest=history.sha256)
         if data_context:
-            from data_agent.agent.local_analysis_permission import bind_analysis_sources
-            sources, bindings = bind_analysis_sources(loop, bound_uploads['uploads'], message['content'])
-            if sources:
-                existing.update(local_analysis_sources=sources, local_analysis_binding=bindings,
-                                local_analysis_binding_version=2)
+            from data_agent.agent.local_analysis_permission import verified_upload_sources
+            identities = verified_upload_sources(loop, bound_uploads['uploads'])
+            existing['request_upload_sources'] = {
+                u['dataset']: {'filename': u['filename'], 'identity': identities[u['dataset']]}
+                for u in bound_uploads['uploads'] if u['dataset'] in identities}
         state.answer_requirements.append(existing)
         state.requirement_revision += 1
         state.save()
@@ -827,8 +820,44 @@ def current_business_owner(loop):
     state = loop.context.analysis_state
     root = current_request_root(state, loop.messages)
     if root is None:return None
-    from .requirements import selected_business_owners
-    return next(iter(selected_business_owners(state, [root['id']]).values()), None)
+    from .requirements import request_business_owners
+    return next(iter(request_business_owners(state, root).values()), None)
+
+
+def bind_start_obligations(loop, frame, arguments):
+    """Retain the proposed original duties before independent action permission."""
+    from .requirements import analysis_obligation_sources, bind_proposed_analysis_obligations
+    frame.validate_admission(loop)
+    root = ensure_request_root(loop)
+    sources, obligations = bind_proposed_analysis_obligations(loop, root, arguments)
+    if not sources:
+        return
+    old = analysis_obligation_sources(root)
+    if old:
+        if sources != old or obligations != root['local_analysis_binding']:
+            raise ContractError('business_obligations_changed', '原问已登记的义务不能由新工具参数覆盖。',
+                                fault_scope='call', recoverability='correct_proposal')
+        return
+    state = loop.context.analysis_state
+    revision, updated = state.requirement_revision, state.updated_at
+    keys = {'local_analysis_sources': sources, 'local_analysis_binding': obligations,
+            'local_analysis_binding_version': 4}
+    before = deepcopy(root)
+    admitted_sources = frame.admitted_sources(loop)
+    try:
+        root.update(keys)
+        state.requirement_revision += 1
+        loop.context.requirement_revision = state.requirement_revision
+        state.save()
+    except BaseException:
+        root.clear()
+        root.update(before)
+        state.requirement_revision, state.updated_at = revision, updated
+        loop.context.requirement_revision = revision
+        raise
+    loop._native_admission_state = (frame, (state.requirement_revision, encode(state.analysis_plan or {}),
+        encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']), admitted_sources))
+    loop._prompt_cache_dirty = True
 
 
 def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparation=None):
@@ -864,20 +893,25 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         return False
     root = ensure_request_root(loop)
     state = loop.context.analysis_state
+    if tool.name == 'start_analysis':
+        bind_start_obligations(loop, frame, arguments)
+    from .requirements import business_input_current, independent_continuation, request_business_owners
+    owners = request_business_owners(state, root)
     before = deepcopy(state.__dict__)
     previous_ids = list(loop.context.turn_requirement_ids)
     domain_only = direct_operation(tool.name, arguments)
     metadata_only = domain_only or all(d['kind'] == 'table' and (is_catalog_scope(d['scope']) or is_file_scope(d['scope'])) for d in declarations)
     # Empty bounded exploration binds this invocation, never a prior step.
     # It declares no formal delivery and retains the original read/field guard.
-    exploration = empty_exploration or (not metadata_only and not root.get('business_requirement_id') and tool.name in EXPLORATION_TOOLS)
-    if not metadata_only and not root.get('business_requirement_id') and not exploration:
+    exploration = empty_exploration or (not metadata_only and not owners and tool.name in EXPLORATION_TOOLS)
+    if not metadata_only and not owners and not exploration:
         raise ContractError('business_binding_required','正式计算前须在原业务事务明确新建、继续或换源关系。',recoverability='correct_proposal')
     metadata_only = metadata_only or exploration
     if metadata_only:
         # Declare the original request's desired transition before dispatch.
         # A failed mutation retains this pending requirement, never a fake effect.
         input_retirement = None
+        continuation = None
         from .native import INPUT_OPERATIONS
         if tool.name in INPUT_OPERATIONS:
             # Keep the original permission/frame boundary before retirement.
@@ -916,7 +950,12 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                         from data_agent.tools.analysis_flow import _withdrawal
                         _withdrawal(loop,frame,owner,arguments.get('scope'))
                     spec=operation_spec(tool.name,arguments)
-                    root['business_request']={**deepcopy(spec),'owner_id':owner['id'],'source_message_ref':frame.request_id}
+                    transition = {**deepcopy(spec),'owner_id':owner['id'],'source_message_ref':frame.request_id}
+                    if tool.name == 'continue_analysis' and independent_continuation(
+                            root, owner, proposed=arguments.get('obligations') is not None):
+                        continuation = transition
+                    else:
+                        root['business_request'] = transition
                 outputs = [normalize_delivery(dict(d, requirement_id=root['id'], label=tool.name + ':' + str(i))) for i, d in enumerate(declarations)]
                 root['uses_data'] = True
                 state.requirement_revision += 1
@@ -942,7 +981,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         if exploration: binding['exploration_only'] = True
         loop._native_admission_state = (frame, (state.requirement_revision, encode(state.analysis_plan or {}),
             encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']),
-            frame.admitted_sources(loop)), binding)
+            frame.admitted_sources(loop)), {**binding, '_business_continuation': continuation})
         loop._prompt_cache_dirty = True
         return binding
     step_id = 'step_' + digest(encode([loop.session_id, frame.request_id, call.id])).removeprefix('sha256:')[:20]
@@ -950,16 +989,22 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     if any(s['step_id'] == step_id for s in plan.get('method_plan', [])):
         raise ContractError('duplicate_admission', '同一调用不能再次登记或执行。')
     sources = {name for d in declarations for name in d['scope'].get('datasets', [])}
+    identities = {name: loop.context.workspace._publication_data_identity(name) for name in sources}
+    if any(not identity for identity in identities.values()):
+        raise ContractError('source_missing', '实际来源版本不可核。', fault_scope='call', recoverability='correct_proposal')
     business_id = root.get('business_requirement_id')
+    if root.get('business_continuation') and identities:
+        applicable = [owner for owner in owners.values() if all(
+            business_input_current(state, owner, name, identity) for name, identity in identities.items())]
+        if len(applicable) != 1:
+            raise ContractError('business_source_binding','实际计算没有唯一的已登记业务来源。',recoverability='correct_proposal')
+        business_id = applicable[0]['id']
     if business_id and tool.name != 'replace_current_analysis_source' and any(
             r.get('lifecycle_status') == 'active' and r.get('business_requirement_id') == business_id
             and sources.intersection(r.get('source_binding', {}).get('stale_source_dependencies', {}).get('datasets', []))
             for r in state.answer_requirements):
         raise ContractError('source_replacement_pending', '当前分析的旧派生对象依赖已替换来源；须基于新源重建并明确换绑。', recoverability='correct_proposal')
-    identities = {name: loop.context.workspace._publication_data_identity(name) for name in sources}
-    if any(not identity for identity in identities.values()):
-        raise ContractError('source_missing', '实际来源版本不可核。', fault_scope='call', recoverability='correct_proposal')
-    deliveries = [normalize_delivery(dict(d, requirement_id=root.get('business_requirement_id', root['id']), label=tool.name + ':' + str(i)))
+    deliveries = [normalize_delivery(dict(d, requirement_id=business_id or root['id'], label=tool.name + ':' + str(i)))
                   for i, d in enumerate(declarations)]
     ids = {d['id'] for d in deliveries}
     # These are execution-output declarations in the original plan, never
@@ -1017,9 +1062,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
             state.requirement_revision += 1
             root['uses_data'] = True
             if sources and not metadata_only:
-                business_id = root['business_requirement_id']
                 business = next(r for r in state.answer_requirements if r['id'] == business_id and r.get('lifecycle_status') == 'active')
-                from .requirements import business_input_current
                 if any(not business_input_current(state,business,n,identity) for n,identity in identities.items()):
                     raise ContractError('business_source_binding','计算来源不属于已登记原业务版本；须先沿原业务事务变更。',recoverability='correct_proposal')
             committed = commit_analysis_plan(plan, dispatch_step_id=step_id, _return_plan_locator=True)
@@ -1061,13 +1104,12 @@ def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
     # same-session requests additionally use the existing SessionBusy owner.
     with loop._tool_lock:
         frame.validate(loop)
-        require_resolved_reference(loop)
         state = loop.context.analysis_state
         import json
         answer_id = json.loads(frame.view_json).get('answer_slots', {}).get(arguments['source_answer'])
         pinned = json.loads(frame.products_json).get('baseline_views', {}).get(answer_id)
         if pinned:
-            require_resolved_reference(loop, pinned['answer_ref'])
+            require_resolved_reference(loop, pinned['answer_ref'], arguments=arguments)
         baseline, products = frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
         # Preserve the existing no-new-prose mechanical product re-presentation.
         # Authored rewriting must read its own exact source/scope completely.
@@ -1128,6 +1170,7 @@ def prepare_terminal_draft(loop, response):
 def _prepare_terminal_transition(loop, response):
     """Keep source/style transitions atomic with complete local admission."""
     from data_agent.utils.atomic_files import rollback_atomic_writes
+    _authorize_terminal_rewrite(loop, response)
     state = loop.context.analysis_state
     before = deepcopy(state.__dict__)
     context_before = {key: deepcopy(getattr(loop.context, key)) for key in
@@ -1157,6 +1200,27 @@ def _prepare_terminal_transition(loop, response):
     finally:
         loop._terminal_origin_state = None
         loop._terminal_rewrite_staged = False
+
+
+def _authorize_terminal_rewrite(loop, response):
+    import json
+    from jsonschema import Draft7Validator
+    from data_agent.agent.execution_authorization import authorize_rewrite
+
+    calls = getattr(response, 'tool_calls', [])
+    if len(calls) != 1 or calls[0].name != 'rewrite_answer':
+        return
+    call, = calls
+    frame = response.request_frame
+    offered = next((d for d in json.loads(frame.tools_json) if d['name'] == call.name), None)
+    if offered != terminal_tool_definition(loop, rewrite=True):
+        return
+    try:
+        arguments = strict_loads(call.raw_arguments if isinstance(call.raw_arguments, str) else encode(call.arguments))
+    except ContractError:
+        return  # The existing terminal parser owns the actual diagnostic.
+    if encode(arguments) == encode(call.arguments) and Draft7Validator(offered['parameters']).is_valid(arguments):
+        authorize_rewrite(loop, frame, arguments)
 
 
 def _validate_terminal_origin(loop, frame):
@@ -1335,18 +1399,16 @@ def _prepare_terminal_draft(loop, response):
     # product becoming stale/ambiguous during this request cannot be substituted.
     if not introduced and previous != snapshot['requirements']:
         raise ContractError('stale_terminal_products', '当前原需求的产品绑定与实际请求视图不一致。')
-    # One admission universe from the product owner; no second eligibility rule.
-    from .contracts import claim_is_result_product
-    from .deliveries import candidate_products
-    claim_map = {c['id']:c for c in snapshot['claims']}
+    from .deliveries import formal_product_owners, product_admissions
     available = {kind: {row['id']: row for row in snapshot[key]} for kind, key in
                  (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
-    eligible = candidate_products(requirements, available)
-    if not selected.issubset(eligible):
+    admissions = product_admissions(snapshot['requirements'], available)
+    selections = {key: {rid for rid, roles in admissions.get(key, {}).items()
+                        if {'candidate', 'selected'} <= roles} for key in selected}
+    if any(not owners for owners in selections.values()):
         raise ContractError('request_product_owner', '展示产品不属于本次原请求的有效来源与业务。')
+    owners = formal_product_owners(requirements, available, selected=selections, admissions=admissions)
     frozen = json.loads(frame.products_json)
-    fresh = {kind: {p['id']: p for p in snapshot[key]} for kind, key in
-             (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
     verified = set()
     def require_product(kind, ref):
         if (kind, ref) in verified:
@@ -1355,40 +1417,25 @@ def _prepare_terminal_draft(loop, response):
             raise ContractError('request_product_view', '宿主必答产品与实际请求视图不一致。', path=[kind, ref])
         expected = (rewrite_products[kind][ref] if rewrite_products is not None and ref in rewrite_products[kind]
                     else frozen.get(kind, {}).get(ref))
-        if ref not in fresh[kind] or expected != fresh[kind][ref]:
+        if ref not in available[kind] or expected != available[kind][ref]:
             from .runtime import _archive_product_failure
             exc = ContractError('stale_terminal_product', '产品原件、版本、范围或证明在请求期间变化。')
             _archive_product_failure(loop, frame, loop._publication_runtime[1], encode(raw), exc, kind, ref,
-                expected, fresh[kind].get(ref), selection={'answer_id': baseline['answer_id'],
+                expected, available[kind].get(ref), selection={'answer_id': baseline['answer_id'],
                     'manifest': frozen.get('baseline_views', {}).get(baseline['answer_id'])} if baseline else None,
                 stage='terminal_product')
             raise exc
         verified.add((kind, ref))
-    sections, product_sections = [], {}
-    for requirement in requirements:
-        has_product = False
-        prior = requirement.get('prior_delivery', {}).get('products', {})
-        for kind, key in (('claim', 'claim_ids'), ('artifact', 'artifact_ids'), ('effect', 'effect_ids')):
-            needed = [] if requirement.get('inherited_answer') else [r for r in requirement.get(key, [])
-                                                                     if r not in prior.get(kind, ())]
-            defaults = ([] if requirement.get('inherited_answer') else [ref for ref in
-                requirement.get('direct_product_refs', []) if ref in available[kind] and ref not in prior.get(kind, ())])
-            for ref in dict.fromkeys(needed + defaults +
-                    [r for r in requirement.get(key, []) if (kind,r) in selected] +
-                    [r for r in requirement.get('product_'+key, []) if (kind,r) in selected]):
-                if kind=='claim' and not claim_is_result_product(claim_map.get(ref),requirement):
-                    raise ContractError('request_product_owner', '该引用不具备当前原需求的正式产品资格。')
-                require_product(kind, ref)
-                has_product = True
-                # The same immutable product can satisfy the result and its
-                # presentation continuation. Retain both owners, render once.
-                identity = (kind, ref)
-                if identity not in product_sections:
-                    product_sections[identity] = {'requirement_ids': [], 'parts': [{'kind': kind, 'ref': ref}]}
-                    sections.append(product_sections[identity])
-                product_sections[identity]['requirement_ids'].append(requirement['id'])
-        if not has_product:
-            sections.append({'requirement_ids': [requirement['id']], 'parts': []})
+    sections, represented = [], set()
+    by_id = {req['id']: req for req in requirements}
+    for (kind, ref), rids in owners.items():
+        retained = [rid for rid in rids if rid in selections.get((kind, ref), ())
+                    or ref not in by_id[rid].get('prior_delivery', {}).get('products', {}).get(kind, ())]
+        if retained:
+            require_product(kind, ref)
+            sections.append({'requirement_ids': retained, 'parts': [{'kind': kind, 'ref': ref}]})
+            represented.update(retained)
+    sections.extend({'requirement_ids': [rid], 'parts': []} for rid in by_id if rid not in represented)
     owner = answer_owner(requirements, frame.request_id)
     offered_owner = answer_owner(previous, frame.request_id)
     offered_context = {'text':offered_owner['source_request'],

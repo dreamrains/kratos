@@ -424,6 +424,7 @@ def _single_business_upload(loop, amount, filename, *, dated=False):
 def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, complete=True, pending_history=False,
                              alias='m06_promo', previous_alias='m06_promo'):
     from data_agent.agent.publication.runtime import read_answer
+    from data_agent.llm.client import Response, ToolCall
     input_tool = 'load_data' if initial or previous_alias != alias else 'reload_data'
     actions = [(input_tool, {'source': 'upload:' + ticket.upload_id, 'name': alias})]
     if initial:
@@ -432,7 +433,17 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
         actions.append(('replace_current_analysis_source', {'data': previous_alias, 'replacement': alias}))
     actions.append(('describe_dataset', {'name': alias, 'record_count': True, 'sum_columns': ['amount']}))
     permitted = ('tool_search', *(name for name, _ in actions))
-    model = _NativeProductModel('', None, None, None, [], actions, expected_root_kind='result',
+    class Author(_NativeProductModel):
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if '</accepted_answer_contract>\n' in system and self.actions and not self.authorization_requests:
+                batch, self.actions = self.actions, []
+                offered = {(tool.get('function', tool))['name'] for tool in tools}
+                assert {name for name, _ in batch} <= offered
+                return Response(tool_calls=[ToolCall('business_' + str(i), name, args)
+                                            for i, (name, args) in enumerate(batch)])
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    model = Author('', None, None, None, [], actions, expected_root_kind='result',
         expected_result_available=None if complete else False,
         terminal_content=[], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
         authorization_permissions=permitted)
@@ -469,6 +480,9 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
                   and r.get('request_requirement_id') == roots[0]['id'])
     assert any(b['receipt_id'] == actual['id'] for c in sums for b in c['basis_refs'])
     assert len(model.authorization_requests) == 1
+    if 'proposed_actions' in model.authorization_requests[0]:
+        assert {row['name'] for row in model.authorization_requests[0]['proposed_actions'].values()} == {
+            name for name, _ in actions}
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
     return reference, answer
 
@@ -695,8 +709,9 @@ def test_mixed_source_lineage_keeps_only_unresolved_history(engine, tmp_path, co
     assert read_answer(loop.session_id, old_ref) == old_answer
 
 
-def _single_business_probe(loop, ticket):
+def _single_business_probe(loop, ticket, *, proposed_target='m06_promo'):
     from data_agent.agent.publication.runtime import publication_prompt
+    from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import authorize_existing_request
     from uuid import uuid4
     loop._reset_turn_tracking()
@@ -705,7 +720,8 @@ def _single_business_probe(loop, ticket):
     assert all(m.get('request_id') != request_id for m in loop.messages)
     loop.messages.append({'role': 'user', 'content': user, 'request_id': request_id})
     loop._prepare_analysis_turn(user)
-    author = authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'reload_data', 'replace_current_analysis_source'))
+    author = authorize_existing_request(loop, permitted=('reload_data',), proposed=[
+        ToolCall('probe_reload', 'reload_data', {'source': 'upload:' + ticket.upload_id, 'name': proposed_target})])
     assert author.requests[0]['current_uploads']['request_id'] == request_id
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     publication_prompt(loop)
@@ -1036,7 +1052,7 @@ def test_single_business_same_value_other_ticket_keeps_full_choice_and_selected_
     assert other.sha256 == first.sha256 and other.path != first.path
     assert loop.context.workspace._publication_data_identity('other-source') != before
     replacement = _single_business_upload(loop, 200, 'replacement.csv')
-    frame = _single_business_probe(loop, replacement)
+    frame = _single_business_probe(loop, replacement, proposed_target='other-source')
     view = json.loads(frame.view_json)
     prior = view['current_uploads']['prior_objects']
     assert set(prior) == {'m06_promo', 'version-one', 'other-source'}

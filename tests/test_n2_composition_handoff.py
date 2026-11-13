@@ -87,6 +87,7 @@ def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(
     note = '各源独立比较，短期观测不证明因果，未声明的单位保持未知。'
     first = ReceiptAuthor(actions,lambda row:row['kind']=='artifact' or leaf(row) and not missing(row),
         [{'purpose':'interpretation','text':note}])
+    first.coalesce_tools = {'compare_periods', 'create_chart'}
     class Gap(RemainingReview):
         def chat(self, messages, system='', **kw):
             response = super().chat(messages, system=system, **kw)

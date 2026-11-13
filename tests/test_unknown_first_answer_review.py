@@ -111,18 +111,22 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
         assert response.status_code == 200
         stream = response.get_data(as_text=True)
 
-    assert calls[0][0] == 'execution_authorization'
+    assert calls[0][0] == 'main'
     actual = next(r for purpose, r in calls if purpose == 'main')
     loop = manager.get(loop.session_id)
     assert [m["content"] for m in actual["messages"] if m["role"] != "system"] == [
         *[m['content'] for m in prior], question]
     assert 'submit_answer' in {t['function']['name'] for t in actual['tools']}
-    assert 'describe_dataset' not in {t['function']['name'] for t in actual['tools']}
     assert not loop.context.analysis_state.tool_receipts
     if case == "tool_call":
+        authorization, = [r for purpose, r in calls if purpose == 'execution_authorization']
+        request = json.loads(authorization['messages'][-1]['content'])
+        assert request['schema'] == 'request_execution_authorization.v3'
+        proposal, = request['proposed_actions'].values()
+        assert proposal['name'] == 'describe_dataset' and proposal['action']['arguments']['name'] == 'orders'
         assert 'event: error' in stream and not loop.context.analysis_state.accepted_answers
         return
-    assert [p for p, _ in calls] == ['execution_authorization', 'main', 'publication_review']
+    assert [p for p, _ in calls] == ['main', 'publication_review']
     saved = load_session(loop.session_id)
     assert saved['messages'][:len(prior)] == prior
     answer = read_answer(loop.session_id, saved["messages"][-1]["answer_ref"])

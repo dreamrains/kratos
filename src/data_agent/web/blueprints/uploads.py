@@ -233,7 +233,7 @@ def ingest_bound_uploads(agent_loop, uploads: list[BoundUpload]) -> str:
     from data_agent.tools.data_io import load_data
     from data_agent.utils.atomic_files import write_text_atomic
 
-    loaded: list[tuple[BoundUpload, str, str]] = []
+    loaded: list[tuple[BoundUpload, str]] = []
     record_snapshots: dict[str, dict] = {}
     # A retry of an upload that is already present must not retire a newer
     # plan.  Inspect only ticket metadata plus the currently readable names;
@@ -273,7 +273,7 @@ def ingest_bound_uploads(agent_loop, uploads: list[BoundUpload]) -> str:
                 record = _read_upload_record(upload.record_path.parent, upload.upload_id)
                 recorded_dataset = str(record.get("dataset_name") or "")
                 if record.get("status") == "loaded" and recorded_dataset in existing:
-                    loaded.append((upload, recorded_dataset, "already loaded from an earlier retry"))
+                    loaded.append((upload, recorded_dataset))
                     continue
 
                 dataset_name = _dataset_name_for_upload(upload.filename, existing)
@@ -301,7 +301,7 @@ def ingest_bound_uploads(agent_loop, uploads: list[BoundUpload]) -> str:
                     loaded_at=_now(),
                     error="",
                 )
-                loaded.append((upload, dataset_name, result))
+                loaded.append((upload, dataset_name))
     except Exception as exc:
         # Loading and metadata publication form one transaction from the
         # caller's perspective.  Remove all datasets created by this batch,
@@ -347,19 +347,18 @@ def ingest_bound_uploads(agent_loop, uploads: list[BoundUpload]) -> str:
         invalidate()
 
     agent_loop._current_uploads={"uploads":[{"upload_id":u.upload_id,"filename":u.filename,"sha256":u.sha256,"dataset":name}
-        for u,name,_ in loaded],"prior_objects":prior_objects,"request_id":None}
+        for u,name in loaded],"prior_objects":prior_objects,"request_id":None}
 
     lines = [
         "<uploaded_data_context>",
-        "The server verified these attachment tickets and they are already loaded into this session before analysis planning.",
+        "The server verified these attachment tickets. Bind a file to a positive action in the original request before analysis.",
         "Listed dataset names are host intake names, not proof of the user's requested business alias. Do not ask for file paths or reload into the same name.",
         "If the original request explicitly names another alias, use the existing load_data(source='upload:<upload_id>', name=<that exact alias>) before starting that business or confirming its formula. This still requires the original current-request permission and source guards. Do not guess or normalize aliases.",
     ]
-    for upload, dataset_name, result in loaded:
-        compact_result = result[:3500]
+    for upload, dataset_name in loaded:
         lines.append(
             f"- {upload.filename} -> dataset `{dataset_name}` "
-            f"(upload_id={upload.upload_id}, load_source=upload:{upload.upload_id}, name_origin=host_intake, sha256={upload.sha256})\n{compact_result}"
+            f"(upload_id={upload.upload_id}, load_source=upload:{upload.upload_id}, name_origin=host_intake, sha256={upload.sha256})"
         )
     lines.append("</uploaded_data_context>")
     return "\n".join(lines)
@@ -627,7 +626,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
     import hashlib
     from data_agent.agent.publication.contracts import digest, encode
     from data_agent.agent.publication.facts import MAX_RESULT_BYTES
-    from data_agent.agent.publication.native import operation_spec
+    from data_agent.agent.publication.native import _input_effect, historical_source_operation, source_change_effect_matches
     from data_agent.agent.publication.requirements import (
         _source, business_task_binding, selected_business_owners, target_datasets,
     )
@@ -834,41 +833,29 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
                 return None
             answers[source] = answer
 
-        def root_for(source, action):
+        def root_for(source):
             matches = by_source.get(source, [])
             if len(matches) != 1:
                 raise ValueError('upload lineage original root is not unique')
-            root = matches[0]
-            original = _source(history, source)
-            auth = root.get('execution_authorization', {})
-            binding = auth.get('binding', {})
-            if (root.get('original_text') != original or auth.get('status') != 'decided'
-                    or action not in auth.get('allowed_contracts', {})
-                    or any(binding.get(key) != permission[key] for key in
-                           ('session_id', 'project_root', 'sessions_root'))
-                    or binding.get('project_name') not in (context.project_name, context.project_name or '')
-                    or binding.get('request_id') != source or binding.get('source_sha256') != digest(original)):
-                raise ValueError('upload lineage original request permission changed')
-            return root
+            return matches[0]
 
         def accepted_record(source, receipt, action):
-            root = root_for(source, action)
-            if (receipt.get('request_requirement_id') != root['id'] or root['id'] not in receipt.get('requirement_ids', [])
-                    or receipt.get('tool_name') != action):
-                raise ValueError('upload lineage receipt is not owned by original root')
-            spec = operation_spec(action, receipt['arguments'])
-            before = receipt.get('operation_binding', {})
-            if before.get('session_id') != context.session_id or before.get('operation') != spec:
-                raise ValueError('upload lineage original operation binding changed')
+            from data_agent.agent.execution_authorization import verify_recorded_source_change
+
+            root = root_for(source)
+            original = _source(history, source)
+            if (root.get('original_text') != original or receipt.get('tool_name') != action
+                    or not verify_recorded_source_change(context, root, original, (receipt,))):
+                raise ValueError('upload lineage original request permission changed')
             answer = answers[source]
             effects = [e for e in answer['source_snapshot']['effects'] if e.get('receipt_id') == receipt['id']]
             if len(effects) != 1:
                 raise ValueError('upload lineage accepted effect missing or ambiguous')
             effect, = effects
             detail = receipt['detail_ref']
-            result = json.loads(raw_original(detail['path'], 'tool_outputs', detail['sha256']))
-            structured = digest(json.dumps(result, sort_keys=True, ensure_ascii=False, default=str))
-            if (structured != receipt.get('structured_result_sha256') or structured != effect.get('result_sha256')
+            result, before, spec = historical_source_operation(
+                context, receipt, raw_original(detail['path'], 'tool_outputs', detail['sha256']))
+            if (receipt['structured_result_sha256'] != effect.get('result_sha256')
                     or any(effect.get(key) != value for key, value in spec.items())
                     or effect.get('session_id') != context.session_id or effect.get('before') != before
                     or effect.get('permission_scope') != before.get('permission_scope')
@@ -880,23 +867,19 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
         def input_record(source, receipt, action, old_identity, new_identity, ticket):
             _, effect, result = accepted_record(source, receipt, action)
             before = effect['before']
-            raw_identity = result.get('raw_identity', {})
             expected_file = {'sha256': ticket['sha256'], 'source_id': ticket['source_id']}
-            expected_writes = {slot: new_identity, result.get('raw_dataset'): raw_identity}
-            archived = result.get('archived_dataset', '')
-            if old_identity:
-                expected_writes[archived] = old_identity
             if (effect['arguments'].get('name') != slot or before.get('target_before') != old_identity
                     or before.get('permission_scope') != 'current_session_data_input'
-                    or before.get('input_file') != expected_file or result.get('status') != 'loaded'
-                    or result.get('dataset') != slot or result.get('data_identity') != new_identity
-                    or new_identity.get('parent_version_ids') != [raw_identity.get('version_id')]
-                    or raw_identity.get('source_origins') != new_identity.get('source_origins')
-                    or not result.get('raw_dataset') or result['raw_dataset'] == slot
-                    or bool(archived) != bool(old_identity)
-                    or (old_identity and archived in {slot, result['raw_dataset']})
-                    or result.get('source_writes') != expected_writes or effect.get('source_writes') != expected_writes
-                    or effect.get('object') != {'kind': 'dataset', 'name': slot, 'identity': new_identity}):
+                    or before.get('input_file') != expected_file):
+                raise ValueError('upload lineage physical input changed')
+            # Historical versions were resolved against their own ticket above.
+            # The common effect reader checks the output/parent/archived shape.
+            obj, extra = _input_effect(action, effect['arguments'], before, result,
+                                      lambda name, identity: bool(name and identity))
+            if (obj != {'kind': 'dataset', 'name': slot, 'identity': new_identity}
+                    or effect.get('object') != obj or not extra.get('source_writes')
+                    or effect.get('source_writes') != extra['source_writes']
+                    or result['raw_identity'].get('source_origins') != new_identity.get('source_origins')):
                 raise ValueError('upload lineage physical input or full identity changed')
 
         initial = [r for r in by_request.get(owner['id'], []) if r.get('tool_name') == 'load_data'
@@ -911,7 +894,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             return None
         for index, change in enumerate(changes):
             source = change['source_message_ref']
-            root = root_for(source, 'replace_current_analysis_source')
+            root = root_for(source)
             expected_request = {'action': 'replace_current_analysis_source',
                 'arguments': {'data': slot, 'replacement': slot}, 'owner_id': owner['id'], 'source_message_ref': source}
             if root.get('business_request') != expected_request:
@@ -937,14 +920,8 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             _, effect, result = accepted_record(source, replace_receipt, 'replace_current_analysis_source')
             expected_object = {'kind': 'business_task', 'name': owner['original_text'],
                 'identity': {'business_requirement_id': owner['id'], 'change_sha256': digest(encode(change))}}
-            before = effect['before']
-            if (effect['object'] != expected_object or before.get('permission_scope') != 'current_session_business'
-                    or before.get('source_message_ref') != source or owner['id'] not in before.get('business_ids', [])
-                    or before.get('business_source_identities', {}).get(owner['id'], {}).get(slot) != versions[index]
-                    or before.get('original_source_identity') != versions[index + 1]
-                    or result.get('status') != 'source_replaced' or result.get('data') != slot
-                    or result.get('replacement') != slot or result.get('business_requirement_id') != owner['id']
-                    or result.get('source_message_ref') != source):
+            if (effect['object'] != expected_object
+                    or not source_change_effect_matches(owner, change, effect['before'], result)):
                 return None
 
         terminal = versions[-1]
@@ -1179,6 +1156,21 @@ def _object_records(context):
     _, root = _object_root(context)
     return [r for r in loaded.records.values() if r.source == UPLOAD_OBJECT_BINDING_SOURCE
             and r.resolution_params.get("upload_object_binding", {}).get("request_requirement_id") == root["id"]]
+
+
+def confirmed_upload_input(context, dataset, target, *, action):
+    if action not in {'reload_data', 'replace_current_analysis_source'} or not target:
+        return False
+    identity = context.workspace._publication_data_identity(dataset)
+    for record in _object_records(context):
+        selected = _object_selected(record)
+        if not selected:
+            continue
+        tickets = record.resolution_params['upload_object_binding']['uploads']
+        if any(row['dataset'] == target and tickets[row['upload_id']]['loaded_dataset'] == dataset
+               and tickets[row['upload_id']]['loaded_identity'] == identity for row in selected):
+            return _object_validate(context, record, selected=selected)
+    return False
 
 
 def _object_call_frame(context, frame):

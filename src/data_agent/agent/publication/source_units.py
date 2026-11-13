@@ -78,7 +78,8 @@ def apply_source_units(context,receipt,result,facts):
         scope=delivery['scope'];params=scope['parameters'];mapping={**params.get('source_unit_columns',{}),**params.get('formula_unit_columns',{})}
         if native:
             from .requirements import business_receipt_current
-            owner_current = business_receipt_current(state, dict(receipt, requirement_ids=[req['id']]))
+            owner_current = business_receipt_current(state, receipt,
+                business_id=req.get('business_requirement_id', req['id']))
         else:
             owner_current = req.get('source_data_identities',{}).get(name)==identity
         for metric,column in mapping.items():

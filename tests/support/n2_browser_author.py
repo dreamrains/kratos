@@ -13,6 +13,7 @@ class N2BrowserAuthor(ReceiptAuthor):
         self.trace=trace
         self.terminal_probe=terminal_probe
         self.configured=set()
+        self.coalesce_tools={'compare_periods','create_chart'}
         self.matrix=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']
 
     def _configure(self, view):

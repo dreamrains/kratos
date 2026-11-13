@@ -198,7 +198,6 @@ def direct_operation(action,arguments):
 
 
 def operation_spec(action,arguments):
-    import inspect
     from jsonschema import Draft7Validator
     from data_agent.tools.registry import registry
     tool=registry.get(action)
@@ -207,9 +206,10 @@ def operation_spec(action,arguments):
     errors=list(Draft7Validator(tool.parameters).iter_errors(arguments))
     if errors:raise ContractError("operation_arguments",errors[0].message)
     try:
-        bound=inspect.signature(tool.func).bind(**arguments);bound.apply_defaults()
+        args = tool.effective_arguments(arguments)
     except TypeError as exc:raise ContractError("operation_arguments",str(exc)) from exc
-    args=dict(bound.arguments)
+    if action in {'start_analysis','continue_analysis'} and args.get('obligations') is None:
+        args.pop('obligations',None)
     if action in CONVERSATION_OPERATIONS and args.get("reply_target")=="conversation":
         args.pop("reply_target")  # Preserve historical normalized operation identities.
     if not operation_requested(action,args):raise ContractError("operation_arguments","TopN 操作交付须指定 save_as 新对象。")
@@ -533,6 +533,34 @@ def _input_effect(action, args, before, result, identity_matches):
             raise ContractError('operation_input_writes','载入原件、分析副本或归档效果与实际来源不一致。')
         extra['source_writes']=deepcopy(expected)
     return obj, extra
+
+
+def source_change_effect_matches(owner, change, before, result):
+    """Check the immutable business transition before resolving live or archived data."""
+    source, data = change['source_message_ref'], change['data']
+    return (before.get('permission_scope') == 'current_session_business'
+            and before.get('source_message_ref') == source
+            and owner['id'] in before.get('business_ids', ())
+            and before.get('business_source_identities', {}).get(owner['id'], {}).get(data) == change['old_identity']
+            and (data != change['replacement'] or before.get('original_source_identity') == change['new_identity'])
+            and result.get('status') == 'source_replaced'
+            and result.get('source_message_ref') == source
+            and result.get('business_requirement_id') == owner['id']
+            and result.get('original_request') == owner['original_text']
+            and all(result.get(key) == change[key] for key in ('data', 'replacement')))
+
+
+def historical_source_operation(context, receipt, raw):
+    """Validate original structured result bytes and pre-dispatch identity."""
+    import json
+
+    result = json.loads(raw)
+    structured = digest(json.dumps(result, sort_keys=True, ensure_ascii=False, default=str))
+    if (not isinstance(result, dict) or result.get('error') or result.get('error_type')
+            or structured != receipt.get('structured_result_sha256')):
+        raise ContractError('archive_receipt', '原换版工具结果不可核。')
+    before, spec = _operation_origin(context, receipt)
+    return result, before, spec
 
 
 def resolve_operation_effect(*,session_id,receipt_id):

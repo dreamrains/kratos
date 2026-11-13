@@ -18,8 +18,7 @@ from data_agent.config import get_config
 from data_agent.llm.client import LLMClient
 from data_agent.agent.execution_authorization import (
     authorization_needed as _authorization_needed,
-    authorize_once as _authorize_once,
-    allowed_tool_names as _authorized_tool_names,
+    discoverable_tool_names as _discoverable_tool_names,
     require_tool_permission as _require_execution_permission,
     prompt_hint as _execution_permission_hint,
     validate_execution_budget as _validate_execution_budget,
@@ -996,10 +995,17 @@ class AgentLoop:
         datasets = workspace.list_datasets()
         from data_agent.agent.publication.turns import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
-        from data_agent.agent.local_analysis_permission import bound_analysis_sources, current_analysis_sources
-        if bound := bound_analysis_sources(root):
+        from data_agent.agent.local_analysis_permission import current_analysis_sources
+        from data_agent.agent.publication.requirements import analysis_obligation_sources, original_analysis_clauses
+        if bound := analysis_obligation_sources(root):
             sources = current_analysis_sources(self, bound)
             datasets = {name: info for name, info in datasets.items() if name in sources}
+        elif root and (intake := root.get('request_upload_sources')):
+            pending = {origin['source_id'] for name, ticket in intake.items() if not original_analysis_clauses(root, name)
+                       for origin in ticket['identity'].get('source_origins', ()) if origin.get('source_id')}
+            identities = self.context.workspace._publication_source_identities()
+            datasets = {name: info for name, info in datasets.items() if not any(
+                origin.get('source_id') in pending for origin in identities.get(name, {}).get('source_origins', ()))}
         context_parts = []
         if self._forked_from:
             context_parts.append("这是仅继承聊天记录的会话分支。父会话内容只作历史语境；本分支未继承其数据、证据、确认或接受答案权威。结果需要本分支重新加载和计算。")
@@ -1104,8 +1110,8 @@ class AgentLoop:
                     break
             from data_agent.agent.publication.turns import current_request_root
             root = current_request_root(state, self.messages) if state is not None else None
-            from data_agent.agent.local_analysis_permission import bound_analysis_sources
-            local_sources = bound_analysis_sources(root)
+            from data_agent.agent.publication.requirements import analysis_obligation_sources
+            local_sources = analysis_obligation_sources(root)
             cache_key = (scope.fingerprint, bundle_fingerprint, tuple(sorted(local_sources)))
             if self._prompt_cache_dirty or not self._prompt_cache or cache_key != self._prompt_cache_key:
                 self._prompt_cache = self._build_system_prompt()
@@ -1393,7 +1399,7 @@ class AgentLoop:
         with use_agent_context(self.context):
             return compact_history(self.session_id, client, messages, state, **kwargs)
 
-    def _tools_for_current_round(self, _allowed_tools=_authorized_tool_names):
+    def _tools_for_current_round(self, _visible_tools=_discoverable_tool_names):
         from data_agent.agent.publication.turns import current_request_root, terminal_tool_definitions
         terminal = terminal_tool_definitions(self)
         if getattr(self, '_turn_finalization_mode', False):
@@ -1405,9 +1411,10 @@ class AgentLoop:
                  'start_analysis', 'continue_analysis', 'withdraw_current_analysis',
                  'replace_current_analysis_source', 'propose_hypotheses', 'record_evidence_record'}
         root = current_request_root(self.context.analysis_state, self.messages)
-        from data_agent.agent.local_analysis_permission import bound_analysis_sources
-        if bound_analysis_sources(root):
-            names.discard('ask_user_question')
+        if root and root.get('request_upload_sources'):
+            names.update(('load_data', 'reload_data'))
+        elif root and self.context.workspace_scope is not None and self.context.workspace_scope.phase == 'synthesis':
+            names.add('reload_data')
         turn_state = self.context.turn_state
         if turn_state is not None:
             names.update(turn_state.discovered_tools)
@@ -1418,8 +1425,7 @@ class AgentLoop:
         state = self.context.analysis_state
         if state.accepted_answers or any(r.get('detail_ref') for r in state.tool_receipts):
             names.add('read_file')
-        permitted = _allowed_tools(self)
-        return self._project_tool_definitions(names & set(permitted)) + terminal
+        return self._project_tool_definitions(names.intersection(_visible_tools(self))) + terminal
 
     def _discoverable_tool_names(self):
         from data_agent.agent.execution_authorization import discoverable_tool_names
@@ -1430,29 +1436,40 @@ class AgentLoop:
         from data_agent.agent.publication.turns import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
         tools = [registry.get(name).to_llm_schema() for name in registry.tool_names if name in names]
-        from data_agent.agent.local_analysis_permission import bound_analysis_sources, project_analysis_tools
-        if local_sources := bound_analysis_sources(root):
-            project_analysis_tools(self, tools, local_sources)
+        from data_agent.agent.local_analysis_permission import project_analysis_tools
+        if root and root.get('request_upload_sources'):
+            project_analysis_tools(self, tools, {name: upload['identity']
+                for name, upload in root['request_upload_sources'].items()})
         from data_agent.agent.execution_scope import tools_for_scope
         # Native admission starts an execution step for each current-business
         # call. A completed step can leave Workspace in synthesis between
         # calls of that same authorized request, including one frozen batch.
         # A new followup has no such relation until explicit start/continue.
-        current_execution = bool(root and root.get('business_requirement_id')
-            and root.get('business_request', {}).get('source_message_ref') == root['source_message_ref'])
-        scope = None if current_execution else self.context.workspace_scope
+        current_execution = bool(root and any(
+            root.get(key, {}).get('source_message_ref') == root['source_message_ref']
+            for key in ('business_request', 'business_continuation'))
+            and (root.get('business_requirement_id') or root.get('business_continuation')))
+        # A continuing request may propose a known calculation alongside
+        # the business action. This exposes contracts only; dispatch still
+        # requires the exact C14 slot and the current business admission.
+        proposed_continuation = bool(root and 'local_history_reference' in root
+                                     and not root.get('request_upload_sources'))
+        scope = None if current_execution or proposed_continuation else self.context.workspace_scope
         projected = tools_for_scope(tools, scope, registry)
-        if 'reload_data' in names and scope is not None and scope.phase == 'synthesis':
+        if 'reload_data' in names and root and not root.get('request_upload_sources'):
             from data_agent.web.blueprints.uploads import historical_reload_offer
 
-            selected = historical_reload_offer(self, root, scope)
+            selected = historical_reload_offer(self, root, self.context.workspace_scope)
             if selected:
+                projected = [tool for tool in projected if tool['name'] != 'reload_data']
                 reload_tool = next(t for t in tools if t['name'] == 'reload_data')
                 parameters = reload_tool['parameters']
                 for key, value in {**selected, 'fmt': '', 'context': ''}.items():
                     parameters['properties'][key]['enum'] = [value]
                 parameters['required'] = list(dict.fromkeys([*parameters['required'], 'name']))
                 projected.append(reload_tool)
+            elif self.context.workspace_scope is not None and self.context.workspace_scope.phase == 'synthesis':
+                projected = [tool for tool in projected if tool['name'] != 'reload_data']
         return projected
 
     def _tool_source_version(self, tool_name: str, args: dict) -> str:
@@ -1847,13 +1864,6 @@ class AgentLoop:
 
 
 
-
-
-    def _maybe_replan_after_data_load(self, user_input: str) -> None:
-        # A load changes the host request view, never a second semantic decision.
-        if getattr(self, "_turn_loaded_data", False):
-            self._turn_loaded_data = False
-            self._prompt_cache_dirty = True
 
 
     def _turn_tool_error_count(self) -> int:
@@ -2969,21 +2979,17 @@ class AgentLoop:
         self._request_budget_estimate = projected
         return {"messages":messages, "tools":tools, "system":system}
 
-    def _model_round(self, round_num: int, *, streaming: bool,
-                     _authorization_needed=_authorization_needed, _authorize_once=_authorize_once):
+    def _model_round(self, round_num: int, *, streaming: bool, _authorization_needed=_authorization_needed):
         """The transport adapter ends at one complete, locally bound response."""
         from data_agent.llm.client import StreamComplete, StreamTextDelta, bind_request_frame, bind_request_purpose
         from data_agent.llm.request_policy import close_stream
         from data_agent.agent.publication.turns import RequestFrame
         stream = None
         try:
-            needs_authorization = _authorization_needed(self)
+            _authorization_needed(self)
             if self.context.turn_state is None:
                 from data_agent.agent.publication.contracts import ContractError
                 raise ContractError('execution_authorization_budget_state', '正常模型调用缺少原请求执行预算。')
-            if needs_authorization:
-                yield {"type": "llm_call_start", "round": 0, "purpose": "execution_authorization"}
-                _authorize_once(self)
             yield {"type": "llm_call_start", "round": round_num, "purpose": "main"}
             request = self._prepare_provider_request()
             if request is None:
@@ -3151,7 +3157,7 @@ class AgentLoop:
                      _frame_guards=_frame_guard_identity, _frame_guards_code=_frame_guard_identity.__code__):
         """One admission/execution/receipt owner, independent of scheduling."""
         from copy import deepcopy
-        from data_agent.agent.publication.contracts import ContractError
+        from data_agent.agent.publication.contracts import ContractError, encode
         from data_agent.agent.publication.turns import bind_turn_owner
         from data_agent.tools.registry import ToolResult
         import time
@@ -3176,30 +3182,32 @@ class AgentLoop:
                 if self._interrupt_event.is_set():
                     raise ContractError("cancelled", "本轮已取消。")
                 frame.validate_admission(self)
+                frame.require_offered_tool(self, registry, tc.name)
+                from data_agent.agent.execution_authorization import canonical_action_arguments
+                args = canonical_action_arguments(self, tc.name, args)
+                # The precise already-delivered refusal carries the exact
+                # prior-answer path. It must precede the generic permission
+                # denial so a zero-recompute readback keeps its identity.
+                from data_agent.agent.publication.continuation_view import reject_repeated_calculation
+                reject_repeated_calculation(self, frame, registry.get(tc.name), args)
                 try:
-                    accepted = frame.require_offered_tool(self, registry, tc.name)
+                    _require_permission(self, tc.name, args)
                 except ContractError as exc:
-                    if getattr(exc, 'closed_denial_proof', None) and turn_state is not None:
-                        # Refused proposals still obey existing time/error limits;
-                        # they never record physical tool execution.
+                    if exc.code == 'execution_not_authorized' and turn_state is not None:
                         turn_state.ensure_can_call(tc.name, args)
                         if turn_state.consecutive_errors >= turn_state.budget.max_consecutive_errors:
                             raise BudgetExceeded('Consecutive proposal errors reached the original limit.', code='consecutive_tool_errors')
+                        repeats = turn_state.repeated_errors.get(turn_state._error_key(tc.name, args), 0)
+                        if repeats >= turn_state.budget.max_repeated_tool_errors:
+                            raise BudgetExceeded('重复提议同一未获许可动作，保留已核结果。',
+                                                 code='repeated_nonblocking_permission') from exc
                     raise
-                from data_agent.agent.publication.contracts import encode
-                if any(k in args and encode(args[k]) != encode(v) for k, v in accepted.items()):
-                    raise ContractError("method_parameters", "实际调用显式改变已接受参数；须先沿原计划明确变更。")
-                args.update(deepcopy(accepted))
-                _require_permission(self, tc.name, args)
                 if tc.name not in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis', 'replace_current_analysis_source'}:
                     suspension = self._runtime_confirmation_checkpoint(scope=pre_scope)
                     if suspension is not None:
                         self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
                             'content': 'Suspended for user confirmation. confirmation_id=' + (suspension.confirmation_id or suspension.suspension_id)})
                         return events + [self._suspended_event(suspension)]
-                if tc.name=='create_chart':
-                    from data_agent.tools.visualization import chart_input_arguments
-                    args=chart_input_arguments(self.context,args)
                 source_version = self._tool_source_version(tc.name, args)
                 if turn_state is not None:
                     turn_state.ensure_can_call(tc.name, args, source_version=source_version)
@@ -3387,7 +3395,7 @@ class AgentLoop:
         # Inspect the whole batch before any proposal can write. Each dispatch
         # below still repeats admission; no preflight result grants trust.
         hard = None
-        denied_calls = {}
+        proposal_errors = {}
         with self._tool_lock:
             for index, tc in enumerate(calls):
                 try:
@@ -3399,8 +3407,7 @@ class AgentLoop:
                     if exc.fault_scope == 'turn' or exc.recoverability == 'stop':
                         hard = (index, exc)
                         break
-                    if getattr(exc, 'closed_denial_proof', None):
-                        denied_calls[tc.id] = tc.name
+                    proposal_errors[tc.id] = exc
                 except Exception:
                     hard = (index, ContractError('tool_admission_preflight', '本批提议的准入状态不能核定。'))
                     break
@@ -3418,8 +3425,17 @@ class AgentLoop:
                 yield {'type': 'text_delta', 'text': retained, 'turn_id': None}
                 yield {'type': 'finalized'}
             return
+        from data_agent.agent.publication.turns import bind_start_obligations
+        for call in calls:
+            if (call.name != 'start_analysis' or call.id in proposal_errors
+                    or registry.get(call.name).argument_errors(call.arguments)):
+                continue
+            try:
+                bind_start_obligations(self, response.request_frame, call.arguments)
+            except ContractError as exc:
+                proposal_errors[call.id] = exc
         from data_agent.agent.execution_authorization import pending_action_proposals, authorize_proposed_actions
-        proposed = pending_action_proposals(self, calls)
+        proposed = pending_action_proposals(self, [call for call in calls if call.id not in proposal_errors])
         if proposed:
             yield {"type": "llm_call_start", "round": round_num, "purpose": "execution_authorization"}
             try:
@@ -3437,7 +3453,7 @@ class AgentLoop:
                        "message": _provider_failure_detail(exc)}
                 return
         # Admission mutates the original domain state even for read-only data tools.
-        parallel = not denied_calls and len(calls) > 1 and all(tc.name in get_read_only_tools(registry,for_parallel=True) for tc in calls)
+        parallel = not proposal_errors and len(calls) > 1 and all(tc.name in get_read_only_tools(registry,for_parallel=True) for tc in calls)
         if parallel:
             for tc in calls:
                 yield self._tool_progress_event(tc, round_num)
@@ -3448,14 +3464,9 @@ class AgentLoop:
                     yield from (event for event in future.result() if event['type']!='tool_call')
         else:
             for index, tc in enumerate(calls):
-                definition = registry.get(tc.name)
-                blocked = [call_id for call_id, name in denied_calls.items()
-                           if definition is not None and name in (definition.requires or [])
-                           and name not in self.context.executed_tools]
-                dependency = (ContractError('tool_dependency_unavailable', '本提案依赖的本批动作未执行，本提案未派发。',
-                    phase='dependency', fault_scope='call', recoverability='correct_proposal') if blocked else None)
                 yield self._tool_progress_event(tc, round_num)
-                events = self._invoke_tool(tc, round_num, response.request_frame, _admission_error=dependency)
+                events = self._invoke_tool(tc, round_num, response.request_frame,
+                                           _admission_error=proposal_errors.get(tc.id))
                 exhausted = bool(getattr(self, '_turn_budget_exhaustion', None))
                 stopped = any(e['type'] in {'suspended', 'error'} for e in events) or self._interrupt_event.is_set()
                 # Consumers may close this generator immediately on error.
@@ -3703,7 +3714,9 @@ class AgentLoop:
             if suspended:
                 return
 
-            self._maybe_replan_after_data_load(user_input)
+            if self._turn_loaded_data:
+                self._turn_loaded_data = False
+                self._prompt_cache_dirty = True
             self._maybe_inject_wrap_up(round_num, user_input)
 
             # Check interrupt after tool calls
@@ -3909,6 +3922,6 @@ del _protected_scope_guard, _scope_guard_dispatch
 del _create_loop_context_dispatch_descriptor, _create_streaming_context_methods
 
 # Captured entries keep metadata aliases from becoming dispatch authority.
-del _authorization_needed, _authorize_once, _authorized_tool_names
+del _authorization_needed, _discoverable_tool_names
 del _require_execution_permission, _execution_permission_hint
 del _frame_guard_identity

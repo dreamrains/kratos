@@ -84,6 +84,49 @@ def source_page(context, path, *, expected_sha256, source_answer, scope, offset,
             'text_view': '准确公开来源视图；SHA绑定私有原件，view_sha256另绑定完整视图；offset按Unicode字符计算。'}
 
 
+def inherited_source_read(loop, frame, root, arguments):
+    """Bind a continuation page to the accepted answer or its exact receipt."""
+    if not frame or not isinstance(arguments, dict):
+        return False
+    transition = root.get('business_request', {})
+    if transition.get('action') != 'continue_analysis':
+        return False
+    view = json.loads(frame.view_json)
+    completion = view.get('business_completion', {})
+    owner = transition['owner_id']
+    slot = arguments.get('source_answer')
+    answer = view.get('answer_slots', {}).get(slot)
+    detail = view.get('answer_details', {}).get(slot, {})
+    anchors = {item['answer_id'] for item in completion.get('inherited_prior', [])
+               if item['requirement_id'] == owner and item['status'] == 'answered'}
+    checksum = arguments.get('expected_sha256')
+    if (completion.get('business_requirement_id') != owner or len(anchors) != 1
+            or not isinstance(checksum, str) or not checksum):
+        return False
+    checksum = checksum.removeprefix('sha256:')
+    if arguments.get('view') == MODE:
+        return (anchors == {answer}
+            and answer is not None and detail.get('path') == arguments.get('path')
+            and detail.get('expected_sha256') == checksum
+            and arguments.get('scope','turn') in detail.get('source_view', {}).get('scopes', ()))
+    if arguments.get('view', 'raw') != 'raw':
+        return False
+    from .runtime import read_answer
+    refs = [ref for ref in loop.context.analysis_state.accepted_answers if ref['answer_id'] in anchors]
+    if len(refs) != 1:
+        return False
+    if arguments.get('path') == refs[0]['path']:
+        return checksum == refs[0]['sha256'].removeprefix('sha256:')
+    original = read_answer(loop.session_id, refs[0])
+    rendered = {row['ref'] for row in original['render_trace'] if row['kind'] == 'claim'
+                and row['disposition'] == 'accepted' and owner in row['requirement_ids']}
+    receipt_ids = {proof['receipt_id'] for claim in original['source_snapshot']['claims'] if claim['id'] in rendered
+                   for proof in claim['basis_refs']}
+    return any(r['id'] in receipt_ids and r.get('detail_ref', {}).get('path') == arguments.get('path')
+               and r['detail_ref']['sha256'].removeprefix('sha256:') == checksum
+               for r in loop.context.analysis_state.tool_receipts)
+
+
 def qualify_read(loop, frame, arguments, *, fresh=False):
     """Explicit source selection before any source operand is offered."""
     frame.validate_admission(loop)

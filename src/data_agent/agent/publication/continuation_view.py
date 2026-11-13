@@ -99,11 +99,8 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     members = {r['id'] for r in state.answer_requirements if r.get('request_root')
                and r.get('lifecycle_status') == 'active' and r['id'] != root['id']
                and r.get('business_requirement_id') == owner}
-    from inspect import signature
     def parameters(values):
-        bound = signature(tool.func).bind(**values)
-        bound.apply_defaults()
-        normalized = dict(bound.arguments)
+        normalized = tool.effective_arguments(values)
         if tool.name == 'compare_periods' and normalized['metrics']:
             from data_agent.tools.eda import _comparison_metric_arguments
             normalized['metrics'], normalized['metric_formulas'] = _comparison_metric_arguments(normalized)
@@ -125,9 +122,9 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     whole_comparison = tool.name == 'compare_periods' and not expected['dimensions'] and not expected['metric_formulas']
     if not receipts and not whole_comparison:
         return
-    from .runtime import answer_baselines, snapshot_for_turn
-    host = snapshot_for_turn(loop).as_dict()
-    baselines = answer_baselines(loop)
+    from .runtime import snapshot_for_turn
+    snapshot, baselines = snapshot_for_turn(loop, with_baselines=True)
+    host = snapshot.as_dict()
     current = {}
     for claim in host['claims']:
         if claim.get('target', {}).get('completion_gap'):

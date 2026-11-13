@@ -145,6 +145,8 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
                 for slot,part in view['parts'].items()}
             return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
     main, reviewer = ReceiptAuthor(actions, choose, content), Review()
+    if scenario == 'M03':
+        main.coalesce_tools = {'compare_periods', 'create_chart'}
     app, manager = _app(main, reviewer)
     sid = 'simplification_'+scenario.lower()
     started = time.monotonic()

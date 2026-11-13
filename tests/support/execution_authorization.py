@@ -53,12 +53,12 @@ class FixedAuthorizationClient:
         from copy import deepcopy
         assert is_authorization_request(tools), 'Kernel oracle only authors independent action authorization'
         request=json.loads(messages[-1]['content'])
-        assert request['schema']=='request_execution_authorization.v2'
+        assert request['schema']=='request_execution_authorization.v3'
         self.requests.append(deepcopy(request))
         return authorization_response(request,permitted=self.permitted)
 
 
-def authorize_existing_request(loop, *, permitted):
+def authorize_existing_request(loop, *, permitted, proposed=()):
     """Author the typed front for an already persisted original test request.
 
     Callers choose exact permissions independently of their tool proposal.
@@ -71,7 +71,7 @@ def authorize_existing_request(loop, *, permitted):
     auxiliary = loop.auxiliary_llm_client
     try:
         loop.auxiliary_llm_client = author
-        authorize_once(loop)
+        authorize_once(loop, proposed=proposed)
     finally:
         loop.auxiliary_llm_client = auxiliary
     assert len(author.requests) == 1

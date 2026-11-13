@@ -85,18 +85,21 @@ def _create_execution_authorization_owner():
 
 
     def _request_instructions(request):
-        legacy = request['schema'] == LEGACY_SCHEMA
-        instructions = LEGACY_INSTRUCTIONS if legacy else INSTRUCTIONS
+        if request['schema'] == SCOPED_SCHEMA:
+            instructions = (INSTRUCTION_PREFIX + '仅核 proposed_actions 中实际提出的工具、对象和参数是否为原问授权。'
+                            '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
+        else:
+            legacy = request['schema'] == LEGACY_SCHEMA
+            instructions = LEGACY_INSTRUCTIONS if legacy else INSTRUCTIONS
         if _budget_policy(request) is not None:
             instructions += BUDGET_INSTRUCTIONS
-        if 'reason_sources' in request:
+        if request['schema'] != SCOPED_SCHEMA and 'reason_sources' in request:
             _reason_schema(request)
             instructions += (' 本次reason是reason_sources中精确的原文依据引用，只返回current_request，'
                 '不另写自由长理由。该引用定位本次完整原问，不授予许可')
             instructions += '；所有实际裁决仍须逐槽完整返回。' if legacy else '。'
-        if request['schema'] == SCOPED_SCHEMA:
-            instructions = (INSTRUCTION_PREFIX + '仅核 proposed_actions 中实际提出的工具、对象和参数是否为原问授权。'
-                            '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
+        if request.get('proposed_rewrite'):
+            instructions += ' 本次仅有指定原答和表达范围提议。仅当原问授权这份准确原答及范围时选其 history_answer_id。'
         if any('source_identities' in row for row in request.get('prior_business', ())):
             instructions += ' prior_business 行中的 source_identities 对应该条正式答复的来源版本。'
         if any('effective_source_identities' in row for row in request.get('prior_business', ())):
@@ -289,7 +292,7 @@ def _create_execution_authorization_owner():
             return fingerprint
 
 
-    def _tool_contract(definition):
+    def _tool_contract(definition, *, exact=True):
         def owner(callable_value):
             if callable_value is None:
                 return None
@@ -301,16 +304,21 @@ def _create_execution_authorization_owner():
                     'qualname': getattr(value, '__qualname__', type(value).__qualname__),
                     'code_sha256': _code_digest(code) if code is not None else None}
         capability = definition.capability
-        return {'definition': definition.to_llm_schema(), 'origin': definition.origin,
+        contract = {'definition': definition.to_llm_schema(), 'origin': definition.origin,
                 'capability': capability.to_dict() if capability is not None else None,
                 'owners': {name: owner(getattr(definition, name)) for name in ('func', 'declare', 'input_fields')}}
+        if exact:
+            from inspect import Parameter, signature
+            contract['defaults'] = {name: param.default for name, param in signature(definition.func).parameters.items()
+                                    if param.default is not Parameter.empty}
+            contract['requires'] = definition.requires
+        return contract
 
 
-    def _catalog(names=None):
+    def _catalog(names):
         from data_agent.tools.registry import registry
-        # Complete discovery is the same registry operation used by tool_search.
         rows = {}
-        for index, name in enumerate(sorted(registry.tool_names) if names is None else names):
+        for index, name in enumerate(names):
             contract = _tool_contract(registry.get(name))
             rows['tool_' + str(index)] = {'name': name, 'contract': contract,
                                          'contract_sha256': digest(encode(contract))}
@@ -345,6 +353,8 @@ def _create_execution_authorization_owner():
     def _referenced_prior_requests(current, originals, by_request):
         """Use the same original spans to rank and to show literal references."""
         import re
+        from .request_language import (HISTORICAL_DEMONSTRATIVE, QUOTED_HISTORY_NAME, has_affirmative_keyword,
+                                       history_action, history_operand, literal_business_title)
 
         def fragments(text):
             return {word[i:i + 4] for word in re.findall(r'\w{4,}', text.casefold())
@@ -360,9 +370,8 @@ def _create_execution_authorization_owner():
         # Quotation delimiters belong to the reference, not the name. A
         # prefix in an unquoted phrase can be separated only at a name already
         # quoted in the canonical history. Keep all matching businesses.
-        quoted_name = (r'“([^”\r\n]{1,64})”|‘([^’\r\n]{1,64})’|「([^」\r\n]{1,64})」|'
-                       r'『([^』\r\n]{1,64})』|"([^"\r\n]{1,64})"|\'([^\'\r\n]{1,64})\'')
-        demonstrative = r'(?=\s*那(?:一)?[项份个笔单组])'
+        quoted_name = QUOTED_HISTORY_NAME
+        demonstrative = r'(?=\s*' + HISTORICAL_DEMONSTRATIVE + r')'
         bare = set(re.findall(r'(?<!\w)(\w+?)' + demonstrative, folded_current))
         named = {name for original in originals.values()
                  for match in re.findall(quoted_name, original.casefold()) for name in match if name}
@@ -387,28 +396,45 @@ def _create_execution_authorization_owner():
                 if any(phrase.endswith(name) and (not name.isascii() or label_pattern(name).search(phrase))
                        for phrase in bare):
                     labels.add(name)
-        patterns = [label_pattern(label) for label in labels]
+        patterns = {label: label_pattern(label) for label in labels}
 
         ranks, references = {}, {}
         literal_reference = False
+        current_names = set()
+        heading = literal_business_title(current)
+        heading_span = None
         for rid, original in originals.items():
             item = by_request[rid]
-            title = re.match(r'\s*([^,，。.!！？?;；:：\r\n]+)', original)
+            title = literal_business_title(original)
             title_text = title[1].strip() if title else ''
-            full_title = (item['id'] == item['business_requirement_id'] and len(title_text) >= 3
-                          and title_text.isalnum() and title_text.casefold() in folded_current)
-            spans = {title.span(1)} if full_title else set()
-            if any(pattern.search(original) for pattern in patterns):
-                literal_reference = True
+            full_title = (item['id'] == item['business_requirement_id'] and title is not None
+                          and title_text.casefold() in folded_current)
+            spans = set()
+            if full_title:
+                current_names.add(title_text)
+                if heading and heading[1].strip() == title_text:
+                    heading_span = list(heading.span(1))
+                operand = history_operand(re.escape(title_text.casefold()))
+                for use in re.finditer(history_action(operand)
+                                       + r'(?=\s|[，,。；;、！？!?]|$)|' + operand + r'\s*(?:'
+                                       + HISTORICAL_DEMONSTRATIVE + r'|的(?:正式|原|旧)?答复)', folded_current):
+                    if has_affirmative_keyword(current, (use[0],)):
+                        spans.add(title.span(1))
+                        break
+            matched = {name for name, pattern in patterns.items() if pattern.search(original)}
+            if matched:
+                current_names.update(matched)
                 for sentence in re.finditer(r'[^。！？!?；;\r\n]+[。！？!?；;]*', original):
-                    if any(pattern.search(sentence[0]) for pattern in patterns):
+                    if any(patterns[name].search(sentence[0]) for name in matched):
                         spans.add(sentence.span())
             if spans:
+                literal_reference = True
                 references[rid] = [{'start': start, 'end': end, 'text': original[start:end]}
                                    for start, end in sorted(spans)]
-            ranks[rid] = (2 if full_title else int(bool(spans)),
+            ranks[rid] = (2 if full_title and title.span(1) in spans else int(bool(spans)),
                           sum(len(owners_by_fragment[match]) == 1 for match in hits[rid]))
-        return ranks, references, literal_reference
+        return ranks, references, {'literal':literal_reference, 'names':sorted(current_names),
+                                   'heading_span':heading_span}
 
 
     def _effective_source_changes(state, owners, sources):
@@ -514,7 +540,7 @@ def _create_execution_authorization_owner():
         if selected and set(originals) != set(by_request):
             raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
         changes = _effective_source_changes(state, owners, sources)
-        referenced, references, literal_reference = _referenced_prior_requests(
+        referenced, references, reference = _referenced_prior_requests(
             root['original_text'], originals, by_request)
         ranked_owners = {}
         for rid, rank in referenced.items():
@@ -607,7 +633,7 @@ def _create_execution_authorization_owner():
             rows.extend(group_rows)
             remaining -= sum(map(_history_row_size, group_rows))
             exclude.update(row['request_id'] for row in group_rows)
-        return rows, remaining, exclude, incomplete, bindings, literal_reference
+        return rows, remaining, exclude, bindings, dict(reference, incomplete=incomplete)
 
 
     def _offered_answer_refs(request):
@@ -747,12 +773,12 @@ def _create_execution_authorization_owner():
         return strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
 
 
-    def _save_root(loop, root, record):
+    def _save_root(loop, root, record, *, key='execution_authorization'):
         state = loop.context.analysis_state
-        before = deepcopy(root.get('execution_authorization'))
+        before = deepcopy(root.get(key))
         revision = state.requirement_revision
         updated_at = state.updated_at
-        root['execution_authorization'] = deepcopy(record)
+        root[key] = deepcopy(record)
         state.requirement_revision += 1
         loop.context.requirement_revision = state.requirement_revision
         phase = 'execution_authorization_root_write'
@@ -763,21 +789,21 @@ def _create_execution_authorization_owner():
                 phase = 'execution_authorization_root_readback'
                 stored = json.loads(path.read_text(encoding='utf-8'))
                 current = [r for r in stored['answer_requirements'] if r.get('id') == root['id']]
-                if (len(current) != 1 or current[0].get('execution_authorization') != record
+                if (len(current) != 1 or current[0].get(key) != record
                         or stored['requirement_revision'] != state.requirement_revision):
                     raise ContractError('execution_authorization_storage', '授权根保存回读不一致。',
                                         phase=phase)
         except BaseException as exc:
             if before is None:
-                root.pop('execution_authorization', None)
+                root.pop(key, None)
             else:
-                root['execution_authorization'] = before
+                root[key] = before
             state.requirement_revision = revision
             state.updated_at = updated_at
             loop.context.requirement_revision = revision
             if isinstance(exc, OSError):
                 raise ContractError('execution_authorization_storage', '授权根保存未完成。',
-                                    path=['execution_authorization'], phase=phase) from exc
+                                    path=[key], phase=phase) from exc
             raise
         # The first main request must be assembled only after durable permission.
         loop._prompt_cache_dirty = True
@@ -798,7 +824,7 @@ def _create_execution_authorization_owner():
         return {catalog[slot]['name']: catalog[slot]['contract_sha256'] for slot in slots}
 
 
-    def _current_record(loop, canonical=None):
+    def _current_record(loop, canonical=None, *, historical=False):
         _, root, _, binding = canonical or _canonical(loop)
         record = root.get('execution_authorization')
         if record is None:
@@ -810,6 +836,9 @@ def _create_execution_authorization_owner():
                 or record.get('binding') != binding
                 or record.get('status') not in {'requested', 'decided', 'rejected', 'unavailable'}):
             raise ContractError('execution_authorization_identity', '本次执行许可身份或状态无效。')
+        if not historical and record['schema'] != SCOPED_SCHEMA:
+            raise ContractError('execution_not_authorized', '历史按名许可仅供查阅。',
+                                fault_scope='call', recoverability='correct_proposal')
         original = _read_original(loop, record.get('request_ref'))
         request = original.get('input')
         catalog = original.get('tool_catalog_original')
@@ -857,7 +886,8 @@ def _create_execution_authorization_owner():
                 # or let a cold/resumed loop continue to a new main request.
                 raise ContractError('execution_authorization_unclosed',
                     '本请求的前置调用未取得可用闭合响应；停止本轮，保留原请求及失败原件。')
-        return {**record, 'prior_reference_incomplete': request.get('prior_reference_incomplete', False),
+        return {**record, 'request_original': original,
+                'prior_reference_incomplete': request.get('prior_reference_incomplete', False),
                 'historical_bindings': original.get('historical_bindings', {}),
                 'history_business_id': decisions.get('history_business_id'),
                 'history_answer_id': decisions.get('history_answer_id'),
@@ -879,9 +909,8 @@ def _create_execution_authorization_owner():
 
         def validate(self, loop):
             request = json.loads(self.request_json)
-            names = ([request['proposed_actions']['tool_' + str(i)]['name']
-                      for i in range(len(request['proposed_actions']))]
-                     if request['schema'] == SCOPED_SCHEMA else None)
+            names = [request['proposed_actions']['tool_' + str(i)]['name']
+                     for i in range(len(request['proposed_actions']))]
             _, root, _, binding = _canonical(loop)
             state = loop.context.analysis_state
             if (loop._interrupt_event.is_set() or self.session_id != loop.session_id
@@ -897,14 +926,21 @@ def _create_execution_authorization_owner():
 
 
     def authorization_needed(loop):
-        canonical = _canonical(loop)
+        history, root, _, _ = canonical = _canonical(loop)
         record = _current_record(loop, canonical)
         if record is not None:
             _apply_budget(loop, record, initial=True)
-        return record is None and not bound_analysis_sources(canonical[1])
+            return False
+        if 'local_history_reference' not in root and (
+                root.get('request_upload_sources') or any(r['id'] != root['id'] and r.get('request_root')
+                and r.get('lifecycle_status') == 'active' for r in loop.context.analysis_state.answer_requirements)):
+            sources = loop.context.workspace._publication_source_identities()
+            _, (*_, reference) = _history_projection(loop, history, root, sources)
+            _save_root(loop, root, reference, key='local_history_reference')
+        return True
 
 
-    def _research_allowed(source, name):
+    def _research_allowed(source, name, loop=None):
         if name not in {'record_evidence_record', 'propose_hypotheses'}:
             return True
         from .request_language import keyword_group_state
@@ -913,26 +949,104 @@ def _create_execution_authorization_owner():
                  'competing causes', 'competing explanations')
         if name == 'record_evidence_record':
             terms += ('研究备注', '记录证据', '登记证据', 'evidence note')
-        return keyword_group_state(source['text'].casefold(), terms) == 'affirmative'
+        if keyword_group_state(source['text'].casefold(), terms) == 'affirmative':
+            return True
+        if name == 'propose_hypotheses' and loop is not None:
+            # Re-judging the already-registered hypothesis business after a
+            # version change stays inside that business's own scope. A fresh
+            # registration on any other business keeps the original terms.
+            from .publication.turns import current_business_owner
+            owner = current_business_owner(loop)
+            return bool(owner and any(r.get('business_requirement_id') == owner['id']
+                                      for r in loop.context.analysis_state.hypothesis_sets))
+        return False
 
 
-    def _action(name, arguments):
+    def _action(name, arguments, *, canonical=False):
         from .publication.native import operation_requested, operation_spec
         if operation_requested(name, arguments):
             return operation_spec(name, arguments)
+        if canonical:
+            from data_agent.tools.registry import registry
+            try:
+                if name in {'read_file', 'list_files'}:
+                    from data_agent.tools.file_ops import _file_arguments
+                    arguments = _file_arguments(name, arguments)
+                else:
+                    arguments = registry.get(name).effective_arguments(arguments)
+            except (TypeError, ValueError) as exc:
+                raise ContractError('operation_arguments', str(exc), fault_scope='call',
+                                    recoverability='correct_proposal') from exc
         return {'name': name, 'arguments': deepcopy(arguments)}
 
+
+    def _continuation_target(loop, root, arguments):
+        from .publication.requirements import business_task_binding, selected_business_task
+
+        binding = business_task_binding(loop.context)
+        task, confirmed = selected_business_task(root, binding, arguments.get('task_id'))
+        if task is None:
+            if binding['task_ids']:
+                return None, False  # Only the original record-only choice can proceed.
+            raise ContractError('business_task_missing','没有当前可继续的原业务任务。',recoverability='finalize')
+        owner = next(r for r in binding['tasks'] if r['id'] == task)
+        sources = owner['source_data_identities'] or {}
+        if not sources or any(binding['sources'].get(name) != identity for name, identity in sources.items()):
+            raise ContractError('business_source_changed','原业务当前来源版本不可核。',recoverability='correct_proposal')
+        return {'task_id':task, 'source_data_identities':sources}, confirmed
+
+    def canonical_action_arguments(loop, name, arguments):
+        if name == 'create_chart':
+            from data_agent.tools.visualization import chart_input_arguments
+            return chart_input_arguments(loop.context, arguments)
+        return arguments
+
+
+    def _proposal(loop, root, name, arguments):
+        arguments = canonical_action_arguments(loop, name, arguments)
+        result = {'name': name, 'action': _action(name, arguments, canonical=True)}
+        confirmed = False
+        if name == 'continue_analysis':
+            result['business_target'], confirmed = _continuation_target(loop, root, arguments)
+        return result, confirmed
+
+    def _scoped_permitted(loop, root, tool, arguments, record):
+        original = record['request_original']
+        proposal, confirmed = _proposal(loop, root, tool.name, arguments)
+        targets = (proposal.get('business_target'),)
+        if targets[0] is not None and confirmed:
+            targets += (None,)
+        for slot in record['allowed_contracts']:
+            frozen = original['input']['proposed_actions'][slot]
+            row = original['tool_catalog_original'][slot]
+            if (frozen['name'] != tool.name or frozen.get('business_target') not in targets
+                    or not _same_tool_contract(tool, row)):
+                continue
+            action = frozen['action']
+            if tool.name in {'read_file', 'list_files'}:
+                actual = proposal['action']['arguments']
+                offered = _action(tool.name, action['arguments'], canonical=True)['arguments']
+                if encode(actual) == encode(offered) or (tool.name == 'read_file'
+                        and actual.get('view') == 'accepted_answer' and offered['offset'] == 0
+                        and {**actual, 'offset': 0} == offered):
+                    return True
+            elif encode(proposal['action'] if 'defaults' in row['contract'] else _action(tool.name, arguments)) == encode(action):
+                return True
+        return False
 
     def _history_projection(loop, history, root, sources):
         from data_agent.session.public_messages import _expanded_public_history
         from .publication.turns import AUXILIARY_HISTORY_BYTES
 
-        expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
-        # Reserve the brackets for the supplemental history array too.
-        return expanded, _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES - 2, sources)
+        try:
+            expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
+            return expanded, _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES - 2, sources)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise ContractError('execution_authorization_origin',
+                                '同会话压缩归档不可核，未派发独立许可。') from exc
 
 
-    def authorize_once(loop, *, proposed=()):
+    def authorize_once(loop, *, proposed=(), rewrite=None):
         """Exactly one independent closed response per canonical request."""
         existing = _current_record(loop)
         if existing is not None:
@@ -941,15 +1055,17 @@ def _create_execution_authorization_owner():
         from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
         from data_agent.llm.request_policy import ONE_SHOT
         history, root, source, binding = _canonical(loop)
+        if not proposed and rewrite is None:
+            return
         sources = loop.context.workspace._publication_source_identities()
-        catalog = _catalog([call.name for call in proposed] if proposed else None)
+        catalog = _catalog([call.name for call in proposed])
         actions = {}
         if proposed:
             for index, call in enumerate(proposed):
                 slot = 'tool_' + str(index)
-                actions[slot] = {'name': call.name, 'action': _action(call.name, call.arguments)}
+                actions[slot], _ = _proposal(loop, root, call.name, call.arguments)
         from data_agent.web.blueprints.uploads import current_request_uploads
-        schema = SCOPED_SCHEMA if proposed else SCHEMA
+        schema = SCOPED_SCHEMA
         request = {'schema': schema, 'binding': binding,
             'current_request': source, 'source_identities': _source_view(sources),
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
@@ -958,8 +1074,8 @@ def _create_execution_authorization_owner():
         from .publication.turns import prior_request_context
         try:
             expanded, projection = _history_projection(loop, history, root, sources)
-            (business, remaining, exclude, incomplete, historical_bindings,
-             literal_history_reference) = projection
+            business, remaining, exclude, historical_bindings, reference = projection
+            incomplete, literal_history_reference = reference['incomplete'], reference['literal']
             request['prior_business'] = business
             if incomplete:
                 request['prior_reference_incomplete'] = True
@@ -978,20 +1094,20 @@ def _create_execution_authorization_owner():
             request['history_selection'] = True
             if offered_answers:
                 request['rewrite_authorization'] = True
-        if proposed:
-            request['proposed_actions'] = actions
+        request['proposed_actions'] = actions
+        if rewrite:
+            request['proposed_rewrite'] = rewrite
         request['reason_sources'] = {'current_request': {
             'source_message_ref':binding['request_id'], 'source_sha256':binding['source_sha256']}}
-        policy = None if proposed else _new_budget_policy(loop, binding)
-        if policy is not None:
-            request['budget_policy'] = policy
         execution_state = loop.context.turn_state
-        if policy is not None and (execution_state.tool_calls != 0 or execution_state.fallback_calls != 0
-                or execution_state._call_order or execution_state.seen_calls
-                or execution_state.successful_calls or execution_state.tool_receipt_ids):
-            raise ContractError('execution_authorization_budget_state', '独立预算选择必须先于本请求已计工具。')
-        if policy is not None:
-            execution_state._authorization_pending_binding = (loop.session_id, binding['request_id'])
+        # A late proposal cannot replace a budget already used by local actions.
+        if execution_state is not None and not (
+                execution_state.tool_calls or execution_state.fallback_calls or execution_state._call_order
+                or execution_state.seen_calls or execution_state.successful_calls or execution_state.tool_receipt_ids):
+            policy = _new_budget_policy(loop, binding)
+            if policy is not None:
+                request['budget_policy'] = policy
+                execution_state._authorization_pending_binding = (loop.session_id, binding['request_id'])
         client = loop.auxiliary_llm_client or loop.client
         if isinstance(client, LLMClient):
             client = client.for_purpose(request_policy=ONE_SHOT)
@@ -1054,110 +1170,202 @@ def _create_execution_authorization_owner():
         _apply_budget(loop, completed, initial=True)
 
 
-    def verify_original_source_change_permission(context, root, original, operations):
-        """Verify the original C14 decisions as provenance for a completed reload.
-
-        This reader does not participate in dispatch or apply an execution budget.
-        """
+    def verify_recorded_source_change(context, root, original, receipts):
+        """Verify authorization provenance of completed same-request effects."""
         from types import SimpleNamespace
         from data_agent.config import get_config
 
+        operations = []
+        for receipt in receipts:
+            name = receipt.get('tool_name')
+            if (name not in {'load_data', 'reload_data', 'replace_current_analysis_source'}
+                    or receipt.get('request_requirement_id') != root['id']
+                    or root['id'] not in receipt.get('requirement_ids', ()) or receipt.get('exploration_only')):
+                return False
+            action = _action(name, receipt['arguments'])
+            before = receipt.get('operation_binding', {})
+            if before.get('session_id') != context.session_id or before.get('operation') != action:
+                return False
+            operations.append({'name': name, 'action': action})
         cfg = get_config()
         binding = {'session_id': context.session_id, 'request_id': root['source_message_ref'],
                    'source_sha256': digest(original), 'project_name': context.project_name,
                    'project_root': str(cfg.project_resolved.resolve()),
                    'sessions_root': str(cfg.sessions_resolved.resolve())}
         loop = SimpleNamespace(session_id=context.session_id)
-        record = _current_record(loop, (None, root, None, binding))
-        if record is None or record['status'] != 'decided':
+        record = _current_record(loop, (None, root, None, binding), historical=True)
+        if not operations or record is None or record['status'] != 'decided':
             return False
         allowed = record['allowed_contracts']
         if record['schema'] != SCOPED_SCHEMA:
-            return all(name in allowed for name, _ in operations)
-        request = _read_original(loop, record['request_ref'])['input']
+            return all(operation['name'] in allowed for operation in operations)
+        request = record['request_original']['input']
         proposed = request['proposed_actions']
-        return all({'name': name, 'action': _action(name, arguments)} in
-                   (proposed[slot] for slot in allowed) for name, arguments in operations)
+        return all(operation in (proposed[slot] for slot in allowed) for operation in operations)
 
-
-    def _allowed_names(record):
-        if record is None:
-            return frozenset()
-        from data_agent.tools.registry import registry
-        allowed = set()
-        for name, expected in record['allowed_contracts'].items():
-            tool = registry.get(name)
-            if tool is not None and digest(encode(_tool_contract(tool))) == expected:
-                allowed.add(name)
-        return frozenset(allowed)
-
-
-    def allowed_tool_names(loop):
-        canonical = _canonical(loop)
-        source = canonical[2]
-        record = _current_record(loop, canonical)
-        _apply_budget(loop, record)
-        if (record is None or record['schema'] == SCOPED_SCHEMA) and bound_analysis_sources(canonical[1]):
-            from .local_analysis_permission import LOCAL_TOOLS
-            discovered = getattr(loop.context.turn_state, 'discovered_tools', ())
-            return LOCAL_TOOLS | {name for name in discovered if _research_allowed(source, name)}
-        return frozenset(name for name in _allowed_names(record) if _research_allowed(source, name))
 
     def discoverable_tool_names(loop):
-        """Metadata domain; discovery cannot enlarge the action permission."""
+        """Registry metadata remains separate from permission to execute a proposal."""
         from data_agent.tools.registry import registry
-        canonical = _canonical(loop)
-        record = _current_record(loop, canonical)
-        names = (registry.tool_names if bound_analysis_sources(canonical[1])
-                 and (record is None or record['schema'] == SCOPED_SCHEMA)
-                 else _allowed_names(record))
-        return frozenset(name for name in names if _research_allowed(canonical[2], name))
+        _, _, source, _ = _canonical(loop)
+        return frozenset(name for name in registry.tool_names if _research_allowed(source, name, loop))
+
+
+    def _advance_input_sources(loop, root, record, current):
+        from .publication.native import INPUT_OPERATIONS, resolve_operation_effect
+
+        original = record['request_original']
+        expected = dict(original['source_identities_original'])
+        inputs = [original['input']['proposed_actions'][slot]['action'] for slot in record['allowed_contracts']
+                  if original['input']['proposed_actions'][slot]['name'] in INPUT_OPERATIONS]
+        if expected == current or not inputs:
+            return expected
+        for receipt in loop.context.analysis_state.tool_receipts:
+            binding = receipt.get('operation_binding') or {}
+            action = binding.get('operation')
+            if receipt.get('request_requirement_id') != root['id'] or action not in inputs:
+                continue
+            target = action['arguments']['name']
+            if expected.get(target, {}) != binding.get('target_before') or current.get(target) == expected.get(target):
+                continue
+            try:
+                effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipt['id'])
+            except ContractError:
+                continue
+            writes = effect.get('source_writes', {}) if effect else {}
+            if writes and all(current.get(name) == identity for name, identity in writes.items()):
+                expected.update(writes)
+        return expected
 
 
     def require_tool_permission(loop, name, arguments=None):
         from data_agent.tools.registry import registry
-        from .local_analysis_permission import check_unit_proposal, current_analysis_sources, deny_action, local_action_allowed
+        from .local_analysis_permission import (check_scoped_analysis_proposal, check_unit_proposal,
+            current_analysis_sources, current_request_local_permission, deny_action, scoped_child_permission)
+        from .publication.requirements import analysis_obligation_sources
         canonical = _canonical(loop)
-        source = canonical[2]
+        _, root, source, _ = canonical
         record = _current_record(loop, canonical)
+        if isinstance(arguments, dict):
+            arguments = canonical_action_arguments(loop, name, arguments)
         _apply_budget(loop, record)
-        if not _research_allowed(source, name):
+        if not _research_allowed(source, name, loop):
             deny_action()
-        if record is None or record['schema'] == SCOPED_SCHEMA:
-            root = canonical[1]
-            receipts = (r for r in loop.context.analysis_state.tool_receipts
-                        if r.get('request_requirement_id') == root['id'])
-            sources = current_analysis_sources(loop, bound_analysis_sources(root))
-            if local_action_allowed(name, arguments, sources,
-                                    bindings=root.get('local_analysis_binding', {}), receipts=receipts):
-                check_unit_proposal(loop, name, arguments)
+        child_permission = scoped_child_permission(loop, root, name, arguments)
+        if child_permission is False:
+            deny_action()
+        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child_permission)
+        if (name == 'read_file' and record
+                and record['status'] == 'decided' and not record['prior_reference_incomplete']):
+            from .publication.answer_source import inherited_source_read
+            if inherited_source_read(loop, getattr(loop, '_active_request_frame', None), root, arguments):
                 return
-        if record is not None and record['schema'] == SCOPED_SCHEMA:
+        bound = current_analysis_sources(loop, analysis_obligation_sources(root))
+        if child_permission or current_request_local_permission(loop, root, name, arguments, bound):
+            check_unit_proposal(loop, name, arguments)
+            return
+        if record is not None:
             tool = registry.get(name)
             if tool is not None and isinstance(arguments, dict):
-                if digest(encode([digest(encode(_tool_contract(tool))),
-                                  {'name': name, 'action': _action(name, arguments)}])) in record['allowed_contracts'].values():
-                    if loop.context.workspace._publication_source_identities() == _read_original(
-                            loop, record['request_ref'])['source_identities_original']:
+                if _scoped_permitted(loop, root, tool, arguments, record):
+                    original = record['request_original']
+                    before = original['source_identities_original']
+                    current = loop.context.workspace._publication_source_identities()
+                    frame = getattr(loop, '_active_request_frame', None)
+                    if (frame is not None
+                            and getattr(loop, '_late_authorization', None) == (frame, _record_identity(record))
+                            and json.loads(frame.sources_json) == before):
+                        # The admission owner advances this view only after an
+                        # actual operation effect from this same response.
+                        frame.validate_admission(loop)
+                        before = json.loads(frame.admitted_sources(loop))
+                    else:
+                        before = _advance_input_sources(loop, root, record, current)
+                    dataset = arguments.get('name') if name == 'describe_dataset' else None
+                    if isinstance(dataset, str) and any(
+                            item['name'] == 'continue_analysis' and any(o['dataset'] == dataset
+                                for o in item['action']['arguments'].get('obligations', []))
+                            for item in original['input']['proposed_actions'].values()):
+                        bound = root.get('business_continuation', {}).get('measurement_binding', {})
+                        if bound.get('source_data_identities', {}).get(dataset) != before.get(dataset):
+                            deny_action()
+                    if (dataset in before and current.get(dataset) == before[dataset]
+                            if isinstance(dataset, str) else current == before):
                         return
-            deny_action()
-        expected = record['allowed_contracts'].get(name) if record is not None else None
-        tool = registry.get(name)
-        if expected is None or tool is None or digest(encode(_tool_contract(tool))) != expected:
-            raise ContractError('execution_not_authorized',
-                '本请求没有该动作的独立执行许可；请只交付当前允许的回答或说明真实未决项。',
-                fault_scope='call', recoverability='correct_proposal')
+        if record and record['status'] == 'decided' and isinstance(arguments, dict):
+            try:
+                deny_action()
+            except ContractError as exc:
+                exc.closed_denial_proof = {
+                    'request_ref': deepcopy(record['request_ref']), 'response_ref': deepcopy(record['response_ref']),
+                    'tool_name': name, 'request_id': record['binding']['request_id'],
+                    'arguments_sha256': digest(encode(arguments)), 'status': 'closed_nonpermission',
+                }
+                raise
+        deny_action()
 
 
     def pending_action_proposals(loop, calls):
-        from .local_analysis_permission import LOCAL_TOOLS
+        from .local_analysis_permission import (current_analysis_sources,
+                                                current_request_local_permission, scoped_child_permission)
+        from .publication.requirements import analysis_obligation_sources
         from data_agent.tools.registry import registry
         canonical = _canonical(loop)
         source = canonical[2]
-        if _current_record(loop, canonical) is not None or not bound_analysis_sources(canonical[1]):
+        root = canonical[1]
+        if _current_record(loop, canonical) is not None:
             return ()
-        return tuple(call for call in calls if call.name not in LOCAL_TOOLS and registry.get(call.name) is not None
-                     and _research_allowed(source, call.name) and not registry.get(call.name).argument_errors(call.arguments))
+        bound = current_analysis_sources(loop, analysis_obligation_sources(root))
+        incomplete_history = root.get('local_history_reference', {}).get('incomplete')
+        proposed = []
+        for call in calls:
+            tool = registry.get(call.name)
+            if tool is None or not _research_allowed(source, call.name, loop) or tool.argument_errors(call.arguments):
+                continue
+            if (current_request_local_permission(loop, root, call.name, call.arguments, bound)
+                    or scoped_child_permission(loop, root, call.name, call.arguments) is True):
+                continue
+            if (call.name == 'describe_dataset' and call.arguments['name'] in bound_analysis_sources(root)
+                    and not call.arguments.get('source_unit_columns')):
+                # The original closed measurement owns denial of wrong args.
+                # A semantic vote cannot expand this known scope.
+                continue
+            if call.name == 'continue_analysis':
+                try:
+                    _continuation_target(loop, root, call.arguments)
+                except ContractError:
+                    continue  # Dispatch returns the original target fault.
+            if not incomplete_history or call.name != 'describe_dataset':
+                proposed.append(call)
+        # A closed measurement in the actual business proposal can authorize
+        # the same exact native call in a later main round.
+        if not root.get('local_history_reference', {}).get('incomplete'):
+            from data_agent.llm.client import ToolCall
+            from .publication.requirements import independent_continuation, qualify_continued_measurements
+            for call in tuple(proposed):
+                if call.name != 'continue_analysis' or not (obligations := call.arguments.get('obligations')):
+                    continue
+                target, _ = _continuation_target(loop, root, call.arguments)
+                owner = next((r for r in loop.context.analysis_state.answer_requirements
+                              if target and r['id'] == target['task_id']), None)
+                if owner is None or not independent_continuation(root, owner, proposed=True):
+                    continue
+                try:
+                    binding = qualify_continued_measurements(loop, root, owner, obligations)
+                except ContractError:
+                    continue  # The original business transaction reports the invalid proposal.
+                for dataset, results in binding['bindings'].items():
+                    for measure in results['measurements']:
+                        if measure.get('unresolved_operand') or measure.get('unverified_scope'):
+                            continue
+                        args = {'name':dataset, 'record_count':measure['quantity'] == 'rows'}
+                        if measure['quantity'] == 'sum':
+                            args['sum_columns'] = measure['metrics']
+                        action = _action('describe_dataset', args, canonical=True)
+                        if not any(item.name == 'describe_dataset'
+                                   and _action(item.name, item.arguments, canonical=True) == action for item in proposed):
+                            proposed.append(ToolCall(call.id + '_measurement', 'describe_dataset', args))
+        return tuple(proposed)
 
 
     def authorize_proposed_actions(loop, frame, calls):
@@ -1166,6 +1374,24 @@ def _create_execution_authorization_owner():
         for call in calls:
             frame.require_offered_tool(loop, registry, call.name)
         authorize_once(loop, proposed=calls)
+        _accept_authorization_frame(loop, frame)
+
+    def authorize_rewrite(loop, frame, arguments):
+        canonical = _canonical(loop)
+        root = canonical[1]
+        if root.get('request_upload_sources') or _current_record(loop, canonical) is not None:
+            return
+        frame.validate(loop)
+        answer = json.loads(frame.view_json).get('answer_slots', {}).get(arguments['source_answer'])
+        baseline = json.loads(frame.products_json).get('baseline_views', {}).get(answer)
+        if not baseline:
+            return
+        authorize_once(loop, rewrite={'answer_ref': baseline['answer_ref'],
+                                      'scope': arguments['scope'], 'audience': arguments['audience']})
+        _accept_authorization_frame(loop, frame)
+
+    def _accept_authorization_frame(loop, frame):
+        loop._late_authorization = (frame, _record_identity(_current_record(loop)))
         # Advance only this response's admission checkpoint, just as for a
         # committed native action. No new model response or source view exists.
         state = loop.context.analysis_state
@@ -1179,26 +1405,28 @@ def _create_execution_authorization_owner():
         record = _current_record(loop, canonical)
         unresolved = (' 历史业务指代依据不全，相关动作未获许可。'
                       if record and record.get('prior_reference_incomplete') else '')
-        if (record is None or record['schema'] == SCOPED_SCHEMA) and bound_analysis_sources(canonical[1]):
+        if bound_analysis_sources(canonical[1]):
             return ('当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。'
                     '必要结果由原回执直接交付。' + unresolved)
-        return encode({'status': record['status'] if record else 'not_requested',
-                       'permitted_tools': sorted(_allowed_names(record)),
-                       'boundary': '仅以上动作可派发；不授来源/字段/方法或完成，不扩大工具合同。' + unresolved})
+        return ('本轮受控动作逐个核原问、对象版本及参数。目录、附件与业务登记均不授予计算权限。'
+                + ('已明确的相关动作可在同批逐项提议。' if record is None
+                   else '本轮独立许可已使用。仅能派发获准的精确动作或宿主可独立核定的动作。')
+                + unresolved)
+
 
     def unresolved_reference_gap(loop):
         canonical = _canonical(loop)
-        history, root, _, _ = canonical
+        _, root, _, _ = canonical
         record = _current_record(loop, canonical)
         if record and record.get('prior_reference_incomplete'):
             return {'status':'needs_confirmation', 'reason':'历史业务指代依据不全，相关动作未获许可。'}
-        if bound_analysis_sources(root) and not root.get('source_answer_id') and (
+        if not root.get('source_answer_id') and not root.get('business_continuation') and (
                 root.get('business_request', {}).get('action') in {None, 'start_analysis'}):
             literal = record.get('literal_history_reference', False) if record else False
             incomplete = False
             if record is None:
-                sources = loop.context.workspace._publication_source_identities()
-                _, (_, _, _, incomplete, _, literal) = _history_projection(loop, history, root, sources)
+                reference = root.get('local_history_reference', {})
+                incomplete, literal = reference.get('incomplete'), reference.get('literal')
             if incomplete or literal:
                 return {'status':'needs_confirmation' if incomplete else 'not_computed',
                         'reason':'历史业务义务尚无本轮已核绑定。'}
@@ -1209,30 +1437,27 @@ def _create_execution_authorization_owner():
         bindings = record.get('historical_bindings', {}) if record else {}
         if not bindings:
             return
-        # Scoped C14 already decided the exact proposed action. A tool-name
-        # vote can resolve only a single evidenced business or a real card.
-        scoped = record['schema'] == SCOPED_SCHEMA
         selected = record.get('history_business_id')
-        if business_id not in bindings or (not confirmed and (
-                (selected is not None and selected != business_id)
-                or (len(bindings) > 1 and selected is None and not scoped))):
+        if business_id not in bindings or not confirmed and selected not in (None, business_id):
             raise ContractError('execution_reference_unresolved', '本动作未绑定本次原问的明确历史业务。',
                                 fault_scope='call', recoverability='correct_proposal')
 
-    def require_resolved_reference(loop, answer_ref=None):
+    def require_resolved_reference(loop, answer_ref, *, arguments=None):
+        from .publication.requirements import analysis_obligation_sources
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
+        if record is None:
+            raise ContractError('execution_rewrite_scope',
+                '原答尚未获本轮精确许可。请先明确本轮业务提议或核实原答。')
         if record and record.get('prior_reference_incomplete'):
             raise ContractError('execution_reference_unresolved', '历史业务指代依据不全，未选用原答。')
-        if bound_analysis_sources(canonical[1]):
+        if analysis_obligation_sources(canonical[1]):
             # A single-source rewrite cannot settle an independent upload
             # obligation. The ordinary submission consumes those receipts.
             raise ContractError('execution_rewrite_scope',
                 '本请求还有独立附件分析。请按实际业务和回执提交，单独改写原答不能完成本轮。')
-        if record is None or record['status'] != 'decided':
+        if record['status'] != 'decided':
             raise ContractError('execution_reference_unresolved', '独立许可未确定，未选用原答。')
-        if answer_ref is None:
-            return
         selected_answer = record.get('history_answer_id')
         offered = record['offered_history_answers'].get(selected_answer)
         bindings = record['historical_bindings']
@@ -1241,6 +1466,19 @@ def _create_execution_authorization_owner():
                 or bindings and not any(ref['answer_id']==selected_answer and ref['sha256']==offered['sha256']
                     for owner, refs in bindings.items() if selected_business in (None, owner) for ref in refs)):
             raise ContractError('execution_reference_unresolved', '选定原答未取得本次精确历史许可，未选用原答。')
+        if arguments is not None:
+            request = record['request_original']['input']
+            rewrite = request.get('proposed_rewrite')
+            if rewrite is not None:
+                permitted = rewrite == {'answer_ref': answer_ref, 'scope': arguments['scope'], 'audience': arguments['audience']}
+            else:
+                selected_reads = (request['proposed_actions'][slot] for slot in record['allowed_contracts'])
+                permitted = any(action['name'] == 'read_file' and call.get('view') == 'accepted_answer'
+                    and call['path'] == answer_ref['path'] and call['scope'] == arguments['scope']
+                    and call['expected_sha256'].removeprefix('sha256:') == answer_ref['sha256'].removeprefix('sha256:')
+                    for action in selected_reads for call in (action['action']['arguments'],))
+            if not permitted:
+                raise ContractError('execution_rewrite_scope', '本次许可没有选定原答的同范围改写或来源读取。')
 
     def rejected_publication_boundary(loop):
         # Only a recorded failure needs this extra projection. Decided normal
@@ -1253,7 +1491,7 @@ def _create_execution_authorization_owner():
                 'status':'rejected', 'error_code':record['error_code']}
 
     def _record_identity(record):
-        if record is None or record['schema'] == SCOPED_SCHEMA:
+        if record is None:
             return None
         return {key: deepcopy(record.get(key)) for key in
                 ('schema', 'binding', 'status', 'input_digest', 'request_ref', 'response_ref')}
@@ -1270,33 +1508,22 @@ def _create_execution_authorization_owner():
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
         identity = _record_identity(record)
-        if identity != pinned:
+        late = getattr(loop, '_late_authorization', None)
+        if identity != pinned and not (pinned is None and late == (loop._active_request_frame, identity)):
             raise ContractError('execution_authorization_identity', '本帧原执行许可身份发生变化。')
-        if record is None or record['schema'] == SCOPED_SCHEMA:
-            return None
-        original = _read_original(loop, record['request_ref'])
-        rows = [row for row in original['tool_catalog_original'].values() if row['name'] == name]
-        if len(rows) > 1:
-            raise ContractError('execution_authorization_original', '原工具目录没有唯一动作身份。')
-        if not rows:
-            return None
-        from data_agent.tools.registry import registry
-        definition = registry.get(name)
-        if definition is None or digest(encode(_tool_contract(definition))) != rows[0]['contract_sha256']:
-            raise ContractError('tool_contract_changed', '原C14钉扎的完整工具合同或执行者已变化。')
-        if record['status'] != 'decided':
-            return None
-        if record['schema'] == LEGACY_SCHEMA:
-            decisions = _parse_decisions(original['input'], _read_original(loop, record['response_ref']))
-            slot = next(slot for slot, row in original['tool_catalog_original'].items() if row['name'] == name)
-            denied = decisions['decisions'][slot] == 'deny'
-        else:
-            denied = name not in record['allowed_contracts']
-        if not denied:
-            return None
-        return {'request_ref': deepcopy(record['request_ref']), 'response_ref': deepcopy(record['response_ref']),
-                'contract_sha256': rows[0]['contract_sha256'], 'tool_name': name,
-                'request_id': canonical[3]['request_id'], 'status': 'closed_nonpermission'}
+        if record is not None:
+            from data_agent.tools.registry import registry
+            definition = registry.get(name)
+            if any(row['name'] == name and (definition is None
+                   or not _same_tool_contract(definition, row))
+                   for row in record['request_original']['tool_catalog_original'].values()):
+                raise ContractError('tool_contract_changed', '原C14钉扎的完整工具合同或执行者已变化。')
+
+
+    def _same_tool_contract(definition, row):
+        contract = _tool_contract(definition, exact='defaults' in row['contract'])
+        return digest(encode(contract)) == row['contract_sha256']
+
 
     def _validate_permission_owner():
         if any(fn.__code__ is not code for fn, code in permission_owner_codes):
@@ -1306,9 +1533,11 @@ def _create_execution_authorization_owner():
     # re-read on every inspection. Public module aliases confer no authority.
     permission_owner_codes = tuple((fn, fn.__code__) for fn in
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
-         _canonical, _current_record, _read_original, _tool_contract, _parse_decisions, _allowed, _record_identity))
-    return authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission, require_resolved_reference, unresolved_reference_gap, require_historical_business
+         _canonical, _current_record, _read_original, _tool_contract, _same_tool_contract,
+         canonical_action_arguments, _action, _scoped_permitted, _advance_input_sources,
+         _parse_decisions, _allowed, _record_identity))
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_recorded_source_change, require_resolved_reference, unresolved_reference_gap, require_historical_business, authorize_rewrite, canonical_action_arguments
 
 
-(authorization_needed, authorize_once, allowed_tool_names, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_original_source_change_permission, require_resolved_reference, unresolved_reference_gap, require_historical_business) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_recorded_source_change, require_resolved_reference, unresolved_reference_gap, require_historical_business, authorize_rewrite, canonical_action_arguments) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

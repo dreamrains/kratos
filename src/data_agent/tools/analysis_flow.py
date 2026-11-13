@@ -60,57 +60,40 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
     """Resolve a host-owned business task; never select a model goal graph."""
     from data_agent.agent.publication.turns import current_turn_owner, ensure_request_root
     from data_agent.agent.publication.contracts import ContractError, digest, encode
-    from data_agent.agent.publication.requirements import business_task_binding
+    from data_agent.agent.publication.requirements import business_task_binding, selected_business_task
     loop, frame = current_turn_owner()
     frame.validate_admission(loop)
     state=loop.context.analysis_state
     current=ensure_request_root(loop)
     binding=business_task_binding(loop.context,unfinished=unfinished,data=data)
     roots=[r for r in state.answer_requirements if r['id'] in binding['task_ids']]
-    bound=current.get('business_requirement_id')
-    selected_id=task_id or (bound if bound != current['id'] else None)
-    if task_id and task_id not in binding['task_ids']:
-        raise ContractError('business_task_ref','业务引用不属于本次有效原业务目录。',recoverability='correct_proposal')
-    selected=next((r for r in roots if r['id']==selected_id),None)
-    confirmed=False
-    if selected is None and len(roots)==1:selected=roots[0]
-    if selected is None and not roots:
+    selected_id, confirmed = selected_business_task(current, binding, task_id)
+    if not roots:
         raise ContractError('business_task_missing','没有当前可继续或变更的原业务任务。',recoverability='finalize')
-    if selected is None:
-        from data_agent.agent.confirmation.store import ConfirmationStore
-        from data_agent.agent.confirmation.models import ConfirmationStatus, QuestionCandidate, ConfirmationOption, AnswerMode
-        from data_agent.config import get_config
-        store=ConfirmationStore(get_config().sessions_resolved,loop.session_id).load()
-        if store.integrity_status!='ok':raise ContractError('confirmation_integrity','业务选择确认原件不可核。')
-        valid=[r for r in store.records.values() if r.source=='native_business' and r.status==ConfirmationStatus.RESOLVED
-            and r.response_id and r.resolution_action=='record_confirmation_answer'
-            and r.resolution_params.get('business_task_binding')==binding and r.response in binding['task_ids']]
-        if valid:
-            chosen={r.response for r in valid}
-            if len(chosen)==1:
-                selected=next(r for r in roots if r['id'] in chosen)
-                confirmed=True
-        if selected is None:
-            fingerprint=digest(encode(binding))
-            candidate=QuestionCandidate(confirmation_id='business_'+fingerprint[-24:],session_id=loop.session_id,
-                turn_id=frame.turn_id,decision_key=loop.session_id+':business:'+fingerprint,
-                source='native_business',operation='select_business_task',question='请选择要继续或变更的原业务分析。',
-                decision_impact='选择只绑定原业务任务，不扩大数据权限或改变其方法。',answer_mode=AnswerMode.SINGLE_SELECT,
-                options=tuple(ConfirmationOption(value=r['id'],label=r['original_text'],description='原请求及其有效业务范围') for r in roots),
-                blocking_surfaces=('execution','publication'),skippable=True,resolution_action='record_confirmation_answer',
-                resolution_params={'decision_kind':'goal_choice','missing_value':'业务分析对象','affected_operations':['select_business_task'],
-                    'business_scope':fingerprint,'business_task_binding':binding},
-                data_version=fingerprint,spec_version=fingerprint)
-            from data_agent.agent.loop import UserConfirmationRequired
-            request=UserConfirmationRequired(candidate.question,[o.to_dict() for o in candidate.options])
-            request.business_candidate=candidate
-            raise request
+    if selected_id is None:
+        from data_agent.agent.confirmation.models import QuestionCandidate, ConfirmationOption, AnswerMode
+        fingerprint=digest(encode(binding))
+        candidate=QuestionCandidate(confirmation_id='business_'+fingerprint[-24:],session_id=loop.session_id,
+            turn_id=frame.turn_id,decision_key=loop.session_id+':business:'+fingerprint,
+            source='native_business',operation='select_business_task',question='请选择要继续或变更的原业务分析。',
+            decision_impact='选择只绑定原业务任务，不扩大数据权限或改变其方法。',answer_mode=AnswerMode.SINGLE_SELECT,
+            options=tuple(ConfirmationOption(value=r['id'],label=r['original_text'],description='原请求及其有效业务范围') for r in roots),
+            blocking_surfaces=('execution','publication'),skippable=True,resolution_action='record_confirmation_answer',
+            resolution_params={'decision_kind':'goal_choice','missing_value':'业务分析对象','affected_operations':['select_business_task'],
+                'business_scope':fingerprint,'business_task_binding':binding},
+            data_version=fingerprint,spec_version=fingerprint)
+        from data_agent.agent.loop import UserConfirmationRequired
+        request=UserConfirmationRequired(candidate.question,[o.to_dict() for o in candidate.options])
+        request.business_candidate=candidate
+        raise request
+    selected=next(r for r in roots if r['id']==selected_id)
     from data_agent.agent.execution_authorization import require_historical_business
     require_historical_business(loop, selected['id'], confirmed=confirmed)
     return loop,frame,selected
 
 
-def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None):
+def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None, continuation=False,
+                            measurement_binding=None):
     from copy import deepcopy
     from data_agent.session.task_manager import task_manager
     from data_agent.agent.publication.turns import ensure_request_root
@@ -127,10 +110,18 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None):
             if action:
                 selected={'action':action,'arguments':deepcopy(arguments or {}),
                     'owner_id':result['business_requirement_id'],'source_message_ref':frame.request_id}
-                if current.get('business_request') not in (None,selected):
+                admission = getattr(loop, '_native_admission_state', None)
+                key = 'business_continuation' if continuation else 'business_request'
+                expected = (admission[2].get('_business_continuation') if continuation
+                            and admission and admission[0] is frame and len(admission) == 3
+                            else current.get('business_request') if not continuation else None)
+                if continuation and measurement_binding is not None:
+                    selected = dict(selected, measurement_binding=measurement_binding)
+                    expected = dict(expected, measurement_binding=measurement_binding) if expected else None
+                if (continuation and expected != selected) or current.get(key) not in (None, selected):
                     from data_agent.agent.publication.contracts import ContractError
                     raise ContractError('business_request_changed','实际业务变更不属于执行前固定的原请求事务。')
-                current['business_request']=selected
+                current[key]=selected
             state.requirement_revision+=1
             loop.context.requirement_revision=state.requirement_revision
             frame._validate_owner(loop)
@@ -145,24 +136,40 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None):
     return json.dumps(result,ensure_ascii=False)
 
 
-def _bind_business_request(loop,current,owner):
+def _bind_business_request(loop,current,owner, *, continuation=False):
     from copy import deepcopy
-    current.update(business_requirement_id=owner['id'],uses_data=True)
-    for child in loop.context.analysis_state.answer_requirements:
-        if child.get('parent_request_id')==current['id']:child['business_requirement_id']=owner['id']
+    current['uses_data'] = True
+    if not continuation:
+        current['business_requirement_id'] = owner['id']
+        for child in loop.context.analysis_state.answer_requirements:
+            if child.get('parent_request_id')==current['id']:child['business_requirement_id']=owner['id']
     reference={k:deepcopy(current[k]) for k in ('source_message_ref','source_start','source_end','original_text','source_history_revision','source_history_digest')}
     if current['id']!=owner['id'] and reference not in owner.setdefault('continuation_refs',[]):owner['continuation_refs'].append(reference)
     loop.context.analysis_state.active_business_requirement_id=owner['id']
-    loop.context.turn_requirement_ids=list(dict.fromkeys([current['id'],owner['id']]+[
+    prior = loop.context.turn_requirement_ids if continuation or current.get('business_continuation') else []
+    loop.context.turn_requirement_ids=list(dict.fromkeys([current['id'],owner['id'],*prior]+[
         r['id'] for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status')=='active'
         and r.get('business_requirement_id')==owner['id']]))
 
 
-@registry.register(name='start_analysis',description='把本次原请求登记为独立新业务，绑定已加载来源。计算后从本次产品目录选择真实产品身份；登记不确认必要范围、不授权执行、不缩小完整原问。正式业务计算前与继续/换源/撤回择一登记。',
+def _business_obligations_schema(*, scope_required=False):
+    from data_agent.agent.publication.deliveries import business_scope_schema
+    required = ['dataset', 'source_text']
+    if scope_required:
+        required.append('scope')
+    return {'type':'array', 'minItems':1, 'maxItems':32, 'items':{
+        'type':'object', 'additionalProperties':False, 'required':required, 'properties':{
+            'dataset':{'type':'string', 'minLength':1, 'maxLength':128},
+            'source_text':{'type':'string', 'minLength':1, 'maxLength':128000},
+            'scope':business_scope_schema(required=True, measurement=True)}}}
+
+
+@registry.register(name='start_analysis',description='登记本次原问的独立新业务，绑定已加载来源。obligations 逐项提供原问精确片段和所提议的指标、范围。原问也要求续用其他业务时，分别登记并按各自来源计算。登记不确认必要范围、不授权执行、不缩小完整原问。',
     declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'start_analysis'),
-    schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}}},
+    schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
+                      'obligations':_business_obligations_schema()},
     capability={'capability_id':'business.start','category':'analysis_control'})
-def start_analysis(datasets: list[str]) -> str:
+def start_analysis(datasets: list[str], obligations: list[dict] | None = None) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.turns import current_turn_owner,ensure_request_root
     from data_agent.agent.publication.contracts import ContractError
@@ -179,21 +186,37 @@ def start_analysis(datasets: list[str]) -> str:
         _bind_business_request(loop,current,current)
         return {'status':'started','business_requirement_id':current['id'],'original_request':current['original_text']}
     arguments = {'datasets': datasets}
+    if obligations is not None:
+        arguments['obligations'] = obligations
     return _commit_business_change(loop,frame,mutate,action='start_analysis',arguments=arguments)
 
 
-@registry.register(name='continue_analysis',description='本原请求复用明确原业务及其原义务；可给目录中的task_id，多个任务真歧义时由原确认选择。',
+@registry.register(name='continue_analysis',description='本原请求复用明确原业务及其原义务；可给目录中的task_id，多个任务真歧义时由原确认选择。本轮还有独立业务时，obligations 给出属于该续用业务的原问精确片段、当前来源和拟交付范围。',
     declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'continue_analysis'),
+    schema_overrides={'obligations':_business_obligations_schema(scope_required=True)},
     capability={'capability_id':'business.continue','category':'analysis_control'})
-def continue_analysis(task_id: str | None = None) -> str:
+def continue_analysis(task_id: str | None = None, obligations: list[dict] | None = None) -> str:
     from copy import deepcopy
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.turns import ensure_request_root
+    from data_agent.agent.publication.requirements import independent_continuation, qualify_continued_measurements
     loop,frame,owner=_business_owner(task_id=task_id)
+    root = ensure_request_root(loop)
+    continuation = independent_continuation(root, owner, proposed=obligations is not None)
+    if continuation and obligations is None:
+        raise ContractError('business_obligations', '续用业务须提交属于它的原问片段、指标和范围。',
+                            fault_scope='call', recoverability='correct_proposal')
+    binding = qualify_continued_measurements(loop, root, owner, obligations) if continuation else None
     def mutate(current):
-        _bind_business_request(loop,current,owner)
-        current['source_data_identities'] = deepcopy(owner.get('source_data_identities', {}))
+        _bind_business_request(loop,current,owner,continuation=continuation)
+        if not continuation:
+            current['source_data_identities'] = deepcopy(owner.get('source_data_identities', {}))
         return {'status':'continued','original_request':owner['original_text'],'business_requirement_id':owner['id']}
     arguments = {'task_id': task_id}
-    return _commit_business_change(loop,frame,mutate,action='continue_analysis',arguments=arguments)
+    if obligations is not None:
+        arguments['obligations'] = obligations
+    return _commit_business_change(loop,frame,mutate,action='continue_analysis',arguments=arguments,
+                                   continuation=continuation,measurement_binding=binding)
 
 
 def _withdrawal(loop,frame,owner,scope):

@@ -29,12 +29,17 @@ class ReturnAuthor(_NativeProductModel):
         self.bind_new_business = False
         self.original = original
         self.select = select
+        self.authored_business_batch = ({name for name, _ in actions} if actions and
+            (actions[0][0] == 'start_analysis' or select and actions[0][0] == 'continue_analysis') else set())
         self.statistic = statistic or {A: 'rows', C: 'sum'}.get(original)
 
     def chat(self, messages, system='', tools=None, **kwargs):
         if '</accepted_answer_contract>\n' in system:
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             assert answer_request_text(view) == self.original
+            if self.authored_business_batch and not view.get('current_uploads', {}).get('uploads'):
+                self.batch_actions = True
+                self.coalesce_tools = self.authored_business_batch
             if self.select and self.actions and self.actions[0][0] == 'continue_analysis':
                 tasks = view['business_tasks']['tasks']
                 selected, = [task for task in tasks if task['original_text'] == self.select]
@@ -62,13 +67,15 @@ class ReturnAuthor(_NativeProductModel):
 class UnresolvedReferenceAuthor(ReturnAuthor):
     """Propose a wrong continuation despite an incomplete C14 history."""
     def __init__(self, original, other, *, independent=None):
-        actions = [('start_analysis', {'datasets':[independent]}),
+        quote = '请计算本轮独立附件 independent.csv 的记录数。'
+        actions = [('start_analysis', {'datasets':[independent], 'obligations':[{
+                        'dataset':independent,'source_text':quote,
+                        'scope':{'datasets':[independent],'quantity':'rows'}}]}),
                    ('describe_dataset', {'name':independent, 'record_count':True})] if independent else []
         super().__init__(original, actions, ('continue_analysis','describe_dataset'),
             [{'purpose':'limitation','text':'所指的历史业务尚未确认，本轮未计算该业务的记录数。'}],
             statistic='rows')
         self.other = other
-        self.discover = bool(independent)
         self.attempted = False
         self.untrusted_measurements = []
         self.attempt_historical = True
@@ -77,9 +84,6 @@ class UnresolvedReferenceAuthor(ReturnAuthor):
         from data_agent.llm.client import ToolCall
 
         if '</accepted_answer_contract>\n' in system:
-            if self.discover:
-                self.discover = False
-                return Response(tool_calls=[ToolCall('search_continuation','tool_search',{'keyword':'continue_analysis'})])
             if not self.attempted:
                 self.attempted = True
                 view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -140,11 +144,31 @@ def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tm
     assert len(loop.context.analysis_state.tool_receipts) == receipt_count
     assert not knowledge['source_snapshot']['claims']
     assert [r['source_request'] for r in knowledge['source_snapshot']['requirements']] == [B]
-    returned = run(loop, ReturnAuthor(C, [
+    from data_agent.llm.client import ToolCall
+
+    class AlteredAfterPermission(ReturnAuthor):
+        changed = False
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if '</accepted_answer_contract>\n' in system and not self.actions and not self.changed:
+                self.changed = True
+                return Response(tool_calls=[ToolCall('changed_after_c14', 'describe_dataset',
+                    {'name':'orders', 'sum_columns':['amount'], 'record_count':False})])
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    offset = len(requests)
+    returned = run(loop, AlteredAfterPermission(C, [
         ('continue_analysis', {}),
         COUNT,
         SUM,
     ], ('continue_analysis', 'describe_dataset'), []), requests, streaming=streaming)
+    c14, = [row for row in requests[offset:] if row['purpose'] == 'execution_authorization']
+    grant = json.loads(c14['messages'][-1]['content'])
+    assert grant['schema'] == 'request_execution_authorization.v3'
+    assert sorted(slot['name'] for slot in grant['proposed_actions'].values()) == [
+        'continue_analysis', 'describe_dataset', 'describe_dataset']
+    denied, = [m for m in loop.messages if m.get('tool_call_id') == 'changed_after_c14']
+    assert denied['tool_issue']['code'] == 'execution_not_authorized'
     assert read_answer(loop.session_id, ref) == original
     assert any(c['value'] == 180 and c['target'].get('statistic') == 'sum'
                for c in returned['source_snapshot']['claims'])
@@ -442,7 +466,11 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     assert candidate['answer_ref']['sha256'] == original['sha256']
     assert len(document['prior_requests']) == 8
     assert all(row['request_id'] != candidate['request_id'] for row in document['prior_requests'])
-    assert new_requests[0] is authorization and new_requests[1]['purpose'] == 'main'
+    assert new_requests[0]['purpose'] == 'main' and new_requests.index(authorization) > 0
+    assert document['schema'] == 'request_execution_authorization.v3'
+    target, = [slot['business_target'] for slot in document['proposed_actions'].values()
+               if slot['name'] == 'continue_analysis']
+    assert target['task_id'] == a_root['id'] and set(target['source_data_identities']) == {'orders'}
     (tmp_path / 'c14-actual-sdk.json').write_text(json.dumps(new_requests, ensure_ascii=False), encoding='utf-8')
 
 
@@ -498,8 +526,8 @@ def test_c14_packs_original_and_effective_source_change_as_one_business(engine, 
         requests, streaming=True)
     (tmp_path/'c14-group-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
     c14, = [r for r in requests if r['purpose']=='execution_authorization']
-    assert requests[0] is c14 and requests[1]['purpose']=='main'
-    assert any(m['role']=='user' and m['content']==original for m in requests[1]['messages'])
+    assert requests[0]['purpose']=='main' and requests.index(c14) > 0
+    assert any(m['role']=='user' and m['content']==original for m in requests[0]['messages'])
     doc = json.loads(c14['messages'][-1]['content'])
     owner, change = doc['prior_business']
     assert owner['business_id']==change['business_id'] and owner['request_id']!=change['request_id']
@@ -528,6 +556,9 @@ def test_c14_packs_original_and_effective_source_change_as_one_business(engine, 
 
 @pytest.mark.parametrize('position', ['head', 'middle', 'tail', 'competing', 'insufficient-budget',
                                        'quoted', 'prefixed', 'wrong-vote', 'mixed',
+                                       'mixed-independent-first', 'mixed-independent-last',
+                                       'reuse-independent-first', 'reuse-independent-last',
+                                       'possessive-independent-first', 'possessive-independent-last',
                                        'rewrite-first', 'reserve-upload', 'mixed-with-reserve', 'early-submit',
                                        'rewrite-then-independent'])
 def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, monkeypatch, position):
@@ -536,11 +567,13 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
     from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
 
     loop, cfg = engine
+    reuse_replay = position.startswith(('reuse-independent-', 'possessive-independent-'))
+    order_replay = reuse_replay or position in {'mixed-independent-first', 'mixed-independent-last'}
     other = '渠道丁退款复核，请把本轮附件加载为 refund_other，并报告 amount 合计。'
     if position in {'competing', 'insufficient-budget'}:
         other += ('请保留统计范围和实际业务单位。' * 240
                   + '不要把这项业务简称为“小雪豹”。' + '报告应保留来源与复核条件。' * 240)
-    if position in {'wrong-vote','mixed','rewrite-first','reserve-upload','mixed-with-reserve',
+    if order_replay or position in {'wrong-vote','mixed','rewrite-first','reserve-upload','mixed-with-reserve',
                     'early-submit','rewrite-then-independent'}:
         other += '不得把本业务简称为“小雪豹”' + '，报告须写明退款来源和统计范围' * 310 + '。'
     other_ref, _ = _single_business_publish(loop, _single_business_upload(loop, 900, 'other.csv'),
@@ -550,14 +583,17 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
     before = '请保留退款原因、受理渠道、统计窗口和单位。' * 160
     after = '说明业务口径、账期、记录粒度与数据来源。' * 150
     parts = {'head': (alias,before,after), 'tail': (before,after,alias)}
-    original = title + ''.join(parts.get(position, (before,alias,after)))
+    original = title + (alias if order_replay else ''.join(parts.get(position, (before,alias,after))))
     original_ref, _ = _single_business_publish(loop, _single_business_upload(loop, 180, 'original.csv'),
         180, initial=True, user=original)
     amendment = '请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'
     changed_ref, _ = _single_business_publish(loop, _single_business_upload(loop, 300, 'refund-current.csv', dated=True),
         300, user=amendment, alias='refund_current', previous_alias='m06_promo')
-    reference = {'quoted':'“小雪豹”', 'prefixed':'继续小雪豹'}.get(position,'小雪豹')
+    reference = '继续小雪豹' if order_replay else {'quoted':'“小雪豹”', 'prefixed':'继续小雪豹'}.get(position,'小雪豹')
     question = f'{reference}那项，沿用当前附件，补记录数。'
+    if reuse_replay:
+        question = ('沿用小雪豹那项的当前附件，补记录数。' if position.startswith('possessive-')
+                    else '沿用小雪豹那项，补当前附件记录数。')
     requests = []
     if position == 'insufficient-budget':
         from data_agent.agent.publication import turns
@@ -566,10 +602,9 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         run(loop, ReturnAuthor(question, [], (), [{'purpose':'knowledge','text':'需要确定要补记录数的是哪项业务。'}]),
             requests, streaming=True)
         (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
-        c14, = [r for r in requests if r['purpose']=='execution_authorization']
-        doc = json.loads(c14['messages'][-1]['content'])
-        assert doc['prior_reference_incomplete'] is True
-        assert doc['prior_business']==[] and doc.get('prior_requests', [])==[]
+        assert not [r for r in requests if r['purpose']=='execution_authorization']
+        root, = [r for r in loop.context.analysis_state.answer_requirements if r.get('original_text') == question]
+        assert root['local_history_reference']['incomplete'] is True
         assert sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==3
         return
     if position in {'rewrite-first','early-submit','rewrite-then-independent'}:
@@ -580,6 +615,17 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
 
         class PrematureAuthor(ReturnAuthor):
             proposed_rewrite = False
+
+            def review_live(self, view):
+                result = super().review_live(view)
+                if position == 'early-submit':
+                    payload = json.loads(result.text)
+                    for slot, part in view['parts'].items():
+                        if part['kind'] == 'request' and part['text'] == question:
+                            payload['decisions'][slot] = {'disposition':'gap',
+                                'reason':'原问要求的 spare.csv 记录数没有实际计算。'}
+                    return Response(text=json.dumps(payload, ensure_ascii=False))
+                return result
 
             def chat(self, messages, system='', tools=None, **kwargs):
                 if '</accepted_answer_contract>\n' in system:
@@ -592,7 +638,9 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
                 return super().chat(messages, system, tools, **kwargs)
 
         executes = position=='rewrite-then-independent'
-        actions = [('start_analysis',{'datasets':['spare']}),
+        actions = [('start_analysis',{'datasets':['spare'],'obligations':[{
+                        'dataset':'spare','source_text':'请计算本轮独立附件 spare.csv 的记录数。',
+                        'scope':{'datasets':['spare'],'quantity':'rows'}}]}),
                    ('describe_dataset',{'name':'spare','record_count':True})] if executes else []
         author = PrematureAuthor(question, actions, (), [{'purpose':'limitation','text':'历史原答尚未确定。'}],
                                  statistic='rows' if executes else None)
@@ -623,14 +671,19 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
                         if c['target'].get('statistic')=='rows'}=={('spare',2)}
             else:
                 assert 'spare' in outcome['reason']
+                assert 'spare.csv' in answer['body']
         return
-    if position in {'wrong-vote','mixed','reserve-upload','mixed-with-reserve'}:
-        mixed = position in {'mixed','mixed-with-reserve'}
+    if order_replay or position in {'wrong-vote','mixed','reserve-upload','mixed-with-reserve'}:
+        mixed = order_replay or position in {'mixed','mixed-with-reserve'}
         reserve = position in {'reserve-upload','mixed-with-reserve'}
         independent = 'independent' if mixed else None
         if mixed:
             _single_business_upload(loop, 400, 'independent.csv', dated=True)
-            question += '另外请计算本轮独立附件 independent.csv 的记录数。'
+            independent_request = '请计算本轮独立附件 independent.csv 的记录数。'
+            if position.endswith('-first'):
+                question = independent_request + question
+            else:
+                question += ('另' if order_replay else '另外') + independent_request
         if reserve:
             first_uploads = loop._current_uploads['uploads'] if mixed else []
             _single_business_upload(loop, 700, 'spare.csv', dated=True)
@@ -649,10 +702,10 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         answer = run(loop, author, requests, streaming=True)
         (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
         c14, = [r for r in requests if r['purpose']=='execution_authorization']
-        assert requests.index(c14) == (2 if mixed else 0)
+        assert requests[0]['purpose'] == 'main' and requests.index(c14) > 0
         doc = json.loads(c14['messages'][-1]['content'])
         assert doc['prior_reference_incomplete'] is True
-        assert doc['schema'].endswith('.v3' if mixed else '.v2')
+        assert doc['schema'] == 'request_execution_authorization.v3'
         state = loop.context.analysis_state
         root, = [r for r in state.answer_requirements if r.get('request_root')
                  and r.get('source_message_ref')==doc['binding']['request_id']]
@@ -661,8 +714,8 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         raw = json.loads((cfg.sessions_resolved/loop.session_id/record['response_ref']['path']).read_bytes())
         response, = raw['tool_calls']
         expected_votes = {'continue_analysis'} if mixed else {'continue_analysis','describe_dataset'}
-        if reserve and not mixed:
-            expected_votes.add('start_analysis')
+        if reserve:
+            expected_votes = {'continue_analysis','start_analysis'} if mixed else {'start_analysis'}
         assert {doc['tool_catalog'][slot]['name'] for slot in response['arguments']['allowed_slots']} == expected_votes
         assert set(root.get('local_analysis_sources', {})) == ({'independent'} if mixed else set())
         measurements = [r for r in state.tool_receipts if r.get('request_requirement_id')==root['id']
@@ -677,11 +730,16 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         outcome, = [item for item in answer['requirement_outcomes'] if item['requirement_id']==root['id']]
         assert outcome['status'] in {'needs_confirmation','partial'}
         assert '历史业务指代依据不全' in outcome['reason']
+        if order_replay:
+            assert outcome['status']=='partial'
+            assert '记录数：2 条' in answer['body'] and '历史业务义务尚无本轮已核交付' in answer['body']
         from data_agent.agent.execution_authorization import require_resolved_reference
         from data_agent.agent.publication.contracts import ContractError
 
         with pytest.raises(ContractError) as unresolved:
-            require_resolved_reference(loop)
+            # The incomplete-reference branch fires before any answer identity
+            # is consulted; a minimal ref keeps the probe shape-independent.
+            require_resolved_reference(loop, {'answer_id': '', 'sha256': ''})
         assert unresolved.value.code=='execution_reference_unresolved'
         return
     answer = run(loop, ReturnAuthor(question, [('continue_analysis', {}),
@@ -689,8 +747,8 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         ('continue_analysis','describe_dataset'), [], select=original, statistic='rows'), requests, streaming=True)
     (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
     c14, = [r for r in requests if r['purpose']=='execution_authorization']
-    assert requests[0] is c14 and requests[1]['purpose']=='main'
-    assert any(m['role']=='user' and m['content']==original for m in requests[1]['messages'])
+    assert requests[0]['purpose']=='main' and requests.index(c14) > 0
+    assert any(m['role']=='user' and m['content']==original for m in requests[0]['messages'])
     doc = json.loads(c14['messages'][-1]['content'])
     rows = {r['answer_ref']['sha256']: r for r in doc['prior_business'] if 'answer_ref' in r}
     base, change = rows[original_ref['sha256']], rows[changed_ref['sha256']]
@@ -719,7 +777,13 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
 
 
 @pytest.mark.parametrize('case', ['rewrite-other','rewrite-exact','rewrite-unbound','rewrite-singleton',
-                                  'history-skipped','wrong-metric','exact-sum'])
+                                  'history-skipped','history-title-skipped','wrong-metric','exact-sum',
+                                  'implicit-wrong-metric','implicit-sum','wrong-window','wrong-day','exact-window',
+                                  'whole-for-day-wording','exact-day-wording','unknown-restriction','unknown-alternate-result',
+                                  'whole-for-inline-day','exact-inline-day','wrong-inline-day','opaque-inline-day',
+                                  'whole-for-column-wording','exact-column-wording','opaque-restriction','opaque-alternate-result',
+                                  'reuse-as-restriction',
+                                  'history-title-declared'])
 def test_original_obligations_survive_authorization_and_terminal_selection(engine, tmp_path, case):
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.runtime import read_answer
@@ -728,8 +792,9 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
 
     loop, cfg = engine
     state = loop.context.analysis_state
+    history_labels = {'history-skipped':'小雪豹那项', 'history-title-skipped':'渠道丙退款方案'}
     refs = {}
-    if case.startswith('rewrite') or case=='history-skipped':
+    if case.startswith('rewrite') or case in {*history_labels,'history-title-declared'}:
         other = '渠道丁退款复核，请把本轮附件加载为 refund_other，并报告 amount 合计。'
         original = '渠道丙退款方案，请把本轮附件加载为 m06_promo，并报告 amount 合计。后续把这项业务简称为“小雪豹”。'
         change = '请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'
@@ -762,14 +827,62 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
 
         author = RewriteAuthor(question, [], (), [], select=None)
     else:
+        if case.startswith('implicit-'):
+            # The shared engine fixture otherwise starts with a persisted orders table.
+            loop.context.workspace.remove('orders')
+            assert not loop.context.workspace._publication_source_identities()
         _single_business_upload(loop,400,'independent.csv',dated=True)
-        history = case=='history-skipped'
-        question = ('继续小雪豹那项，沿用换源后的附件，补记录数。另请计算本轮独立附件 independent.csv 的记录数。'
-                    if history else '请计算本轮独立附件 independent.csv 的 amount 合计。')
-        args = {'sum_columns':['amount'], 'record_count':False} if case=='exact-sum' else {'record_count':True}
-        actions = [('start_analysis',{'datasets':['independent']}),
-                   ('describe_dataset',{'name':'independent',**args})]
-        author = ReturnAuthor(question, actions, (), [], select=None, statistic='sum' if case=='exact-sum' else 'rows')
+        column_wording = case in {'whole-for-column-wording','exact-column-wording'}
+        opaque = case in {'opaque-restriction','opaque-alternate-result','opaque-inline-day'}
+        inline = case in {'whole-for-inline-day','exact-inline-day','wrong-inline-day','opaque-inline-day'}
+        alternate = case in {'unknown-alternate-result','opaque-alternate-result'}
+        exact_window = case in {'exact-window','exact-day-wording','exact-column-wording','exact-inline-day'}
+        window = inline or column_wording or opaque or case in {
+            'wrong-window','wrong-day','exact-window','whole-for-day-wording','exact-day-wording',
+            'unknown-restriction','unknown-alternate-result','reuse-as-restriction'}
+        if case in history_labels:
+            question = (f'继续{history_labels[case]}，沿用换源后的附件，补记录数。'
+                        '另请计算本轮独立附件 independent.csv 的记录数。')
+        elif case.startswith('implicit-'):
+            question = '请计算本轮附件的 amount 合计。'
+        elif case=='history-title-declared':
+            question = '渠道丙退款方案，另请计算本轮独立附件 independent.csv 的记录数。'
+        else:
+            suffix = {'whole-for-day-wording':'，只统计 2026-01-01 当天的记录。',
+                      'exact-day-wording':'，只统计 2026-01-01 当天的记录。',
+                      'unknown-restriction':'。继续剔除取消订单。',
+                      'reuse-as-restriction':'。沿用小雪豹那项的统计口径。',
+                      'unknown-alternate-result':'。继续剔除取消订单。'}.get(
+                          case, '，只统计 2026-01-01 的记录。' if window else '。')
+            measurement = 'amount 列的合计' if column_wording else 'amount 合计'
+            if opaque:
+                measurement = 'amount 所对应的汇总值'
+            if column_wording or opaque:
+                suffix = '，只统计 2026-01-01 当天的记录。'
+            question = ('请计算本轮独立附件 independent.csv 在 2026-01-01 当天的 ' + measurement + '。'
+                        if inline else '请计算本轮独立附件 independent.csv 的 ' + measurement + suffix)
+        statistic = 'sum' if window or case in {'exact-sum','implicit-sum'} else 'rows'
+        args = {'sum_columns':['amount'], 'record_count':False} if statistic=='sum' else {'record_count':True}
+        start = {'datasets':['independent']}
+        if case in history_labels or case=='history-title-declared':
+            start['obligations'] = [{'dataset':'independent',
+                'source_text':'请计算本轮独立附件 independent.csv 的记录数。',
+                'scope':{'datasets':['independent'],'quantity':'rows'}}]
+        actions = [('start_analysis',start)]
+        dataset = 'independent'
+        if exact_window or case in {'wrong-day','wrong-inline-day'}:
+            dataset = 'only_requested_day'
+            day = '2026-01-02' if case in {'wrong-day','wrong-inline-day'} else '2026-01-01'
+            actions.append(('transform_data',{'name':'independent','operation':'filter','save_as':dataset,
+                            'condition':f"date >= '{day}' and date <= '{day}'"}))
+        if alternate:
+            actions.append(('transform_data', {'name':'independent','operation':'group_aggregate',
+                            'group_by':['amount'],'aggregations':[{'column':'amount','functions':['sum']}],
+                            'save_as':'whole_source_total'}))
+        else:
+            actions.append(('describe_dataset',{'name':dataset,**args}))
+        permitted = ('tool_search', *(name for name, _ in actions)) if window else ()
+        author = ReturnAuthor(question, actions, permitted, [], select=None, statistic=statistic)
 
     before = len(state.accepted_answers), len(state.tool_receipts)
     captured = []
@@ -792,26 +905,110 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             return
         assert root['source_answer_id']==target
     else:
-        assert authorization==[]
-        expected = ['start_analysis'] if case=='wrong-metric' else ['start_analysis','describe_dataset']
-        assert [r['tool_name'] for r in fresh]==expected
+        assert len(authorization)==int(window)
+        expected = ['start_analysis']
+        if exact_window:
+            expected += ['transform_data']
+        if case not in {'wrong-metric','implicit-wrong-metric','wrong-window','wrong-day',
+                        'whole-for-day-wording','whole-for-inline-day','wrong-inline-day','opaque-inline-day',
+                        'unknown-restriction','unknown-alternate-result',
+                        'whole-for-column-wording','opaque-restriction','opaque-alternate-result','reuse-as-restriction'}:
+            expected += ['describe_dataset']
+        assert [r['tool_name'] for r in fresh if r['tool_name']!='tool_search']==expected
     assert len(state.accepted_answers)==before[0]+1
     answer = read_answer(loop.session_id,state.accepted_answers[-1])
     outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id']==root['id']]
     accepted = {r['ref'] for r in answer['render_trace'] if r['kind']=='claim' and r['disposition']=='accepted'}
     values = {(r['target'].get('dataset'),r['target'].get('statistic'),r['value'])
               for r in answer['source_snapshot']['claims'] if r['id'] in accepted}
-    if case=='wrong-metric':
+    if case in {'opaque-restriction','opaque-alternate-result','opaque-inline-day'}:
+        assert not values and outcome['status']=='not_computed'
+        measure, = root['local_analysis_binding']['independent']['measurements']
+        assert measure['unresolved_operand']==('在 2026-01-01 当天的 amount 所对应的汇总值'
+            if case=='opaque-inline-day' else 'amount 所对应的汇总值，只统计 2026-01-01 当天的记录')
+        assert '测量描述待核' in answer['body'] and '2026-01-01' in answer['body']
+        if alternate:
+            assert not any(c['target'].get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
+    elif case in {'wrong-metric','implicit-wrong-metric','wrong-window','wrong-day',
+                  'whole-for-day-wording','whole-for-column-wording','unknown-restriction','unknown-alternate-result',
+                  'reuse-as-restriction','whole-for-inline-day','wrong-inline-day'}:
         assert not values and outcome['status']!='answered' and 'amount 合计' in outcome['reason']
-        assert '测量结果（independent / amount / 合计）：未计算' in answer['body']
-    elif case=='history-skipped':
+        if case in {'unknown-restriction','unknown-alternate-result','reuse-as-restriction'}:
+            measure, = root['local_analysis_binding']['independent']['measurements']
+            expected_restriction = '沿用小雪豹那项的统计口径' if case=='reuse-as-restriction' else '继续剔除取消订单'
+            assert expected_restriction in measure.get('unverified_scope', []) + [measure.get('restriction')]
+            assert '原问限定范围待核' in answer['body']
+            if case=='unknown-alternate-result':
+                assert not any(c['target'].get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
+        elif window:
+            assert '2026-01-01' in answer['body'] and '2026-01-01' in outcome['reason']
+            assert '测量结果（independent / amount / 合计 / 仅 2026-01-01）：未计算' in answer['body']
+        else:
+            assert '测量结果（independent / amount / 合计）：未计算' in answer['body']
+    elif case in history_labels:
         assert values=={('independent','rows',2)}
         assert outcome['status']=='partial' and '历史业务义务' in outcome['reason']
         assert '历史业务义务尚无本轮已核交付' in answer['body']
-    elif case=='exact-sum':
+    elif case in {'exact-sum','implicit-sum'}:
         assert values=={('independent','sum',400)} and outcome['status']=='answered'
+    elif case in {'exact-window','exact-day-wording','exact-column-wording','exact-inline-day'}:
+        assert values=={('independent','sum',200)} and outcome['status']=='answered'
+        assert '2026-01-01' in answer['body']
+        claim, = [r for r in answer['source_snapshot']['claims'] if r['id'] in accepted]
+        assert claim['target']['source_scope']['parameters']=={
+            'start_date':'2026-01-01','end_date':'2026-01-01','filters':{'date_column':'date'}}
+    elif case=='history-title-declared':
+        assert values=={('independent','rows',2)} and outcome['status']=='answered'
     else:
         assert ('refund_current','sum',300) in values and all(value[0]!='refund_other' for value in values)
+
+
+def test_unparsed_upload_restriction_accepts_the_original_confirmed_scope(engine, tmp_path):
+    _assert_confirmed_upload_restriction(engine, tmp_path, 'amount 合计')
+
+
+def test_unparsed_measurement_accepts_the_original_confirmed_scope(engine, tmp_path):
+    _assert_confirmed_upload_restriction(engine, tmp_path, 'amount 所对应的汇总值')
+
+
+def _assert_confirmed_upload_restriction(engine, tmp_path, measurement):
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.test_upload_object_binding import _single_business_upload
+
+    loop, _ = engine
+    _single_business_upload(loop, 400, 'independent.csv', dated=True)
+    question = f'请计算本轮独立附件 independent.csv 的 {measurement}，只取 2026-01-01 对应的业务日记录。'
+    parameters = {'start_date':'2026-01-01','end_date':'2026-01-01','filters':{'date_column':'date'}}
+    actions = [('start_analysis', {'datasets':['independent']}),
+               ('ask_user_question', {'question':'业务日是否按附件 date 列选择 2026-01-01？'}),
+               ('transform_data', {'name':'independent','operation':'filter','save_as':'selected_day',
+                                   'condition':"date >= '2026-01-01' and date <= '2026-01-01'"}),
+               ('describe_dataset', {'name':'selected_day','sum_columns':['amount'],'record_count':False})]
+    author = ReturnAuthor(question, actions, ('tool_search', *(name for name, _ in actions)),
+                          [], select=None, statistic='sum')
+    author.necessary_scope_proposal = {'results':[{'source_ref':'$original_message',
+        'meaning':'按 date 列选 2026-01-01，合计 amount',
+        'scope':{'datasets':['independent'],'metrics':['amount'],'quantity':'sum','parameters':parameters}}],
+        'explicit_limit_refs':['$original_message']}
+    captured = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(author,captured)
+    initial = list(loop.stream_turn(question))
+    card, = [event for event in initial if event['type']=='suspended']
+    assert not loop.context.analysis_state.accepted_answers
+    resumed = list(loop.resume_turn_streaming(card['confirmation_id'],'confirm_scope',
+        expected_version=card['version'],idempotency_key='confirm-upload-day'))
+    (tmp_path/'confirmed-upload-restriction.json').write_text(json.dumps(
+        {'sdk':captured,'initial':initial,'resumed':resumed},ensure_ascii=False),encoding='utf-8')
+    assert not [event for event in resumed if event['type'] in {'error','suspended'}], resumed
+    assert sum(row['purpose']=='execution_authorization' for row in captured)==1
+    reference, = loop.context.analysis_state.accepted_answers
+    answer = read_answer(loop.session_id, reference)
+    outcome, = answer['requirement_outcomes']
+    assert outcome['status']=='answered', answer['body']
+    claims = {item['ref'] for item in answer['render_trace']
+              if item['kind']=='claim' and item['disposition']=='accepted'}
+    result, = [claim for claim in answer['source_snapshot']['claims'] if claim['id'] in claims]
+    assert result['value']==200 and result['target']['source_scope']['parameters']==parameters
 
 
 def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
@@ -864,8 +1061,9 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
     authorization, = [r for r in dispatched if r['purpose']=='execution_authorization']
     document = json.loads(authorization['messages'][-1]['content'])
     (tmp_path / 'c14-budget-sdk.json').write_text(json.dumps(dispatched, ensure_ascii=False), encoding='utf-8')
-    assert dispatched[0] is authorization and dispatched[1]['purpose']=='main'
-    assert any(m.get('content')==original for m in dispatched[1]['messages'] if m['role']=='user')
+    assert dispatched[0]['purpose']=='main' and dispatched.index(authorization) > 0
+    assert document['schema']=='request_execution_authorization.v3'
+    assert any(m.get('content')==original for m in dispatched[0]['messages'] if m['role']=='user')
     candidate = next((r for r in document['prior_business'] if r['business_id']==owner['id']), None)
     assert candidate is not None, [r['text'][:15] for r in document['prior_business']]
     assert candidate['request_id']==owner['source_message_ref'] and candidate['text']==original
@@ -987,3 +1185,270 @@ def test_capacity_fallback_carries_unmarked_correction_into_provider_history(eng
     wire = loop._provider_messages()
     assert any(correction in m.get('content', '') and 'correction' in m['content'] for m in wire)
     assert [m['content'] for m in wire if m['role'] == 'user'] == ['解释偏度。', '解释方差。']
+
+
+@pytest.mark.parametrize('independent_first', [True, False])
+@pytest.mark.parametrize('batched', [True, False])
+def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, independent_first, batched):
+    from data_agent.llm.client import ToolCall
+    from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
+
+    loop, _ = engine
+    original = '渠道丙退款方案，请把本轮附件加载为 m06_promo，并报告 amount 合计。后续把这项业务简称为“小雪豹”。'
+    _single_business_publish(loop, _single_business_upload(loop, 180, 'original.csv'),
+                             180, initial=True, user=original)
+    change = '请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'
+    _single_business_publish(loop, _single_business_upload(loop, 300, 'refund-current.csv', dated=True),
+                             300, user=change, alias='refund_current', previous_alias='m06_promo')
+    _single_business_upload(loop, 400, 'independent.csv', dated=True)
+    independent = '请计算本轮独立附件 independent.csv 的记录数。'
+    continued = '沿用小雪豹那项的当前附件，补记录数。'
+    question = independent + continued if independent_first else continued + '另' + independent
+    business, = [req['id'] for req in loop.context.analysis_state.answer_requirements
+                 if req.get('request_root') and req['original_text'] == original]
+    local = [('start_analysis', {'datasets':['independent'], 'obligations':[{
+                'dataset':'independent','source_text':'请计算本轮独立附件 independent.csv 的记录数。',
+                'scope':{'datasets':['independent'],'quantity':'rows'}}]}),
+             ('describe_dataset', {'name':'independent','record_count':True})]
+    history = [('continue_analysis', {'task_id':business, 'obligations':[{
+                   'dataset':'refund_current','source_text':continued,
+                   'scope':{'datasets':['refund_current'],'quantity':'rows'}}]}),
+               ('describe_dataset', {'name':'refund_current','record_count':True})]
+
+    ordered = local + history if independent_first else history + local
+    rounds = [ordered] if batched else [[call] for call in ordered]
+
+    class Author(ReturnAuthor):
+        phase = 0
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if '</accepted_answer_contract>\n' in system and self.phase < len(rounds):
+                actions = rounds[self.phase]
+                self.phase += 1
+                return Response(tool_calls=[ToolCall(f'mixed_{self.phase}_{i}', name, args)
+                                            for i, (name,args) in enumerate(actions)])
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    author = Author(question, [], ('start_analysis','continue_analysis','describe_dataset'), [],
+                    select=original, statistic='rows')
+    before = len(loop.context.analysis_state.tool_receipts)
+    sdk = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(author,sdk)
+    events = list(loop.stream_turn(question))
+    current = loop._accepted_answer
+    receipts = deepcopy(loop.context.analysis_state.tool_receipts[before:])
+    accepted = {row['ref'] for row in (current or {}).get('render_trace', [])
+                if row['kind']=='claim' and row['disposition']=='accepted'}
+    values = {(c['target'].get('dataset'),c['value'])
+              for c in (current or {}).get('source_snapshot',{}).get('claims',[]) if c['id'] in accepted}
+    (tmp_path/'known-both-originals.json').write_text(json.dumps(
+        {'question':question,'sdk':sdk,'events':events,'receipts':receipts,'answer':current,
+         'expected':[['independent',2],['refund_current',2]],'observed':sorted(values)},
+        ensure_ascii=False), encoding='utf-8')
+    c14, = [request for request in sdk if request['purpose']=='execution_authorization']
+    wire = json.loads(c14['messages'][-1]['content'])
+    assert not wire.get('prior_reference_incomplete')
+    assert any(row['business_id']==business and 'refund_current' in row.get('effective_source_identities',{})
+               for row in wire['prior_business'])
+    continuation, = [row for row in wire['proposed_actions'].values() if row['name'] == 'continue_analysis']
+    assert values == {('independent',2),('refund_current',2)}
+    from data_agent.agent.workbench_view import build_workbench_view
+    view = build_workbench_view(loop.context.analysis_state)
+    assert {(row['dataset'], row['answer_id']) for row in view['verified_conclusions']
+            if row['id'] in accepted} == {(name, current['answer_id']) for name, _ in values}
+    root, = [row for row in loop.context.analysis_state.answer_requirements
+             if row.get('request_root') and row['original_text']==question]
+    assert root['business_requirement_id']==root['id']
+    assert root['business_continuation']['owner_id']==business
+    calls = {r['arguments']['name']:r for r in receipts if r['tool_name']=='describe_dataset'}
+    assert set(calls)=={'independent','refund_current'}
+    assert continuation['business_target'] == {'task_id':business,
+        'source_data_identities':calls['refund_current']['data_identities']}
+    assert all({d['requirement_id'] for d in r['execution_deliveries']}=={owner}
+               for r, owner in ((calls['independent'],root['id']), (calls['refund_current'],business)))
+    assert any(row['name']=='describe_dataset' and row['action']['arguments']=={
+        'name':'refund_current','record_count':True,'source_unit_columns':None,'sum_columns':None}
+        for row in wire['proposed_actions'].values())
+
+
+def test_standby_upload_does_not_authorize_analysis_discovery(engine, tmp_path):
+    from tests.test_upload_object_binding import _single_business_upload
+
+    loop, _ = engine
+    _single_business_upload(loop, 400, 'standby.csv', dated=True)
+    question = '只解释均值和中位数的区别。standby.csv 仅作备用，不读取附件。'
+    author = ReturnAuthor(question, [('tool_search', {'keyword':'describe_dataset'})], (),
+        [{'purpose':'knowledge','text':'均值受极端值影响。中位数按排序位置取中心。'}], select=None)
+    sdk = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(author,sdk)
+    state = loop.context.analysis_state
+    before = len(state.tool_receipts)
+    events = list(loop.stream_turn(question))
+    (tmp_path/'standby-discovery-originals.json').write_text(json.dumps(
+        {'sdk':sdk,'events':events},ensure_ascii=False),encoding='utf-8')
+    c14, = [r for r in sdk if r['purpose']=='execution_authorization']
+    assert json.loads(c14['messages'][-1]['content'])['current_request']['text']==question
+    assert any(event['type']=='tool_issue' and event['name']=='tool_search'
+        and event['issue']['code']=='execution_not_authorized' for event in events)
+    assert not state.tool_receipts[before:]
+    assert loop._accepted_answer and '中位数按排序位置取中心' in loop._accepted_answer['body']
+
+
+@pytest.mark.parametrize('case', ['requested', 'chinese-date', 'sibling-omitted', 'standby-scoped', 'standby-batch',
+                                  'standby-load', 'standby-equivalent-load', 'standby-equivalent-compute',
+                                  'standby-reference-only'])
+def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
+    from data_agent.llm.client import Response, ToolCall
+    from tests.test_upload_object_binding import _single_business_upload
+
+    loop, _ = engine
+    _single_business_upload(loop, 400, 'independent.csv', dated=True)
+    base = '请计算本轮独立附件 independent.csv 的 amount 合计。'
+    dataset = 'independent'
+    if case == 'standby-load':
+        question = '请计算当前 orders 的 amount 合计。另附 independent.csv，仅作备用。'
+        start = {'datasets': [dataset]}
+    elif case == 'standby-reference-only':
+        question = '请计算另一个来源的 amount 合计。\n分析文件: independent.csv'
+        start = {'datasets': [dataset], 'obligations': [{'dataset': dataset,
+            'source_text': '请计算另一个来源的 amount 合计。',
+            'scope': {'datasets': [dataset], 'quantity': 'sum', 'metrics': ['amount']}}]}
+    elif case.startswith('standby-equivalent'):
+        question = '请计算当前 orders 的 amount 合计。independent.csv 只作备用，不要读取或计算。'
+        start = {'datasets': [dataset], 'obligations': [{'dataset': dataset,
+            'source_text': 'independent.csv 只作备用，不要读取或计算。',
+            'scope': {'datasets': [dataset], 'quantity': 'sum', 'metrics': ['amount']}}]}
+    elif case.startswith('standby-'):
+        original_uploads = loop._current_uploads['uploads']
+        _single_business_upload(loop, 700, 'spare.csv', dated=True)
+        loop._current_uploads['uploads'] = original_uploads + loop._current_uploads['uploads']
+        question = '请计算本轮独立附件 independent.csv 在 2026-01-01 当天的 amount 合计。'
+        start = {'datasets': ['spare'] if case == 'standby-batch' else ['independent', 'spare']}
+        dataset = 'spare'
+    else:
+        remainder = {'chinese-date': '只统计 2026 年 1 月 1 日的记录。',
+                     'sibling-omitted': '另请给出同一附件的记录数。'}.get(case, '')
+        question = base + remainder
+        start = {'datasets': ['independent'], 'obligations': [{
+            'dataset': 'independent', 'source_text': base,
+            'scope': {'datasets': ['independent'], 'quantity': 'sum', 'metrics': ['amount']}}]}
+    actions = [
+        ('start_analysis', start),
+        ('describe_dataset', {'name': dataset, 'sum_columns': ['amount'], 'record_count': False}),
+    ]
+    if case.endswith('-load'):
+        upload, = loop._current_uploads['uploads']
+        actions = [('load_data', {'source': 'upload:' + upload['upload_id'], 'name': 'standby_alias'})]
+
+    class Author(ReturnAuthor):
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if case in {'standby-batch', 'standby-load', 'standby-equivalent-load', 'standby-equivalent-compute',
+                        'standby-reference-only'} and '</accepted_answer_contract>\n' in system and self.actions:
+                batch, self.actions = self.actions, []
+                return Response(tool_calls=[ToolCall('reviewed_' + str(i), name, args)
+                                            for i, (name, args) in enumerate(batch)])
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    author = Author(question, actions, ('start_analysis', 'describe_dataset', 'load_data'), [], select=None, statistic='sum')
+    before = len(loop.context.analysis_state.tool_receipts)
+    sdk = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
+    events = list(loop.stream_turn(question))
+    state = loop.context.analysis_state
+    root, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text'] == question]
+    receipts = state.tool_receipts[before:]
+    answer = loop._accepted_answer
+    (tmp_path/'r43-review-replay.json').write_text(json.dumps({
+        'question': question, 'sdk': sdk, 'events': events, 'root': root,
+        'receipts': receipts, 'answer': answer}, ensure_ascii=False), encoding='utf-8')
+    assert answer is not None
+    outcome, = [row for row in answer['requirement_outcomes'] if row['requirement_id'] == root['id']]
+    assert (outcome['status'] == 'answered') == (case == 'requested')
+    refs = {row['ref'] for row in answer['render_trace']
+            if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
+    values = {(c['target']['dataset'], c['target'].get('statistic'), c['value'])
+              for c in answer['source_snapshot']['claims'] if c['id'] in refs}
+    if case == 'requested':
+        assert values == {('independent', 'sum', 400)}
+        assert sum(row['tool_name'] == 'describe_dataset' for row in receipts) == 1
+    elif case == 'sibling-omitted':
+        assert values == {('independent', 'sum', 400)}
+        assert '记录数' in answer['body']
+        assert not any(row['arguments'].get('record_count') for row in receipts)
+    elif case == 'chinese-date':
+        assert not values and not any(r['tool_name'] == 'describe_dataset' for r in receipts)
+        assert '2026 年 1 月 1 日' in answer['body']
+    elif case.endswith('-load'):
+        from data_agent.config import get_config
+        c14, = [request for request in sdk if request['purpose'] == 'execution_authorization']
+        wire = json.loads(c14['messages'][-1]['content'])
+        response_path = root['execution_authorization']['response_ref']['path']
+        response = json.loads((get_config().sessions_resolved / loop.session_id / response_path).read_bytes())
+        slot, = response['tool_calls'][0]['arguments']['allowed_slots']
+        assert wire['schema'] == 'request_execution_authorization.v3'
+        assert wire['proposed_actions'][slot]['name'] == 'load_data'
+        assert not receipts and not values
+        assert not loop.context.workspace._publication_dataset_exists('standby_alias')
+    elif case in {'standby-equivalent-compute', 'standby-reference-only'}:
+        c14, = [request for request in sdk if request['purpose'] == 'execution_authorization']
+        wire = json.loads(c14['messages'][-1]['content'])
+        assert {action['name'] for action in wire['proposed_actions'].values()} == {'start_analysis', 'describe_dataset'}
+        assert not receipts and not values
+        assert not root.get('local_analysis_sources')
+    else:
+        assert not values
+        assert not any(r['tool_name'] == 'describe_dataset' or 'spare' in r['arguments'].get('datasets', [])
+                       for r in receipts)
+        c14, = [request for request in sdk if request['purpose'] == 'execution_authorization']
+        wire = json.loads(c14['messages'][-1]['content'])
+        assert wire['schema'].endswith('.v3')
+        proposed = {'start_analysis', 'describe_dataset'} if case == 'standby-batch' else {'start_analysis'}
+        assert {action['name'] for action in wire['proposed_actions'].values()} == proposed
+        assert '2026-01-01' in answer['body']
+
+
+@pytest.mark.parametrize('mode', ['same-batch', 'split', 'changed-metric', 'changed-object', 'unbound-attachment'])
+def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_path, mode):
+    from data_agent.llm.client import ToolCall
+    from tests.test_native_business_contracts import seed
+    from tests.test_upload_object_binding import _single_business_upload
+
+    loop, _ = engine
+    seed(loop)
+    _single_business_upload(loop, 400, 'independent.csv', dated=True)
+    question = '请单独计算现有 orders 表的 amount 合计。'
+    if mode == 'unbound-attachment':
+        question += 'independent.csv 只作备用，不要读取或计算。'
+    measure = {'name': 'orders', 'sum_columns': ['amount']}
+    if mode == 'changed-metric':
+        measure = {'name': 'orders', 'record_count': True}
+    elif mode == 'changed-object':
+        measure['name'] = 'independent'
+    actions = [ToolCall('register', 'start_analysis', {'datasets': ['orders']}),
+               ToolCall('compute', 'describe_dataset', measure)]
+    rounds = [actions] if mode == 'same-batch' else [[action] for action in actions]
+
+    class Author(ReturnAuthor):
+        def chat(self, messages, system='', **kwargs):
+            if '</accepted_answer_contract>\n' in system and rounds:
+                return Response(tool_calls=rounds.pop(0))
+            return super().chat(messages, system=system, **kwargs)
+
+    sdk = []
+    author = Author(question, [], ('start_analysis', 'describe_dataset'), [], select=None, statistic='sum')
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
+    events = list(loop.stream_turn(question))
+    state, answer = loop.context.analysis_state, loop._accepted_answer
+    receipts = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
+    refs = {row['ref'] for row in answer['render_trace'] if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
+    values = {(c['target']['dataset'], c['value']) for c in answer['source_snapshot']['claims'] if c['id'] in refs}
+    (tmp_path / 'original-action-rounds.json').write_text(json.dumps(dict(question=question, sdk=sdk, events=events,
+        receipts=receipts, answer=answer), ensure_ascii=False), encoding='utf-8')
+    permissions = [json.loads(r['messages'][-1]['content']) for r in sdk if r['purpose'] == 'execution_authorization']
+    assert len(permissions) <= 1 and not any(a['name'] == 'start_analysis' for p in permissions for a in p['proposed_actions'].values())
+    if mode in {'changed-metric', 'changed-object'}:
+        assert not receipts and not values
+        assert any(e.get('issue', {}).get('code') == 'execution_not_authorized' for e in events)
+    else:
+        assert len(receipts) == 1 and values == {('orders', 180)}
+        assert not permissions

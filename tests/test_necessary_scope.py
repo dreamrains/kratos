@@ -240,14 +240,20 @@ def test_scope_card_cannot_authorize_after_relevant_identity_changes(engine,chan
 def test_confirmed_result_cannot_borrow_same_source_product_from_other_business(engine):
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.llm.client import ToolCall
     loop,_,frame,_,signal=scope_request(engine)
     active=loop._suspend_for_confirmation_request(signal,turn_id='scope',frame=frame);record=answer(loop,active,'confirm_scope')
-    native_operation_request(loop,'另建业务计算orders记录数，原任务不执行。',['start_analysis','describe_dataset'])
-    rid,started=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['orders']})
+    start={'datasets':['orders']}
+    profile_args={'name':'orders'}
+    measure={'name':'orders','record_count':True}
+    actions = [ToolCall('owner_start', 'start_analysis', start), ToolCall('owner_profile', 'quick_profile', profile_args),
+               ToolCall('owner_measure', 'describe_dataset', measure)]
+    native_operation_request(loop,'另建业务计算orders记录数，原任务不执行。',[call.name for call in actions], proposed=actions)
+    rid,started=native_tool_receipt(loop,'registry','start_analysis',start)
     assert rid and started['status']=='started'
-    profiled,profile=native_tool_receipt(loop,'registry','quick_profile',{'name':'orders'})
+    profiled,profile=native_tool_receipt(loop,'registry','quick_profile',profile_args)
     assert profiled,profile
-    rid,actual=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','record_count':True})
+    rid,actual=native_tool_receipt(loop,'registry','describe_dataset',measure)
     assert rid,actual
     claims,artifacts,gaps,_,effects=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid})
     original=next(r for r in effective(loop) if r['id']==record.resolution_params['necessary_scope']['requirement_id'])

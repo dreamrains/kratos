@@ -712,7 +712,8 @@ def test_cold_workbench_native_products_keep_original_owner_and_do_not_write(eng
             response=super().chat(*a,**kw)
             if response.tool_calls and response.tool_calls[0].name=='submit_answer':response.tool_calls[0].arguments['products']=[]
             return response
-    model=Unselected('','orders','top_n',{'name':'orders','sort_by':'amount','n':2},[],expected_result_available=False)
+    model=Unselected('','orders','top_n',{'name':'orders','sort_by':'amount','n':2},[],
+                     expected_result_available=False)
     loop.client=loop.auxiliary_llm_client=model
     loop.run_turn('计算原orders金额最高两条记录；正文尚未选定，不得把未选产品当作任务已完成。')
     state=loop.context.analysis_state;receipt=next(r for r in state.tool_receipts if r['tool_name']=='top_n')

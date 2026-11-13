@@ -1,29 +1,20 @@
 """Prove which archived upload version owns a superseded route suggestion."""
 
-import json
-
 from data_agent.session.history import load_canonical_history
 
-from .contracts import ContractError, digest
 from .facts import _load_receipt_result_originals
-from .native import _input_effect, _operation_origin
+from .native import _input_effect, historical_source_operation, source_change_effect_matches
 from .requirements import _source
 
 
 def _read_operation(context, receipt):
     _, _, _, raw, _ = _load_receipt_result_originals(
         session_id=context.session_id, receipt_id=receipt['id'], operation=True)
-    result = json.loads(raw)
-    structured = digest(json.dumps(result, sort_keys=True, ensure_ascii=False, default=str))
-    if (not isinstance(result, dict) or result.get('error') or result.get('error_type')
-            or structured != receipt.get('structured_result_sha256')):
-        raise ContractError('archive_receipt', '原换版工具结果不可核。')
-    before, spec = _operation_origin(context, receipt)
-    return result, before, spec['arguments']
+    return historical_source_operation(context, receipt, raw)
 
 
 def _reload_archive(context, history, owner, change, dataset, target):
-    from data_agent.agent.execution_authorization import verify_original_source_change_permission
+    from data_agent.agent.execution_authorization import verify_recorded_source_change
     from data_agent.web.blueprints.uploads import _object_ticket
 
     state = context.analysis_state
@@ -47,22 +38,16 @@ def _reload_archive(context, history, owner, change, dataset, target):
                                and r.get('tool_name') == 'reload_data']
     (replace_index, replaced), = [(i, r) for i, r in receipts if r.get('tool_name') == replacement
                                   and r.get('arguments') == args]
-    if reload_index >= replace_index or not verify_original_source_change_permission(context, root, original, (
-            ('reload_data', loaded['arguments']), (replacement, replaced['arguments']))):
+    if reload_index >= replace_index or not verify_recorded_source_change(context, root, original, (loaded, replaced)):
         return None
 
     old, new = change['old_identity'], change['new_identity']
     result, before, _ = _read_operation(context, replaced)
-    if (before.get('permission_scope') != 'current_session_business'
-            or before.get('source_message_ref') != request_id or owner['id'] not in before.get('business_ids', [])
-            or before.get('business_source_identities', {}).get(owner['id'], {}).get(dataset) != old
-            or before.get('original_source_identity') != new
-            or result.get('status') != 'source_replaced' or result.get('source_message_ref') != request_id
-            or result.get('business_requirement_id') != owner['id'] or result.get('original_request') != owner['original_text']
-            or any(result.get(key) != value for key, value in args.items())):
+    if not source_change_effect_matches(owner, change, before, result):
         return None
 
-    result, before, reload_args = _read_operation(context, loaded)
+    result, before, spec = _read_operation(context, loaded)
+    reload_args = spec['arguments']
     archived = result.get('archived_dataset')
     if (reload_args['name'] != dataset or not reload_args['source'].startswith('upload:')
             or before.get('permission_scope') != 'current_session_data_input' or before.get('target_before') != old

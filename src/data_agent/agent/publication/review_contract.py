@@ -77,12 +77,6 @@ def part_numeric_atoms(request, part):
     return numeric_atoms(part['text'], opaque_spans=[r['source'] for r in roles])
 
 
-def request_source_part(requirement):
-    return {'part_id': 'origin:'+requirement['id'], 'kind': 'text',
-            'requirement_ids': [requirement['id']], 'claim_refs': [],
-            'text': requirement.get('source_request', '')}
-
-
 def quantity_atoms(request, part):
     """All prose can select quantities; mandatory coverage is still curve-only."""
     bindings, roles = literal_evidence(request, part)
