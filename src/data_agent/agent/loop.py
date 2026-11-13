@@ -1441,20 +1441,10 @@ class AgentLoop:
             project_analysis_tools(self, tools, {name: upload['identity']
                 for name, upload in root['request_upload_sources'].items()})
         from data_agent.agent.execution_scope import tools_for_scope
-        # Native admission starts an execution step for each current-business
-        # call. A completed step can leave Workspace in synthesis between
-        # calls of that same authorized request, including one frozen batch.
-        # A new followup has no such relation until explicit start/continue.
-        current_execution = bool(root and any(
-            root.get(key, {}).get('source_message_ref') == root['source_message_ref']
-            for key in ('business_request', 'business_continuation'))
-            and (root.get('business_requirement_id') or root.get('business_continuation')))
-        # A continuing request may propose a known calculation alongside
-        # the business action. This exposes contracts only; dispatch still
-        # requires the exact C14 slot and the current business admission.
-        proposed_continuation = bool(root and 'local_history_reference' in root
-                                     and not root.get('request_upload_sources'))
-        scope = None if current_execution or proposed_continuation else self.context.workspace_scope
+        # A canonical request can propose a new business action even while
+        # the previous task's Workspace is in synthesis. Admission still
+        # enforces the actual tool, object and scope at dispatch.
+        scope = self.context.workspace_scope if root is None else None
         projected = tools_for_scope(tools, scope, registry)
         if 'reload_data' in names and root and not root.get('request_upload_sources'):
             from data_agent.web.blueprints.uploads import historical_reload_offer
@@ -3185,11 +3175,12 @@ class AgentLoop:
                 frame.require_offered_tool(self, registry, tc.name)
                 from data_agent.agent.execution_authorization import canonical_action_arguments
                 args = canonical_action_arguments(self, tc.name, args)
-                # The precise already-delivered refusal carries the exact
-                # prior-answer path. It must precede the generic permission
-                # denial so a zero-recompute readback keeps its identity.
-                from data_agent.agent.publication.continuation_view import reject_repeated_calculation
-                reject_repeated_calculation(self, frame, registry.get(tc.name), args)
+                definition = registry.get(tc.name)
+                errors = definition.argument_errors(args)
+                if errors:
+                    raise ContractError('invalid_tool_arguments', encode(errors), path=errors[0]['path'],
+                                        fault_scope='call', recoverability='correct_proposal')
+                permission_error = None
                 try:
                     _require_permission(self, tc.name, args)
                 except ContractError as exc:
@@ -3201,21 +3192,24 @@ class AgentLoop:
                         if repeats >= turn_state.budget.max_repeated_tool_errors:
                             raise BudgetExceeded('重复提议同一未获许可动作，保留已核结果。',
                                                  code='repeated_nonblocking_permission') from exc
-                    raise
+                    if exc.code != 'execution_not_authorized':
+                        raise
+                    permission_error = exc
                 if tc.name not in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis', 'replace_current_analysis_source'}:
                     suspension = self._runtime_confirmation_checkpoint(scope=pre_scope)
                     if suspension is not None:
                         self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
                             'content': 'Suspended for user confirmation. confirmation_id=' + (suspension.confirmation_id or suspension.suspension_id)})
                         return events + [self._suspended_event(suspension)]
+                from data_agent.agent.publication.continuation_view import reject_repeated_calculation
+                reject_repeated_calculation(self, frame, definition, args)
+                if permission_error is not None:
+                    raise permission_error
                 source_version = self._tool_source_version(tc.name, args)
                 if turn_state is not None:
                     turn_state.ensure_can_call(tc.name, args, source_version=source_version)
                 from data_agent.agent.publication.turns import admit_native_call
-                errors = registry.get(tc.name).argument_errors(args)
-                if errors:
-                    raise ContractError('invalid_tool_arguments', encode(errors), path=errors[0]['path'], fault_scope='call', recoverability='correct_proposal')
-                admission=admit_native_call(self, frame, tc, registry.get(tc.name), args,
+                admission=admit_native_call(self, frame, tc, definition, args,
                     on_input_preparation=on_input_preparation)
                 if isinstance(admission, SuspendedForConfirmation):
                     self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
@@ -3228,7 +3222,6 @@ class AgentLoop:
                 if scope_error:
                     payload = json.loads(scope_error)
                     raise ContractError(payload.get("error_type", "tool_scope"), payload.get("error", scope_error))
-                definition = registry.get(tc.name)
                 if admission is not True and definition.input_fields is not None:
                     # Empty/native-metadata declarations create no new formal
                     # plan. Reuse this invocation's already successful original

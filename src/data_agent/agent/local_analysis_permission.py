@@ -240,6 +240,17 @@ def local_action_allowed(loop, root, name, args, sources, *, replaced=None):
     if not isinstance(dataset, str):
         return False
     if name == 'describe_dataset':
+        continuation = root.get('business_continuation', {})
+        binding = continuation.get('measurement_binding', {})
+        identity = binding.get('source_data_identities', {}).get(dataset)
+        if (identity and continuation.get('source_message_ref') == root['source_message_ref']
+                and not args.get('source_unit_columns')
+                and loop.context.workspace._receipt_identity_matches(dataset, identity)):
+            from .publication.requirements import request_business_owners
+            owner = request_business_owners(loop.context.analysis_state, root).get(continuation['owner_id'])
+            if owner and owner['source_data_identities'].get(dataset) == identity:
+                return _measurement_arguments(args, [m for m in binding['bindings'][dataset]['measurements']
+                                                     if not _restricted(m)])
         if dataset in sources and _measurement_arguments(args, [m for m in
                 root['local_analysis_binding'][dataset]['measurements'] if not _restricted(m)]) and not args.get('source_unit_columns'):
             return True

@@ -308,14 +308,15 @@ def complete_reads(loop, request_id):
     return complete
 
 
-def source_context(loop, request_id, canonical_products):
+def source_context(loop, request_id, canonical_products, *, complete=None):
     """Presentation-only operands from deliberately and completely read AA."""
     from .runtime import read_answer, _baseline_expected_views, answer_sources_current
     products = {kind: {} for kind in ('claim', 'artifact', 'effect')}
     catalogs = {}
     selections = []
     read_paths = set()
-    complete = complete_reads(loop, request_id)
+    if complete is None:
+        complete = complete_reads(loop, request_id)
     for path, sha, scope, view_sha in sorted(complete):
         refs = [r for r in loop.context.analysis_state.accepted_answers
                 if r['path'] == path and r['sha256'].removeprefix('sha256:') == sha]

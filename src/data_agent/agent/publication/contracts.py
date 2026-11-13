@@ -48,6 +48,7 @@ class PreparedDraft:
     encoded: str
     snapshot_digest: str
     snapshot: 'HostSnapshot | None' = None
+    product_admissions: dict | None = None
 
     def as_dict(self):
         return strict_loads(self.encoded)

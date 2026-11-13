@@ -1364,7 +1364,7 @@ def qualify_continued_measurements(loop, root, owner, proposals):
                                 recoverability='correct_proposal')
         # This closed shortcut is only a verification of the exact literal
         # measurement proposed on the selected business, never selection.
-        measure = _continued_measurement(root, quote)
+        measure = _continued_measurement(owner, quote)
         if (not measure or _restricted(measure) or scope.get('parameters') or
                 scope['quantity'] != measure['quantity'] or scope.get('metrics', []) != measure['metrics']):
             measure = {'quantity':scope['quantity'], 'metrics':scope.get('metrics', []),
@@ -1372,15 +1372,6 @@ def qualify_continued_measurements(loop, root, owner, proposals):
         measure.update(original_text=quote, source_start=offset)
         identities[dataset] = expected
         bindings.setdefault(dataset, {'filename':dataset, 'measurements':[]})['measurements'].append(measure)
-    remainder = _uncovered_measurement_spans(root, [
-        m for binding in bindings.values() for m in binding['measurements'] if not _restricted(m)])
-    unknown = [span for span in remainder if not any(
-        (m := _verify_proposed_measurement(span, ticket['filename'], False)) and not _restricted(m)
-        for ticket in root.get('request_upload_sources', {}).values())]
-    if unknown:
-        for binding in bindings.values():
-            for measure in binding['measurements']:
-                measure['unverified_scope'] = unknown
     return {'source_data_identities': identities, 'bindings': bindings}
 
 
@@ -2014,19 +2005,10 @@ def validate_scope_amendment_view(entries):
 _ATTACHMENT = r'本轮(?:独立)?附件|新附件|(?:本轮|新|当前)上传的|this attachment'
 _CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
 _REQUEST = r'(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:单独\s*)?'
-# An implied input clause must be a positive request whose grammatical operand
-# names no data object: no attachment word, no literal file mention, no other
-# source, and no standby or explicitly-not-computing wording.
-_IMPLIED_INPUT_EXCLUDE = re.compile(
-    r'[\w.-]+\.[A-Za-z0-9]+|' + _ATTACHMENT +
-    r'|旧附件|旧数据|旧表|换源|换版|新版本|历史|上一个|先前|之前|已有|那项|该来源|该业务|该数据'
-    r'|其他来源|另一个来源|其他文件|备用|仅供参考'
-    r'|不必计算|不计算|不要计算|无需计算|暂不计算', re.IGNORECASE)
-_IMPLIED_INPUT_CLAUSE = re.compile(
-    _REQUEST + r'(?:计算|统计|分析|读取|查看|报告|对比|比较|汇总|calculate|compute|analyze)', re.IGNORECASE)
 _DAY_CLAUSE = (r'(?:请\s*)?(?:仅|只)(?:统计|计算)\s*(\d{4}-\d{2}-\d{2})'
                r'\s*(?:(?:当天|当日)\s*)?(?:的记录)?')
 _DAY_SCOPE = re.compile(_DAY_CLAUSE)
+_EXPLANATION = re.compile(r'(?:[，,。；;]\s*|(?:并|并且|以及)\s*)(?:请\s*)?(?:解释|说明)')
 _INLINE_DAY = re.compile(r'在\s*(\d{4}-\d{2}-\d{2})\s*(?:当天|当日)\s*的\s*')
 _SCOPE_CLAUSE = re.compile(r'(?:^|[，,。；;\n])\s*(?P<scope>(?:请\s*)?'
                            r'(?:(?:仅|只)(?:统计|计算|取|保留|纳入|包含)|仅限(?:于)?|(?:统计|计算)范围(?:为|是)|'
@@ -2119,7 +2101,16 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             bindings.setdefault(name, {'filename':filename, 'measurements':[]})
             continue  # An open method still needs an actual C14 slot.
         for measure in measures:
-            measure.update(original_text=quote, source_start=offset)
+            measure_text = measure.pop('measurement_text', quote)
+            following = request_text[offset + len(quote):]
+            if not _restricted(measure) and following:
+                # A directly attached limiting clause still modifies this measure.
+                suffix = re.match(r'\s*(?:[。；;，,]\s*)?((?:(?:只|仅|继续剔除)[^。；;！？!\n]+|沿用[^，,。；;！？!\n]+口径))', following)
+                if suffix:
+                    measure['restriction'] = suffix[1].strip()
+                    _record_day(measure, _DAY_SCOPE.fullmatch(measure['restriction']))
+                    measure_text = quote + following[:suffix.end()]
+            measure.update(original_text=measure_text, source_start=offset)
             if measure['quantity']:
                 _bind_measurement_columns(measure, workspace._native_input_schema(name) or {})
             if 'scope' in proposal:
@@ -2131,20 +2122,6 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
                     measure.pop('parameters', None)
         sources[name] = identity
         bindings.setdefault(name, {'filename':filename, 'measurements':[]})['measurements'].extend(measures)
-    remainder = _uncovered_measurement_spans(root, [
-        item for dataset in bindings.values() for item in dataset['measurements']
-        if item['quantity'] and ('parameters' in item or not _restricted(item))])
-    # A separate reference to another upload cannot change an explicitly
-    # identified dataset's measurement unless it also refers to that dataset.
-    for name, binding in bindings.items():
-        for measure in binding['measurements']:
-            if not measure['quantity'] or _restricted(measure) and 'parameters' not in measure:
-                continue
-            unresolved = [span for span in remainder
-                          if not _independent_measurement_span(root, span, name, bindings)]
-            if unresolved:
-                measure['unverified_scope'] = unresolved
-                measure.pop('parameters', None)
     return sources, bindings
 
 
@@ -2180,15 +2157,12 @@ def _uncovered_measurement_spans(root, measures):
     covered = sorted((m['source_start'], m['source_start'] + len(m['original_text'])) for m in measures)
     uncovered = []
     end = 0
-    heading = root.get('local_history_reference', {}).get('heading_span')
     for start, stop in [*covered, (len(original), len(original))]:
         if end < start:
             raw = original[end:start].strip()
             gap = re.sub(r'(?:^|(?<=[。；;！？!?，,]))\s*另(?:外)?$', '', raw) if start < len(original) else raw
-            joined = gap != raw
             gap = gap.strip(' \t\r\n，,。；;！？!?')
-            contextual = heading and not end and joined and gap == original[slice(*heading)].strip()
-            if gap and not contextual:
+            if gap:
                 uncovered.append(gap)
         end = max(end, stop)
     return uncovered
@@ -2212,9 +2186,13 @@ def original_analysis_clauses(root, name):
     intake = root.get('request_upload_sources', {})
     upload = intake.get(name)
     original = _without_upload_footer(root['original_text'], intake)
-    heading = root.get('local_history_reference', {}).get('heading_span')
-    if heading and heading[0] == 0 and original[heading[1]:].lstrip().startswith(('，', ',')):
-        original = original[heading[1]:].lstrip(' ，,')
+    from ..request_language import literal_business_title
+
+    title = literal_business_title(original)
+    if title and original[title.end():].lstrip().startswith(('，', ',')):
+        remainder = original[title.end():].lstrip(' ，,')
+        original = remainder if _positive_source_clause(
+            remainder, upload['filename'] if upload else name, bool(upload) and len(intake) == 1) else original
     clauses = [match[0].strip() for match in _CLAUSES.finditer(original) if match[0].strip()]
     named = [clause for clause in clauses if _positive_source_clause(
              clause, upload['filename'] if upload else name, bool(upload) and len(intake) == 1)]
@@ -2238,30 +2216,7 @@ def original_analysis_clauses(root, name):
         return []  # A separate file mention must be resolved by its own clause.
     current_set = [clause for clause in clauses if (match := all_sources.match(clause))
                    and not re.search(r'\.[A-Za-z0-9]+', match['detail'])]
-    return current_set or _implied_fresh_upload_clauses(root)
-
-
-def _implied_fresh_upload_clauses(root):
-    """Positive clauses whose sole possible data object is this request's upload.
-
-    The browser's attachment annotation supplies identity only. When the
-    request carries exactly one verified upload, every literal attachment
-    mention stays inside that annotation, and a positive calculation clause's
-    grammatical operand names no data object at all, the clause binds the
-    upload as the implied input of this request's own new business. Standby
-    attachments, explicitly-not-computing requests and any named or
-    attachment-set clause keep their own original boundaries.
-    """
-    intake = root.get('request_upload_sources', {})
-    if len(intake) != 1:
-        return []
-    original = _without_upload_footer(root['original_text'], intake)
-    clauses = [match[0].strip() for match in _CLAUSES.finditer(original) if match[0].strip()]
-    if not clauses or any(re.search(_source_operand(ticket['filename']), clause, re.IGNORECASE)
-                          for ticket in intake.values() for clause in clauses):
-        return []  # A separate file mention must be resolved by its own clause.
-    return [clause for clause in clauses
-            if _IMPLIED_INPUT_CLAUSE.match(clause) and not _IMPLIED_INPUT_EXCLUDE.search(clause)]
+    return current_set
 
 
 def upload_input_requested(root, name, action, target=None):
@@ -2274,10 +2229,6 @@ def upload_input_requested(root, name, action, target=None):
     original = _without_upload_footer(root['original_text'], uploads)
     if action == 'read_file':
         return bool(original_analysis_clauses(root, name))
-    if action == 'load_data' and target == name:
-        # The fresh sole-upload business binds its implied input through the
-        # same clause owner; the attachment is already loaded under this name.
-        return bool(_implied_fresh_upload_clauses(root))
     change = r'(?:(?:把|将)\s*[^，,。；;]+?\s*)?改用\s*' + operand
     load = r'(?:加载|载入|导入)(?:为|到|至|成)?\s*'
     if action == 'load_data':
@@ -2289,40 +2240,18 @@ def upload_input_requested(root, name, action, target=None):
     return bool(re.search(r'(?:^|[，,。；;！？!\n])\s*' + _REQUEST + r'(?:(?:把|将)\s*)?(?:' + requested + r')', original, re.IGNORECASE))
 
 
-def _independent_measurement_span(root, span, name, bindings):
-    """Prove separation only for a closed operation on an explicit subject."""
-    upload_subjects = {dataset for dataset, ticket in root.get('request_upload_sources', {}).items()
-                       if re.match(r'(?:另附\s*)?' + _source_operand(ticket['filename']), span, re.IGNORECASE)}
-    if upload_subjects and name not in upload_subjects and not re.search(_source_operand(name), span, re.IGNORECASE):
-        return True
-    sibling = re.fullmatch(r'另(?:外)?\s*(?:请\s*)?(?:给出|计算|统计)\s*同一附件的\s*(.+)', span)
-    if sibling and bindings.keys() == {name}:
-        measure = _literal_measurement(sibling[1])
-        return bool(measure and not _restricted(measure))
-    measure = _continued_measurement(root, span, require_subject=True)
-    subject = _history_subject(root)
-    return bool(measure and not _restricted(measure) or subject and re.fullmatch(
-        r'请把' + subject + r'的(?:旧答|正式答复)改成[^，,。；;\n]+', span, re.IGNORECASE))
+def _continued_measurement(owner, span):
+    from ..request_language import HISTORICAL_DEMONSTRATIVE, QUOTED_HISTORY_NAME, history_operand, literal_business_title
 
-
-def _history_subject(root):
-    from ..request_language import HISTORICAL_DEMONSTRATIVE, history_operand
-
-    names = root.get('local_history_reference', {}).get('names', [])
-    if not names:
-        return ''
-    subject = history_operand('(?:' + '|'.join(map(re.escape, names)) + ')')
-    return subject + r'(?:' + HISTORICAL_DEMONSTRATIVE + r')?'
-
-
-def _continued_measurement(root, span, *, require_subject=False):
-    subject = _history_subject(root)
-    prefix = (r'(?:沿用|继续|计算)?' + subject
-              + r'(?:的当前附件|，沿用(?:换源后的|当前)附件)?[，,]\s*') if subject else ''
-    if require_subject and not prefix:
-        return None
-    if prefix and not require_subject:
-        prefix = '(?:' + prefix + ')?'
+    original = owner['original_text']
+    names = {name for match in re.findall(QUOTED_HISTORY_NAME, original) for name in match if name}
+    if title := literal_business_title(original):
+        names.add(title[1].strip())
+    prefix = ''
+    if names:
+        subject = history_operand('(?:' + '|'.join(map(re.escape, sorted(names))) + ')')
+        prefix = (r'(?:(?:沿用|继续|计算)?' + subject + r'(?:' + HISTORICAL_DEMONSTRATIVE + r')?'
+                  r'(?:的当前附件|，沿用(?:换源后的|当前)附件)?[，,]\s*)?')
     match = re.fullmatch(prefix + r'(?:补|再计算|计算|统计)\s*(?:当前附件(?:的)?)?(?P<measure>.+)',
                          span.strip().rstrip('。！？!?；;'), re.IGNORECASE)
     return _literal_measurement(match['measure'].strip()) if match else None
@@ -2353,12 +2282,16 @@ def _verify_source_measurements(quote, filename, sole_upload):
                       + source + r'\s*', quote, re.IGNORECASE)
     if not prefix:
         return []
-    tail = re.sub(r'^\s*(?:表|数据集)?\s*(?:的\s*)?(?:实际\s*)?', '', quote[prefix.end():])
+    measurement_text = _EXPLANATION.split(quote, maxsplit=1)[0]
+    tail = re.sub(r'^\s*(?:表|数据集)?\s*(?:的\s*)?(?:实际\s*)?', '', measurement_text[prefix.end():])
     tail = tail.strip().rstrip('。！？!?；;，,').strip()
     day = _INLINE_DAY.match(tail)
     if not day and (parts := re.split(r'\s*(?:和|及|与|以及)\s*', tail)) and len(parts) > 1:
         measures = [_literal_measurement(part) for part in parts]
         if all(measure and not _restricted(measure) for measure in measures):
+            if measurement_text != quote:
+                for measure in measures:
+                    measure['measurement_text'] = measurement_text
             return measures
     measure = _literal_measurement(tail[day.end():] if day else tail)
     if day:
@@ -2373,6 +2306,8 @@ def _verify_source_measurements(quote, filename, sole_upload):
         if limit := _SCOPE_CLAUSE.search(tail):
             measure['restriction'] = limit['scope']
             _record_day(measure, _DAY_SCOPE.fullmatch(limit['scope']))
+    if measurement_text != quote:
+        measure['measurement_text'] = measurement_text
     return [measure]
 
 

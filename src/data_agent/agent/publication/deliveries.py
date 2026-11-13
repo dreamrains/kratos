@@ -696,7 +696,11 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
             **({'measurement_unverified':True} if measure and 'unresolved_operand' in measure and not measure['quantity'] else {}),
             **({'restriction_unverified':True} if measure and not day and
                (measure.get('restriction') or measure.get('unverified_scope') or measure.get('unresolved_operand')) else {})})
-    uncovered = [span for span in uncovered_request_measurements(root) if span not in settled_scope_spans]
+    uncovered = list(dict.fromkeys([
+        *(span for span in uncovered_request_measurements(root) if span not in settled_scope_spans),
+        *(measure['restriction'] for _, measure in pending if measure and measure.get('restriction')
+          and not measure.get('day') and measure['restriction'] in root['original_text']),
+    ]))
     reason = ('尚无可核的同版计算结果：' + '、'.join(labels) + '。' if labels else '')
     if uncovered:
         reason += '原问仍有未绑定的片段。'

@@ -77,7 +77,9 @@ class PublicationService:
         artifacts = {a["id"]:a for a in host["artifacts"]}
         effects = {e["id"]:e for e in host.get("effects",[])}
         available_products = {'claim': claims, 'artifact': artifacts, 'effect': effects}
-        admissions = product_admissions(requirements.values(), available_products)
+        admissions = prepared.product_admissions if prepared else None
+        if admissions is None:
+            admissions = product_admissions(requirements.values(), available_products)
         # Actual empirical context, independent of needs_analysis/input routing.
         from .review_contract import quantity_binding_context
         numeric_context=quantity_binding_context(host,requirements=list(active.values()),

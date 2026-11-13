@@ -871,8 +871,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     errors = tool.argument_errors(arguments)
     if errors:
         raise ContractError('invalid_tool_arguments', encode(errors), path=errors[0]['path'], fault_scope='call', recoverability='correct_proposal')
-    from .continuation_view import reject_repeated_calculation
-    reject_repeated_calculation(loop, frame, tool, arguments)
     if tool.name in {'record_evidence_record','propose_hypotheses'} and current_business_owner(loop) is None:
         raise ContractError('business_binding_required', '注解或候选须属于本次已明确选择的真实业务；不能从工具错误创建业务。',
                             fault_scope='call', recoverability='correct_proposal')
@@ -1519,6 +1517,6 @@ def _prepare_terminal_draft(loop, response):
                                  'initial_issues': repair['issues'], 'recovery_failure': repair_failure}
                                 if repair is not None else {}),
                              'execution_progress': response.text}}),
-                         fresh_snapshot.digest, snapshot=fresh_snapshot)
+                         fresh_snapshot.digest, snapshot=fresh_snapshot, product_admissions=admissions)
     _request_part_repair(loop, frame, raw, channel, original, diagnostics, prepared=prepared)
     return prepared

@@ -96,6 +96,12 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     owner = root.get('business_requirement_id')
     if not owner or owner == root['id']:
         return
+    # Reuse is a publication operation on the selected business's current
+    # source. It cannot turn a denied execution into access to another source.
+    source = arguments.get('name')
+    identity = root.get('source_data_identities', {}).get(source)
+    if not identity or not loop.context.workspace._receipt_identity_matches(source, identity):
+        return
     members = {r['id'] for r in state.answer_requirements if r.get('request_root')
                and r.get('lifecycle_status') == 'active' and r['id'] != root['id']
                and r.get('business_requirement_id') == owner}

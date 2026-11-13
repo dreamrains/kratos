@@ -1270,7 +1270,9 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
                for r, owner in ((calls['independent'],root['id']), (calls['refund_current'],business)))
     assert any(row['name']=='describe_dataset' and row['action']['arguments']=={
         'name':'refund_current','record_count':True,'source_unit_columns':None,'sum_columns':None}
-        for row in wire['proposed_actions'].values())
+        for row in wire['proposed_actions'].values()) == batched
+    if not batched:
+        assert [row['name'] for row in wire['proposed_actions'].values()] == ['continue_analysis']
 
 
 def test_standby_upload_does_not_authorize_analysis_discovery(engine, tmp_path):

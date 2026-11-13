@@ -929,19 +929,8 @@ def verified_filter_scope(context, dataset, requirement_ids, *, request_requirem
     source = effect['arguments'].get('name')
     if set(sources) != {source} or effect['permission_scope'] != 'current_task_dataset':
         return True, None
-    # The persisted operation spec packs filter operands into a JSON `params`
-    # string while the scope contract reads top-level keys. Normalize the
-    # spec shape before the storage-side proof; raw tool arguments already
-    # carry top-level keys and pass through unchanged.
-    arguments = effect['arguments']
-    if 'condition' not in arguments and isinstance(arguments.get('params'), str):
-        try:
-            unpacked = json.loads(arguments['params'])
-        except ValueError:
-            unpacked = None
-        if isinstance(unpacked, dict) and 'condition' in unpacked:
-            arguments = {**arguments, **unpacked}
-    proof = context.workspace._publication_filter_scope(source, dataset, arguments, sources[source], identity)
+    proof = context.workspace._publication_filter_scope(
+        source, dataset, effect['arguments'], sources[source], identity)
     if proof is None:
         return True, None
     proof.update(producer_receipt_id=producer['id'], producer_result_sha256=effect['result_sha256'],
