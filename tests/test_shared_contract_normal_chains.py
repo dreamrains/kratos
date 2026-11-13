@@ -673,7 +673,10 @@ def _cold_refresh_export(cfg, sid, saved, answer):
                 assert result.status_code == 200, result.get_json()
                 exported = result.get_json()
                 assert exported["status"] == "exported"
-                raw = (cfg.sessions_resolved / sid / "reports" / exported["artifact_path"].split("/")[-1]).read_bytes()
+                download = http.get("/api/files/" + exported["artifact_path"])
+                assert download.status_code == 200
+                raw = download.get_data()
+                assert raw == (cfg.sessions_resolved.parent / exported["artifact_path"]).read_bytes()
                 text = raw.decode("utf-8").replace("\r\n", "\n")
                 assert answer["body"].replace("\r\n", "\n") in text and answer["answer_id"] in text
                 assert read_answer(sid, saved["answer_ref"]) == answer
