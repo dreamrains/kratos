@@ -366,7 +366,7 @@ def matches_withdrawn_scope(business, row, *, include_request_withdrawals=False,
                and (include_request_withdrawals or not change.get('source_request')))
 
 
-def formal_product_owners(requirements, available, *, selected=None, admissions=None):
+def formal_product_owners(requirements, available, *, selected=None, admissions=None, pinned=None):
     """Project products eligible for formal presentation under the current owners.
 
     A model can select an eligible optional product. The same projection, with
@@ -375,6 +375,16 @@ def formal_product_owners(requirements, available, *, selected=None, admissions=
     selected = selected or {}
     if admissions is None:
         admissions = product_admissions(requirements, available)
+    if pinned is not None:
+        # Only newly compiled inline products can extend a prepared composition.
+        owners = dict(pinned)
+        for key, additional in selected.items():
+            current = pinned.get(key, ())
+            eligible = [rid for rid, roles in admissions.get(key, {}).items()
+                        if rid in current or rid in additional and 'selected' in roles]
+            if eligible:
+                owners[key] = eligible
+        return owners
     return {key: eligible for key, owners in admissions.items()
             if (eligible := [rid for rid, roles in owners.items()
                              if 'default' in roles or ('selected' in roles and rid in selected.get(key, ()))])}
@@ -495,7 +505,7 @@ def record_chart_delivery_failure(context, binding, arguments, structured_data, 
 
 
 def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=(),
-                       state=None, _trust_read_proof=None):
+                       state=None, _trust_read_proof=None, historical_bindings=True):
     rows=catalogue(claims,artifacts,effects,state=state); result={}
     trust_options = {"read_proof": _trust_read_proof} if _trust_read_proof is not None else {}
     from data_agent.agent.context import get_current_context
@@ -518,8 +528,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
     for req in requirements:
         if req.get("lifecycle_status")!="active": continue
         expected=req.get("source_data_identities",{})
-        # Only archived pre-root contracts used the manual catalogue editor.
-        selected = {} if req.get('request_root') else req.get('catalogue_bindings', {})
+        selected = req.get('catalogue_bindings', {}) if historical_bindings and not req.get('request_root') else {}
         scope_owned=set()
         if req.get('confirmed_necessary_scope') and req.get('business_requirement_id'):
             scope_owned = current_receipts(req['business_requirement_id'])
@@ -532,7 +541,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                     # Eligibility still requires the fresh exact owner proof.
                     and delivery['id'].startswith('need_') and len(delivery['id'])==29
                     and all(ch in '0123456789abcdef' for ch in delivery['id'][5:])
-                    and delivery['id'] not in selected and amendment_owner is not None
+                    and amendment_owner is not None
                     and any(row['kind']=='measurement' and delivery['id'] not in row['declared_delivery_ids']
                         and not row.get('requires_execution_binding') for row in rows)):
                 if amendment_ownership is None:

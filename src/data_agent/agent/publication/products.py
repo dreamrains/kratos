@@ -226,70 +226,78 @@ def current_results(state, *, current_request=None, accepted_answers=None):
             for claim in answer['source_snapshot']['claims'] for proof in claim['basis_refs']
             if receipt_owners.get(proof['receipt_id']) in completed_roots)
     active = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
-    from .requirements import business_receipt_current
-    chart_receipts = {}
+    from .requirements import admitted_business_receipts, business_receipt_current
+    from .native import RESULT_FIELDS
+    admitted = admitted_business_receipts(state, current_request, business) if current_request else {}
+    chart_receipts, provisional, visible_claims = set(), [], []
     for receipt in state.tool_receipts:
         if receipt['id'] in completed_receipts:
             continue
-        if (current_request and receipt.get('tool_name') == 'create_chart'
-                and receipt.get('request_requirement_id') == current_request['id']
-                and active.intersection(receipt.get('requirement_ids', []))
-                and business_receipt_current(state, receipt)):
-            chart_receipts[receipt['id']] = receipt
-        from .native import RESULT_FIELDS
-        if (not receipt.get('product_ref') and receipt.get('tool_name') not in set(RESULT_FIELDS) | {'compare_periods','describe_dataset'}):
+        if (not active.intersection(receipt.get('requirement_ids', []))
+                or not business_receipt_current(state, receipt)):
             continue
-        if not active.intersection(receipt.get('requirement_ids', [])):
-            continue
-        if not business_receipt_current(state, receipt):
+        if (receipt['tool_name'] == 'create_chart' and receipt['id'] in admitted
+                and receipt.get('request_requirement_id') == current_request['id']):
+            chart_receipts.add(receipt['id'])
+        if not receipt.get('product_ref') and receipt.get('tool_name') not in RESULT_FIELDS.keys() | {
+                'compare_periods', 'describe_dataset'}:
             continue
         try:
             claims, gaps = read_products(state, receipt)
             visible = [c for c in claims if c['id'] not in accepted_claims]
             if not visible and not gaps:
                 continue
-            direct = set(presentation_products(current_request, catalogue(visible, state=state),
-                [receipt], business=business)[1]) if current_request and receipt.get('request_requirement_id') == current_request['id'] else set()
-            if receipt.get('tool_name') in {'read_file', 'list_files'} and not direct:
-                continue  # Supporting reads stay in receipts, not primary analysis output.
-            from .renderer import verified_limit_text
-            limits = [verified_limit_text(g['public_context']) for g in gaps if g.get('public_context')]
-            def render_selected(selected):
-                from .renderer import Renderer
-                renderer = Renderer()
-                renderer.bind_products(selected)
-                for claim in selected:
-                    renderer.add_claim(claim, context=claims, part_id=claim['id'], ref=claim['id'])
-                return '\n\n'.join([renderer.body, *limits]).strip()
-            result = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
-                'label': ('已核计算与范围缺口；原请求完成另行裁决' if gaps
-                                            else '已核计算产品；原请求完成另行裁决'),
-                'rendered_content': render_selected(visible),
-                'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))}
-            if current_request and receipt.get('request_requirement_id') == current_request['id']:
-                if direct:
-                    result['reply_content'] = render_selected([c for c in visible if c['id'] in direct])
-            groups.append(result)
+            provisional.append((receipt, claims, visible, gaps))
+            if receipt['id'] in admitted and receipt.get('request_requirement_id') == current_request['id']:
+                visible_claims.extend(visible)
         except (ValueError, OSError, KeyError, TypeError) as exc:
-            groups.append({'id': receipt['id'], 'status': 'stale' if getattr(exc, 'code', '') == 'product_source_stale' else 'unavailable',
-                'label': '当前计算产品不可用', 'rendered_content': '', 'code': getattr(exc, 'code', 'product_unavailable')})
+            code = getattr(exc, 'code', 'product_unavailable')
+            provisional.append({'id': receipt['id'], 'code': code,
+                'status': 'stale' if code == 'product_source_stale' else 'unavailable',
+                'label': '当前计算产品不可用', 'rendered_content': ''})
+    artifacts = []
     if chart_receipts:
-        # Same receipt, metadata, artifact SHA and source fence as final save.
         from .runtime import collect_products
         try:
-            _, artifacts, _, _, _ = collect_products(state, state.session_id, receipt_ids=set(chart_receipts))
+            _, artifacts, _, _, _ = collect_products(state, state.session_id, receipt_ids=chart_receipts, hypothesis_refs=[])
         except (ValueError, OSError, KeyError, TypeError):
-            artifacts = []
-        direct = set(presentation_products(current_request, catalogue([], artifacts, state=state),
-                                           chart_receipts.values(), business=business)[1])
-        for artifact in artifacts:
-            if artifact['id'] not in direct or artifact['type'] != 'chart' or artifact['target'].get('completion_gap'):
-                continue
+            pass
+    _, selected = presentation_products(current_request, catalogue(visible_claims, artifacts, state=state),
+        (receipt for receipt, _ in admitted.values()), business=business,
+        receipt_owners={rid: owners for rid, (_, owners) in admitted.items()})
+    direct = set(selected)
+    for row in provisional:
+        if isinstance(row, dict):
+            groups.append(row)
+            continue
+        receipt, claims, visible, gaps = row
+        selected = [claim for claim in visible if claim['id'] in direct]
+        if receipt['tool_name'] in {'read_file', 'list_files'} and not selected:
+            continue
+        result = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
+            'label': '已核计算与范围缺口；原请求完成另行裁决' if gaps else '已核计算产品；原请求完成另行裁决',
+            'rendered_content': _render_receipt(visible, claims, gaps),
+            'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))}
+        if selected:
+            result['reply_content'] = _render_receipt(selected, claims, gaps)
+        groups.append(result)
+    for artifact in artifacts:
+        if artifact['id'] in direct and artifact['type'] == 'chart' and not artifact['target'].get('completion_gap'):
             rid = artifact['target']['receipt_id']
             body = artifact_text(artifact)
-            chart = {**artifact, 'path': f"sessions/{state.session_id}/{artifact['path']}"}
+            chart = {k: artifact[k] for k in ('id', 'type', 'description', 'sha256')}
+            chart['path'] = f"sessions/{state.session_id}/{artifact['path']}"
             groups.append({'id': rid, 'status': 'ready', 'receipt_id': rid,
-                           'label': '已核图表', 'rendered_content': body, 'reply_content': body,
-                           'reply_artifacts': [{k: chart[k] for k in ('id', 'path', 'type', 'description', 'sha256')}],
-                           'view_digest': digest(encode(artifact))})
+                'label': '已核图表', 'rendered_content': body, 'reply_content': body,
+                'reply_artifacts': [chart], 'view_digest': digest(encode(artifact))})
     return groups
+
+
+def _render_receipt(selected, claims, gaps):
+    from .renderer import Renderer, verified_limit_text
+    renderer = Renderer()
+    renderer.bind_products(selected)
+    for claim in selected:
+        renderer.add_product('claim', claim, context=claims, part_id=claim['id'], requirement_ids=())
+    return '\n\n'.join([renderer.body, *(verified_limit_text(g['public_context'])
+        for g in gaps if g.get('public_context'))]).strip()

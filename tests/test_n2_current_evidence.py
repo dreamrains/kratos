@@ -141,7 +141,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
 
 
 def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_products(engine, monkeypatch):
-    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication import deliveries, runtime
     from data_agent.agent.publication.runtime import read_answer
     from tests.support.publication_runtime import NativeRewriteModel, published_refs
     from data_agent.llm.client import Response
@@ -199,6 +199,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     snapshot = runtime.snapshot_for_turn
     in_commit, commit_projections = [], []
     commit = runtime._commit
+    catalogue = deliveries.catalogue
 
     def observed_commit(*args):
         in_commit.append(True)
@@ -212,8 +213,14 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
             commit_projections.append(kwargs)
         return snapshot(*args, **kwargs)
 
+    def observed_catalogue(*args, **kwargs):
+        if in_commit:
+            commit_projections.append('catalogue')
+        return catalogue(*args, **kwargs)
+
     monkeypatch.setattr(runtime, '_commit', observed_commit)
     monkeypatch.setattr(runtime, 'snapshot_for_turn', observed_snapshot)
+    monkeypatch.setattr(deliveries, 'catalogue', observed_catalogue)
     loop.run_turn_structured('以简明方式保留原结果、单位和来源。')
     assert not commit_projections
     current = read_answer(loop.session_id, state.accepted_answers[-1])

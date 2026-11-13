@@ -242,9 +242,10 @@ class PublicationService:
                 open_parts.append(node)
         if len(open_parts) > 256:
             raise ContractError('parts_size', '当前开放文字与旧适用文字仍须遵守原256节点上限。')
+        pinned = prepared.product_owners if prepared else None
         selections = {}
         for node in nodes:
-            if node['kind'] in available_products and 'error' not in node:
+            if pinned is None and node['kind'] in available_products and 'error' not in node:
                 selections.setdefault((node['kind'], node['ref']), set()).update(node['requirement_ids'])
             elif node['kind'] == 'text' and 'error' not in node:
                 # A compiled complete inline result is an explicit selection,
@@ -252,21 +253,17 @@ class PublicationService:
                 for ref in node.get('inline_claim_refs', ()):
                     selections.setdefault(('claim', ref), set()).update(inline_owners(ref, node['requirement_ids']))
         product_owners = formal_product_owners(requirements.values(), available_products,
-                                               selected=selections, admissions=admissions)
+                                               selected=selections, admissions=admissions, pinned=pinned)
         products_by_owner = {rid: [] for rid in active}
         for (_, ref), owners in product_owners.items():
             for rid in owners:
                 products_by_owner[rid].append(ref)
 
-        def owners_for(kind, ref, requested):
-            eligible = product_owners.get((kind, ref), ())
-            return [rid for rid in requested if rid in eligible]
-
-        def selected_node(node):
-            if 'error' in node:
-                return False
-            return node['kind'] not in available_products or bool(
-                owners_for(node['kind'], node['ref'], node['requirement_ids']))
+        selected_nodes = {}
+        for node in nodes:
+            if node['kind'] in available_products and 'error' not in node:
+                owners = product_owners.get((node['kind'], node['ref']), ())
+                selected_nodes[node['part_id']] = owners if set(node['requirement_ids']).intersection(owners) else ()
         # Input isolation is not an exemption or a knowledge/data verdict.
         # New unresolved originals use the same once review as ordinary answers.
         # Coverage belongs to the original request, independently of the
@@ -462,7 +459,7 @@ class PublicationService:
                                               "selected_products":[{'kind':kind,'ref':ref} for kind,ref in product_owners],
                                               "historical_delivery":historical_deliveries,
                                               "composition_claims":[c for cid,c in claims.items() if any(cid in r.get('context_claim_ids',r['claim_ids']) or cid in r['claim_ids'] for r in active.values())],
-                                              "nodes":[n for n in nodes if selected_node(n)]}}
+                                              "nodes":[n for n in nodes if 'error' not in n and selected_nodes.get(n['part_id'], True)]}}
                 request['prior_context'] = self.prior_context
                 request['_result_context'] = numeric_context['_result_context']
                 decisions, audit_status = self._evaluate_review(request)
@@ -559,11 +556,8 @@ class PublicationService:
                 renderer.trace[-1]['obligation_checks']=deepcopy(decision['obligation_checks'])
         for node in nodes:
             pid,kind,rids = node["part_id"],node["kind"],node["requirement_ids"]
+            rids = selected_nodes.get(pid, rids)
             value, disposition, reason = None, "accepted", ""
-            if kind in {'claim','artifact','effect'} and 'error' not in node:
-                rids=owners_for(kind,node['ref'],rids)
-                if rids:
-                    rids=product_owners[(kind, node['ref'])]
             if "error" in node:
                 disposition,reason = "rejected",node["error"]
             elif kind in {'claim','artifact','effect'} and not rids:

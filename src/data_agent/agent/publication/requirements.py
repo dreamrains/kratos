@@ -8,7 +8,7 @@ import hashlib
 import re
 
 from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
-from .contracts import ContractError, fields, text, encode, digest
+from .contracts import ContractError, accepted_render_rows, fields, text, encode, digest
 
 KINDS = {"result", "knowledge", "presentation", "conditional_action", "gap", "request"}
 ORIGIN = "canonical_requirement.v4"
@@ -1021,7 +1021,7 @@ def update_requirements(state, snapshot, source_message_ref, changes, *, expecte
     return ids
 
 
-def project_requirements(state, snapshot, bindings):
+def project_requirements(state, snapshot, bindings, *, historical_bindings=True):
     _history(snapshot)
     if not isinstance(bindings, dict) or set(bindings) - {r.get("id") for r in state.answer_requirements}:
         raise ContractError("requirement_binding", "绑定包含未知需求。")
@@ -1109,7 +1109,7 @@ def project_requirements(state, snapshot, bindings):
                     if r.get('request_root') and r.get('business_requirement_id')==r['id']
                     and r.get('lifecycle_status')=='active' and r['source_message_ref']!=req['source_message_ref']]
         if req.get('request_root'): projected['request_root'] = True
-        if not req.get('request_root') and req.get('response_projection'):
+        if historical_bindings and not req.get('request_root') and req.get('response_projection'):
             projected['response_projection'] = deepcopy(req['response_projection'])
         if req.get('confirmed_necessary_scope'):
             projected['necessary_scope']=deepcopy(req['confirmed_necessary_scope'])
@@ -1572,13 +1572,14 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             prior=(source_answers or {}).get(req["source_answer_id"])
             if prior is None:
                 binding["gap"]={"status":"evidence_insufficient","reason":"指定原接受答案无法核实，不能猜测最新结果。"};continue
-            prior_ids={t["ref"] for t in prior["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
+            published = {kind: set() for kind in ('claim', 'artifact', 'effect')}
+            for row in accepted_render_rows(prior, published):
+                published[row['kind']].add(row['ref'])
+            prior_ids, prior_artifacts, prior_effects = published.values()
             binding["claim_ids"]=[c["id"] for c in claims if c["id"] in prior_ids]
-            prior_artifacts = {t['ref'] for t in prior['render_trace'] if t['kind'] == 'artifact' and t['disposition'] == 'accepted'}
             binding['artifact_ids'] = [a['id'] for a in artifacts if a['id'] in prior_artifacts]
             if prior_artifacts - set(binding['artifact_ids']):
                 binding['gap'] = {'status': 'evidence_insufficient', 'reason': '原答案的精确产物已不可用，不能以其他图表代替。'}
-            prior_effects={t["ref"] for t in prior["render_trace"] if t["kind"]=="effect" and t["disposition"]=="accepted"}
             binding["effect_ids"]=[e["id"] for e in effects if e["id"] in prior_effects]
             effect_gaps=[e["completion_gap"] for e in effects if e["id"] in prior_effects and e.get("completion_gap")]
             if effect_gaps:binding["gap"]={"status":"evidence_insufficient","reason":"；".join(dict.fromkeys(g["reason"] for g in effect_gaps))}
@@ -1646,9 +1647,9 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             # that selected answer. Current business receipts may include later
             # or unselected facts; they are not a new answer context authority.
             selected_answer=(source_answers or {}).get(req['source_answer_id'])
-            published={row['ref'] for row in selected_answer['render_trace']
-                if row['kind']=='claim' and row['disposition']=='accepted'} if selected_answer else set()
-            inherited=[cid for cid in inherited if cid in published]
+            published = list(accepted_render_rows(selected_answer or {}, {'claim', 'artifact', 'effect'}))
+            claim_refs = {row['ref'] for row in published if row['kind'] == 'claim'}
+            inherited = [cid for cid in inherited if cid in claim_refs]
             # An exact selected accepted body is also presentation context when
             # it published no products. Existing source/fresh qualification and
             # the once review still apply; this grants no computational proof.
@@ -1657,8 +1658,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             if (selected_answer and selected_answer.get('body') and matched_sources
                     and matched_sources=={s['requirement_id'] for s in sources}
                     and matched_sources.issubset(source_ids)
-                    and not any(row['kind'] in {'claim','artifact','effect'}
-                        and row['disposition']=='accepted' for row in selected_answer['render_trace'])):
+                    and not published):
                 has_context=True
         allowed=list(dict.fromkeys(inherited))
         binding['context_claim_ids']=allowed

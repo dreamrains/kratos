@@ -480,11 +480,10 @@ def capture_operation_binding(context,action,arguments, *, frame=None):
     return before
 
 
-def _operation_origin(context, receipt):
+def _operation_origin(context, receipt, spec):
     session_id = context.session_id
     action=receipt["tool_name"]
     before=receipt.get("operation_binding")
-    spec=historical_receipt_operation_spec(receipt)
     domain_only=direct_operation(action,receipt['arguments'])
     from .facts import load_execution_plan
     plan = load_execution_plan(context, receipt)
@@ -500,7 +499,7 @@ def _operation_origin(context, receipt):
     if (not isinstance(before,dict) or before.get("session_id")!=session_id or before.get("operation")!=spec
             or not receipt.get("required_delivery_ids") or (not declared if domain_only else not receipt.get('plan_id'))):
         raise ContractError("operation_predispatch","操作效果缺少执行前的计划、对象、参数和权限绑定。")
-    return before, spec
+    return before
 
 
 def _input_effect(action, args, before, result, identity_matches):
@@ -559,15 +558,16 @@ def historical_source_operation(context, receipt, raw):
     if (not isinstance(result, dict) or result.get('error') or result.get('error_type')
             or structured != receipt.get('structured_result_sha256')):
         raise ContractError('archive_receipt', '原换版工具结果不可核。')
-    before, spec = _operation_origin(context, receipt)
-    return result, before, spec
+    spec = historical_receipt_operation_spec(receipt)
+    return result, _operation_origin(context, receipt, spec), spec
 
 
 def resolve_operation_effect(*,session_id,receipt_id):
     context,receipt,result,binding=load_receipt_result(session_id=session_id,receipt_id=receipt_id,operation=True)
     action=receipt["tool_name"]
     if not operation_requested(action,receipt["arguments"]):return None
-    before,spec=_operation_origin(context,receipt)
+    spec = operation_spec(action, receipt['arguments'])
+    before = _operation_origin(context, receipt, spec)
     if not isinstance(result,dict):raise ContractError("operation_result","操作结果必须结构化。")
     args=spec["arguments"];extra={}
     if action in CONVERSATION_OPERATIONS and args.get("reply_target")=="current_answer" and result.get("status")=="deferred":

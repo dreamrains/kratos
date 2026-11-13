@@ -280,7 +280,7 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
         'raw_arguments': original if isinstance(original, str) else encode(raw),
         'issues': deepcopy(issues)}
     if prepared is not None:
-        loop._terminal_repair['prepared'] = {'encoded': prepared.encoded, 'snapshot': prepared.snapshot.as_dict()}
+        loop._terminal_repair['prepared'] = prepared
     exc = ContractError('terminal_parts_repair', '终稿存在可重提的局部部件。',
                         fault_scope='call', recoverability='correct_proposal')
     exc.feedback = {'repair_of': token, 'parts': [
@@ -570,8 +570,6 @@ class RequestFrame:
         view = json.loads(self.view_json)
         visible = {kind: [p['id'] if isinstance(p, dict) else p[0] for p in view.get(key, [])]
                    for kind, key in (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
-        visible['artifact'].extend(p['id'] for p in view.get('reusable_artifacts', []))
-        visible['effect'].extend(p['id'] for p in view.get('reusable_effects', []))
         if view.get('model_view_issue'):
             for row in view.get('product_slots',{}).values():
                 visible[row['kind']].append(row['ref'])
@@ -1095,15 +1093,12 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     return True
 
 
-def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
-    """Fresh qualify first, then apply one staged original-owner transition."""
+def _stage_rewrite(loop, frame, arguments):
+    """Qualify the exact source and stage its relationship for terminal admission."""
     from data_agent.agent.execution_authorization import require_resolved_reference
     from data_agent.session.history import load_canonical_history
     from .requirements import update_requirements
     from copy import copy
-    from data_agent.utils.atomic_files import rollback_atomic_writes
-    # Existing tool writer RLock plus repeated canonical/revision CAS. Public
-    # same-session requests additionally use the existing SessionBusy owner.
     with loop._tool_lock:
         frame.validate(loop)
         state = loop.context.analysis_state
@@ -1144,20 +1139,9 @@ def accept_rewrite(loop, frame, arguments, *, defer_commit=False):
                 and staged.requirement_revision == state.requirement_revision):
             staged.requirement_revision += 1
         frame.validate(loop)
-        old_requirements, old_revision, old_updated = state.answer_requirements, state.requirement_revision, state.updated_at
-        try:
-            if defer_commit:
-                state.answer_requirements = staged.answer_requirements
-                state.requirement_revision = staged.requirement_revision
-                loop._terminal_rewrite_staged = True
-            else:
-                with rollback_atomic_writes():
-                    state.answer_requirements = staged.answer_requirements
-                    state.requirement_revision = staged.requirement_revision
-                    state.save()
-        except BaseException:
-            state.answer_requirements, state.requirement_revision, state.updated_at = old_requirements, old_revision, old_updated
-            raise
+        state.answer_requirements = staged.answer_requirements
+        state.requirement_revision = staged.requirement_revision
+        loop._terminal_rewrite_staged = True
         loop.context.turn_requirement_ids = new_ids
         loop.context.requirement_revision = state.requirement_revision
         loop._prompt_cache_dirty = True
@@ -1250,15 +1234,6 @@ def _prepare_terminal_draft(loop, response):
     from .runtime import snapshot_for_turn
     frame = response.request_frame
     frame.validate(loop)
-    # Recheck every exact source that supplied this frame's expression operands.
-    # A completed read and an old value never bypass current source/method proof.
-    source_views = json.loads(frame.products_json).get('read_sources', [])
-    for source in source_views:
-        slots = json.loads(frame.view_json).get('answer_slots', {})
-        matches = [slot for slot, aid in slots.items() if aid == source['answer_id']]
-        if len(matches) != 1:
-            raise ContractError('stale_answer_source', '来源已不属于本次准确原答目录。')
-        frame.answer_baseline(loop, matches[0], with_products=True)
     loop._publication_rule_context = json.loads(frame.rules_json)
     calls = getattr(response, 'tool_calls', [])
     if not calls:
@@ -1378,7 +1353,7 @@ def _prepare_terminal_draft(loop, response):
                 'path': ['content', index] + exc.path, 'part_id': f'content:{index}'})
     if channel == 'rewrite_answer':
         _request_part_repair(loop, frame, raw, channel, original, local_diagnostics)
-        baseline, rewrite_products = accept_rewrite(loop, frame, raw, defer_commit=True)
+        baseline, rewrite_products = _stage_rewrite(loop, frame, raw)
         selected = {(p['kind'],p['ref']) for p in baseline['published_products']}
         for kind, rows in rewrite_products.items():
             visible[kind].extend(rows)
@@ -1393,7 +1368,10 @@ def _prepare_terminal_draft(loop, response):
             selected.add((row['kind'],row['ref']))
             selected.update((row['kind'], ref) for ref in row.get('members', ()))
     introduced = channel == 'rewrite_answer'
-    fresh_snapshot = snapshot_for_turn(loop, _save=not introduced)
+    source_views = frozen_products.get('read_sources', ())
+    if any(list(view.get('answer_slots', {}).values()).count(row['answer_id']) != 1 for row in source_views):
+        raise ContractError('stale_answer_source', '来源已不属于本次准确原答目录。')
+    fresh_snapshot = snapshot_for_turn(loop, _save=not introduced, verify_read_sources=source_views)
     snapshot = fresh_snapshot.as_dict()
     requirements = [r for r in snapshot['requirements'] if not r['withdrawn'] and not r.get('answer_constraint')]
     previous = json.loads(frame.bindings_json)
@@ -1409,8 +1387,10 @@ def _prepare_terminal_draft(loop, response):
                         if {'candidate', 'selected'} <= roles} for key in selected}
     if any(not owners for owners in selections.values()):
         raise ContractError('request_product_owner', '展示产品不属于本次原请求的有效来源与业务。')
-    owners = formal_product_owners(requirements, available, selected=selections, admissions=admissions)
-    frozen = json.loads(frame.products_json)
+    # Section membership is verified against this same admitted composition.
+    selected_owners = {key: [rid for rid in owners if 'declared' in admissions[key][rid]]
+                       for key, owners in selections.items()}
+    owners = formal_product_owners(requirements, available, selected=selected_owners, admissions=admissions)
     verified = set()
     def require_product(kind, ref):
         if (kind, ref) in verified:
@@ -1418,13 +1398,13 @@ def _prepare_terminal_draft(loop, response):
         if ref not in visible.get(kind, []):
             raise ContractError('request_product_view', '宿主必答产品与实际请求视图不一致。', path=[kind, ref])
         expected = (rewrite_products[kind][ref] if rewrite_products is not None and ref in rewrite_products[kind]
-                    else frozen.get(kind, {}).get(ref))
+                    else frozen_products.get(kind, {}).get(ref))
         if ref not in available[kind] or expected != available[kind][ref]:
             from .runtime import _archive_product_failure
             exc = ContractError('stale_terminal_product', '产品原件、版本、范围或证明在请求期间变化。')
             _archive_product_failure(loop, frame, loop._publication_runtime[1], encode(raw), exc, kind, ref,
                 expected, available[kind].get(ref), selection={'answer_id': baseline['answer_id'],
-                    'manifest': frozen.get('baseline_views', {}).get(baseline['answer_id'])} if baseline else None,
+                    'manifest': frozen_products.get('baseline_views', {}).get(baseline['answer_id'])} if baseline else None,
                 stage='terminal_product')
             raise exc
         verified.add((kind, ref))
@@ -1448,8 +1428,6 @@ def _prepare_terminal_draft(loop, response):
         raise ContractError('request_context_view', '实际投递的原请求回答范围与宿主冻结绑定不一致。')
     supported = ([] if view.get('model_view_issue') else [ref for ref in
         owner.get('context_claim_ids', owner['claim_ids']) if ref in visible['claim']])
-    if not set(supported).issubset(visible['claim']):
-        raise ContractError('request_context_view', '当前回答范围引用未投递的事实。')
     for ref in supported:
         require_product('claim', ref)
     ids = [owner['id']]
@@ -1464,6 +1442,8 @@ def _prepare_terminal_draft(loop, response):
                     and style.get('style') == raw['audience']):
                 ids.extend([requirement['id']] + style['source_requirement_ids'])
         ids = list(dict.fromkeys(ids))
+    from .review_contract import quantity_atoms, quantity_binding_context, unmeasured_knowledge_candidate
+    numeric_context = None
     issues = []
     preceding, following = [], []
     for index, item in enumerate(raw['content']):
@@ -1477,9 +1457,9 @@ def _prepare_terminal_draft(loop, response):
             rendered_text = compiled['text'] if compiled else item['text']
             if compiled and not set(compiled['claim_refs']).issubset(supported):
                 raise ContractError('unbound_text_claim', '行内引用不属于当前原问的已核证据。')
-            from .review_contract import quantity_atoms,quantity_binding_context,unmeasured_knowledge_candidate
-            numeric_context=quantity_binding_context(snapshot,requirements=requirements,
-                rule_context=getattr(loop, '_publication_rule_context', {}))
+            if numeric_context is None:
+                numeric_context = quantity_binding_context(snapshot, requirements=requirements,
+                    rule_context=loop._publication_rule_context)
             numeric_part={'part_id':f'content:{index}', 'kind':'text', 'purpose':item['purpose'],'text':rendered_text,
                  'requirement_ids':ids, 'claim_refs':refs,
                  'host_bindings':compiled['host_bindings'] if compiled else []}
@@ -1521,6 +1501,7 @@ def _prepare_terminal_draft(loop, response):
                                  'initial_issues': repair['issues'], 'recovery_failure': repair_failure}
                                 if repair is not None else {}),
                              'execution_progress': response.text}}),
-                         fresh_snapshot.digest, snapshot=fresh_snapshot, product_admissions=admissions)
+                         fresh_snapshot.digest, snapshot=fresh_snapshot, product_admissions=admissions,
+                         product_owners=owners)
     _request_part_repair(loop, frame, raw, channel, original, diagnostics, prepared=prepared)
     return prepared
