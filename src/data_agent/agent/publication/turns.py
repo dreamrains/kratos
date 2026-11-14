@@ -1366,8 +1366,9 @@ def _prepare_terminal_draft(loop, response):
     read = getattr(loop, '_publication_runtime', None)
     previous = json.loads(frame.bindings_json)
     fresh_snapshot = None
-    if (not introduced and not source_views and read and read.history.sha256 == frame.history_digest
-            and read.snapshot.as_dict()['requirements'] == previous and any(req.get('request_root') for req in previous)):
+    if (not introduced and read and read.history.sha256 == frame.history_digest
+            and read.snapshot.as_dict()['requirements'] == previous
+            and read.read_sources == list(source_views)):
         try:
             fresh_snapshot = recheck_publication(loop, read, read.history)
         except (ValueError, OSError, KeyError, TypeError):

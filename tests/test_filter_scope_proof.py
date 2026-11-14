@@ -716,7 +716,7 @@ def _real_dual_subject_baselines(engine, observations):
     """Real native child A, then another canonical owner B in the SAME business."""
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt
     from data_agent.agent.publication.native import resolve_native_products
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop, cfg = engine
     file = cfg.workspace_resolved / 'inbox' / 'product-view-original.csv'
     file.parent.mkdir(parents=True, exist_ok=True)

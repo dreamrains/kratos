@@ -241,7 +241,7 @@ def test_same_c14_short_source_reference_keeps_whole_response_and_permission_gua
     from tests.support.publication_runtime import prepare_original_request
     from tests.support.execution_authorization import FixedAuthorizationClient
     from data_agent.agent.execution_authorization import authorize_once
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
 
     class Author(FixedAuthorizationClient):
         def chat(self, *args, **kwargs):

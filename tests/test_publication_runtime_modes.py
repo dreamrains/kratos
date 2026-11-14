@@ -22,9 +22,9 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
     import pandas as pd
     import plotly.graph_objects as go
     from tests.support.publication_runtime import record_execution_targets
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     monkeypatch.setattr(go.Figure, "to_image", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("offline static unavailable")))
     loop, _ = engine
     material = json.loads(Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m03_delivery_collection"]
@@ -87,8 +87,8 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
 
 @pytest.mark.parametrize("scope", ["current", "other_dataset", "wrong_window"])
 def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, scope):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     import pandas as pd
     loop, _ = engine
     bounds={"datasets":["orders"],"metrics":["amount"]}
@@ -131,8 +131,8 @@ def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, s
 
 @pytest.mark.parametrize("purpose", ["knowledge", "interpretation", "limitation", "conditional_action"])
 def test_pure_consultation_can_deliver_professional_roles_without_data_execution(engine, purpose):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     loop, _ = engine
     request(loop, "请说明如何设计促销分析方案及其限制", kind="knowledge")
     snap = snapshot_for_turn(loop); req = snap.as_dict()["requirements"][0]
@@ -159,8 +159,8 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
     import pandas as pd
     from data_agent.agent.confirmation.runtime import build_action_registry, build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     from data_agent.session.history import load_canonical_history
     from tests.test_scoped_workspace import _stage3c0b_task
     from data_agent.session.task_manager import task_manager
@@ -239,7 +239,8 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     from pathlib import Path
     from io import StringIO
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.turns import ensure_request_root
     from tests.support.publication_runtime import native_tool_receipt
@@ -485,7 +486,8 @@ def test_original_six_reuse_operations_pass_actual_request_registration(engine):
 @pytest.mark.parametrize("fault",["none","missing","conflict","unknown","tampered"])
 def test_python_business_parameters_bind_before_execution_without_method_authority(engine,fault):
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine
@@ -521,7 +523,8 @@ def test_python_business_parameters_bind_before_execution_without_method_authori
 @pytest.mark.parametrize("charts", [False, True])
 def test_complete_six_source_declared_products_fit_model_view_without_repeated_step_ids(engine, charts):
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures
-    from data_agent.agent.publication.runtime import snapshot_for_turn, model_publication_context
+    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.contracts import encode
     loop, cfg = engine
@@ -715,7 +718,7 @@ def test_s1_formal_computation_without_predispatch_plan_is_rejected(engine,tool,
 
 def test_s1_exploration_receipt_cannot_be_claimed_by_a_later_plan(engine):
     from tests.test_trusted_publication_native_families import _s1_register
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     request(loop,"先了解数据结构")
     receipt,_=execute(loop,"describe_dataset",{"name":"orders"})
@@ -729,7 +732,7 @@ def test_s1_exploration_receipt_cannot_be_claimed_by_a_later_plan(engine):
 
 def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
     from data_agent.agent.intent import TurnIntent
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.plan_inputs import declare_original_requirements
     loop,_=engine
     content="计算7日收入，并解释p值"
@@ -954,7 +957,7 @@ def test_s1_explicit_replacement_freezes_only_current_or_verified_loaded_source(
 @pytest.mark.parametrize("explicit_name",[False,True])
 def test_s1_pending_replacement_uses_actual_load_output_even_with_default_name(engine,tmp_path,explicit_name):
     from data_agent.agent.intent import TurnIntent
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.plan_inputs import declare_original_requirements
     from tests.support.publication_runtime import native_tool_receipt
     from tests.support.execution_authorization import authorize_existing_request
@@ -1032,7 +1035,9 @@ def test_normal_app_unique_goal_continue_retains_plan_and_fact_identity(engine):
 @pytest.mark.parametrize("policy",["exclude","keep"])
 def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves_proof(engine,mode,policy):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,cfg=engine
     observed=[.55,.42,.31,.24,.18,.13,.10,0]
@@ -1094,7 +1099,7 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
 @pytest.mark.parametrize("fault",["wrong_policy","receipt_policy"])
 def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault,monkeypatch):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
     from data_agent.tools.registry import registry
     from tests.test_r3_comparison_host_claims import _tamper

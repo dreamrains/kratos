@@ -33,7 +33,7 @@ def test_published_product_refs_collects_accepted_rows():
 
 
 def test_seed_prior_delivery_carries_only_fresh_valid_optionals():
-    from data_agent.agent.publication.runtime import seed_prior_delivery
+    from tests.support.publication_runtime import seed_prior_delivery
     fresh_ids = {'claim': {'c_need', 'c_opt'}, 'artifact': set(), 'effect': {'e_ok'}}
     seeded = seed_prior_delivery(_requirements(), _answer(), fresh_ids)
     prior = seeded[0]['prior_delivery']
@@ -43,14 +43,14 @@ def test_seed_prior_delivery_carries_only_fresh_valid_optionals():
 
 
 def test_seed_skips_requirements_whose_direct_refs_are_not_carried():
-    from data_agent.agent.publication.runtime import seed_prior_delivery
+    from tests.support.publication_runtime import seed_prior_delivery
     fresh_ids = {'claim': {'c_opt'}, 'artifact': set(), 'effect': set()}  # c_need invalidated
     seeded = seed_prior_delivery(_requirements(), _answer(), fresh_ids)
     assert 'prior_delivery' not in seeded[0]
 
 
 def test_seed_leaves_secondary_requirements_alone():
-    from data_agent.agent.publication.runtime import seed_prior_delivery
+    from tests.support.publication_runtime import seed_prior_delivery
     requirements = _requirements() + [{
         'id': 'r2', 'text': '旧问。', 'source_turn': 't0', 'claim_ids': [],
         'open_purposes': [], 'artifact_ids': [], 'gap': None, 'withdrawn': False,

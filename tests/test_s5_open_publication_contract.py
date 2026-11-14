@@ -137,7 +137,7 @@ def test_audit_channel_never_repairs_or_falls_back(fault):
 
 def test_diag10_purpose_and_scope_rejection_are_still_explicit():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     answer=json.loads((FIXTURE/'answer-two.json').read_text('utf-8'))
     host=HostSnapshot(encode(answer['source_snapshot']))  # Historical scope replay, no fresh proof grant.
     active=host.as_dict()['requirements']
@@ -172,7 +172,7 @@ def test_explicit_presentation_reuse_inherits_only_original_verified_execution_c
 @pytest.mark.parametrize('fault',[None,'no_relation','scope','version','withdrawn'])
 def test_current_native_product_context_requires_explicit_unchanged_original_target(engine,fault):
     from tests.test_s5_typed_terminal import _computed
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.requirements import bind_requirements
     loop,_=engine
     _computed(loop)

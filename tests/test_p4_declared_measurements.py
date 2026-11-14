@@ -41,7 +41,7 @@ def test_explicit_canonical_scale_resolves_original_owner_without_extra_reply(en
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.agent.confirmation.models import ConfirmationRequest
     from data_agent.agent.publication.requirements import resolve_confirmation
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history
     loop, cfg, rid = declared_input(engine, declaration, scale=scale)
     loaded = ConfirmationStore(cfg.sessions_resolved, loop.session_id).read_only()
@@ -81,8 +81,8 @@ def test_explicit_canonical_scale_resolves_original_owner_without_extra_reply(en
 ])
 def test_presentation_negation_quote_conflict_and_other_scope_never_grant_scale(engine, declaration, column):
     from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_pipeline import accept_all
     loop, cfg, rid = declared_input(engine, declaration, column=column)
@@ -149,7 +149,7 @@ def test_declaration_read_rechecks_actual_source_and_exact_canonical_text(engine
         **record.resolution_params['measurement_mapping'])
     assert candidate is None
     receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == rid)
-    assert _confirmed_curve_scale(loop.session_id, receipt) is None
+    assert _confirmed_curve_scale(loop.context, receipt) is None
     assert all(p.read_bytes() == raw for p, raw in before.items())
 
 

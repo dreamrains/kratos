@@ -326,7 +326,7 @@ def test_approved_scope_does_not_authorize_unproved_additional_required_question
 
 def test_durable_scope_reaches_real_host_snapshot_and_rejects_duplicate_need_identity(engine):
     from data_agent.agent.publication.requirements import validate_confirmed_necessary_scope
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_,frame,_,signal=scope_request(engine)
     active=loop._suspend_for_confirmation_request(signal,turn_id='scope_snapshot',frame=frame)
     record=answer(loop,active,'confirm_scope')

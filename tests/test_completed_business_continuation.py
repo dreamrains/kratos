@@ -200,7 +200,7 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     assert inherited['answer_ref'] == reference and inherited['source_snapshot_digest'] == old['snapshot_digest']
     assert inherited['business_requirement_id'] == owner and inherited['outcome'] == old_outcome
     assert inherited['support'] and inherited['products']
-    from data_agent.agent.publication.contracts import public_inherited_answer
+    from tests.support.publication_runtime import public_inherited_answer
     original_inherited = deepcopy(inherited)
     public = public_inherited_answer(inherited)
     assert inherited == original_inherited and set(public) == {'answer_id','reply_id','content_sha256',
@@ -262,7 +262,8 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
     from hashlib import sha256
     from data_agent.agent import loop as loop_module
     import pandas as pd
-    from data_agent.agent.publication.runtime import read_answer, snapshot_for_turn
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.context import get_current_context, use_agent_context
     from data_agent.session.workspace import persisted_receipt_identity_matches
     from data_agent.web.agent_manager import AgentManager
@@ -592,7 +593,8 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
 
 
 def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(engine, monkeypatch):
-    from data_agent.agent.publication.runtime import snapshot_for_turn, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import continuation_requirement_identity
     from tests.test_necessary_scope import answer as select_scope
     from tests.test_necessary_scope_replacement import change_scope

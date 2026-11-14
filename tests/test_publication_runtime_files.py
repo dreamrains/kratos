@@ -86,7 +86,7 @@ def test_quality_no_record_diagnostics_in_forbidden_scope(engine,phase):
 
 @pytest.mark.parametrize("kind", ["table","measurement"])
 def test_quality_declared_product_kind_does_not_guess_from_result_shape(engine,kind):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;scope={"datasets":["orders"],"parameters":{"quality_output":"issues"}}
     if kind=="measurement":scope["quantity"]="count"
     request(loop,"交付质量问题清单",[{"kind":kind,"scope":scope}])
@@ -349,7 +349,7 @@ def test_type_advice_no_samples_in_forbidden_scope(engine,phase):
 
 @pytest.mark.parametrize("kind", ["table","measurement"])
 def test_type_advice_formal_kind_is_table(engine,kind):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;scope={"datasets":["orders"],"parameters":{"type_advice_output":"suggestions"}}
     if kind=="measurement":scope["quantity"]="count"
     request(loop,"交付类型建议",[{"kind":kind,"scope":scope}])
@@ -570,7 +570,7 @@ def test_normal_app_interpret_upload_plan_sse_save_refresh_export(engine,case):
 
 @pytest.mark.parametrize("kind",["table","measurement"])
 def test_interpret_formal_product_kind_and_exact_output(engine,kind):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;scope={"datasets":["orders"],"parameters":{"interpret_output":"columns_classified"}}
     if kind=="measurement":scope["quantity"]="count"
     request(loop,"交付列角色候选",[{"kind":kind,"scope":scope}]);execute(loop,"interpret_dataset",{"name":"orders"})
@@ -833,7 +833,9 @@ def _file_spec(tool="read_file", **args):
 
 @pytest.mark.parametrize("case",["text","empty","crlf","page","catalog","empty_catalog"])
 def test_file_delivery_formal_scope(engine,case):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True)
     raw={"text":b"alpha\nbeta\n","empty":b"","crlf":"甲\r\n乙\r丙".encode(),"page":b"alpha\nbeta\n"}.get(case,b"alpha")
@@ -923,7 +925,8 @@ def test_file_delivery_required_scope_rejects_ambiguous_or_borrowed_identity(fau
 
 @pytest.mark.parametrize("fault",["path","offset","limit","sha"])
 def test_file_delivery_cannot_close_different_requested_range(engine,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);(root/"read.txt").write_text("alpha\nbeta",encoding="utf-8");(root/"other.txt").write_text("alpha\nbeta",encoding="utf-8")
     spec=_file_spec(limit=1)
     p=spec["scope"]["parameters"]
@@ -935,7 +938,8 @@ def test_file_delivery_cannot_close_different_requested_range(engine,fault):
 
 @pytest.mark.parametrize("tool",["read_file","list_files"])
 def test_file_delivery_commit_rechecks_actual_source_after_render(engine,tool):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);source=root/"read.txt";source.write_text("alpha",encoding="utf-8")
     args={"path":"read.txt"} if tool=="read_file" else {"pattern":"*.txt"}
     request(loop,"交付文件范围",_file_spec(tool,**args));execute(loop,tool,args)
@@ -958,7 +962,8 @@ def test_file_delivery_catalogue_exact_snapshot_rejects_tamper(engine,fault):
 
 
 def test_file_delivery_catalogue_retains_original_enumeration_time_without_ledger_feedback(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);(root/"read.txt").write_text("alpha",encoding="utf-8")
     # '**/*' includes tool_outputs; persisting this receipt must not mutate its own captured catalogue.
     request(loop,"列出此时全部文件",_file_spec("list_files",pattern="**/*"));rid,result=execute(loop,"list_files",{"pattern":"**/*"})
@@ -972,7 +977,8 @@ def test_file_delivery_catalogue_retains_original_enumeration_time_without_ledge
 
 def test_file_delivery_list_files_discloses_inaccessible_entries_as_partial(engine,monkeypatch):
     from data_agent.tools import file_ops
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);(root/"blocked.txt").write_text("alpha",encoding="utf-8")
     original=file_ops._file_entry
     def blocked(ref):
@@ -1190,7 +1196,8 @@ def test_file_catalogue_noop_autosave_preserves_captured_sources(engine, tmp_pat
     from data_agent.session import history
     from data_agent.knowledge.evidence import EvidenceStore
     from data_agent.knowledge.sqlite_store import KnowledgeDatabase, _KnowledgeConnection
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
 
     loop, cfg = engine
     root = cfg.project_resolved

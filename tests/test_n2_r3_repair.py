@@ -16,7 +16,8 @@ from tests.test_n2_request_delivery import RemainingReview
 
 @pytest.mark.parametrize('grade', [None, 'exploratory', 'result_bound'])
 def test_same_grade_owner_controls_catalogue_selection_fallback_and_closed_completion(grade):
-    from data_agent.agent.publication.deliveries import catalogue, candidate_products, formal_product_owners, product_admissions
+    from data_agent.agent.publication.deliveries import catalogue, formal_product_owners, product_admissions
+    from tests.support.publication_runtime import candidate_products
     from data_agent.agent.publication.presentation_scope import mechanical_settlements
     target={'tool':'create_chart','dataset':'source','parameters':{},'receipt_id':'original',
             'data_identities':{'source':{'version_id':'same'}}}
@@ -230,7 +231,8 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(eng
 
 def test_sealed_r3_same_roots_readonly_projection_keeps_legal_members_without_old_completion(engine,monkeypatch):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import read_answer,snapshot_for_turn,answer_baselines
+    from data_agent.agent.publication.runtime import read_answer, answer_baselines
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.continuation_view import completed_requirement_ids
     from tests.test_shared_contract_normal_chains import _app
     _,cfg=engine

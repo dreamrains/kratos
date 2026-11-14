@@ -271,8 +271,6 @@ def validate_analysis_plan_contract(
     revision = plan.get("requirement_revision")
     if type(revision) is not int or revision < 0 or (requirement_revision is not None and revision != requirement_revision):
         return _error("requirement_revision", "The plan must bind the exact current requirement revision.", fault_scope='turn', recoverability='stop')
-    if "scope_resolutions" in plan and answer_requirements is None:
-        return _error("scope_resolution", "Scope resolution needs current canonical requirements.")
     normalized = deepcopy(plan)
     normalized.setdefault("created_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     normalized["review_status"] = "reviewed"
@@ -469,15 +467,6 @@ def validate_analysis_plan_contract(
         from data_agent.agent.publication.requirements import ORIGIN, _source
         from data_agent.agent.publication.contracts import ContractError
         staged = deepcopy(answer_requirements)
-        if "scope_resolutions" in plan:
-            from data_agent.agent.publication.requirements import resolve_scope_proposals
-            try:
-                if any(row.get("requirement_id") not in {delivery["requirement_id"] for delivery in declarations.values()}
-                       for row in plan["scope_resolutions"]):
-                    raise ContractError("scope_resolution", "范围修复必须属于本计划显式交付的原需求。")
-                resolve_scope_proposals(staged, plan["scope_resolutions"], canonical_history, revision)
-            except (ContractError, KeyError, TypeError, ValueError) as exc:
-                return _error(getattr(exc, "code", "scope_resolution"), str(exc))
         active = {r.get("id"): r for r in staged if r.get("lifecycle_status") == "active" and r.get("origin") == ORIGIN}
         grouped: dict[str, list[dict[str, Any]]] = {}
         for delivery in declarations.values():

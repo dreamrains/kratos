@@ -11,7 +11,8 @@ from tests.test_slice3_method_integrity import _p1_original_call,_joint_http_ans
 @pytest.mark.parametrize('route',['direct','registry','executor'])
 @pytest.mark.parametrize('case',['same','mixed','missing'])
 def test_ac25_current_raw_unit_column_never_grants_verified_currency(engine,tmp_path,route,case):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine;units={'same':['CNY','CNY'],'mixed':['CNY','USD'],'missing':['CNY',None]}[case]
     frame=pd.DataFrame(dict(amount=[10.,20.],currency=units))
     content='保留sales原记录的amount合计和currency原值，不能把声明币种当作已核源单位。'
@@ -50,7 +51,8 @@ def test_ac25_normal_mixed_currency_formal_total_requires_original_unit_binding(
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['same','mixed','missing'])
 def test_ac25_bound_source_units_across_real_interfaces(engine,tmp_path,route,case):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency={'same':['CNY','CNY'],'mixed':['CNY','USD'],'missing':['CNY',None]}[case]));loop.context.workspace.add('sales',frame)
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]
     request(loop,'amount源单位来自currency，混币或缺失币种只保留金额缺口及独立行数。',specs)
@@ -66,7 +68,8 @@ def test_ac25_bound_source_units_across_real_interfaces(engine,tmp_path,route,ca
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['same','mixed','missing','outside_window','unrelated_change','version_change','permission_change','missing_column'])
 def test_ac25_actual_comparison_source_unit_scope_and_original_identity(engine,tmp_path,route,case):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     loop,cfg=engine;units=['CNY','USD'] if case=='mixed' else ['CNY',None] if case=='missing' else ['CNY','CNY']
     frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=units))
@@ -124,7 +127,8 @@ def test_ac25_bound_units_normal_original_save_refresh_and_export(engine,tmp_pat
 
 @pytest.mark.parametrize('change',['source_version','scope_rebind'])
 def test_ac25_unit_authority_is_rechecked_before_commit(engine,tmp_path,change):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'],other_unit=['USD','USD']));loop.context.workspace.add('sales',frame)
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))]
     request(loop,'amount原单位明确绑定currency；声明不能在计算后换成other_unit。',specs)
@@ -138,7 +142,8 @@ def test_ac25_unit_authority_is_rechecked_before_commit(engine,tmp_path,change):
 
 @pytest.mark.parametrize('label',['proportion','percent','hypothesis_status'])
 def test_ac25_source_unit_label_cannot_invoke_renderer_protocol_or_rescale(engine,label):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine;loop.context.workspace.add('sales',pd.DataFrame(dict(amount=[10.,20.],currency=[label,label])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
     request(loop,'源单位标签只原样保留，不授予比例缩放或假设状态协议。',spec)
@@ -178,7 +183,8 @@ def _ac25_register_same_deliveries(loop,route,marker):
 @pytest.mark.parametrize('change',['same','unrelated','source_changed'])
 def test_ac25_original_unit_delivery_survives_same_scope_plan_replacement(engine,tmp_path,route,change):
     from pathlib import Path
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.support.publication_runtime import update_requirements
     from data_agent.session.history import save_session,load_canonical_history
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));
@@ -256,7 +262,8 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
 @pytest.mark.parametrize('fault',['missing','changed','rehashed','unregistered','wrong_step','rebind','new_goal'])
 def test_ac25_old_plan_reuse_requires_original_registration_scope_and_goal(engine,tmp_path,route,fault):
     import hashlib
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_slice3_method_integrity import _joint_trust_original
     loop,cfg=engine;_joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'],other_currency=['USD','USD'])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
@@ -312,7 +319,8 @@ def _ac25_unit_plan(loop,route,names,deliveries,marker):
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(engine,tmp_path,route):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     from tests.test_slice3_method_integrity import _joint_trust_original
     loop,cfg=engine;_joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
@@ -337,7 +345,8 @@ def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(eng
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['same_field','different_field','second_mixed'])
 def test_ac25_multisource_units_preserve_each_original_delivery(engine,tmp_path,route,case):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_slice3_method_integrity import _joint_trust_original
     loop,cfg=engine;col='currency' if case=='same_field' else 'unit_b'
     _joint_trust_original(loop,'sales_a',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
@@ -470,7 +479,8 @@ def _ac25_assert_window_proofs(answer,receipts,mixed=False):
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['same_field','different_field','second_mixed'])
 def test_ac25_compare_multisource_windows_replan_keeps_exact_original_proofs(engine,tmp_path,route,case):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_slice3_method_integrity import _joint_trust_original
     loop,cfg=engine;names,frames,args,specs=_ac25_window_inputs(case)
     for n,f in zip(names,frames):_joint_trust_original(loop,n,f)
@@ -528,7 +538,8 @@ def test_ac25_normal_compare_multisource_window_proofs_survive_original_replan(e
 @pytest.mark.parametrize('case',['child_bound','ancestor_bound','composite','lookalike'])
 def test_ac25_real_derived_lineage_and_composite_unit_scope_do_not_borrow_parent_authority(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.tools.registry import registry
     loop,cfg=engine;raw=tmp_path/'source.csv';raw.write_text('amount,currency\n10,CNY\n20,CNY\n',encoding='utf-8');loaded=load_data(str(raw),name='sales');assert 'Error:' not in loaded
     parent=loop.context.workspace.get_data_identity('sales');assert parent['source_origins']
@@ -661,7 +672,8 @@ def test_ac25_topn_current_contract_requires_owned_originals_and_never_inherits_
 def test_ac25_real_arbitrary_transform_and_multi_parent_scope_keep_unit_gap(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.artifact_refs import verified_child_contract_producer
     loop,cfg=engine
     for name,frame in [('left',pd.DataFrame(dict(key=[1,2],amount=[10.,20.],currency=['CNY','CNY']))),('right',pd.DataFrame(dict(key=[1,2],amount_other=[2.,4.],currency_other=['USD','USD'])))]:
@@ -797,7 +809,8 @@ def test_ac25_remaining_actual_transform_current_child_contract_and_own_unit_sco
     from data_agent.tools.data_io import load_data
     from data_agent.agent.artifact_refs import hydrate_refs,verified_child_contract_producer
     from data_agent.agent.publication.native import resolve_operation_effect
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;names,frames,args,metric,unit=_ac25_remaining_transform_input(case)
     for name,frame in zip(names,frames):
         path=tmp_path/(name+'.csv');frame.to_csv(path,index=False);assert 'Error:' not in load_data(str(path),name)
@@ -893,7 +906,8 @@ def test_ac25_multi_parent_current_contract_rechecks_all_originals(engine,tmp_pa
 @pytest.mark.parametrize('case',['group','formula','parent','composite'])
 def test_ac25_actual_merged_comparison_cannot_borrow_simple_or_parent_unit_proof(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     frames=[pd.DataFrame(dict(key=[1,2],day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY'],segment=['A','A'],orders=[1.,1.])),pd.DataFrame(dict(key=[1,2],cost=[2.,4.],cost_currency=['USD','USD']))]
     for name,frame in zip(['sales','costs'],frames):
@@ -919,7 +933,8 @@ def test_ac25_actual_merged_comparison_cannot_borrow_simple_or_parent_unit_proof
 @pytest.mark.parametrize('case',['same','mixed','missing','outside_window'])
 def test_ac25_grouped_original_sum_and_current_single_source_unit_applicability(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-01','2026-09-02','2026-09-02'],segment=['A','B','A','B'],amount=[10.,100.,20.,200.],currency=['CNY','USD' if case=='mixed' else 'CNY','CNY','USD' if case=='mixed' else 'CNY']));
     if case=='missing':frame.loc[1,'currency']=None
     if case=='outside_window':frame=pd.concat([frame,pd.DataFrame(dict(day=['2026-09-03'],segment=['A'],amount=[999.],currency=['USD']))],ignore_index=True)
@@ -943,7 +958,8 @@ def test_ac25_normal_grouped_single_currency_original_table_save_cold_exact_expo
 @pytest.mark.parametrize('case',['same','separate_units','second_mixed'])
 def test_ac25_actual_multi_metric_whole_table_keeps_each_original_unit_and_independent_amount(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY'],cost=[2.,4.],cost_currency=['CNY','CNY'] if case=='same' else ['USD','USD'] if case=='separate_units' else ['USD','CNY']));path=tmp_path/'multi.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');a='2026-09-01~2026-09-01';b='2026-09-02~2026-09-02';params=dict(source_unit_columns={'amount':'currency','cost':'cost_currency'},comparison_date_col='day',comparison_dimensions=[],comparison_formulas={},comparison_output='comparison',period_a=a,period_b=b);specs=[dict(kind='table',scope=dict(datasets=['sales'],metrics=['amount','cost'],parameters=params)),dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))];request(loop,'交付两个指定窗口amount与cost的完整原表，逐指标源单位分别来自currency和cost_currency，不能给整表套单一币种；同时独立交付amount合计及行数，相关单位失败不得抹掉独立结果。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'multi_units_'+case);_p1_original_call(loop,route,'describe_dataset',dict(name='sales'));rid,raw,_=_p1_original_call(loop,route,'compare_periods',dict(name='sales',date_col='day',metrics='amount,cost',period_a=a,period_b=b));expected={'amount':dict(period_a=10.,period_b=20.,diff=10.),'cost':dict(period_a=2.,period_b=4.,diff=2.)};assert {m:r['exact_aggregates'] for m,r in raw['metrics'].items()}==expected
     snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None;target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['value']==2 and c['target'].get('statistic')=='rows' for c in claims);assert any(c['value']==30 and c['unit']=='CNY' and c['target'].get('metric')=='amount' for c in claims)
     tables=[c for c in claims if c['basis_refs'][0]['receipt_id']==rid and c['basis_refs'][0]['result_path']==['metrics']]
@@ -963,7 +979,8 @@ def test_ac25_normal_multi_metric_original_table_and_separate_units_save_cold_ex
 @pytest.mark.parametrize('case',['same_unit','different_units','zero_denominator'])
 def test_ac25_actual_formula_cannot_borrow_output_source_label_for_operand_unit_algebra(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY'],cost=[0.,4.] if case=='zero_denominator' else [2.,4.],cost_currency=['USD','USD'] if case=='different_units' else ['CNY','CNY']));path=tmp_path/'formula.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');a='2026-09-01~2026-09-01';b='2026-09-02~2026-09-02';formula={'amount_per_cost':dict(operator='ratio_of_sums',numerator='amount',denominator='cost')};params=dict(source_unit_columns={'amount_per_cost':'currency'},comparison_date_col='day',comparison_dimensions=[],comparison_formulas=formula,comparison_output='comparison',period_a=a,period_b=b);specs=[dict(kind='table',scope=dict(datasets=['sales'],metrics=['amount_per_cost'],parameters=params)),dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))];request(loop,'只核原两窗口amount合计除以cost合计，不允许从输出别名或一个currency列推定分子分母单位；未知单位关系保留缺口，独立amount与行数继续。',specs);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];_ac25_unit_plan(loop,route,['sales'],[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']],'formula_old_label_'+case);_p1_original_call(loop,route,'describe_dataset',dict(name='sales'));rid,raw,_=_p1_original_call(loop,route,'compare_periods',dict(name='sales',date_col='day',metrics='amount_per_cost',metric_formulas=formula,period_a=a,period_b=b));exact=raw['metrics']['amount_per_cost']['exact_aggregates'];assert exact==dict(period_a=None if case=='zero_denominator' else 5.,period_b=5.,diff=None if case=='zero_denominator' else 0.)
     snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));answer=loop._accepted_answer;assert error is None and answer['requirement_outcomes'][-1]['status']!='answered';target=next(q for q in answer['source_snapshot']['requirements'] if q['id']==goal);claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in target['claim_ids']];assert any(c['value']==30 and c['unit']=='CNY' for c in claims) and any(c['value']==2 and c['target'].get('statistic')=='rows' for c in claims);assert not any(c['basis_refs'][0]['receipt_id']==rid and c.get('target',{}).get('source_unit_proof') for c in claims)
     (tmp_path/'formula-original-unit-applicability.json').write_text(json.dumps(dict(case=case,route=route,original=raw,answer=answer,Provider=0,boundary='Actual ratio numeric contract unchanged;output label mapping is not a two-operand unit contract'),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -973,7 +990,8 @@ def test_ac25_actual_formula_cannot_borrow_output_source_label_for_operand_unit_
 @pytest.mark.parametrize('case',['same','different','missing','zero','current_child','parent','composite','wrong_formula'])
 def test_ac25_explicit_original_ratio_operand_units_keep_exact_numeric_and_scope(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;child=case in {'current_child','parent','composite'}
     frame=pd.DataFrame(dict(key=[1,2],day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY'],cost=[0.,4.] if case=='zero' else [2.,4.],cost_currency=['USD','USD'] if case=='different' else ['CNY',None] if case=='missing' else ['CNY','CNY']))
     path=tmp_path/'operand.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');name='sales'
@@ -1038,7 +1056,8 @@ def test_ac25_normal_explicit_ratio_and_multimetric_table_original_quote_save_co
 @pytest.mark.parametrize('case',['same','mixed'])
 def test_ac25_other_actual_producers_keep_unit_scope_unassessed_without_borrowing(engine,tmp_path,route,tool,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],segment=['A','A'],amount=[10.,20.],currency=['CNY','USD' if case=='mixed' else 'CNY']));path=tmp_path/'other.csv';frame.to_csv(path,index=False);load_data(str(path),'sales')
     params=dict(source_unit_columns={'amount':'currency'});kind='table';quantity=None
     if tool=='distribution_analysis':args=dict(name='sales',columns='amount')
@@ -1074,7 +1093,8 @@ def test_ac25_other_actual_producers_keep_unit_scope_unassessed_without_borrowin
 @pytest.mark.parametrize('case',['same','mixed','missing','outside','excluded_dimension','mean','whole_table','wrong_window'])
 def test_ac25_original_decomposition_sum_difference_same_unit_positive_capability(engine,tmp_path,route,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],segment=['A','A'],amount=[10.,20.],currency=['CNY','USD' if case=='mixed' else None if case=='missing' else 'CNY']))
     if case in {'outside','excluded_dimension'}:frame=pd.concat([frame,pd.DataFrame(dict(day=['2026-09-03' if case=='outside' else '2026-09-02'],segment=['A' if case=='outside' else None],amount=[999.],currency=['USD']))],ignore_index=True)
     aggregation='mean' if case=='mean' else 'sum';path=tmp_path/'original.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');a='2026-09-01~2026-09-01';b='2026-09-02~2026-09-02';params=dict(source_unit_columns={'amount':'currency'},decomposition_dimension='segment',decomposition_aggregation=aggregation,decomposition_date_col='day',decomposition_output='total_change',period_a=a,period_b=b)
@@ -1105,7 +1125,8 @@ def test_ac25_normal_original_sum_difference_unit_saved_cold_exact_export(engine
 @pytest.mark.parametrize('tool',['distribution_analysis','analyze_time_series'])
 def test_original_distribution_mean_and_time_statistics_positive_source_unit(engine,tmp_path,route,tool):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','CNY']));path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');params=dict(source_unit_columns={'amount':'currency'})
     if tool=='distribution_analysis':kind='measurement';scope=dict(datasets=['sales'],metrics=['amount'],quantity='mean',parameters=params);args=dict(name='sales',columns='amount')
     else:kind='table';params.update(time_series_date_col='day',time_series_value_col='amount',time_series_output='statistics');scope=dict(datasets=['sales'],metrics=['amount'],parameters=params);args=dict(name='sales',date_col='day',value_col='amount')
@@ -1123,7 +1144,8 @@ def test_original_distribution_mean_and_time_statistics_positive_source_unit(eng
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_distribution_bound_original_scalar_statistics_do_not_label_count_or_inference(engine,tmp_path,route):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine;frame=pd.DataFrame(dict(amount=[10.,20.,30.,40.],currency=['CNY']*4));path=tmp_path/'distribution.csv';frame.to_csv(path,index=False);load_data(str(path),'sales')
     expected={'mean':25.,'std':(125.)**.5,'min':10.,'25%':17.5,'50%':25.,'75%':32.5,'max':40.}
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity=q,parameters=dict(source_unit_columns={'amount':'currency'}))) for q in expected]
@@ -1141,7 +1163,8 @@ def test_distribution_bound_original_scalar_statistics_do_not_label_count_or_inf
 @pytest.mark.parametrize('case',['mixed','missing','excluded','other_output'])
 def test_original_distribution_time_unit_failures_keep_independent_rows_and_original_range(engine,tmp_path,route,tool,case):
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.source_units import source_unit_observation
     loop,_=engine;frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=['CNY','USD' if case=='mixed' else None if case=='missing' else 'CNY']))
     if case=='excluded':frame=pd.concat([frame,pd.DataFrame(dict(day=['bad' if tool=='analyze_time_series' else '2026-09-03'],amount=[999. if tool=='analyze_time_series' else float('inf')],currency=['USD']))],ignore_index=True)

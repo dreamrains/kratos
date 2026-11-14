@@ -5,10 +5,9 @@ import pytest
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
 from tests.test_answer_content_coverage import _change
-from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
-from data_agent.agent.publication.service import PublicationService
-
-
+from tests.support.publication_runtime import snapshot_for_turn
+from tests.support.publication_runtime import publish, commit
+from tests.support.publication_runtime import PublicationService
 def _accepted(loop):
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})

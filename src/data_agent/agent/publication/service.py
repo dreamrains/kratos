@@ -5,7 +5,7 @@ application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
 from .audit import review_parts, source_gap_products, AGGREGATE_KINDS, AUDIT_REQUEST_SCHEMA
-from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, parse_draft, text_unit_spans
+from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, text_unit_spans
 from .deliveries import chart_publication_gap, formal_product_owners, product_admissions
 from .renderer import Renderer, STATUS_LABELS
 
@@ -56,18 +56,12 @@ class PublicationService:
 
         return review_parts(scoped_request(request), self.auditor)
 
-    def publish(self, raw_draft):
-        prepared = raw_draft if isinstance(raw_draft, PreparedDraft) else None
-        if prepared:
-            if prepared.snapshot_digest != self.snapshot.digest:
-                raise ContractError('stale_terminal_products', '终稿与当前发布快照不同。')
-            raw_draft = prepared.encoded
-        try:
-            raw_digest = digest(raw_draft if isinstance(raw_draft,str) else "")
-        except UnicodeEncodeError:
-            # Preserve a deterministic rejected-input identity without passing
-            # invalid Unicode into the body or the audit transport.
-            raw_digest = digest(ascii(raw_draft))
+    def publish(self, draft):
+        if not isinstance(draft, PreparedDraft) or draft.snapshot_digest != self.snapshot.digest:
+            raise ContractError('stale_terminal_products', '终稿与当前发布快照不同。')
+        return self._compose(draft.as_dict(), digest(draft.encoded), draft.product_admissions, draft.product_owners)
+
+    def _compose(self, draft, raw_digest, admissions, pinned):
         if self._answer_cache is not None and self._answer_cache[0] == raw_digest:
             return self._answer_cache[1]
         host = self.snapshot.as_dict()
@@ -77,7 +71,6 @@ class PublicationService:
         artifacts = {a["id"]:a for a in host["artifacts"]}
         effects = {e["id"]:e for e in host.get("effects",[])}
         available_products = {'claim': claims, 'artifact': artifacts, 'effect': effects}
-        admissions = prepared.product_admissions if prepared else None
         if admissions is None:
             admissions = product_admissions(requirements.values(), available_products)
         # Actual empirical context, independent of needs_analysis/input routing.
@@ -106,11 +99,6 @@ class PublicationService:
         issues, nodes, open_parts = [], [], []
         if self.model_view_issue:
             issues.append({"code":self.model_view_issue["code"],"reason":self.model_view_issue["reason"],"part_id":None})
-        try:
-            draft = prepared.as_dict() if prepared else parse_draft(raw_draft,self.snapshot.digest)
-        except ContractError as exc:
-            draft = {"sections":[]}
-            issues.append({"code":exc.code,"reason":str(exc),"part_id":None})
         issues.extend(draft.get("issues", []))
         # Expand only authored ranges before freezing audit slots and coverage.
         expanded=sum(len(p.get('text_units',[None])) if isinstance(p,dict) else 1
@@ -120,19 +108,6 @@ class PublicationService:
         for si,section in enumerate(draft['sections']):
             parts=[]
             for pi,part in enumerate(section['parts']):
-                if part.get('kind') == 'text' and 'runs' in part:
-                    try:
-                        from .answer_references import build_reference_catalog, compile_runs
-                        compiled = compile_runs(part['runs'], build_reference_catalog(
-                            [claims[ref] for ref in part.get('claim_refs', []) if ref in claims],
-                            requirements=[requirements[rid] for rid in section['requirement_ids'] if rid in requirements],
-                            rule_context=self.rule_context))
-                        part = {key: value for key, value in part.items() if key != 'runs'}
-                        part.update(text=compiled['text'], host_bindings=compiled['host_bindings'],
-                                    inline_claim_refs=compiled['selected_claim_refs'])
-                    except ContractError as exc:
-                        parts.append({'kind': 'invalid', 'code': exc.code, 'reason': str(exc)})
-                        continue
                 if part.get('kind')=='text' and 'text_units' in part:
                     try:spans=text_unit_spans(part['text'],part['text_units'])
                     except ContractError as exc:
@@ -242,7 +217,6 @@ class PublicationService:
                 open_parts.append(node)
         if len(open_parts) > 256:
             raise ContractError('parts_size', '当前开放文字与旧适用文字仍须遵守原256节点上限。')
-        pinned = prepared.product_owners if prepared else None
         selections = {}
         for node in nodes:
             if pinned is None and node['kind'] in available_products and 'error' not in node:
@@ -342,7 +316,7 @@ class PublicationService:
                 carried = readback_products.get(rid, {}).get('claim', [])
                 row['claim_refs'] = list(dict.fromkeys(row['claim_refs'] + [ref for ref in context if ref not in deferred] + carried))
         request_parts = list(requests.values())
-        if prepared:
+        if 'submission_trace' in draft:
             for part in request_parts:
                 failed = [{key: deepcopy(issue[key]) for key in ('code', 'reason', 'path', 'part_id') if key in issue}
                     for issue in draft.get('issues', ())
@@ -788,7 +762,7 @@ class PublicationService:
                    "review_context":{"schema":AUDIT_REQUEST_SCHEMA,"rule_context":deepcopy(self.rule_context)}}
         from .live_review import PROTOCOL
         payload['review_context']['wire_protocol'] = PROTOCOL
-        if prepared: payload['submission_trace'] = draft['submission_trace']
+        if 'submission_trace' in draft: payload['submission_trace'] = draft['submission_trace']
         answer = AcceptedAnswer.create(payload)
         self._answer_cache = (raw_digest,answer)
         return answer

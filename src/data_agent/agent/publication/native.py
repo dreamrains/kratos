@@ -957,16 +957,45 @@ def resolve_native_products(*,session_id,receipt_id,result_paths=()):
     return _native_products(*load_receipt_result(session_id=session_id, receipt_id=receipt_id), result_paths=result_paths)
 
 
-def _native_products(context, receipt, result, binding, *, result_paths=()):
-    session_id, receipt_id = context.session_id, receipt['id']
+def native_dependencies(context, receipt, result, binding, *, check_filter=True):
+    """Live inputs outside the original result, receipt and execution plan."""
+    from data_agent.agent.artifact_refs import verified_filter_scope_producer
+    from .products import _input_binding
+    from .source_units import source_unit_binding
+
+    tool, args = receipt['tool_name'], receipt['arguments']
+    state = context.analysis_state
+    return (source_unit_binding(state, receipt, live=True),
+            _input_binding(context, receipt),
+            _confirmed_curve_scale(context, receipt) if tool == 'curve_fitting' else None,
+            _confirmed_aggregate_inputs(context, receipt, result, binding) if tool == 'transform_data' else (),
+            verified_filter_scope_producer(context, args['name'], receipt) if check_filter and tool == 'describe_dataset' else (False, None))
+
+
+_DIAGNOSTIC_REASONS = {
+    'preview_data': '预览原值、顺序或请求/返回/源表范围与实际来源不一致。',
+    'interpret_dataset': '解释候选、依据、日期范围或实际跨表来源与绑定数据不一致。',
+    'suggest_column_types': '类型建议、置信度或样本范围与当前实际来源不一致。',
+    'detect_data_quality': '质量诊断、有效/排除范围或IQR边界与实际来源不一致。',
+    'quick_profile': '基础诊断、列范围或方法边界与当前实际数据不一致。',
+    'assess_readiness': '基础诊断、列范围或方法边界与当前实际数据不一致。',
+}
+_PREVIEW_LABELS = {'data': '源表当前顺序前行预览', 'observation': '预览范围：请求、实际返回及源表总行数',
+                   'rows': '预览实际返回行数', 'columns': '预览源列', 'shape': '预览源表形状'}
+
+
+def _native_products(context, receipt, result, binding, *, result_paths=(), dependencies=None):
+    session_id, receipt_id, tool = context.session_id, receipt['id'], receipt['tool_name']
     if receipt["tool_name"] in DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
     binding=dict(binding,session_id=session_id)
     if not isinstance(result,dict): raise ContractError("native_shape", "原生结果不是结构化对象。")
+    if dependencies is None:
+        dependencies = native_dependencies(context, receipt, result, binding)
+    _, _, scale_binding, aggregate_inputs, (filtered, filter_proof) = dependencies
     # Reject a mismatched execution dataset before accepting any field.
     _claim(receipt,binding,["dataset"],None,"范围")
     if receipt["tool_name"]=="transform_data":
         _validate_transform_result(receipt,result,binding)
-        if result["operation"]=="resample":_resample_effect_details(context,receipt["arguments"],result)
     if receipt["tool_name"]=="what_if_simulation":
         if result.get("mode")=="optimize":_validate_allocation_result(receipt,result)
         elif result.get("mode") in {"sensitivity","sensitivity_reverse"}:_validate_sensitivity_result(receipt,result)
@@ -997,42 +1026,39 @@ def _native_products(context, receipt, result, binding, *, result_paths=()):
         facts[-1]["scope"].update(population="当前会话绑定的全局目录及文件摘要",grain="Skills目录元数据")
         facts[-1]["limitations"]=["安装/启用为全局状态；加载状态只属于当前会话。", "按宿主现有发现规则注册的目录元数据，不核验Skills正文所述数据结论或授予执行权限。"]
     elif receipt["tool_name"] == "list_data":
-        actual = context.workspace._publication_catalog_result(binding["catalog_binding"])["result"]
-        if actual is None or encode(result) != encode(actual):
-            raise ContractError("result_contract_mismatch", "目录的完整字段、记录数、可见父源或变换历史与原回执来源不一致。")
         for key, label in (("datasets", "当前授权范围完整数据集目录"), ("transform_history", "当前可见对象间完整变换历史")):
             add([key], result[key], label)
             facts[-1]["scope"].update(population="当前回执授权可见对象集合",grain="目录元数据")
             facts[-1]["limitations"] = ["仅当前回执绑定的授权可见范围；空集合不表示不可见范围为空，也不包含原始记录值。"]
-    elif receipt["tool_name"] == "preview_data":
-        actual=context.workspace._publication_diagnostic_result("preview_data",receipt["arguments"])
-        if actual is None or encode(result)!=encode(actual):
-            raise ContractError("result_contract_mismatch","预览原值、顺序或请求/返回/源表范围与实际来源不一致。")
-        for key,label in (("data","源表当前顺序前行预览"),("observation","预览范围：请求、实际返回及源表总行数"),("rows","预览实际返回行数"),("columns","预览源列"),("shape","预览源表形状")):
-            add([key],result[key],label)
-            facts[-1]["target"]["deliverable"]=key in {"data","observation"}
-            facts[-1]["limitations"]=["仅源表当前顺序前行预览；不表示全表交付、随机样本或总体推断。"]
-    elif receipt["tool_name"] == "interpret_dataset":
-        actual=context.workspace._publication_diagnostic_result("interpret_dataset",dict(receipt["arguments"],_bound_reads=list(binding["data_identities"])))
-        if actual is None or encode(result)!=encode(actual):
-            raise ContractError("result_contract_mismatch","解释候选、依据、日期范围或实际跨表来源与绑定数据不一致。")
-        for key in RESULT_FIELDS["interpret_dataset"]:
-            add([key],result[key],"数据解释候选与观测："+key)
-            facts[-1]["limitations"]=list(result["limitations"])
-    elif receipt["tool_name"] == "suggest_column_types":
-        actual=context.workspace._publication_diagnostic_result("suggest_column_types",receipt["arguments"])
-        if actual is None or encode(result)!=encode(actual):
-            raise ContractError("result_contract_mismatch","类型建议、置信度或样本范围与当前实际来源不一致。")
-        for key,label in (("suggestions","类型转换建议"),("observation","类型建议的原表与样本范围")):
-            add([key],result[key],label)
-            facts[-1]["limitations"]=list(result["limitations"])
-    elif receipt["tool_name"] == "detect_data_quality":
-        actual=context.workspace._publication_diagnostic_result("detect_data_quality",receipt["arguments"])
-        if actual is None or encode(result)!=encode(actual):
-            raise ContractError("result_contract_mismatch","质量诊断、有效/排除范围或IQR边界与实际来源不一致。")
-        for key in ("issues","total_issues","column_diagnostics","observation","rows"):
-            add([key],result[key],"基础质量诊断："+key,"条" if key=="rows" else "项" if key=="total_issues" else None)
-            facts[-1]["limitations"]=list(result["limitations"])
+    elif tool in _DIAGNOSTIC_REASONS:
+        args = receipt['arguments']
+        if tool == 'interpret_dataset':
+            args = dict(args, _bound_reads=list(binding['data_identities']))
+        actual = context.workspace._publication_diagnostic_result(tool, args)
+        if actual is None or (actual != result if tool in {'quick_profile', 'assess_readiness'} else encode(actual) != encode(result)):
+            raise ContractError('result_contract_mismatch', _DIAGNOSTIC_REASONS[tool])
+        if tool == 'preview_data':
+            labels = _PREVIEW_LABELS
+        elif tool == 'suggest_column_types':
+            labels = {'suggestions': '类型转换建议', 'observation': '类型建议的原表与样本范围'}
+        elif tool == 'detect_data_quality':
+            labels = {key: '基础质量诊断：' + key for key in ('issues', 'total_issues', 'column_diagnostics', 'observation', 'rows')}
+        else:
+            prefix = '数据解释候选与观测：' if tool == 'interpret_dataset' else '列级基础诊断：'
+            labels = {key: prefix + key for key in RESULT_FIELDS[tool]}
+        for key, label in labels.items():
+            if tool in {'quick_profile', 'assess_readiness'} and key not in result:
+                continue
+            unit = {'rows': '条', 'total_issues': '项'}.get(key) if tool == 'detect_data_quality' else None
+            add([key], result[key], label, unit)
+            claim = facts[-1]
+            if tool == 'preview_data':
+                claim['target']['deliverable'] = key in {'data', 'observation'}
+                claim['limitations'] = ['仅源表当前顺序前行预览；不表示全表交付、随机样本或总体推断。']
+            elif tool in {'quick_profile', 'assess_readiness'}:
+                claim['limitations'].extend(result['limitations'])
+            else:
+                claim['limitations'] = list(result['limitations'])
     elif receipt["tool_name"] == "describe_dataset":
         from data_agent.tools.data_understand import describe_selection
         selection = describe_selection(receipt['arguments'],
@@ -1066,13 +1092,6 @@ def _native_products(context, receipt, result, binding, *, result_paths=()):
         for fact in facts:
             fact['limitations'] = list(result.get('limitations', fact['limitations']))
             fact['scope']['time_scope'] = encode(result['observation_window']) if result.get('observation_window') else ''
-    elif receipt["tool_name"] in {"quick_profile","assess_readiness"}:
-        actual=context.workspace._publication_diagnostic_result(receipt["tool_name"],receipt["arguments"])
-        if actual is None or actual!=result:raise ContractError("result_contract_mismatch","基础诊断、列范围或方法边界与当前实际数据不一致。")
-        for key in RESULT_FIELDS[receipt["tool_name"]]:
-            if key in result:
-                add([key],result[key],"列级基础诊断："+key)
-                facts[-1]["limitations"].extend(result["limitations"])
     elif receipt["tool_name"] == "compare_periods":
         from data_agent.tools.eda import _comparison_metric_arguments
         _,declared_formulas=_comparison_metric_arguments(receipt['arguments'])
@@ -1436,7 +1455,7 @@ def _native_products(context, receipt, result, binding, *, result_paths=()):
                 if claim["basis_refs"][0]["result_path"] in (["measurement_records"],["resample_audit"]):
                     claim["limitations"].append("空日期桶或全缺失 sum 为未知；真实观测零保留为零。")
                     if "completion_gap" in details:claim["target"]["completion_gap"]=deepcopy(details["completion_gap"])
-        facts.extend(_confirmed_aggregate_claims(session_id,receipt,result,binding))
+        facts.extend(_confirmed_aggregate_claims(receipt,binding,result,aggregate_inputs))
     if receipt["tool_name"]=="curve_fitting":
         args=receipt["arguments"]
         if args.get("compare_weights"):
@@ -1447,7 +1466,6 @@ def _native_products(context, receipt, result, binding, *, result_paths=()):
             raise ContractError("result_contract_mismatch", "未请求敏感性比较，原件不能自报独立比较值。")
         if args.get("compare_weights") and result["sensitivity"]["max_absolute_difference"] is not None:
             add(["sensitivity","max_absolute_difference"],result["sensitivity"]["max_absolute_difference"],"最大绝对口径敏感性差")
-        scale_binding=_confirmed_curve_scale(session_id,receipt)
         unit=scale_binding["unit"] if scale_binding else None
         declared=args.get("value_scale","unknown")
         if declared!="unknown" and unit and unit!={"fraction":"proportion","percentage_points":"percent"}.get(declared):
@@ -1510,24 +1528,22 @@ def _native_products(context, receipt, result, binding, *, result_paths=()):
         claim['limitations']=source_limitations(binding,claim['limitations'])
     from .source_units import apply_source_units
     facts, unit_gaps = apply_source_units(context,receipt,result,facts)
-    if receipt['tool_name'] == 'describe_dataset':
-        from data_agent.agent.artifact_refs import verified_filter_scope_producer
+    if filtered:
         child = receipt['arguments']['name']
-        filtered, proof = verified_filter_scope_producer(context, child, receipt)
-        if filtered:
-            # A filtered child's own full-table statistics remain valid. Its
-            # ancestry alone cannot fulfill the unbounded original parent.
-            identity = binding['data_identities'][child]
-            producer = next((r for r in context.analysis_state.tool_receipts
-                             if proof and r.get('id') == proof['producer_receipt_id']), None)
-            for claim in facts:
-                claim['target']['subject_data_identities'] = {child: deepcopy(identity)}
-                if proof and claim.get('derivation', {}).get('operator') != 'inclusive_calendar_days':
-                    claim['target']['source_scope'] = deepcopy(proof)
-                    claim['basis_refs'].append({'receipt_id': producer['id'], 'session_id': session_id,
-                        'tool_name': 'transform_data', 'result_sha256': proof['producer_result_sha256'],
-                        'data_identities': deepcopy(producer['data_identities']),
-                        'result_path': ['parameters', 'condition']})
+        proof = filter_proof
+        # A filtered child's own full-table statistics remain valid. Its
+        # ancestry alone cannot fulfill the unbounded original parent.
+        identity = binding['data_identities'][child]
+        producer = next((r for r in context.analysis_state.tool_receipts
+                         if proof and r.get('id') == proof['producer_receipt_id']), None)
+        for claim in facts:
+            claim['target']['subject_data_identities'] = {child: deepcopy(identity)}
+            if proof and claim.get('derivation', {}).get('operator') != 'inclusive_calendar_days':
+                claim['target']['source_scope'] = deepcopy(proof)
+                claim['basis_refs'].append({'receipt_id': producer['id'], 'session_id': session_id,
+                    'tool_name': 'transform_data', 'result_sha256': proof['producer_result_sha256'],
+                    'data_identities': deepcopy(producer['data_identities']),
+                    'result_path': ['parameters', 'condition']})
     return facts, unit_gaps
 
 
@@ -2221,40 +2237,59 @@ def _minimal_business_product(claim,receipt,result):
     return {"kind":kind,"metrics":metrics,"quantity":quantity,"parameters":parameters} if kind else {"kind":None}
 
 
-def _confirmed_curve_scale(session_id,receipt):
-    """A real, current business choice may scale matching original points only."""
-    from data_agent.agent.context import get_current_context
-    from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.session.history import load_canonical_history
-    from .requirements import resolve_confirmation
-    ctx=get_current_context()
-    if ctx is None or ctx.session_id!=session_id:return None
-    loaded=ConfirmationStore(__import__("data_agent.config",fromlist=["get_config"]).get_config().sessions_resolved,session_id).read_only()
-    if loaded.integrity_status!="ok": return None
-    units=[];bindings=[]
-    args=receipt["arguments"]
-    for record in loaded.records.values():
-        mapping=record.resolution_params.get("measurement_mapping",{})
-        if not mapping or mapping.get("dataset")!=args.get("name") or mapping.get("column")!=args.get("y_col") or mapping.get("x_column", "")!=args.get("x_col", ""):
-            continue
-        candidate=ctx.workspace._publication_measurement_candidate(session_id=session_id,turn_id=record.turn_id,canonical_history=load_canonical_history(session_id),**mapping)
-        if candidate is None: continue
-        try:
-            from data_agent.agent.confirmation.models import ConfirmationRequest
-            selected=resolve_confirmation(ConfirmationRequest.from_candidate(candidate))
-            if selected["response"] in {"fraction","percentage_points"}:
-                units.append("proportion" if selected["response"]=="fraction" else "percent")
-                bindings.append(selected)
-        except (ValueError,KeyError,TypeError): pass
+def _confirmed_curve_scale(context, receipt):
+    """A current original measurement choice owns the source scale."""
     from data_agent.agent.confirmation.declared_measurements import receipt_declaration
-    declaration=receipt_declaration(ctx,receipt)
-    if declaration and units and any(unit != {'fraction':'proportion','percentage_points':'percent'}[declaration['response']] for unit in units):
-        raise ContractError('unit_scope_conflict','规范原问的源尺度声明与现有有效计量选择冲突。')
-    if not units or len(set(units))!=1:return None
-    return {'unit':units[0],'receipt_id':receipt['id'],
-        'data_identities':deepcopy(receipt['data_identities']),
-        'mapping':{k:args.get(k,'') for k in ('name','x_col','y_col','series_columns')},
-        'confirmations':bindings}
+    from .requirements import resolve_confirmation
+
+    args = receipt['arguments']
+    choices = []
+    for mapping, candidate, records in _measurement_candidates(context, lambda mapping: (
+            mapping.get('dataset') == args.get('name') and mapping.get('column') == args.get('y_col')
+            and mapping.get('x_column', '') == args.get('x_col', ''))):
+        try:
+            choice = resolve_confirmation(candidate, records=records)
+            if choice['response'] in {'fraction', 'percentage_points'}:
+                choices.append(choice)
+        except (ValueError, KeyError, TypeError):
+            continue
+    units = {choice['response'] for choice in choices}
+    declaration = receipt_declaration(context, receipt)
+    if declaration and units - {declaration['response']}:
+        raise ContractError('unit_scope_conflict', '规范原问的源尺度声明与现有有效计量选择冲突。')
+    if len(units) != 1:
+        return None
+    unit = 'proportion' if 'fraction' in units else 'percent'
+    return {'unit': unit, 'receipt_id': receipt['id'], 'data_identities': deepcopy(receipt['data_identities']),
+            'mapping': {k: args.get(k, '') for k in ('name', 'x_col', 'y_col', 'series_columns')},
+            'confirmations': choices}
+
+
+def _measurement_candidates(context, matches):
+    """Resolve current candidate bindings against one read of the original records."""
+    from data_agent.agent.confirmation.models import ConfirmationRequest
+    from data_agent.agent.confirmation.store import ConfirmationStore
+    from data_agent.config import get_config
+    from data_agent.session.history import load_canonical_history
+
+    session_id = context.session_id
+    records = ConfirmationStore(get_config().sessions_resolved, session_id).read_only()
+    if records.integrity_status != 'ok':
+        return
+    history = None
+    for record in records.records.values():
+        mapping = record.resolution_params.get('measurement_mapping', {})
+        if not mapping or not matches(mapping):
+            continue
+        try:
+            if history is None:
+                history = load_canonical_history(session_id)
+            candidate = context.workspace._publication_measurement_candidate(
+                session_id=session_id, turn_id=record.turn_id, canonical_history=history, **mapping)
+            if candidate is not None:
+                yield mapping, ConfirmationRequest.from_candidate(candidate), records
+        except (ValueError, OSError, KeyError, TypeError, OverflowError):
+            continue
 
 
 def _hypothesis_execution_context(context, hypothesis_set, measured):
@@ -2707,44 +2742,64 @@ def _preserved_column_proof(session_id, receipt, binding, dataset, columns):
     return proofs
 
 
-def _confirmed_aggregate_claims(session_id,receipt,result,binding):
-    """User-confirmed names/formulas over exact original grouped sums."""
-    from decimal import Decimal
-    from data_agent.agent.context import get_current_context
-    from data_agent.agent.confirmation.models import ConfirmationRequest
-    from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.session.history import load_canonical_history
-    from data_agent.config import get_config
-    from .requirements import resolve_confirmation
+def _confirmed_aggregate_inputs(context, receipt, result, binding):
+    """Read the exact applicable choices, grouped operands and original lineage."""
     import json
-    args=receipt["arguments"]
-    if args.get("operation")!="group_aggregate" or result.get("operation")!="group_aggregate" or result.get("source_dataset")!=args.get("name"):
-        return []
-    loaded=ConfirmationStore(get_config().sessions_resolved,session_id).read_only()
-    if loaded.integrity_status!="ok": return []
-    ctx=get_current_context();facts=[]
-    for record in loaded.records.values():
-        mapping=record.resolution_params.get("measurement_mapping",{})
-        if not mapping.get("dataset") or mapping.get("x_column"): continue
+    from data_agent.tools.data_transform import _transform_parameters
+    from .requirements import resolve_confirmation
+
+    args = receipt['arguments']
+    if (args.get('operation') != 'group_aggregate' or not isinstance(result, dict)
+            or result.get('operation') != 'group_aggregate' or result.get('source_dataset') != args.get('name')
+            or not isinstance(result.get('measurement_records'), list) or not result['measurement_records']):
+        return ()
+    session_id = context.session_id
+    ops = _transform_parameters(args).get('agg', {})
+    choices = []
+    for mapping, candidate, records in _measurement_candidates(
+            context, lambda mapping: mapping.get('dataset') and not mapping.get('x_column')):
         try:
-            candidate=ctx.workspace._publication_measurement_candidate(session_id=session_id,turn_id=record.turn_id,canonical_history=load_canonical_history(session_id),**mapping)
-            if candidate is None: continue
-            choice=resolve_confirmation(ConfirmationRequest.from_candidate(candidate))
-            from data_agent.tools.data_transform import _transform_parameters
-            params=_transform_parameters(args);ops=params.get("agg",{})
-            rows=result.get("measurement_records")
-            if not isinstance(rows,list) or not rows: continue
-            if not mapping.get("cost_scopes"):
-                if mapping["dataset"]!=args.get("name"): continue
-                column=mapping["column"]
-                if choice["response"]!="raw" or "sum" not in (ops.get(column) if isinstance(ops.get(column),list) else [ops.get(column)]): continue
-                groups=params.get("group_by",[])
-                if isinstance(groups,str): groups=[groups]
-                key=column+"_sum" if isinstance(ops[column],list) else column
-                values,proofs=[],[]
-                for i,row in enumerate(rows):
+            choice = resolve_confirmation(candidate, records=records)
+            formula = None
+            lineage = []
+            if mapping.get('cost_scopes'):
+                if choice['response'] == 'unconfirmed':
+                    continue
+                formula = json.loads(choice['response'])
+                columns = [formula['effect_column'], *formula['cost_columns']]
+                lineage = _preserved_column_proof(session_id, receipt, binding, mapping['dataset'], columns)
+            else:
+                if mapping['dataset'] != args.get('name') or choice['response'] != 'raw':
+                    continue
+                columns = [mapping['column']]
+            if any('sum' not in (ops[col] if isinstance(ops[col], list) else [ops[col]]) for col in columns):
+                continue
+            keys = [col + '_sum' if isinstance(ops[col], list) else col for col in columns]
+            choices.append((mapping, choice, formula, columns, keys, lineage))
+        except (ValueError, OSError, KeyError, TypeError, OverflowError):
+            continue
+    return tuple(choices)
+
+
+def _confirmed_aggregate_claims(receipt, binding, result, inputs):
+    """Project names and formulas over the exact original grouped sums."""
+    from decimal import Decimal
+    from data_agent.tools.data_transform import _transform_parameters
+
+    facts = []
+    for mapping, choice, formula, columns, keys, lineage in inputs:
+        try:
+            rows = result['measurement_records']
+            if formula is None:
+                column, = columns
+                key, = keys
+                groups = _transform_parameters(receipt['arguments']).get('group_by', [])
+                if isinstance(groups, str):
+                    groups = [groups]
+                values, proofs = [], []
+                for i, row in enumerate(rows):
                     _number(row[key])
-                    values.append({**{group:row[group] for group in groups},column:row[key]})
+                    values.append({**{group:row[group] for group in groups}, column:row[key]})
                     proofs.extend(_claim(receipt,binding,["measurement_records",i,key],row[key],"原聚合值")["basis_refs"])
                 claim=_claim(receipt,binding,["measurement_records",0,key],values,mapping["exact_span"],
                     limitations=["用户仅确认该业务名称对应原列；单位未知；原分组SUM不授予因果或增量解释"],
@@ -2754,15 +2809,9 @@ def _confirmed_aggregate_claims(session_id,receipt,result,binding):
                 claim["target"].update(metric=mapping["exact_span"],statistic="business_sum",source_message_ref=mapping["source_message_ref"])
                 facts.append(claim)
                 continue
-            if choice["response"]=="unconfirmed": continue
-            formula=json.loads(choice["response"])
-            columns=[formula["effect_column"],*formula["cost_columns"]]
-            lineage=_preserved_column_proof(session_id,receipt,binding,mapping["dataset"],columns)
-            if any("sum" not in (ops.get(col) if isinstance(ops.get(col),list) else [ops.get(col)]) for col in columns): continue
             totals={col:Decimal(0) for col in columns};proofs=[];paths=[]
             for i,row in enumerate(rows):
-                for col in columns:
-                    key=col+"_sum" if isinstance(ops[col],list) else col
+                for col,key in zip(columns,keys):
                     value=row[key];_number(value)
                     path=["measurement_records",i,key];paths.append(path)
                     totals[col]+=Decimal(str(value))
@@ -2773,6 +2822,6 @@ def _confirmed_aggregate_claims(session_id,receipt,result,binding):
             claim["id"]="c_"+digest(encode([receipt["id"],paths,mapping["source_message_ref"],choice]))[7:31]
             claim["target"].update(metric=mapping["exact_span"],statistic="accounting_net",source_message_ref=mapping["source_message_ref"])
             facts.append(claim)
-        except (ValueError,OSError,KeyError,TypeError,OverflowError):
-            continue # Missing/changed choices do not suppress independent original facts.
+        except (ValueError, OSError, KeyError, TypeError, OverflowError):
+            continue
     return facts

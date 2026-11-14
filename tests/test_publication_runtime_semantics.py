@@ -454,7 +454,8 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
 @pytest.mark.parametrize("fault",["none","unread_source","changed_dependency","tampered_receipt"])
 def test_multi_input_python_field_uses_all_actual_dependencies_and_cannot_claim_unread_source(engine,fault):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     loop.context.workspace.add("costs",pd.DataFrame({"cost":[10,20]}))
     loop.context.workspace.add("unread",pd.DataFrame({"amount":[999]}))
@@ -482,7 +483,8 @@ def test_multi_input_python_field_uses_all_actual_dependencies_and_cannot_claim_
 @pytest.mark.parametrize("fault",["none","missing_source","changed_source","foreign_claim"])
 def test_one_multisource_requirement_needs_every_current_source_and_retains_partial_facts(engine,fault):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     datasets=["orders","second","third"]
     for name,value in [("second",2),("third",3)]: loop.context.workspace.add(name,pd.DataFrame({"amount":[value]}))
@@ -517,7 +519,8 @@ def test_multisource_selector_rejects_invalid_source_lists_atomically(engine,dat
 
 
 def test_actual_compaction_restores_public_reply_export_without_expanding_model_history(engine, monkeypatch):
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.compact import CompactState, compact_history
     from data_agent.session.history import save_session, load_canonical_history, load_session, branch_session
     from data_agent.session.public_messages import public_messages, assistant_replies
@@ -1207,7 +1210,8 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
 
 @pytest.mark.parametrize("new_target",[False,True])
 def test_knowledge_with_registered_data_example_uses_audit_but_cannot_acquire_new_target(engine,new_target):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,current_request_uses_data
+    from data_agent.agent.publication.runtime import current_request_uses_data
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import record_execution_targets
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.publication.contracts import ContractError
@@ -1234,7 +1238,7 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     from pathlib import Path
     import pandas as pd
     from tests.support.publication_runtime import update_requirements
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history, save_session
     trace=json.loads((Path(__file__).parent/"fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))
     loop,_=engine

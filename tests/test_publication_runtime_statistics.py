@@ -12,7 +12,8 @@ from tests.support.publication_runtime import AppClient, draft, intent_for_app, 
 @pytest.mark.parametrize("values,total",[([10]*12,120),([22400,0.051,0.01417],22400.06517),([9007199254740993,1],9007199254740994),([9000000000000000000,9000000000000000000],18000000000000000000),([None,None],None)])
 def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_missing_value_grant(engine,values,total):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine
     column=pd.Series(values,dtype="float64") if total is None else pd.Series(values)
     loop.context.workspace.add("orders",pd.DataFrame({"amount":column}))
@@ -32,7 +33,8 @@ def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_miss
 
 
 def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_distinct_public_gaps(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.support.publication_runtime import update_requirements
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.workbench_view import build_workbench_view
@@ -53,7 +55,7 @@ def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_disti
 @pytest.mark.parametrize("values,statistic,expected",[([0.051,0.01417],"min",0.01417),([0.051,0.01417],"mean",0.032585),([9007199254740993,9007199254740994],"min",9007199254740993)])
 def test_original_description_statistics_do_not_round_or_float_cast_observed_endpoints(engine,values,statistic,expected):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"amount":values}))
     request(loop,"该指标的原统计值",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': statistic}})
@@ -165,7 +167,7 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate,build_action_registry
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import update_requirements
     loop,cfg=engine
     loop.context.workspace.add("orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
@@ -212,7 +214,8 @@ def test_confirmation_record_change_before_commit_preserves_prior_history(engine
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.agent.confirmation.models import ConfirmationEvent,ConfirmationOption
     from data_agent.session.history import load_canonical_history
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine
     request(loop,"确认金额后计算记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     history=load_canonical_history(loop.session_id)
@@ -281,8 +284,9 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
 ])
 def test_existing_rehearsal_emits_only_current_draft_and_bounded_audit(engine,marker,tool,kind):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures
-    from data_agent.agent.publication.runtime import publication_prompt,publish,commit,read_answer
-    from data_agent.agent.publication.contracts import parse_draft
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import publication_prompt, publish, commit
+    from tests.support.publication_runtime import parse_draft
     from data_agent.session.history import load_session
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True)
@@ -329,7 +333,9 @@ def test_existing_rehearsal_emits_only_current_draft_and_bounded_audit(engine,ma
 @pytest.mark.parametrize("compressed",[False,True])
 def test_current_branch_inherits_chat_and_continues_with_independent_authority(engine,compressed):
     from data_agent.session.history import branch_session,load_session,load_canonical_history,list_branches,save_session
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,require_writable,read_answer
+    from data_agent.agent.publication.runtime import require_writable, read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.context import use_agent_context
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.publication.requirements import project_requirements
@@ -390,7 +396,9 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
 
 def test_branch_cannot_promote_tampered_parent_answer_or_legacy_runtime(engine):
     from data_agent.session.history import branch_session,load_session,save_session
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,require_writable
+    from data_agent.agent.publication.runtime import require_writable
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine
     request(loop,"计算父会话记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
@@ -442,7 +450,9 @@ def test_pure_consultation_blocks_unrequested_execution_before_registry(engine,m
 def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engine,case,loaded):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures,P4_REQUESTS
     from data_agent.session.history import load_session
-    from data_agent.agent.publication.runtime import read_answer,snapshot_for_turn,publish,commit
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine
     if not loaded:
         loop.context.workspace.remove("orders")
@@ -539,7 +549,9 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
 
 @pytest.mark.parametrize("path,expected",[( ["result_data","inclusive_days"],12),(["result_data","missing_days"],None),(["stdout"],None),(["dataset_reads",0],None)])
 def test_actual_python_selected_field_cannot_be_satisfied_by_container_or_metadata(engine,path,expected):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,_=engine
     request(loop,"订单日期天数",{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"value","parameters":{"python_output":path[-1] if len(path)>1 and isinstance(path[-1],str) else "unavailable-field"}}})
@@ -570,7 +582,8 @@ def test_selected_result_path_validation_is_atomic(engine,path):
 
 
 def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,_=engine
     request(loop,"计算金额",{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'value','parameters':{'python_output':'amount_sum'}}})
     execute(loop,"run_python",{"code":"result={'amount_sum':int(get_dataset('orders')['amount'].sum())}",'inputs':['orders'],'outputs':[{'key':'amount_sum','kind':'measurement'}]})
@@ -625,7 +638,9 @@ def test_inferred_trend_rehearsal_uses_current_hypothesis_plan_across_reload(eng
 def test_actual_data_export_binds_immutable_current_download_and_not_analysis(engine,fmt):
     from pathlib import Path
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
     loop,cfg=engine
@@ -651,7 +666,8 @@ def test_actual_data_export_binds_immutable_current_download_and_not_analysis(en
 
 @pytest.mark.parametrize("fault",["other_session","traversal","missing_dataset","tampered_download","changed_source"])
 def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine
     request(loop,"只导出当前表",{'kind': 'artifact', 'scope': {'datasets': ['orders']}})
     if fault in {"other_session","traversal","missing_dataset"}:

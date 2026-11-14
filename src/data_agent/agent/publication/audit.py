@@ -46,13 +46,6 @@ class AuditSubmission:
     arguments: str
 
 
-def coverage_slots(request):
-    """Fixed structural slots bound before dispatch, never guessed from a return."""
-    requests=[p for p in request['parts'] if p.get('kind')=='request']
-    return {('request' if len(requests)==1 else 'request_'+str(i)):p
-        for i,p in enumerate(requests)}
-
-
 def decision_slots(request):
     if '_review_decisions' in request:return request['_review_decisions']
     return {'part_'+str(i):p for i,p in enumerate(request['parts'])}

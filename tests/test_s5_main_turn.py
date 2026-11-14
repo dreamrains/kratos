@@ -190,7 +190,8 @@ def test_frame_rejects_wrong_owner_and_changes_before_acceptance(engine, fault):
 
 
 def test_v2_is_read_only_and_model_sha_cannot_replace_host_frame():
-    from data_agent.agent.publication.contracts import parse_draft, ContractError
+    from tests.support.publication_runtime import parse_draft
+    from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.publication.runtime import is_read_only_session
     assert is_read_only_session({'publication_schema': 'answer_bindings.v2', 'messages': []})
     assert not is_read_only_session({'publication_schema': CURRENT_ANSWER_SCHEMA, 'messages': []})

@@ -38,7 +38,7 @@ def test_actual_family_keeps_original_complete_measurements(engine,tool,args,key
 @pytest.mark.parametrize("fault",[None,"wrong_dataset","wrong_metric","wrong_window","wrong_method"])
 def test_typed_requirement_binding_never_guesses_from_repeated_numbers(engine,fault):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     loop.context.workspace.add("other",pd.DataFrame({"amount":[60,120]}))
     scope={"datasets":["orders"],"metrics":["amount"],"parameters":{"period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"}}
@@ -59,7 +59,8 @@ def test_typed_requirement_binding_never_guesses_from_repeated_numbers(engine,fa
 
 @pytest.mark.parametrize("rate,expected",[(.051,1142.4),(.01417,317.408)])
 def test_registered_python_product_uses_original_operands_and_model_cannot_replace_value(engine,rate,expected):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"users":[22400],"rate":[rate]}))
@@ -109,7 +110,9 @@ def test_grouped_integer_sum_does_not_overflow_original_result(engine):
     ("synthesize_time_series",{"datasets":"orders,other","date_col":"day","metrics":"orders:amount,other:amount"},["aligned_rows","coverage","source_identities"]),
 ])
 def test_remaining_actual_families_publish_original_results_and_current_sources(engine,tool,args,keys):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from data_agent.session.history import load_session
     loop,_=engine
@@ -208,8 +211,9 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     # VP-C05 / CP-AC11: a valid long window cannot fail because a host
     # requirement accidentally inherits the model's 128-reference limit.
     from tests.test_publication_synthesis import _curve_actual
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publication_prompt
+    from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_runtime import draft
     loop,_,rid,result=_curve_actual(engine,days=365,scenarios=False)
     from data_agent.agent.publication.turns import ensure_request_root
@@ -265,7 +269,7 @@ def _oversized_program_output_case(engine,tmp_path):
     # One canonical business root; actual native admission owns execution.
     import hashlib
     from data_agent.agent.publication.native import resolve_operation_effect
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_native_business_contracts import seed
     loop,cfg=engine;seed(loop)
     original='保留超大分组及最后必答组'
@@ -344,8 +348,8 @@ def _oversized_program_review(request,original,*,professional=False):
 
 def test_original_oversized_required_group_remains_complete_in_model_context(engine,tmp_path):
     # VP-E05 / CP-AC12 / decision50: full program output, not professional proof.
-    from data_agent.agent.publication.runtime import publication_prompt
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import publication_prompt
+    from tests.support.publication_runtime import PublicationService
     loop,original,root,rid,result,host,claim,effect=_oversized_program_output_case(engine,tmp_path)
     assert claim['value']['first']==180 and len(claim['value']['oversized_group'])==280
     assert claim['value']['last_required_group']=={'name':'final','amount':999}
@@ -385,7 +389,7 @@ def test_original_oversized_required_group_remains_complete_in_model_context(eng
 
 
 def test_original_python_output_cannot_satisfy_professional_result_review(engine,tmp_path):
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     loop,original,root,rid,result,host,claim,effect=_oversized_program_output_case(engine,tmp_path)
     audits=[]
     def overclaim(request):
@@ -404,8 +408,9 @@ def test_original_python_output_cannot_satisfy_professional_result_review(engine
 
 
 def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unassessed(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,model_publication_context
-    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine
     request(loop,'当前合计并解释',{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
@@ -495,7 +500,8 @@ def _s1_register(loop, content, specs, *, dependencies=False):
 
 @pytest.mark.parametrize("product",["mean","forecast"])
 def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,product):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
@@ -521,7 +527,8 @@ def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,produ
 
 def test_s1_factual_step_with_open_obligation_unlocks_real_dependent_calculation(engine):
     from data_agent.session.task_manager import task_manager
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine
     _s1_register(loop,"记录数、解释与amount均值",[
@@ -552,7 +559,7 @@ def test_s1_forecast_rejects_retired_algorithm_aliases(engine,method):
 def test_s1_real_append_keeps_prior_receipt_and_cannot_backfill_new_product(engine,monkeypatch,save_failure):
     from copy import deepcopy
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.task_manager import task_manager
@@ -593,7 +600,7 @@ def test_s1_real_append_keeps_prior_receipt_and_cannot_backfill_new_product(engi
 
 @pytest.mark.parametrize("fault",["parameter","internal_contract","post_dispatch"])
 def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engine,monkeypatch,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
     loop,_=engine
@@ -685,7 +692,9 @@ def test_correlation_all_public_methods_preserve_full_matrix_and_undefined_cells
 
 @pytest.mark.parametrize("method",["pearson","spearman","kendall"])
 def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_and_method(engine,method):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
@@ -716,7 +725,7 @@ def test_correlation_formal_plan_receipt_matrix_answer_and_reload_keep_metrics_a
 
 @pytest.mark.parametrize("fault",["method","metric","receipt_method","matrix_shape","coefficient_range"])
 def test_correlation_wrong_method_metric_or_original_contract_cannot_complete_goal(engine,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;loop.context.workspace.add("orders",_correlation_frame())
     scope={"datasets":["orders"],"metrics":["x","y"],"parameters":{"correlation_method":"spearman"}}
@@ -805,7 +814,9 @@ def test_did_rejects_inputs_that_do_not_represent_declared_binary_cells(engine,f
 
 @pytest.mark.parametrize("case",["complete","singletons","missing_cell"])
 def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;loop.context.workspace.add("orders",_did_frame(missing=(1,1) if case=="missing_cell" else None,singleton=case=="singletons"))
@@ -833,7 +844,7 @@ def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case)
 
 @pytest.mark.parametrize("fault",["effect","p_value","variance","assumptions","metric","missing_effect","singleton_interval"])
 def test_did_tampered_original_contract_never_authorizes_an_effect_or_inference(engine,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;loop.context.workspace.add("orders",_did_frame(missing=(1,1) if fault=="missing_effect" else None,singleton=fault=="singleton_interval"))
     scope={"datasets":["orders"],"metrics":["outcome"],"quantity":"value","parameters":{"causal_method":"did","causal_output":"effect"}}
@@ -961,7 +972,9 @@ def test_ab_each_public_method_has_independent_numeric_oracle_and_actual_method(
 
 @pytest.mark.parametrize("case",["independent","paired","one_pair","degenerate"])
 def test_ab_prebound_effect_and_inference_have_separate_business_deliveries(engine,case):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;loop.context.workspace.add("orders",_ab_frame(case))
@@ -988,7 +1001,7 @@ def test_ab_prebound_effect_and_inference_have_separate_business_deliveries(engi
 
 @pytest.mark.parametrize("fault",["metric","method","difference","p_value","degenerate_p","wrong_goal_method","wrong_goal_metric"])
 def test_ab_wrong_business_binding_or_original_contract_cannot_close_delivery(engine,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;loop.context.workspace.add("orders",_ab_frame("degenerate" if fault=="degenerate_p" else "independent"))
     scope={"datasets":["orders"],"metrics":["cost" if fault=="wrong_goal_metric" else "amount"],"quantity":"difference","parameters":{"ab_method":"mannwhitneyu" if fault=="wrong_goal_method" else "ttest","ab_output":"difference"}}
@@ -1141,7 +1154,9 @@ def test_shap_auto_requires_unique_current_model_and_explicit_kind_chooses_exact
 
 @pytest.mark.parametrize("tool,method",[("classification","rf"),("regression_analysis","linear"),("shap_analysis","rf")])
 def test_ml_formal_plan_actual_method_product_and_persisted_answer(engine,tool,method):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;loop.context.workspace.add("orders",_ml_frame(tool!="regression_analysis"))
@@ -1165,7 +1180,7 @@ def test_ml_formal_plan_actual_method_product_and_persisted_answer(engine,tool,m
 
 @pytest.mark.parametrize("fault",["method","metric","metrics","predictions","cv","positive_class"])
 def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,fault,tmp_path,monkeypatch):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
     from copy import deepcopy
@@ -1222,7 +1237,7 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
 
 @pytest.mark.parametrize("fault",["identity","model_key","kind","labels","aggregation","overall","observations"])
 def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(engine,fault,tmp_path,monkeypatch):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
     from copy import deepcopy
@@ -1414,7 +1429,8 @@ def _operation_spec(tool,args,datasets=()):
     ("write_file",{"path":"note.txt","content":"中文效果"}),
 ])
 def test_operation_effect_closes_original_target_without_data_fact_claim(engine,tool,args):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
     loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
@@ -1440,7 +1456,7 @@ def test_operation_effect_closes_original_target_without_data_fact_claim(engine,
 
 @pytest.mark.parametrize("fault",["parameters","parent","changed_object","missing_predispatch","foreign_session"])
 def test_operation_effect_rejects_mismatched_parameters_parent_object_and_authority(engine,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.native import resolve_operation_effect
     loop,_=engine;args={"name":"orders","feature_type":"lag_features","columns":"amount","save_as":"features"}
     declared=dict(args,feature_type="rolling_features") if fault=="parameters" else args
@@ -1473,7 +1489,7 @@ def test_operation_plan_allows_no_dataset_only_for_exact_nondata_operation(engin
 @pytest.mark.parametrize("action",["load_skill","unload_skill","enable_skill","disable_skill","delete_skill"])
 def test_operation_skill_effect_uses_actual_configured_state_without_dataset(engine,tmp_path,monkeypatch,action):
     from data_agent.skills.loader import SkillLoader
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     import data_agent.tools.skill_tools as skill_tools
     loop,_=engine;directory=tmp_path/"isolated_skills";file=directory/"fixture"/"SKILL.md";file.parent.mkdir(parents=True)
     file.write_text("---\nname: fixture\nenabled: true\n---\nfixture instructions",encoding="utf-8")
@@ -1492,7 +1508,8 @@ def test_operation_skill_effect_uses_actual_configured_state_without_dataset(eng
 @pytest.mark.parametrize("fault",[None,"changed_file","wrong_session_path","no_plan","forged_ref"])
 def test_operation_file_effect_requires_actual_bytes_scope_and_dispatch(engine,fault):
     from data_agent.tools.file_ops import write_file
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_operation_effect
     loop,cfg=engine
     from tests.support.publication_runtime import _NativeProductModel
@@ -1523,7 +1540,8 @@ def test_operation_file_effect_requires_actual_bytes_scope_and_dispatch(engine,f
 
 
 def test_operation_file_changed_after_publication_cannot_commit_success(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine;args={"path":"x.txt","content":"before"}
     native_operation_request(loop,"写入指定内容",["write_file"])
     rid,_=native_tool_receipt(loop,"registry","write_file",args);snap=snapshot_for_turn(loop)
@@ -1597,7 +1615,7 @@ def test_operation_effect_producers_are_serialized_write_capabilities():
 
 
 def test_auto_type_conversion_effect_default_schema_roundtrip(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;args={"name":"orders","auto":True}
     _s1_register(loop,"自动类型转换",[_operation_spec("apply_type_conversion",args,["orders"])])
     execute(loop,"apply_type_conversion",args)
@@ -1606,7 +1624,8 @@ def test_auto_type_conversion_effect_default_schema_roundtrip(engine):
 
 @pytest.mark.parametrize("changed",[False,True])
 def test_operation_prior_answer_keeps_effect_identity_and_invalidates_changed_file(engine,changed):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request
     loop,cfg=engine;args={"path":"note.txt","content":"original"}
     native_operation_request(loop,"创建指定文件",["write_file"]);native_tool_receipt(loop,"registry","write_file",args)
@@ -1623,9 +1642,9 @@ def test_operation_prior_answer_keeps_effect_identity_and_invalidates_changed_fi
 
 
 def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import HostSnapshot
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     loop,_=engine;args={"path":"note.txt","content":"original"}
     native_operation_request(loop,"创建指定文件",["write_file"]);native_tool_receipt(loop,"registry","write_file",args)
     host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["effect_ids"]=[host["effects"][0]["id"]];req["withdrawn"]=True
@@ -1771,7 +1790,7 @@ def test_model_scenario_rejects_invalid_change_object_without_inventing_method(e
 
 
 def test_model_scenario_native_binds_actual_current_model_and_mean_predictions(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;loop.context.workspace.add("orders",_ml_frame(False))
     specs=[{"kind":"scenario","scope":{"datasets":["orders"],"metrics":["target"],"parameters":{"simulation_mode":"predict","simulation_feature_changes":{"x":10},"simulation_output":output}}} for output in ("baseline","projected","impact")]
     _s1_register(loop,"当前模型的x加10%算术情景",specs)
@@ -1857,7 +1876,8 @@ def test_cleaning_all_missing_column_remains_unknown_without_false_filled(engine
 
 
 def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,None],"text":["a",None]}))
     args={"name":"orders","missing_strategy":"fill_mean"}
     _s1_register(loop,"对所选全部列按均值清洗并保留新表",[_operation_spec("clean_data",args,["orders"])])
@@ -1900,7 +1920,8 @@ def test_cleaning_actual_effect_rejects_mismatched_report_or_object(engine,monke
 
 
 def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request
     loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,None],"text":["a",None]}))
     args={"name":"orders","missing_strategy":"fill_mean"}
@@ -2064,7 +2085,7 @@ def test_transform_merge_all_methods_keep_both_actual_parent_versions(engine,how
 
 
 def test_transform_operation_goal_closes_without_fabricated_data_claim(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;args={"name":"orders","operation":"filter","condition":"amount > 10"}
     _s1_register(loop,"只筛选并保留新表",[_operation_spec("transform_data",args,["orders"])])
     rid,result=execute(loop,"transform_data",args);host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
@@ -2076,7 +2097,7 @@ def test_transform_operation_goal_closes_without_fabricated_data_claim(engine):
 @pytest.mark.parametrize("wire",["structured","legacy"])
 def test_transform_merge_effect_validates_both_sources_and_exact_parameters(engine,wire):
     from data_agent.agent.publication.native import resolve_operation_effect
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;loop.context.workspace.add("second",pd.DataFrame({"amount":[10,20],"extra":[100,200]}))
     args={"name":"orders","operation":"merge"}
     if wire=="legacy":args["params"]='{"other_name":"second","on":"amount","how":"left"}'
@@ -2185,10 +2206,11 @@ def test_transform_resample_empty_missing_zero_and_bad_dates_are_distinct(engine
 def test_transform_resample_partial_effect_and_fact_keep_original_known_results(engine,delivery,tmp_path):
     import hashlib
     from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
-    from data_agent.agent.publication.runtime import snapshot_for_turn,collect_products
+    from data_agent.agent.publication.runtime import collect_products
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
     from data_agent.agent.publication.requirements import selected_business_owners,business_receipt_current
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     from tests.test_native_business_contracts import seed
     from tests.support.audit_return import document
     loop,cfg=engine
@@ -2278,7 +2300,8 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
 
 def test_resample_without_business_retains_metadata_refusal_and_ancestor_read_policy(engine,tmp_path):
     from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
-    from data_agent.agent.publication.runtime import collect_products,snapshot_for_turn
+    from data_agent.agent.publication.runtime import collect_products
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
     loop,_=engine
     loop.context.workspace.add('orders',pd.DataFrame({'day':['2026-10-01','2026-10-03','bad'],'amount':[1.,None,100.]}))
@@ -2398,7 +2421,7 @@ def test_distribution_shapiro_upper_bound_remains_unassessed_with_descriptive_va
 
 @pytest.mark.parametrize("case,expected,partial",[("single",7.,False),("missing",None,True),("nonfinite",2.,True)])
 def test_distribution_actual_mean_keeps_unknown_or_excluded_scope_in_original_goal(engine,case,expected,partial):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;values={"single":[7.],"missing":[None,None],"nonfinite":[1.,float("inf"),3.]}[case]
     loop.context.workspace.add("orders",pd.DataFrame({"amount":pd.Series(values,dtype=float)}))
     _s1_register(loop,"交付amount均值",[{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}}])
@@ -2500,7 +2523,7 @@ def test_funnel_missing_step_and_zero_denominator_stay_unknown(engine,counts,ste
     _s1_register(loop,"交付漏斗步骤及整体比例",[{"kind":"table","scope":{"datasets":["orders"]}}])
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"aggregate","step_col":"step","count_col":"count","steps":steps})
     assert [s["count"] for s in r["steps"]]==expected and r["overall_conversion"] is None
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     assert snapshot_for_turn(loop).as_dict()["requirements"][0]["gap"]["status"]=="evidence_insufficient"
 
 @pytest.mark.parametrize("values",[[80.,40.],[.4,.8],[float("inf"),.2],[-.1,0.]])
@@ -2564,7 +2587,9 @@ def test_funnel_rates_ratio_uses_original_means_before_display_rounding(engine):
 
 @pytest.mark.parametrize("fault",[None,"mode","steps","column","dimension","window"])
 def test_funnel_typed_delivery_requires_exact_original_business_parameters(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -2636,7 +2661,7 @@ def test_cohort_exclusion_audit_counts_union_without_losing_valid_months(engine)
     _,r=execute(loop,"cohort_analysis",{"name":"orders","user_col":"user","time_col":"day"})
     assert r["observation"]=={"source_rows":8,"effective_rows":4,"excluded_rows":4,"missing_user_rows":2,"missing_time_rows":1,"invalid_time_rows":2}
     assert r["status"]=="partial" and r["cohorts"][0]["retention"]["month_2"]==50.
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
     assert req["claim_ids"] and req["gap"]["status"]=="evidence_insufficient"
     assert any(c["value"]==r["cohorts"] for c in host["claims"] if c["id"] in req["claim_ids"])
@@ -2692,7 +2717,9 @@ def test_cohort_closed_adapter_rejects_matrix_scope_or_receipt_tampering(engine,
 
 @pytest.mark.parametrize("fault",[None,"user","time","event"])
 def test_cohort_formal_delivery_binds_exact_user_time_and_event_columns(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -2845,7 +2872,9 @@ def test_segmentation_closed_adapter_rejects_original_profiles_scope_and_receipt
 
 @pytest.mark.parametrize("fault",[None,"features","count","metric","type"])
 def test_segmentation_formal_delivery_requires_exact_features_requested_clusters_and_kind(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -2982,7 +3011,9 @@ def test_topn_closed_adapter_rejects_ranking_receipt_tampering(engine,monkeypatc
 
 @pytest.mark.parametrize("fault",[None,"sort","direction","n","columns","metric","kind"])
 def test_topn_exact_delivery_parameters_do_not_match_other_rankings(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -3034,7 +3065,9 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
     from copy import deepcopy
     from data_agent.agent.publication import native
     from data_agent.agent.publication.native import resolve_operation_effect
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
@@ -3195,7 +3228,9 @@ def test_contribution_closed_adapter_rejects_original_measurement_range_or_metho
 
 @pytest.mark.parametrize("fault",[None,"dimension","aggregation","date","window","metric","kind"])
 def test_contribution_exact_business_window_dimension_and_aggregation_binding(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -3392,7 +3427,9 @@ def test_factor_closed_adapter_rejects_forged_inference_scope_or_method(engine,m
 
 @pytest.mark.parametrize("fault",[None,"features","unit","time","metric","kind"])
 def test_factor_exact_public_plan_and_business_parameters(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -3600,7 +3637,9 @@ def test_time_series_closed_adapter_rejects_real_source_or_method_tampering(engi
 
 @pytest.mark.parametrize("fault",[None,"date","value","metric","kind"])
 def test_time_series_exact_formal_business_parameters_and_product_kind(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -3763,7 +3802,9 @@ def test_forecast_closed_adapter_rejects_actual_source_and_method_tampering(engi
 
 @pytest.mark.parametrize("fault",[None,"date","method","metric","kind"])
 def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -3915,7 +3956,9 @@ def test_periods_closed_adapter_rejects_coherent_but_false_actual_values(engine,
 
 @pytest.mark.parametrize("fault",[None,"date","dimensions","formula","metric","kind"])
 def test_periods_closed_plan_preserves_exact_scope_and_real_audit_product(engine,tmp_path,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -4004,7 +4047,9 @@ def test_quick_profile_quality_counts_all_missing_columns_not_only_threshold_fai
 @pytest.mark.parametrize("tool,compact",[("quick_profile",False),("quick_profile",True),("assess_readiness",False)])
 @pytest.mark.parametrize("fault",[None,"parameter","output"])
 def test_diagnostic_closed_plan_preserves_actual_parameters_and_output(engine,tmp_path,tool,compact,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -4076,7 +4121,9 @@ def test_diagnostic_closed_source_guard_rejects_forged_counts_or_method_validati
 
 @pytest.mark.parametrize("output",["comparison","observation"])
 def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projection(engine,tmp_path,output):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,model_publication_context,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import model_publication_context, read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel
@@ -4117,7 +4164,8 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
 
 
 def test_large_requested_table_expands_past_64k_tokens_and_hard_limit_never_truncates_rows(engine,monkeypatch):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,model_publication_context
+    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.llm.request_policy import count_request_tokens
     from data_agent.agent.publication.contracts import encode
     loop,cfg=engine
@@ -4138,7 +4186,8 @@ def test_large_requested_table_expands_past_64k_tokens_and_hard_limit_never_trun
 
 def test_explanation_context_keeps_nonowned_source_claims_and_all_limits(engine):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn,model_publication_context
+    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     request(loop,"报告当前合计并解释",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}},purposes=["interpretation"])
     execute(loop,"describe_dataset",{"name":"orders"});snapshot=snapshot_for_turn(loop);host=snapshot.as_dict()
@@ -4420,7 +4469,9 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
 
 def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
     """Explicit valid backtest request closes the actual forecast and saved answer."""
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import _NativeProductModel

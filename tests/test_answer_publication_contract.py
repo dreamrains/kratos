@@ -16,7 +16,7 @@ def test_ac02_digest_changes_for_value_limit_version_and_verification(engine):
     import pandas as pd
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
@@ -38,7 +38,7 @@ def test_ac02_digest_changes_for_value_limit_version_and_verification(engine):
 def test_ac03_packet_keeps_current_data_identity_without_cross_session_lookup(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.facts import load_receipt_result
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
@@ -51,7 +51,8 @@ def test_ac03_packet_keeps_current_data_identity_without_cross_session_lookup(en
 
 
 def test_ac04_reply_projection_keeps_exact_publication_binding(engine):
-    from data_agent.agent.publication.runtime import publish,snapshot_for_turn,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
@@ -71,7 +72,8 @@ def test_ac04_reply_projection_keeps_exact_publication_binding(engine):
 
 
 def test_ac04_same_snapshot_answer_is_idempotent_and_revision_gets_new_binding(engine):
-    from data_agent.agent.publication.runtime import publish,snapshot_for_turn,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
@@ -91,7 +93,8 @@ def test_ac04_same_snapshot_answer_is_idempotent_and_revision_gets_new_binding(e
 
 
 def test_ac05_artifact_write_failure_does_not_commit_packet(engine,monkeypatch):
-    from data_agent.agent.publication.runtime import publish,snapshot_for_turn,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     from data_agent.session.history import load_canonical_history
@@ -108,7 +111,8 @@ def test_ac05_artifact_write_failure_does_not_commit_packet(engine,monkeypatch):
 
 
 def test_ac05_session_save_failure_rolls_back_public_reply_and_packet(engine,monkeypatch):
-    from data_agent.agent.publication.runtime import publish,snapshot_for_turn,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     from data_agent.session.history import load_canonical_history
@@ -137,7 +141,7 @@ def test_ac06_rejected_candidate_never_enters_public_projection():
 def test_ac10_fact_groups_remain_whole_and_naturally_ordered(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     _group_data(loop,12)
     request(loop,"逐一列出全部分组",{'kind': 'table', 'scope': {'datasets': ['orders']}})
@@ -151,7 +155,7 @@ def test_ac10_fact_groups_remain_whole_and_naturally_ordered(engine):
 def test_ac12_scan_limit_is_disclosed_and_detail_ref_closes_omission(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.facts import load_receipt_result
     loop,_=engine
     _group_data(loop,150)
@@ -214,7 +218,8 @@ def test_ac38_small_medium_large_fixtures_stay_bounded_without_provider_calls(en
     from pathlib import Path
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publication_prompt
     loop,_=engine
     manifest=json.loads((Path(__file__).parent/"fixtures/answer_content/manifest.json").read_text(encoding="utf-8"))
     for case in manifest["cases"]:

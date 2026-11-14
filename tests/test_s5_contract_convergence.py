@@ -45,8 +45,8 @@ def test_diag07_original_terminal_cannot_bind_old_goal_or_claim_ids_to_current_p
 def test_fresh_products_and_independent_valid_parts_survive_local_errors(engine, fault):
     from tests.test_s5_typed_terminal import _computed, _submission
     from data_agent.agent.publication.turns import prepare_terminal_draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     from data_agent.agent.publication.contracts import encode
     loop, _ = engine
     frame = _computed(loop)

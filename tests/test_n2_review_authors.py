@@ -220,7 +220,7 @@ def test_permission_author_routes_the_actual_current_review_once(route):
 @pytest.mark.parametrize('schema', ['answer_bindings.v2', 'answer_bindings.v3'])
 def test_historical_answer_bytes_remain_readable_without_new_write_permission(tmp_path, monkeypatch, schema):
     from data_agent.config import get_config
-    from data_agent.agent.publication.contracts import parse_draft
+    from tests.support.publication_runtime import parse_draft
     from data_agent.agent.publication.runtime import is_read_only_session, read_answer
     cfg = get_config()
     monkeypatch.setattr(cfg, 'sessions_dir', tmp_path / 'sessions')

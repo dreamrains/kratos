@@ -107,7 +107,7 @@ def test_ac25_undefined_and_nonfinite_derivations_fail_closed():
 
 def test_ac26_dates_versions_and_quoted_corrections_are_not_new_arithmetic_claims():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     requirement={"id":"rq_knowledge","text":"解释舍入示例","source_turn":"actual_request",
         "claim_ids":[],"artifact_ids":[],"open_purposes":["knowledge"],"gap":None,"withdrawn":False}
     snapshot=HostSnapshot.freeze(session_id="knowledge",turn_id="example",history_revision=1,requirement_revision=1,
@@ -128,8 +128,8 @@ def test_ac26_dates_versions_and_quoted_corrections_are_not_new_arithmetic_claim
 
 
 def test_ac27_cross_version_operands_and_unlabelled_scenario_fail(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     import pandas as pd
@@ -147,9 +147,9 @@ def test_ac27_cross_version_operands_and_unlabelled_scenario_fail(engine):
 
 
 def test_ac29_multiple_issue_classes_are_returned_together(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
@@ -162,7 +162,7 @@ def test_ac29_multiple_issue_classes_are_returned_together(engine):
     assert {i["code"] for i in answer["issues"]}=={"unknown_requirement_ref","unknown_claim_ref"}
     assert any(c["label"]=="记录数" and c["value"]==12 for c in answer["source_snapshot"]["claims"])
     assert answer["requirement_outcomes"][0]["status"]!="answered"
-    from data_agent.agent.publication.runtime import publish
+    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     _,error=publish(loop,draft(snapshot))
     assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
@@ -171,9 +171,9 @@ def test_ac29_multiple_issue_classes_are_returned_together(engine):
 def _actual_product(engine,rate,expected_rounded,wrong_display):
     from decimal import Decimal
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine

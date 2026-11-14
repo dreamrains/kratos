@@ -14,8 +14,8 @@ import pytest
 
 from data_agent.agent.publication.contracts import encode
 from data_agent.agent.publication.native import resolve_native_products
-from data_agent.agent.publication.runtime import snapshot_for_turn
-from data_agent.agent.publication.service import PublicationService
+from tests.support.publication_runtime import snapshot_for_turn
+from tests.support.publication_runtime import PublicationService
 from tests.test_trusted_publication_semantics import engine, execute, change
 from tests.test_trusted_publication_runtime import request
 

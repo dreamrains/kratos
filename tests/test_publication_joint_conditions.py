@@ -143,7 +143,8 @@ def test_original_b02_same_session_d7_then_bad_d30_never_public_delta(engine,tmp
 def test_original_c04_large_selected_sample_never_grants_population_authority(engine,tmp_path,route,audit_state):
     from data_agent.tools.registry import registry
     from data_agent.llm.client import Response
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_slice3_method_integrity import _p1_original_call
     loop,_=engine;loop.context.workspace.add('selected',pd.DataFrame(dict(amount=[10.]*600,channel=['only_channel_A']*600)))
     spec=dict(kind='measurement',scope=dict(datasets=['selected'],metrics=['amount'],quantity='sum'))

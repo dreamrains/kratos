@@ -13,7 +13,7 @@ from tests.test_trusted_publication_semantics import engine
 def test_optional_slot_defaults_agree_with_actual_terminal_selection(engine, selection):
     from tests.test_s5_typed_terminal import _computed, _submission
     from data_agent.agent.publication.turns import prepare_terminal_draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop, _ = engine
     frame = _computed(loop)
     slots = json.loads(frame.view_json)['product_slots']
@@ -37,7 +37,7 @@ def test_optional_slot_defaults_agree_with_actual_terminal_selection(engine, sel
 
 def test_explicit_required_products_are_truthfully_marked_as_default(engine, tmp_path):
     from tests.test_snapshot_read_proof_boundaries import _source
-    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import publication_prompt
     loop, _, _ = _source(engine, tmp_path)
     from data_agent.agent.publication.turns import ensure_request_root
     from data_agent.agent.execution_authorization import authorize_once
@@ -151,7 +151,7 @@ def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owne
 
 def _measured_candidate(loop, tmp_path):
     from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.tools.data_io import reload_data
     # Use the real input producer to establish the source contract required
     # by original independent-plan admission; do not fake metadata or permissions.
@@ -183,7 +183,8 @@ def _measured_candidate(loop, tmp_path):
 def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relation(engine, tmp_path):
     from tests.test_upload_object_binding import _single_business_upload
     from tests.support.publication_runtime import native_tool_receipt
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publication_prompt
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publication_prompt
     from tests.support.audit_return import review_parts
     from tests.support.audit_return import bind, document
     from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA

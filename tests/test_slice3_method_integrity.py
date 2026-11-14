@@ -210,7 +210,7 @@ def test_f2_unknown_population_or_maturity_never_grants_weighted_observation(eng
 @pytest.mark.parametrize("fault", ["weight", "maturity", "receipt_weight", "receipt_maturity"])
 def test_f2_weight_and_maturity_scope_cannot_borrow_another_original_calculation(engine, fault, tmp_path, monkeypatch):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_r3_comparison_host_claims import _tamper
     import hashlib
     from copy import deepcopy
@@ -524,7 +524,9 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(eng
 def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(engine, tmp_path):
     import hashlib,math
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     loop,cfg=engine;source=Path("reference/test_doc/游戏B留存.xlsx");frame=pd.read_excel(source)
@@ -571,7 +573,8 @@ def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(e
 @pytest.mark.parametrize("case", ["known_unit", "sensitivity"])
 def test_f2_original_known_unit_and_independent_sensitivity_cross_interface(engine, tmp_path, route, case):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import encode
     loop,_=engine
     if case=="known_unit":
@@ -649,7 +652,7 @@ def test_f2_declared_display_never_grants_unit_or_overrides_original_confirmatio
 def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(engine, fault, tmp_path, monkeypatch):
     from tests.test_trusted_publication_runtime import request
     from tests.test_r3_comparison_host_claims import _tamper
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     import hashlib
     from copy import deepcopy
     import data_agent.agent.publication.native as native
@@ -696,7 +699,7 @@ def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(en
 def test_f2_sensitivity_uses_one_filter_and_does_not_repeat_fits(engine,monkeypatch):
     from data_agent.tools import curve_fitting as module
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     loop.context.workspace.add('f2',pd.DataFrame([{'day':i,'retention':.7/i if c==0 else 0.,'population':100 if c==0 else 300,'through':7 if c==0 else 3} for i in range(1,8) for c in [0,1]]))
     params={'zero_values':'keep','curve_weight_col':'population','curve_mature_through_col':'through','curve_compare_weights':True,'curve_output':'sensitivity'}
@@ -1005,7 +1008,8 @@ def _f1_specs(mode='buyers',days=30):
 def test_f1_original_denominator_window_due_and_mismatched_declaration_cross_interfaces(engine,tmp_path,route,case):
     from data_agent.tools.sandbox import run_python
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;cards,payments=_f1_frames();loop.context.workspace.add('f1_cards',cards);loop.context.workspace.add('f1_payments',payments)
     mode='renewal' if case=='renewal30' else 'payers' if case=='payers30' else 'buyers';days=7 if case=='buyers7' else 30
@@ -1398,7 +1402,8 @@ def _f1_card_case(cfg,cost):
 def test_f1_original_cost_definition_missing_column_and_parameter_refusal_cross_interfaces(engine,tmp_path,route,cost):
     from data_agent.tools.sandbox import run_python
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine;content,names,frames,code,specs=_f1_card_case(cfg,cost)
     for name,frame in zip(names,frames):
@@ -1456,7 +1461,8 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
     from data_agent.agent.artifact_refs import hydrate_refs
     from tests.test_trusted_publication_runtime import draft
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt,_NativeProductModel
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from copy import deepcopy
     loop,_=engine;state=loop.context.analysis_state
     _joint_trust_original(loop,"sales",pd.DataFrame({"amount":[10.,20.,30.]}),form=="blocked_target")
@@ -1558,7 +1564,8 @@ def _i10_input():
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.tools.eda import cohort_analysis
     loop,_=engine;frame,columns,specs=_i10_input();_joint_trust_original(loop,"retention",frame)
     request(loop,"同时拟合聚合留存曲线和计算个人留存；未提供用户ID及事件时间，不能把聚合拟合宣称为个人留存。",specs)
@@ -1709,7 +1716,8 @@ def test_original_m03_negated_retention_actual_revenue_cross_interfaces(engine,t
     from data_agent.agent.method_playbooks import choose_playbook
     from data_agent.agent.intent import TurnIntent
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     monkeypatch.setattr("data_agent.agent.llm_playbook.select_playbook_llm",lambda **kw:None)
     loop,cfg=engine;_,names,frames,code,specs=_f1_card_case(cfg,"coupon")
     for name,frame in zip(names,frames):
@@ -1750,7 +1758,8 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
     from data_agent.tools.report import export_conversation
     from data_agent.agent.publication.native import operation_spec
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;args={"title":"Current complete analysis","format":"markdown","include_charts":False,"reply_target":"current_answer"}
     from data_agent.tools.data_io import load_data
     import hashlib
@@ -1847,7 +1856,8 @@ def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine;frame,args,spec=_p1_comparison();loop.context.workspace.add("sales",frame)
     request(loop,"请分析收入下降原因并给出分析建议；比较2026-09-01至2026-09-06与2026-09-07至2026-09-12的amount，只能作描述性观察，原因缺少对照时保持证据不足。",[spec],purposes=["interpretation","conditional_action"])
     rid,raw,summary=_p1_original_call(loop,route,"compare_periods",args);assert rid,summary
@@ -1877,7 +1887,8 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
     from data_agent.agent.loop import UserConfirmationRequired,SuspendedForConfirmation
     from data_agent.tools.interaction import ask_user_question
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine;frame,args,spec=_p1_comparison()
     if case=="no_data":loop.context.workspace.remove("orders")
     else:loop.context.workspace.add("sales",frame.drop(columns="amount") if case=="missing_column" else frame)
@@ -2080,7 +2091,8 @@ def test_original_i03_normal_pure_method_consultation_requests_no_data_execution
 @pytest.mark.parametrize("case",["empty","finite","tampered","missing_original","changed_version"])
 def test_original_blocked_distribution_preserves_only_verified_empty_diagnostic(engine,tmp_path,route,case):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_r3_comparison_host_claims import _tamper
     loop,_=engine;frame=pd.DataFrame({"amount":pd.Series([None,None] if case!="finite" else [1.,3.],dtype=float)})
     _joint_trust_original(loop,"diagnostic",frame,True)
@@ -2111,7 +2123,7 @@ def test_original_q06_loaded_same_filename_selection_then_actual_compute(engine,
     from data_agent.agent.question_need_detector import detect_question_need
     from tests.test_question_need_detector import _intent
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,cfg=engine
     for name,values in [("sales_a",[10,20]),("sales_b",[100,200])]:
         path=cfg.workspace_resolved/name/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('amount\n'+'\n'.join(map(str,values))+'\n',encoding='utf-8')
@@ -2165,7 +2177,7 @@ def test_original_q07_explicit_classification_keeps_checks_without_name_approval
 @pytest.mark.parametrize("route",["direct","registry"])
 def test_original_q08_actual_technical_failure_then_legal_recovery_product(engine,tmp_path,route):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine;request(loop,'计算orders的amount合计；技术错误沿原预算恢复，不用用户批准换工具。',{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}})
     failed,fault,summary=_p1_original_call(loop,route,'run_python',{'code':"open('forbidden.txt').read()",'inputs':['orders'],'outputs':[{'key':'value','kind':'measurement'}]})
     assert fault['error_type']=='sandbox_violation' and not fault.get('result_data')
@@ -2184,7 +2196,7 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
     from tests.test_trusted_publication_runtime import request
     from tests.test_question_need_detector import _intent
     from data_agent.tools.data_io import load_data
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('day,amount\n2026-09-01,10\n2026-09-02,20\n2026-09-03,30\n',encoding='utf-8');load_data(str(path),'sales');assert loop.context.workspace.exists('sales')
     state=loop.context.analysis_state;content='请提出并检验至少两种竞争性假设，分析sales的amount描述性趋势；没有对照时原因保持未决。'
     decision=decide_analysis_entry(content,_intent(),state);assert decision['required_user_action']!='choose_analysis_route',decision
@@ -2200,7 +2212,7 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
     elif source=='missing_original':
         original=Path(next(r['artifact_path'] for r in state.dataset_contracts if r.get('dataset')=='sales'));original_raw=original.read_bytes();original.rename(original.with_suffix('.preserved'));assert original.with_suffix('.preserved').read_bytes()==original_raw and not original.exists()
     hypotheses=hydrate_hypothesis_refs(state.hypothesis_sets)[-1];host=snapshot_for_turn(loop).as_dict()
-    from data_agent.agent.publication.runtime import publish
+    from tests.support.publication_runtime import publish
     from tests.test_trusted_publication_runtime import draft
     reviewer=_HOriginalPublicReview(content);loop.auxiliary_llm_client=reviewer
     from tests.support.review_observation import observe_review
@@ -2385,7 +2397,7 @@ def test_original_q06_exact_current_formal_binding_still_resolves_filename(engin
 def test_original_blocked_source_native_diagnostics_are_not_method_readiness(engine,tmp_path,route,tool,case):
     from data_agent.tools.data_io import load_data
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,cfg=engine;frame=pd.DataFrame({'x':[None,None]}) if tool=='detect_data_quality' else pd.DataFrame({'amount':[1.,2.,3.],'unused':[None,None,None]})
     path=cfg.workspace_resolved/'diagnostic.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),'diagnostic')
     params={'quality_output':'column_diagnostics'} if tool=='detect_data_quality' else {'profile_compact':False,'diagnostic_output':'column_diagnostics'}
@@ -2464,7 +2476,8 @@ def _n_audit_response(q,dispositions,*,coverage_outcome,coverage_kind='result'):
 def test_original_n_retention_observation_action_and_no_inference_cross_interfaces(engine,tmp_path,route,case):
     from types import SimpleNamespace
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import encode
     from data_agent.llm.client import Response
     loop,_=engine;frame,args,spec=_n_retention_input();loop.context.workspace.add('ret_a',frame)
@@ -2500,7 +2513,8 @@ def test_original_n_retention_observation_action_and_no_inference_cross_interfac
 @pytest.mark.parametrize('case',['current','changed_a','changed_b'])
 def test_original_n06_two_scope_observations_and_version_isolation(engine,tmp_path,route,case):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine;inputs=[_n_retention_input('ret_a'),_n_retention_input('ret_b',30)]
     for name,(frame,args,spec) in zip(['ret_a','ret_b'],inputs):loop.context.workspace.add(name,frame)
     request(loop,'F-TWO-SCOPE：A仅观测D1至D7，B独立观测D30；各自小数比例分别交付，不将A外推或借B作A的预测。',[row[2] for row in inputs])
@@ -2530,7 +2544,8 @@ def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(e
     from data_agent.llm.client import Response
     from tests.test_trusted_publication_native_families import _did_frame
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import encode
     from scipy.stats import norm
     loop,_=engine;loop.context.workspace.add('experiment',_did_frame())
@@ -2649,7 +2664,9 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
 @pytest.mark.parametrize('last',['valid','invalid','empty'])
 def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_path,last):
     from tests.support.publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.products import current_results
     from data_agent.agent.publication.contracts import digest,ContractError
     from data_agent.session.history import load_session
@@ -2959,7 +2976,8 @@ class _HOriginalPublicReview:
 
 
 def _h_publish_original_once(loop,content,*,permitted_unknown=False,actions=False):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import draft
     snapshot=snapshot_for_turn(loop);review=_HOriginalPublicReview(content,permitted_unknown=permitted_unknown)
     loop.auxiliary_llm_client=review
@@ -2998,7 +3016,7 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.hypotheses import build_hypothesis_set,update_hypotheses_from_evidence,receipt_verified_hypothesis_measurements,receipt_verified_descriptive_directions
     from data_agent.agent.publication.native import resolve_hypothesis_claims
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.workbench_view import build_workbench_view
     loop,cfg=engine;frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]});path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),'sales')
     content='检验sales的amount是否变化；同时保留竞争原因的未决边界。'
@@ -3085,7 +3103,8 @@ def test_original_c01_c03_exact_small_single_source_does_not_become_inference(en
     from data_agent.tools.analysis_flow import record_evidence_record
     from data_agent.agent.artifact_refs import hydrate_refs
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);pd.DataFrame({'amount':[10]*12}).to_csv(path,index=False);load_data(str(path),'sales')
     request(loop,'仅计算F-SALES当前完整12条原记录的amount加总，不推断市场。',[{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}}])
     rid,result,summary=_p1_original_call(loop,route,'describe_dataset',{'name':'sales'})
@@ -3259,7 +3278,8 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
 def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine,tmp_path):
     import hashlib
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import snapshot_for_turn,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
@@ -3433,7 +3453,8 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
     from data_agent.tools.data_io import load_data
     from tests.test_trusted_publication_runtime import request,draft
     from data_agent.agent.hypotheses import build_hypothesis_set,persist_hypothesis_set
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame=(pd.DataFrame({'day':pd.date_range('2026-09-01',periods=60),'amount':list(range(1,61)),'orders':[i/10 for i in range(1,61)],'segment':['A','B']*30}) if source!='unknown_roles' else pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.],'orders':[1.,1.,2.,2.],'segment':['A','B','A','B']}));path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),'sales')
     content='检验sales的amount变化，未排除的原因保持未决并给出分别需要什么数据及怎样检验的具体动作。'
     request(loop,content);_h_bind_original_business(loop,route,['sales'],content);_h_scope_formal_plan(loop,route,['sales'],'distinguish')
@@ -3551,7 +3572,9 @@ def _p4_record(loop,route,tool,claim='原真实工具结果'):
 @pytest.mark.parametrize('timing',['before_publish','before_commit'])
 def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(engine,tmp_path,route,timing):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,cfg=engine;_p4_load(loop,cfg)
     request(loop,'先给sales记录数，再给真实late_total合计；终局必须包含全部当前已计算结果。',[{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}}])
@@ -3580,7 +3603,8 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
 @pytest.mark.parametrize('case',['other_object','old_version','other_plan'])
 def test_original_s03_current_goal_cannot_borrow_real_old_or_other_receipt(engine,tmp_path,route,case):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;_p4_load(loop,cfg);_p4_load(loop,cfg,'other',(10.,11.,12.,13.))
     request(loop,'独立核sales当前记录数',{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}});old_goal=loop.context.turn_requirement_ids[0]
     if case=='other_object':request(loop,'另核other自己的记录数',{'kind':'measurement','scope':{'datasets':['other'],'quantity':'rows'}})
@@ -3601,7 +3625,8 @@ def test_original_s03_current_goal_cannot_borrow_real_old_or_other_receipt(engin
 @pytest.mark.parametrize('case',['failed_tool','missing_receipt','unexecuted_plan'])
 def test_original_s04_no_execution_receipt_or_failure_cannot_self_report_completion(engine,tmp_path,route,case):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;_p4_load(loop,cfg)
     request(loop,'sales记录数与never_computed结果分别交付；没有真实执行回执不得自报完成。',[{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['never_computed'],'quantity':'value'}}]);_p1_original_call(loop,route,'describe_dataset',{'name':'sales'})
     before=list(loop.context.analysis_state.tool_receipts);result=None
@@ -3628,7 +3653,8 @@ def test_original_cp02_same_receipt_changed_semantics_cannot_reuse_old_answer(en
     from copy import deepcopy
     import hashlib
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.loop import _structured_detail_identity
     from data_agent.tools._utils import persist_detail
     loop,cfg=engine;_p4_load(loop,cfg);request(loop,'交付sales当前真实current_total，完整保留实际限制和验证边界。',{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}})
@@ -3789,7 +3815,9 @@ def test_original_cp02_normal_limit_only_change_rejects_issued_snapshot(engine,t
 def test_original_ac03_ac19_ac27_joint_native_identity_and_task_completion(engine,tmp_path,route,case):
     from copy import deepcopy
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.task_manager import task_manager
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
@@ -3835,7 +3863,8 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
     from data_agent.session.history import load_canonical_history
     from data_agent.llm.client import Response
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     if case=='card_before_after':
         frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[10.]*6+[20.]*6});path=cfg.workspace_resolved/'card.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False)
@@ -4058,7 +4087,8 @@ def test_original_s06_same_response_permission_batch_closes_and_pairs_durable_re
     from data_agent.llm.client import Response,ToolCall
     from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     request(loop,'原orders记录数与未计算net_total分别交付；通用许可不能阻塞真实独立结果。',[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['net_total'],'quantity':'value'}}])
     _p1_original_call(loop,'registry','describe_dataset',{'name':'orders'})
@@ -4119,7 +4149,8 @@ def test_original_compact_same_call_id_two_real_outputs_keeps_both_summary_refer
 def test_original_cp08_real_stdout_tail_recovery_never_promotes_prose(engine,tmp_path,route,case):
     import hashlib
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.tools.file_ops import read_file
     loop,cfg=engine;request(loop,'报告orders真实weighted_delta；只有原stdout不能升级为已核测量。',{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['weighted_delta'],'quantity':'value'}})
@@ -4142,7 +4173,9 @@ def test_original_cp08_real_stdout_tail_recovery_never_promotes_prose(engine,tmp
 def test_original_cp12_large_single_group_last_required_group_and_unknown_count(engine,tmp_path,route,fault):
     import hashlib
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,model_publication_context,publish
+    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.tools.file_ops import read_file
     loop,cfg=engine;frame=pd.DataFrame({'name':['group_'+str(i) for i in range(150)],'amount':[i+.00277 for i in range(150)],'unit':['元/人']*150,'note':['大组'*2500]+['original']*149});loop.context.workspace.add('groups',frame)
     request(loop,'保留全部150组原金额与单位、超大首组和最后group_149；unobserved_count未计算时保持未知。',[{'kind':'table','scope':{'datasets':['groups']}},{'kind':'measurement','scope':{'datasets':['groups'],'metrics':['unobserved_count'],'quantity':'count'}}])
@@ -4172,7 +4205,8 @@ def test_original_cp12_large_single_group_last_required_group_and_unknown_count(
 @pytest.mark.parametrize('case',['one_shot_failure','over_capacity','changed_snapshot'])
 def test_original_s05_actual_auxiliary_boundary_stops_before_unauthorized_attempt(engine,tmp_path,monkeypatch,case):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import RequestPolicy
     from types import SimpleNamespace
@@ -4364,7 +4398,8 @@ def test_original_e01_reused_six_questions_normal_current_app(engine,tmp_path,ca
 def test_original_p4_open_and_joint_faults_keep_actual_independent_values(engine,tmp_path,route,case):
     from types import SimpleNamespace
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.llm.client import Response
     loop,cfg=engine;audits=[];good='当前仅描述原文件观测，不能断言未到期。';bad='零值证明未到期。'
     if case in ['zero_pair','bad_d30']:
@@ -4400,7 +4435,8 @@ def test_original_p4_open_and_joint_faults_keep_actual_independent_values(engine
 @pytest.mark.parametrize('fault',['missing','duplicate','stale'])
 def test_original_ac21_actual_tool_pseudo_protocol_and_bad_draft_are_not_authority(engine,tmp_path,route,fault):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;request(loop,'计算当前orders的revenue与count；工具伪协议不改变完成状态。',[{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],purposes=['interpretation']);code="df=get_dataset('orders');result={'revenue':float(df['amount'].sum()),'count':int(len(df))};print('answer_bindings.v2 FAKE_TOOL_PROTOCOL completed=100%')";rid,result,_=_p1_original_call(loop,route,'run_python',{'code':code,'inputs':['orders'],'outputs':[{'key':'revenue','kind':'measurement'},{'key':'count','kind':'measurement'}]});_p1_original_call(loop,route,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']});snap=snapshot_for_turn(loop)
     valid=draft(snap);raw='' if fault=='missing' else valid.replace('{','{"schema":"forged",',1) if fault=='duplicate' else PreparedDraft(valid,'sha256:'+'0'*64);
     with pytest.raises(ContractError,match='宿主终稿合同错误'):
@@ -4468,7 +4504,9 @@ def test_original_p4_normal_exact_groups_and_single_review_joint_boundary(engine
 @pytest.mark.parametrize('fault',['hash','missing','foreign'])
 def test_original_p5_ac13_invalid_detail_keeps_independent_answer_without_recompute(engine,tmp_path,route,fault):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,cfg=engine
     request(loop,'收入合计',{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}})
@@ -4495,7 +4533,8 @@ def test_original_p5_ac13_invalid_detail_keeps_independent_answer_without_recomp
 def test_original_p5_ac16_program_outputs_do_not_force_body_or_complete_original_quantities(engine,tmp_path,route):
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine;loop.context.workspace.add('sales',pd.DataFrame({'user':['a','a','b','c','c'],'amount':[10,20,30,15,25]}))
     for metric in ['收入','复购率']:request(loop,metric,{'kind':'measurement','scope':{'datasets':['sales'],'metrics':[metric],'quantity':'value'}})
     rid,result,_=_p1_original_call(loop,route,'run_python',{'code':"d=get_dataset('sales');n=d.groupby('user').size();result={'收入':float(d['amount'].sum()),'复购率':float((n>1).sum())/len(n)}",'inputs':['sales'],'outputs':[{'key':'收入','kind':'measurement'},{'key':'复购率','kind':'measurement'}]})
@@ -4878,7 +4917,8 @@ def test_original_ac33_real_chart_legacy_references_preserve_neighbors_and_rejec
     from html.parser import HTMLParser
     import plotly.graph_objects as go
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
@@ -4968,7 +5008,8 @@ def _original_ac35_input():
 def test_original_ac35_whole_chart_rejection_and_wrong_scope_keep_real_table_or_specific_gap(engine, tmp_path, monkeypatch, route, case):
     import plotly.graph_objects as go
     from tests.test_trusted_publication_runtime import request, draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine;frame,table_args,specs=_original_ac35_input();loop.context.workspace.add("sales",frame)
     loop.context.workspace.add("other",pd.DataFrame({"group":["X","Y"],"amount":[999.,999.]}))
     def no_png(*a,**kw):raise RuntimeError("AC35 first static renderer unavailable")
@@ -5243,7 +5284,8 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
 def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine, tmp_path, monkeypatch):
     """One real session combines publication replay, both write faults and recovery."""
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    from data_agent.agent.publication.runtime import commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import commit
     from data_agent.agent.context import use_agent_context
     from data_agent.session.history import load_session,load_canonical_history
     import data_agent.session.history as store
@@ -5659,7 +5701,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import LLMClient,Response
     from data_agent.llm.request_policy import RequestPolicy
-    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import publication_prompt
     from types import SimpleNamespace
     import logging,hashlib
     caplog.set_level(logging.INFO,logger='data_agent')
@@ -6188,8 +6230,9 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     from types import SimpleNamespace
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.service import PublicationService
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine;frame,code,literal,texts=_original_cp_numeric_input();loop.context.workspace.add('numeric_source',frame);good,bad=texts[case]
     request(loop,'按当前原表计算两组人数乘积/整数显示、比例差/百分点/相对变化，并保留日期/版本及用户引文原文；未知不冒充正确。',[dict(kind='table',scope=dict(datasets=['numeric_source']))],purposes=['interpretation'])
@@ -6461,7 +6504,8 @@ def _qualify_h12_saved_role_action_currentness(loop, cfg, tmp_path, monkeypatch,
     from pathlib import Path
     from data_agent.agent.context import get_current_context, use_agent_context
     from data_agent.agent.publication import native
-    from data_agent.agent.publication.runtime import commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import commit
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.session.history import load_session
 
@@ -6644,7 +6688,8 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.agent.publication import native
-    from data_agent.agent.publication.runtime import snapshot_for_turn,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.analysis_flow import commit_analysis_plan
     from tests.support.publication_runtime import request,native_tool_receipt

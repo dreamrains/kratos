@@ -114,7 +114,8 @@ def test_skills_catalog_rejects_tampered_result_source_configuration_and_loading
 
 @pytest.mark.parametrize('fault',['source','loaded','rebound_receipt'])
 def test_skills_catalog_commit_rechecks_original_binding_after_render(engine,tmp_path,monkeypatch,fault):
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish, commit
  from data_agent.tools.skill_tools import _skills_catalog_snapshot
  loop,cfg=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False);request(loop,'列出当前Skills目录',_skills_catalog_spec());execute(loop,'list_skills',{});snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
  if fault=='loaded':loop._skill_loader.load('catalog_on')
@@ -383,7 +384,8 @@ def test_mcp_config_effect_rejects_changed_source_result_and_binding(engine,tmp_
 
 @pytest.mark.parametrize('change',['file','configuration_root'])
 def test_mcp_config_commit_rechecks_actual_file_after_render(engine,tmp_path,monkeypatch,change):
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish, commit
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.publication.contracts import encode
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];args={'name':'old'}
@@ -450,7 +452,7 @@ def test_mcp_normal_app_config_effect_refusal_failure_save_refresh_and_md(engine
 @pytest.mark.parametrize('case',['clear_after_success','wrong_arguments','unbound','save_failure'])
 def test_mcp_typed_failure_stays_on_exact_existing_delivery_and_rolls_back_annotation(engine,tmp_path,monkeypatch,case):
  from data_agent.agent.publication.native import operation_spec
- from data_agent.agent.publication.runtime import snapshot_for_turn
+ from tests.support.publication_runtime import snapshot_for_turn
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];action='disable_mcp_server';args={'name':'old'}
  request(loop,'仅禁用明确MCP配置',_operation_spec(action,args));state=loop.context.analysis_state;step=state.analysis_plan['method_plan'][0];binding=loop._capture_tool_execution_binding(action,args)
  binding.update(plan_id=state.analysis_plan['id'],plan_sha256=state.analysis_plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])
@@ -573,7 +575,8 @@ def test_mcp_catalogue_rejects_changed_configuration_runtime_result_and_binding(
 
 @pytest.mark.parametrize('change',['file','runtime','rebound_receipt'])
 def test_mcp_catalogue_final_commit_rechecks_original_configuration_and_cache_proof(engine,tmp_path,monkeypatch,change):
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish, commit
  from data_agent.tools.mcp_tools import _mcp_catalog_snapshot
  cfg,path,old_bytes,old=_mcp_config_setup(engine,tmp_path,monkeypatch);manager=_mcp_catalog_runtime(monkeypatch,'connected');loop=engine[0];request(loop,'列出配置和当前进程MCP连接记录',_mcp_catalog_specs()[0]);execute(loop,'list_mcp_servers',{});snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
  if change in {'file','rebound_receipt'}:
@@ -823,7 +826,8 @@ def _conv_pdf_fault(monkeypatch,case):
 
 
 def _conv_unit_effect(engine,monkeypatch,include_charts=False):
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish, commit
  from data_agent.agent.publication.native import resolve_operation_effect
  from data_agent.session.history import load_session
  loop,cfg=engine
@@ -869,7 +873,8 @@ def test_conv_export_original_scope_and_source_tamper_rejected(engine,monkeypatc
 
 @pytest.mark.parametrize('change',['output','answer_source','before_rebind'])
 def test_conv_export_final_commit_rechecks_original_source_and_output(engine,monkeypatch,change):
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish, commit
  loop,cfg,rid,result,effect,source_answer=_conv_unit_effect(engine,monkeypatch);snap=snapshot_for_turn(loop);host=snap.as_dict();row=next(r for r in host['requirements'] if r['effect_ids'])
  body,error=publish(loop,encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[row['id']],'parts':[{'kind':'effect','ref':row['effect_ids'][0]}]}]}));assert error is None
  if change=='output':(cfg.sessions_resolved.parent/result['artifact_path']).write_text('changed after render',encoding='utf-8')

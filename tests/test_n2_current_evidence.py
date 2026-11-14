@@ -85,6 +85,94 @@ def test_normal_terminal_rechecks_original_without_rebuilding_catalogue(engine, 
     assert '180' in answer['body']
 
 
+@pytest.mark.parametrize('change', [False, True], ids=['original', 'late-frame-change'])
+def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engine, monkeypatch, change):
+    from data_agent.agent.publication import native, runtime
+    from data_agent.session.workspace import Workspace
+    from tests.test_n2_publication_simplification import ReceiptAuthor
+    from tests.test_n2_request_delivery import RemainingReview
+
+    loop, _ = engine
+    seed(loop)
+    root_store = []
+    fingerprint = Workspace._frame_fingerprint
+
+    def observe_frame(frame):
+        if list(frame.columns) == ['day', 'amount']:
+            root_store.append(frame)
+        return fingerprint(frame)
+
+    checking, projections, checks = [], [], []
+    native_products, verify, commit = native._native_products, runtime._verify_publication_products, runtime._commit
+
+    def check(loop, host, read):
+        checking.append('fence')
+        try:
+            checks.extend(rid for rid in read.native_checks if any(
+                receipt['id'] == rid and receipt['tool_name'] == 'preview_data'
+                for receipt in loop.context.analysis_state.tool_receipts))
+            return verify(loop, host, read)
+        finally:
+            checking.pop()
+
+    def observe_projection(*args, **kwargs):
+        if checking:
+            projections.append(args[1]['id'])
+        return native_products(*args, **kwargs)
+
+    def before_commit(loop, message, body):
+        if change:
+            assert root_store
+            root_store[-1].iat[0, 1] = 999
+        return commit(loop, message, body)
+
+    monkeypatch.setattr(Workspace, '_frame_fingerprint', staticmethod(observe_frame))
+    monkeypatch.setattr(native, '_native_products', observe_projection)
+    monkeypatch.setattr(runtime, '_verify_publication_products', check)
+    monkeypatch.setattr(runtime, '_commit', before_commit)
+    author = ReceiptAuthor([('start_analysis', {'datasets': ['orders']}),
+                            ('preview_data', {'name': 'orders', 'n': 2})],
+                           lambda row: row.get('target', {}).get('tool') == 'preview_data')
+    loop.client, loop.auxiliary_llm_client = author, RemainingReview()
+    loop.run_turn_structured('预览 orders 的前两行。')
+    state = loop.context.analysis_state
+    receipt, = [r for r in state.tool_receipts if r['tool_name'] == 'preview_data']
+    assert not receipt.get('product_ref')
+    assert checks.count(receipt['id']) >= 2
+    assert not projections
+    if change:
+        assert not state.accepted_answers
+    else:
+        answer = runtime.read_answer(loop.session_id, state.accepted_answers[-1])
+        assert '预览' in answer['body']
+        assert any(c['target']['tool'] == 'preview_data' for c in answer['source_snapshot']['claims'])
+
+
+def test_rootless_projection_cannot_publish_or_commit(engine):
+    from tests.support import publication_runtime as fixture
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.contracts import ContractError, PreparedDraft, SCHEMA, encode
+    from data_agent.session.history import load_canonical_history
+
+    loop, _ = engine
+    fixture.request(loop, '请核对这个原请求。')
+    snapshot = fixture.snapshot_for_turn(loop)
+    raw = encode({'schema': SCHEMA, 'sections': []})
+    before = load_canonical_history(loop.session_id)
+    with pytest.raises(ContractError, match='规范原问'):
+        runtime.snapshot_for_turn(loop, _save=False)
+    with pytest.raises(ContractError) as refused:
+        runtime.publish(loop, raw)
+    assert refused.value.code == 'request_terminal_draft'
+    with pytest.raises(ContractError) as refused:
+        runtime.publish(loop, PreparedDraft(raw, snapshot.digest, snapshot=snapshot))
+    assert refused.value.code == 'request_origin'
+    body, _ = fixture.publish(loop, raw)
+    assert 'request_origin' in runtime.commit(loop, {'role': 'assistant'}, body)
+    assert load_canonical_history(loop.session_id).messages == before.messages
+    assert not loop.context.analysis_state.accepted_answers
+
+
 @pytest.mark.parametrize('bind', [True, False])
 def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bind):
     from data_agent.agent.publication.runtime import read_answer

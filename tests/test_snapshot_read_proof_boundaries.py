@@ -269,7 +269,9 @@ def test_returned_hydrated_projection_cannot_mutate_another_hit_or_original(engi
 
 @pytest.mark.parametrize('boundary', ['new_collect', 'issued_view', 'before_commit'])
 def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, boundary):
-    from data_agent.agent.publication.runtime import collect_products, snapshot_for_turn, publish, commit
+    from data_agent.agent.publication.runtime import collect_products
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import PreparedDraft, ContractError
 
     loop, _, ref = _source(engine, tmp_path)

@@ -27,7 +27,9 @@ from tests.test_trusted_publication_runtime import request
 
 
 def test_second_rejected_candidate_is_persisted_for_audit(engine):
-    from data_agent.agent.publication.runtime import publish,commit,read_answer,snapshot_for_turn
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import ContractError
     from tests.test_trusted_publication_runtime import draft
     from data_agent.session.history import load_session
@@ -58,7 +60,8 @@ def test_second_rejected_candidate_is_persisted_for_audit(engine):
 
 
 def test_first_rejected_candidate_is_persisted_alongside_recovery(engine):
-    from data_agent.agent.publication.runtime import publish,snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import ContractError
     from tests.test_trusted_publication_runtime import draft
     import json

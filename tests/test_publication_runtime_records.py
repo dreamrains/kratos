@@ -409,7 +409,7 @@ def test_analysis_summary_readonly_scope_and_zero_s3_analysis_summary(engine,tmp
 
 @pytest.mark.parametrize('kind',['measurement','table'])
 def test_analysis_summary_receipt_cannot_complete_data_delivery_s3_analysis_summary(engine,tmp_path,monkeypatch,kind):
- from data_agent.agent.publication.runtime import snapshot_for_turn
+ from tests.support.publication_runtime import snapshot_for_turn
  cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);loop=engine[0];state=loop.context.analysis_state
  state.add_evidence_record({'claim':'记录数为9999的未核备注','method':'description','confidence':'high','sample_size':0});state.save();scope={'datasets':['orders']}
  if kind=='measurement':scope['quantity']='rows'
@@ -1065,7 +1065,8 @@ E=Path(os.environ.get('DATA_AGENT_S3_CHART_BINDING_EVIDENCE','tmp/s3-chart-bindi
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('product',['file_table','chart','operation'])
 def test_target_original_file_chart_and_operation_catalogue_selection(engine,tmp_path,monkeypatch,route,product):
-    from data_agent.agent.publication.runtime import collect_products,snapshot_for_turn
+    from data_agent.agent.publication.runtime import collect_products
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.deliveries import catalogue
     from tests.test_publication_runtime_files import _file_spec
     loop,cfg=engine;monkeypatch.setattr(cfg,'project_dir',tmp_path/'project');cfg.project_resolved.mkdir(parents=True,exist_ok=True)
@@ -1201,7 +1202,9 @@ def test_six_record_entries_cold_restore_keep_original_objects_and_catalogue(eng
     from tests.support.publication_runtime import draft
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,collect_products,read_answer
+    from data_agent.agent.publication.runtime import collect_products, read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.session.history import load_session
     from tests.test_source_unit_boundary import _ac25_unit_plan
@@ -1296,7 +1299,9 @@ def test_old_display_only_cold_shape_and_missing_display_original_cannot_execute
 @pytest.mark.parametrize('case',['comparison_window','correlation_method'])
 def test_native_catalogue_exact_window_and_method_filter_preserves_independent_product(engine,tmp_path,route,case):
     from tests.support.publication_runtime import draft
-    from data_agent.agent.publication.runtime import collect_products,snapshot_for_turn,publish
+    from data_agent.agent.publication.runtime import collect_products
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.deliveries import catalogue
     loop,cfg=engine
     if case=='comparison_window':
@@ -1323,7 +1328,9 @@ def test_native_catalogue_exact_window_and_method_filter_preserves_independent_p
 def test_missing_receipt_original_cold_restore_keeps_saved_answer_but_rejects_new_catalogue_grant(engine,tmp_path,route):
     from tests.support.publication_runtime import draft
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,collect_products,read_answer
+    from data_agent.agent.publication.runtime import collect_products, read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     from data_agent.web.agent_manager import AgentManager
@@ -1413,7 +1420,8 @@ def test_canonical_measurement_arithmetic_and_hypothesis_relation_need_same_orig
     from data_agent.agent.hypotheses import build_hypothesis_set,persist_hypothesis_set,receipt_verified_hypothesis_measurements
     from data_agent.agent.artifact_refs import hydrate_refs
     from data_agent.agent.publication.native import resolve_hypothesis_claims
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     loop,cfg=engine;path=tmp_path/'canonical.csv';pd.DataFrame(dict(day=pd.date_range('2026-09-01',periods=4),amount=[1.,2.,3.,4.])).to_csv(path,index=False);load_data(str(path),'sales')
     request(loop,'核当前sales原趋势及竞争假设；模型数值或算术自洽不能替代原测量。');_h_scope_formal_plan(loop,route,['sales'],'canonical_original');state=loop.context.analysis_state
@@ -1482,7 +1490,8 @@ def test_canonical_named_operations_and_original_scope_joint_contract(engine,tmp
     from tests.test_stage3c0b_evidence_contracts import _canonical_evidence
     from tests.test_answer_numeric_consistency import _measurement,_derived
     from data_agent.agent.artifact_refs import hydrate_refs
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     loop,cfg=engine;request(loop,'只报告当前orders真实记录数；canonical其余具名算式及其范围只作为核定候选，不能替代原测量。',dict(kind='measurement',scope=dict(datasets=['orders'],quantity='rows')));rid,_=execute(loop,'describe_dataset',dict(name='orders'));state=loop.context.analysis_state
     operation=case if case in {'difference','product','ratio','percent_change','percentage_point_change'} else {'extra_difference_operand':'difference','duplicate_operand_id':'ratio','cross_version_product':'product','mixed_unit_difference':'difference','cross_population_ratio':'ratio','cross_window_growth':'percent_change','zero_denominator':'ratio','zero_growth_base':'percent_change','wrong_percentage_points':'percentage_point_change'}[case]
@@ -1545,7 +1554,8 @@ def test_normal_canonical_five_operators_rejections_keep_actual_original_table(e
 def test_six_entry_display_note_internal_shapes_cannot_break_current_plan_or_fact(engine,tmp_path,route,case):
     from data_agent.agent.analysis_flow_controller import AnalysisFlowController
     from data_agent.tools.analysis_flow import get_analysis_summary
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     loop,cfg=engine;request(loop,'只报告当前orders的真实行数；旧需求注记和展示方案内部内容不能改写正式交付。',dict(kind='measurement',scope=dict(datasets=['orders'],quantity='rows')));state=loop.context.analysis_state;plan=deepcopy(state.analysis_plan);goals=deepcopy(state.answer_requirements);revision=state.requirement_revision
     action='record_data_requirement' if case=='requirement_nested' else 'record_analysis_spec';payload=_planning_payload(action,'display_'+case)
@@ -1591,7 +1601,8 @@ def test_normal_display_nested_spec_then_cold_next_turn_keeps_original_row_answe
 @pytest.mark.parametrize('fault',['missing_dependency','cycle','duplicate_step','nontext_dependency'])
 def test_six_entry_actual_plan_dependency_rejection_preserves_original_plan_and_independent_fact(engine,tmp_path,route,fault):
     from data_agent.tools.analysis_flow import commit_analysis_plan
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     from tests.test_slice3_method_integrity import _p1_original_call
     loop,cfg=engine
@@ -1618,7 +1629,8 @@ def test_six_entry_actual_plan_dependency_rejection_preserves_original_plan_and_
 @pytest.mark.parametrize('action',['record_data_requirement','record_analysis_spec','record_evidence_record'])
 def test_six_entry_original_quote_is_preserved_without_new_measurement_or_scope(engine,tmp_path,route,action):
     from data_agent.agent.artifact_refs import hydrate_refs
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     from tests.test_slice3_method_integrity import _p1_original_call
     from data_agent.agent.analysis_state import load_analysis_state
@@ -1641,7 +1653,8 @@ def test_six_entry_original_quote_is_preserved_without_new_measurement_or_scope(
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_six_entry_summary_preserves_original_note_fields_readonly_and_not_fact(engine,tmp_path,route):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from tests.support.publication_runtime import draft
     from tests.test_slice3_method_integrity import _p1_original_call
     from data_agent.agent.analysis_state import load_analysis_state

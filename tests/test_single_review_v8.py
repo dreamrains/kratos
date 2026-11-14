@@ -228,10 +228,11 @@ def test_offered_current_view_and_envelope_are_the_same_one_shot_contract():
 
 
 def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary_support(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_runtime import request as original_request,draft
-    from data_agent.agent.publication.audit import decision_slots,coverage_slots
+    from data_agent.agent.publication.audit import decision_slots
+    from tests.support.publication_runtime import coverage_slots
     loop,_=engine
     original_request(loop,'说明所需字段和限制。',kind='knowledge')
     from data_agent.agent.publication.turns import ensure_request_root
@@ -272,7 +273,7 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     _,cfg=engine
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     requests=[];evaluate=PublicationService._evaluate_review
     def observe(service, request):
         requests.append(deepcopy(request))

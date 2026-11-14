@@ -917,7 +917,8 @@ def test_prepare_turn_keeps_route_proposals_as_context_without_classifying(engin
 
 def test_synthesis_policy_injection_creates_verification_report_first(engine,monkeypatch):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publication_prompt, publish
     loop,_=engine
     state=loop.context.analysis_state
     state.evidence_records=[{"id":"ev_old","claim":"Retention rose 500%","result_summary":"Retention fell from 30% to 20%","confidence":"high"}]
@@ -939,7 +940,8 @@ def test_synthesis_policy_injection_creates_verification_report_first(engine,mon
 
 def test_synthesis_policy_injection_marks_failed_verification_attempt(engine,monkeypatch):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publication_prompt, publish
     loop,_=engine
     state=loop.context.analysis_state
     state.evidence_records=[{"id":"ev_old","claim":"Retention rose 500%","result_summary":"Retention fell from 30% to 20%","confidence":"high"}]
@@ -957,7 +959,8 @@ def test_synthesis_policy_injection_marks_failed_verification_attempt(engine,mon
 
 def test_synthesis_policy_instruction_reflects_failed_runtime_verification(engine,monkeypatch):
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publication_prompt, publish
     loop,_=engine
     state=loop.context.analysis_state
     state.evidence_records=[{"id":"ev_old","claim":"Retention rose 500%","result_summary":"Retention fell from 30% to 20%","confidence":"high"}]

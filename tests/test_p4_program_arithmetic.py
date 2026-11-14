@@ -8,8 +8,8 @@ import pytest
 from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs,validate_host_bindings
 from data_agent.agent.publication.contracts import ContractError,encode,digest,SCHEMA
 from data_agent.agent.publication.program_arithmetic import INTRO,AUTHORITY
-from data_agent.agent.publication.runtime import snapshot_for_turn
-from data_agent.agent.publication.service import PublicationService
+from tests.support.publication_runtime import snapshot_for_turn
+from tests.support.publication_runtime import PublicationService
 from tests.support.primary_text import exact_ref
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request

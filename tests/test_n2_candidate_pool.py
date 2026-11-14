@@ -1,5 +1,5 @@
 """The selection-agnostic candidate pool is the single admission universe."""
-from data_agent.agent.publication.deliveries import candidate_products
+from tests.support.publication_runtime import candidate_products
 
 
 def _req(**over):

@@ -877,3 +877,205 @@ def update_requirements(state, snapshot, source_message_ref, changes, *, expecte
         state.answer_requirements = staged
         state.requirement_revision += 1
     return ids
+
+
+def publish(loop, raw):
+    """Run host composition for an explicitly constructed offline draft."""
+    from dataclasses import replace
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.contracts import ContractError, PreparedDraft
+
+    snapshot = raw.snapshot if isinstance(raw, PreparedDraft) else None
+    snapshot = snapshot or snapshot_for_turn(loop)
+    if isinstance(raw, PreparedDraft):
+        draft = replace(raw, snapshot=snapshot)
+    else:
+        try:
+            parse_draft(raw, snapshot.digest)
+        except ContractError as exc:
+            runtime._archive_candidate(loop, snapshot, raw, [{'code': exc.code, 'reason': str(exc)}])
+            raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path) from exc
+        draft = PreparedDraft(raw, snapshot.digest, snapshot=snapshot)
+    service = runtime._publication_service_for(loop, draft)
+    answer = service.publish(draft) if isinstance(raw, PreparedDraft) else _compose_sections(service, raw)
+    return runtime._record_candidate(loop, draft, answer)
+
+
+def commit(loop, assistant_msg, final_text):
+    """Exercise the same commit fences on an explicitly constructed fixture."""
+    from data_agent.agent.publication.runtime import _commit
+
+    return _commit(loop, assistant_msg, final_text, _fixture=True)
+
+
+def publication_prompt(loop, **kwargs):
+    """Inspect the original fixture view outside the AgentLoop SDK path."""
+    from data_agent.agent.publication.runtime import publication_prompt as current_prompt
+
+    return current_prompt(loop, _historical_view=loop.context.turn_state is None, **kwargs)
+
+def snapshot_for_turn(loop, **kwargs):
+    """Inspect explicitly constructed pre-root fixtures through the original projection."""
+    from data_agent.agent.publication.runtime import snapshot_for_turn as snapshot_current
+
+    return snapshot_current(loop, **{'require_root': False, **kwargs})
+
+
+def parse_draft(raw, snapshot_digest):
+    from data_agent.agent.publication.contracts import ContractError, PURPOSES, SCHEMA, fields, refs, strict_loads, text, text_unit_spans
+
+    draft = strict_loads(raw)
+    fields(draft,{"schema","sections"})
+    if draft["schema"] != SCHEMA:
+        raise ContractError("unsupported_schema", "新会话只接受当前 answer_bindings 合同；历史协议仅供只读。")
+    sections = draft["sections"]
+    if not isinstance(sections,list) or len(sections)>64:
+        raise ContractError("invalid_sections", "终局 section 超过上限或格式无效。")
+    total = sum(len(s.get("parts", [])) for s in sections if isinstance(s, dict) and isinstance(s.get("parts"), list))
+    if total > 256:
+        raise ContractError("parts_size", "终局节点超过上限。")
+    issues = []
+    for si,section in enumerate(sections):
+        try:
+            fields(section,{"requirement_ids","parts"})
+            if not refs(section["requirement_ids"]):
+                raise ContractError("unbound_section", "终局 section 没有需求来源。")
+            if not isinstance(section["parts"],list):
+                raise ContractError("invalid_parts", "终局 parts 必须为列表。")
+        except ContractError as exc:
+            issues.append({"code":exc.code,"reason":str(exc),"part_id":f"s{si}"})
+            sections[si] = {"requirement_ids":[],"parts":[]}
+            continue
+        for pi,part in enumerate(section["parts"]):
+            try:
+                if not isinstance(part,dict):
+                    raise ContractError("invalid_part", "终局节点必须为对象。")
+                kind = part.get("kind")
+                if not isinstance(kind, str):
+                    raise ContractError("invalid_kind", "未知终局节点类型。")
+                if kind in {"claim","artifact","effect"}:
+                    fields(part,{"kind","ref"})
+                    text(part["ref"],limit=128)
+                elif kind == "text":
+                    fields(part,{"kind","purpose"},{"text","runs","claim_refs","text_units"})
+                    if ('text' in part) == ('runs' in part):
+                        raise ContractError('invalid_fields', '开放段须择一提交原文或有类型片段。')
+                    if not isinstance(part["purpose"], str) or part["purpose"] not in PURPOSES:
+                        raise ContractError("invalid_purpose", "未知开放片段用途。")
+                    if 'text' in part:
+                        text(part["text"])
+                        if "text_units" in part:text_unit_spans(part["text"],part["text_units"])
+                    part["claim_refs"] = refs(part.get("claim_refs",[]))
+                else:
+                    raise ContractError("invalid_kind", "未知终局节点类型。")
+            except ContractError as exc:
+                # Keep original positions. Model input cannot create this internal node.
+                section["parts"][pi] = {"kind":"invalid","code":exc.code,"reason":str(exc)}
+    draft["issues"] = issues
+    return draft
+
+
+def _compose_sections(service, raw):
+    from data_agent.agent.publication.contracts import ContractError, digest
+    from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
+
+    try:
+        raw_digest = digest(raw if isinstance(raw, str) else "")
+    except UnicodeEncodeError:
+        raw_digest = digest(ascii(raw))
+    try:
+        draft = parse_draft(raw, service.snapshot.digest)
+    except ContractError as exc:
+        draft = {'sections': [], 'issues': [{'code': exc.code, 'reason': str(exc), 'part_id': None}]}
+    host = service.snapshot.as_dict()
+    claims = {row['id']: row for row in host['claims']}
+    requirements = {row['id']: row for row in host['requirements']}
+    for section in draft['sections']:
+        for i, part in enumerate(section['parts']):
+            if part.get('kind') != 'text' or 'runs' not in part:
+                continue
+            try:
+                compiled = compile_runs(part.pop('runs'), build_reference_catalog(
+                    [claims[ref] for ref in part.get('claim_refs', []) if ref in claims],
+                    requirements=[requirements[rid] for rid in section['requirement_ids'] if rid in requirements],
+                    rule_context=service.rule_context))
+                part.update(text=compiled['text'], host_bindings=compiled['host_bindings'],
+                            inline_claim_refs=compiled['selected_claim_refs'])
+            except ContractError as exc:
+                section['parts'][i] = {'kind': 'invalid', 'code': exc.code, 'reason': str(exc)}
+    return service._compose(draft, raw_digest, None, None)
+
+
+from data_agent.agent.publication.service import PublicationService as _CurrentPublicationService
+
+
+class PublicationService(_CurrentPublicationService):
+    """Send original section-author fixtures to the current compositor."""
+    def publish(self, raw):
+        from data_agent.agent.publication.contracts import PreparedDraft
+
+        if isinstance(raw, PreparedDraft):
+            return super().publish(raw)
+        return _compose_sections(self, raw)
+
+
+def seed_prior_delivery(requirements, answer, fresh_ids):
+    """Historical read-only reconstruction of the former direct-product seed.
+
+    New commit recovery uses the original retained composition below instead
+    of turning a not-yet-committed object into an alleged prior delivery.
+    """
+    from data_agent.agent.publication.runtime import _published_product_refs
+
+    published = _published_product_refs(answer)
+    seeded = []
+    for req in requirements:
+        if (req.get('withdrawn') or req.get('inherited_answer') or req.get('gap')
+                or not req.get('request_root')):
+            seeded.append(req)
+            continue
+        carried = {kind: [ref for ref in published[kind] if ref in fresh_ids[kind]]
+                   for kind in ('claim', 'artifact', 'effect')}
+        direct = set(req.get('direct_product_refs', ()))
+        if not direct or not direct <= set(carried['claim']):
+            seeded.append(req)
+            continue
+        seeded.append(dict(req, prior_delivery={'answer_id': answer['answer_id'], 'products': carried}))
+    return seeded
+
+
+def candidate_products(requirements, available, *, admissions=None):
+    from data_agent.agent.publication.deliveries import product_admissions
+
+    if admissions is None:
+        admissions = product_admissions(requirements, available)
+    return {key for key, owners in admissions.items()
+            if any('candidate' in roles for roles in owners.values())}
+
+
+def public_inherited_answer(inherited):
+    """Semantic view of host-verified inheritance, not reversible proof data.
+
+    The full original reference, support spans/hashes and product manifest stay
+    in HostSnapshot and the ReviewFrame-bound request. This view conveys which
+    original duty was completed without asking a model to re-prove receipts.
+    """
+    reference = inherited['answer_ref']
+    obligations = []
+    for support in inherited['support']:
+        for check in support.get('obligation_checks', []):
+            row = {key: deepcopy(check[key]) for key in ('source','kind','outcome','reason') if key in check}
+            if row not in obligations:
+                obligations.append(row)
+    return {'answer_id': reference['answer_id'], 'reply_id': inherited['reply_id'],
+        'content_sha256': reference['content_sha256'], 'source_snapshot_digest': inherited['source_snapshot_digest'],
+        'business_requirement_id': inherited['business_requirement_id'],
+        'requirement_id': inherited['requirement_id'], 'source_turn': inherited['source_turn'],
+        'outcome': deepcopy(inherited['outcome']), 'obligations': obligations}
+
+
+def coverage_slots(request):
+    """Fixed structural slots bound before dispatch, never guessed from a return."""
+    requests=[p for p in request['parts'] if p.get('kind')=='request']
+    return {('request' if len(requests)==1 else 'request_'+str(i)):p
+        for i,p in enumerate(requests)}

@@ -108,7 +108,7 @@ def test_actual_native_parameters_are_not_filled_from_an_old_plan(engine,monkeyp
         assert loop.context.analysis_state.active_business_requirement_id==owner
         assert next(r for r in loop.context.analysis_state.answer_requirements if r['id']==owner)==before
         if supplied['name']=='orders':
-            from data_agent.agent.publication.runtime import snapshot_for_turn
+            from tests.support.publication_runtime import snapshot_for_turn
             host=snapshot_for_turn(loop).as_dict()
             original=next(r for r in host['requirements'] if r['id']==owner)
             selected=set(original.get('product_claim_ids',[]))

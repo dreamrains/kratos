@@ -19,7 +19,7 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
     from data_agent.tools.data_io import load_data
     from data_agent.web.app import create_app
     from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
-    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import publication_prompt
     from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
     loop, cfg = engine
     for name, amount in [('m06_promo', 10), ('other', 20)]:
@@ -197,7 +197,7 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
     from data_agent.web.blueprints.uploads import guard_upload_object_replacement, validate_upload_object_binding_candidate
     from data_agent.agent.publication.contracts import ContractError, digest
     from data_agent.agent.publication.turns import bind_turn_owner
-    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import publication_prompt
     permitted = ('tool_search', 'ask_user_question', 'replace_current_analysis_source') if boundary == 'denied_action' else None
     loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, permitted=permitted)
     if boundary == 'pending':
@@ -249,7 +249,7 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
 def test_cold_object_selection_reloads_original_ledger_without_mutating_evidence(engine, tmp_path):
     from contextvars import Context
     from data_agent.agent.context import use_agent_context, get_current_context
-    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import publication_prompt
     from data_agent.agent.publication.turns import bind_turn_owner
     from data_agent.agent.publication.contracts import digest
     from data_agent.web.agent_manager import AgentManager
@@ -710,7 +710,7 @@ def test_mixed_source_lineage_keeps_only_unresolved_history(engine, tmp_path, co
 
 
 def _single_business_probe(loop, ticket, *, proposed_target='m06_promo'):
-    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import publication_prompt
     from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import authorize_existing_request
     from uuid import uuid4
@@ -1182,7 +1182,8 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
 
 @pytest.mark.parametrize('explicit', [False, True])
 def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_explicit_relation_remains(engine, tmp_path, explicit):
-    from data_agent.agent.publication.runtime import read_answer, publication_prompt
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import publication_prompt
     from tests.support.execution_authorization import authorize_existing_request
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'version-one.csv')

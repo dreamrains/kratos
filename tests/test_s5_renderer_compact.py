@@ -10,7 +10,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import HostSnapshot, encode
 from data_agent.agent.publication.renderer import Renderer, claim_text
-from data_agent.agent.publication.service import PublicationService
+from tests.support.publication_runtime import PublicationService
 from tests.test_s5_retained_publication import fixed_review
 from tests.test_trusted_publication_semantics import engine
 
@@ -43,7 +43,7 @@ def pair(engine):
     import pandas as pd
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop, _ = engine
     loop.context.workspace.add('M01-sales', pd.DataFrame({
         'date':pd.date_range('2026-09-01', periods=12), 'amount':[10]*12}))

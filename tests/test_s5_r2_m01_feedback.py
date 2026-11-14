@@ -201,7 +201,7 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
     from data_agent.agent.publication.products import current_results
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop, cfg = engine
     data = pd.read_csv(FIXTURE / 'M01-action.csv', parse_dates=['date'])
     loop.context.workspace.add('M01-action', data)

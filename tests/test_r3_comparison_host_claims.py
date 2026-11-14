@@ -35,7 +35,8 @@ def _dimensional(loop):
 
 
 def test_dimensional_comparison_uses_current_fact_refs_and_rejects_wrong_delta(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     loop,cfg=engine;rid,result=_dimensional(loop)
     host=snapshot_for_turn(loop);values=_values(host,"paid")
@@ -53,7 +54,8 @@ def test_dimensional_comparison_uses_current_fact_refs_and_rejects_wrong_delta(e
 
 
 def test_dimensional_result_does_not_steal_simple_action_gap(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=_actual_comparisons(engine);_dimensional(loop);action=_action(loop)
     host=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(host));assert error is None
     answer=loop._accepted_answer
@@ -64,7 +66,8 @@ def test_dimensional_result_does_not_steal_simple_action_gap(engine):
 
 
 def test_two_independent_comparisons_keep_values_and_more_than_two_rows(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=_actual_comparisons(engine);host=snapshot_for_turn(loop)
     for i in (1,2):
         values=_values(host,"src_"+str(i))
@@ -78,7 +81,8 @@ def test_two_independent_comparisons_keep_values_and_more_than_two_rows(engine):
 
 
 def test_action_request_keeps_independent_comparisons_and_binds_one_gap(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=_actual_comparisons(engine);action=_action(loop)
     host=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(host));assert error is None
     assert has_number(body, 'amount：后期', 11) and has_number(body, 'amount：后期', 22)
@@ -90,8 +94,9 @@ def test_action_request_keeps_independent_comparisons_and_binds_one_gap(engine):
 
 
 def test_multiple_user_action_clauses_are_quoted_without_choosing_a_branch(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
+    from tests.support.publication_runtime import PublicationService
     from tests.test_r3_comparison_action_inputs import reviewer
     loop,_=_actual_comparisons(engine)
     condition="只有下一同口径窗口达到目标且成本不高于本期时才小试"
@@ -112,7 +117,8 @@ def test_multiple_user_action_clauses_are_quoted_without_choosing_a_branch(engin
 
 def test_terminal_host_comparison_does_not_depend_on_prose_gate(engine,monkeypatch):
     import sys
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=_actual_comparisons(engine)
     monkeypatch.setitem(sys.modules,"data_agent.agent.publication_synthesis",None)
     unsafe="立即加预算。"
@@ -128,7 +134,8 @@ def test_terminal_host_comparison_does_not_depend_on_prose_gate(engine,monkeypat
 
 
 def test_terminal_composes_current_described_table_with_comparison(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=_actual_comparisons(engine)
     _v2_request(loop,"描述 F-SALES 当前记录",[{'kind':'measurement','scope':{'datasets':['F-SALES'],'quantity':q}} for q in ['rows','sum','calendar_days']])
     _v2_execute(loop,"describe_dataset",{"name":"F-SALES"})
@@ -141,7 +148,8 @@ def test_terminal_composes_current_described_table_with_comparison(engine):
 
 
 def test_result_links_require_current_requirement_receipt_fields_and_version(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     import pandas as pd
     loop,_=_actual_comparisons(engine)
     _v2_request(loop,"F-SALES 原值合计",{'kind': 'measurement', 'scope': {'datasets': ['F-SALES'], 'metrics': ['amount'], 'quantity': 'sum'}})
@@ -172,7 +180,8 @@ def test_result_links_require_current_requirement_receipt_fields_and_version(eng
 
 
 def test_missing_intent_outputs_do_not_publish_unsafe_comparison_prose(engine):
-    from data_agent.agent.publication.runtime import publish,snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=_actual_comparisons(engine)
     prose="本期已经满足下一窗口条件，请立即加预算。"
     from data_agent.agent.publication.contracts import ContractError
@@ -185,7 +194,8 @@ def test_missing_intent_outputs_do_not_publish_unsafe_comparison_prose(engine):
 
 
 def test_evidence_records_do_not_hide_distinct_comparison_windows_or_duplicate_result(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.tools.registry import registry
     loop,_=_actual_comparisons(engine)
     args={"name":"src_1","date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"}
@@ -210,7 +220,8 @@ def test_evidence_records_do_not_hide_distinct_comparison_windows_or_duplicate_r
 
 def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=_actual_comparisons(engine)
     for i in range(3,7):
         name="src_"+str(i)
@@ -243,7 +254,8 @@ def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine)
 
 
 def test_one_broken_source_only_loses_its_own_rows(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=_actual_comparisons(engine)
     receipt=loop.context.analysis_state.tool_receipts[-1]
     (cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]).write_text("broken",encoding="utf-8")
@@ -255,7 +267,8 @@ def test_one_broken_source_only_loses_its_own_rows(engine):
 
 
 def test_forged_difference_or_binding_does_not_publish(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     loop,cfg=_actual_comparisons(engine);receipt=loop.context.analysis_state.tool_receipts[0]
     path=cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]
@@ -272,7 +285,8 @@ def test_forged_difference_or_binding_does_not_publish(engine):
 
 def test_zero_denominator_keeps_absolute_result_and_other_source(engine):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=_actual_comparisons(engine,frames={1:pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*2+["2026-09-02"]*3),"amount":[0,0,1,1,3]})})
     _v2_execute(loop,"compare_periods",{"name":"src_1","date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
     host=snapshot_for_turn(loop);values=_values(host,"src_1")
@@ -286,7 +300,8 @@ def test_zero_denominator_keeps_absolute_result_and_other_source(engine):
 
 def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engine):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
     frames={i:pd.DataFrame({"date":pd.to_datetime(["2026-09-01","2026-09-02"]),"amount":[a,b]}) for i,(a,b) in enumerate(((21,25),(-21,-17)),1)}
     loop,cfg=_actual_comparisons(engine,frames=frames)
@@ -305,7 +320,8 @@ def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engi
 def test_current_registered_chart_is_linked_only_to_matching_comparison(engine,monkeypatch):
     import plotly.graph_objects as go
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     monkeypatch.setattr(go.Figure,"to_image",lambda *a,**k:(_ for _ in ()).throw(RuntimeError("no static renderer")))
     loop,_=_actual_comparisons(engine)
     _v2_request(loop,"src_1当前探索图",{'kind': 'chart', 'scope': {'datasets': ['src_1']}})

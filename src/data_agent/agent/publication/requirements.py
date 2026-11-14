@@ -28,66 +28,6 @@ def scope_resolution_schema():
             "scope": business_scope_schema(required=True)}}}
 
 
-def scope_proposal_constraints(proposal):
-    """Retain independently valid fields without interpreting invalid ones."""
-    from jsonschema import Draft7Validator
-    from .deliveries import business_scope_schema
-    schema = business_scope_schema()
-    if not isinstance(proposal, dict):
-        return {}, False
-    errors = list(Draft7Validator(schema).iter_errors(proposal))
-    eligible = bool(errors) and all(e.validator in {"additionalProperties", "type", "required"} for e in errors)
-    retained = {}
-    for key, constraint in schema["properties"].items():
-        if key == "parameters" and isinstance(proposal.get(key), dict):
-            retained[key] = {k: deepcopy(v) for k, v in proposal[key].items()
-                if k in constraint["properties"] and Draft7Validator(constraint["properties"][k]).is_valid(v)}
-        elif key in proposal and Draft7Validator(constraint).is_valid(proposal[key]):
-            retained[key] = deepcopy(proposal[key])
-    return retained, eligible
-
-
-def resolve_scope_proposals(staged, resolutions, snapshot, revision):
-    """Resolve current malformed proposals in the existing plan transaction."""
-    from jsonschema import Draft7Validator
-    from .deliveries import validate_business_scope
-    if list(Draft7Validator(scope_resolution_schema()).iter_errors(resolutions)):
-        raise ContractError("scope_resolution", "范围修复不符合公开结构合同。")
-    latest = next((m.get("request_id") for m in reversed(_history(snapshot)) if m.get("role") == "user" and m.get("request_id")), None)
-    seen = set()
-    for resolution in resolutions:
-        rid = resolution["requirement_id"]
-        matches = [r for r in staged if r["id"] == rid and r.get("lifecycle_status") == "active" and r.get("origin") == ORIGIN]
-        if len(matches) != 1 or rid in seen or resolution["requirement_revision"] != revision:
-            raise ContractError("scope_resolution", "范围修复必须绑定唯一当前原需求及精确revision。")
-        seen.add(rid); req = matches[0]; issue = req.get("scope_issue", {})
-        proposal = issue.get("proposal")
-        retained, eligible = scope_proposal_constraints(proposal)
-        frozen = issue.get("source_data_identities", {})
-        if (not eligible or issue.get("code") != "unresolved_business_scope" or req.get("necessary_deliveries")
-                or resolution["proposal_sha256"] != digest(encode(proposal))
-                or issue.get("proposal_sha256") != resolution["proposal_sha256"]
-                or req.get("source_message_ref") != latest
-                or any(resolution[k] != req[k] for k in ("source_message_ref", "source_start", "source_end"))):
-            raise ContractError("scope_resolution", "范围修复原件、当前请求或协议错误身份不可核。")
-        original = _source(snapshot, latest)
-        if original[req["source_start"]:req["source_end"]] != req["original_text"]:
-            raise ContractError("scope_resolution", "范围修复没有原请求原文。")
-        scope = validate_business_scope(resolution["scope"], required=True)
-        names = retained.get("datasets", [])
-        if not names or set(names) != set(frozen) or not all(frozen.values()) or scope["datasets"] != names:
-            raise ContractError("scope_resolution_source", "范围修复不能扩大、替换或借用未核定的来源。")
-        if any(scope.get(k) != v for k, v in retained.items() if k != "parameters") or any(
-                scope.get("parameters", {}).get(k) != v for k, v in retained.get("parameters", {}).items()):
-            raise ContractError("scope_resolution_change", "范围修复不能更换或缩减已合法的业务范围。")
-        if "operation" in scope and scope["operation"] != retained.get("operation"):
-            raise ContractError("scope_resolution_change", "格式修复不能引入新的操作权限。")
-        req.setdefault("scope_resolutions", []).append({**deepcopy(resolution), "original_issue": deepcopy(issue)})
-        req["business_scope"] = scope
-        req["source_data_identities"] = deepcopy(frozen)
-        del req["scope_issue"]
-
-
 def _history(snapshot):
     if (not isinstance(snapshot, CanonicalHistorySnapshot) or type(snapshot.revision) is not int
             or snapshot.revision < 0 or snapshot.message_count != len(snapshot.messages)
@@ -1043,7 +983,7 @@ def project_requirements(state, snapshot, bindings, *, historical_bindings=True)
     return result
 
 
-def resolve_confirmation(current_request):
+def resolve_confirmation(current_request, *, records=None):
     """Read a durable choice against a fresh host-built request, not model text."""
     from data_agent.agent.context import get_current_context
     from data_agent.agent.confirmation.models import ConfirmationRequest, ConfirmationStatus, AnswerMode
@@ -1054,7 +994,7 @@ def resolve_confirmation(current_request):
     if (not isinstance(current_request, ConfirmationRequest) or ctx is None
             or current_request.session_id != ctx.session_id or not current_request.data_version or not current_request.spec_version):
         raise ContractError("confirmation_context", "确认没有当前宿主请求和精确范围版本。")
-    loaded = ConfirmationStore(get_config().sessions_resolved, ctx.session_id).read_only()
+    loaded = records if records is not None else ConfirmationStore(get_config().sessions_resolved, ctx.session_id).read_only()
     record = loaded.records.get(current_request.confirmation_id)
     if (loaded.integrity_status != "ok" or record is None or record.status != ConfirmationStatus.RESOLVED
             or record.answer_mode != AnswerMode.SINGLE_SELECT or not record.response_id

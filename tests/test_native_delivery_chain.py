@@ -154,7 +154,7 @@ def test_review_scope_does_not_become_all_visible_or_cross_business_evidence(ref
 
 def test_original_repeated_gap_is_host_body_and_new_publish_has_one_original_request_block():
     from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     from tests.test_s5_retained_publication import fixed_review
     state=original('sessions/c273ae2101fe/analysis_state.json')
     ref=state['accepted_answers'][-1]

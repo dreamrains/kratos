@@ -18,7 +18,8 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     from tests.test_r3_comparison_host_claims import _actual_comparisons
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=_actual_comparisons(engine)
     loop.context.workspace.add("sales",_source())
     request(loop,"保留分组各计数和金额",{'kind':'table','scope':{'datasets':['sales'],'parameters':{
@@ -92,7 +93,7 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
 
 def test_current_presentation_request_changes_only_the_verified_aggregate_claim(engine):
     loop,cfg,rid,result=_grouped(engine)
-    from data_agent.agent.publication.runtime import commit
+    from tests.support.publication_runtime import commit
     snap=snapshot_for_turn(loop);body,error=publish(loop,draft(snap));assert error is None
     assert commit(loop,{'role':'assistant'},body) is None
     request(loop,"请改成业务负责人表达，保留同一事实。",kind='presentation',purposes=['interpretation'],source_answer_id=loop._accepted_answer['answer_id'])
@@ -115,7 +116,7 @@ def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(
     # Inspect missing-content handling through an isolated no-auditor service.
     # This is not a first runtime publication: the real loop below still owns
     # exactly one review, for the rejected action proposal under this root.
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     preview=PublicationService(snap).publish(draft(snap)).as_dict()
     body=preview['body']
     (cfg.sessions_resolved/loop.session_id/'r3-action-gap-preview-observation51.json').write_text(json.dumps({'scope':'standalone_no_auditor_preview','snapshot':snap.as_dict(),'answer':preview,'body':body},ensure_ascii=False,indent=2),'utf-8')
@@ -225,7 +226,7 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
 
 @pytest.mark.parametrize("fault",["none","changed_source","missing_answer","plan_changed_during_commit"])
 def test_presentation_continuation_requires_published_same_plan_and_source(engine,fault):
-    from data_agent.agent.publication.runtime import commit
+    from tests.support.publication_runtime import commit
     from tests.support.plan_inputs import declare_original_requirements
     from data_agent.agent.intent import TurnIntent
     from data_agent.session.history import load_canonical_history
@@ -339,7 +340,8 @@ from tests.test_trusted_publication_semantics import engine
 
 from tests.test_trusted_publication_runtime import request, draft
 from tests.test_trusted_publication_semantics import execute
-from data_agent.agent.publication.runtime import snapshot_for_turn, publish
+from tests.support.publication_runtime import snapshot_for_turn
+from tests.support.publication_runtime import publish
 
 
 def _grouped(engine, *, dated=False):

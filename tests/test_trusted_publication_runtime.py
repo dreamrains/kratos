@@ -15,7 +15,9 @@ from tests.support.publication_runtime import AppClient, _NativeProductModel, dr
 
 
 def test_registered_tool_through_snapshot_publish_cas_and_reload(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
@@ -34,7 +36,8 @@ def test_registered_tool_through_snapshot_publish_cas_and_reload(engine):
 
 @pytest.mark.parametrize("fault",["history_revision","requirement_revision","data_version","plan_identity","save_failure"])
 def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,monkeypatch,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_canonical_history,push_messages
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
@@ -56,7 +59,8 @@ def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,mo
 
 
 def test_pure_knowledge_remains_empty_facts_with_loaded_data(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine
     execute(loop,"describe_dataset",{"name":"orders"})
     request(loop,"什么是回归分析？",kind="knowledge")
@@ -148,7 +152,8 @@ def test_old_session_is_readonly_at_api_manager_and_direct_loop(engine):
 
 
 def test_repeated_commit_is_one_terminal_one_reference(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_canonical_history
     loop,_=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
@@ -235,7 +240,8 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
 def _current_evidence_chart(loop):
     # Component setup: real producer, current public catalogue and typed frame.
     # This does not replace the separately exercised ordinary AgentLoop chain.
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publication_prompt
     from data_agent.agent.publication.turns import bind_turn_owner
     from tests.support.publication_runtime import kernel_request_frame
     kernel_request_frame(loop,['create_chart'])
@@ -249,7 +255,8 @@ def _current_evidence_chart(loop):
             'x_col':'day','y_col':'amount','purpose':'evidence','evidence_ids':row['id']})
 
 def test_actual_chart_receipt_binds_artifact_and_missing_file_fails_commit(engine,monkeypatch):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_canonical_history
     import plotly.graph_objects as go
     monkeypatch.setattr(go.Figure,"to_image",lambda *a,**kw: (_ for _ in ()).throw(RuntimeError("first static failure")))
@@ -268,7 +275,8 @@ def test_actual_chart_receipt_binds_artifact_and_missing_file_fails_commit(engin
 
 
 def test_forecast_status_without_forecast_does_not_complete_requirement(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine
     request(loop,"预测未来三期金额",{'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount']}})
     execute(loop,"forecast",{"name":"orders","target_col":"amount","date_col":"day","periods":3})
@@ -300,7 +308,8 @@ def test_different_result_goals_cannot_share_one_identical_candidate_mapping(eng
 
 
 def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine,monkeypatch):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.support.plan_inputs import declare_original_requirements
     from data_agent.agent.intent import TurnIntent
     loop,_=engine
@@ -328,7 +337,8 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine,mo
 
 
 def test_workbench_api_after_restart_reads_same_answer_and_original_saved_data(engine,monkeypatch):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.web.app import create_app
     loop,cfg=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
@@ -352,7 +362,8 @@ def test_workbench_api_after_restart_reads_same_answer_and_original_saved_data(e
 
 
 def test_workbench_invalidates_only_claims_using_changed_source(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.workbench_view import build_workbench_view
     import pandas as pd
     loop,_=engine
@@ -514,7 +525,8 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
 
 @pytest.mark.parametrize("statistic,expected",[("mean",15.0),("max",20),("profit",None)])
 def test_describe_statistics_keep_exact_field_identity_and_do_not_invent_other_statistics(engine,statistic,expected):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine
     if expected is None:
         with pytest.raises(ValueError):request(loop,"请求 amount 的 "+statistic,{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":statistic}})
@@ -664,7 +676,9 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     import hashlib
     import plotly.graph_objects as go
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     import data_agent.agent.publication.runtime as runtime
     from data_agent.session.history import load_session, list_artifacts, session_charts_dir
     from data_agent.session.public_messages import public_messages, assistant_replies, accepted_chart_artifacts

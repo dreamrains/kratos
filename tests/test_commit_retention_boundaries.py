@@ -8,7 +8,9 @@ from tests.support.publication_runtime import request, draft, published_refs
 
 @pytest.mark.parametrize('lost', ['left', 'right', 'both'])
 def test_commit_retains_only_the_original_independent_file_delivery(engine, lost):
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_canonical_history
     loop, cfg = engine
     root = cfg.project_resolved

@@ -11,8 +11,9 @@ from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
 from tests.test_scenario_envelope_and_disclosure import scope,_publish
 from tests.test_r2_measurement_confirmation import setup_actual
-from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
-from data_agent.agent.publication.service import PublicationService
+from tests.support.publication_runtime import snapshot_for_turn
+from tests.support.publication_runtime import publication_prompt
+from tests.support.publication_runtime import PublicationService
 from data_agent.agent.publication.contracts import encode
 
 
@@ -90,7 +91,9 @@ def test_real_packet_builder_exposes_receipt_scope_to_existing_binding_prompt(en
 
 
 def test_finalization_returns_host_rendered_body_not_appendix_only(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
@@ -105,7 +108,9 @@ def test_finalization_returns_host_rendered_body_not_appendix_only(engine):
 
 
 def test_malformed_receipt_fails_closed_without_publishing_placeholder(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
@@ -125,7 +130,9 @@ def test_malformed_receipt_fails_closed_without_publishing_placeholder(engine):
 
 
 def test_placeholder_without_valid_binding_is_never_published(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
@@ -153,7 +160,9 @@ def test_placeholder_without_valid_binding_is_never_published(engine):
 
 
 def test_persisted_reply_and_publication_hash_bind_the_host_rendered_body(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
@@ -174,7 +183,9 @@ def test_persisted_reply_and_publication_hash_bind_the_host_rendered_body(engine
 
 
 def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
     import pandas as pd
     import math

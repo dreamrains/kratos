@@ -31,7 +31,7 @@ def test_aggregate_result_rows_describe_the_child_not_the_original_source(engine
     assert source["value"] == 12
     source_row = next(r for r in catalogue(original_claims) if r["id"] == source["id"])
     assert matches(original, source_row, {"orders": identity("orders")}, explicit=True)
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     snapshot_for_turn(loop)  # HostSnapshot must accept the same subject proof.
 
 

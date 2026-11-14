@@ -135,7 +135,8 @@ def test_relative_consultation_review_receives_exact_accepted_context(engine):
 def test_general_knowledge_label_cannot_relax_result_context_quantity_proof(engine):
     from tests.support.publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine
     request(loop,'计算orders实际记录数，并解释相关概念。',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},purposes=['knowledge'])
     execute(loop,'describe_dataset',{'name':'orders','record_count':True})

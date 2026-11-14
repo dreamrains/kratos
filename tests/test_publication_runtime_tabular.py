@@ -1202,7 +1202,8 @@ def test_list_data_receipt_rejects_incomplete_forged_or_stale_catalog(engine, fa
 
 
 def test_list_data_existing_table_delivery_is_complete_and_explicit(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop, _ = engine
     _list_catalog_fixture(loop)
     names = sorted(loop.context.workspace.list_datasets())
@@ -1328,7 +1329,9 @@ def _catalog_metadata_specs():
 
 
 def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     from data_agent.session.history import load_session
     loop,_=engine
@@ -1379,7 +1382,8 @@ def test_catalog_metadata_rejects_tampered_scope_or_changed_namespace(engine,fau
 
 def test_catalog_metadata_commit_rechecks_namespace_after_render(engine):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,_=engine
     request(loop,"列出当前授权可见目录",_catalog_metadata_specs()[0])
     execute(loop,"list_data",{})
@@ -1832,7 +1836,7 @@ def test_preview_cannot_read_record_values_in_forbidden_scope(engine, phase):
 
 @pytest.mark.parametrize("requested", [1, 2])
 def test_preview_delivery_matches_exact_requested_row_count(engine, requested):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop, _ = engine
     request(loop, "交付当前前两行预览", [{"kind": "table", "scope": {"datasets": ["orders"], "parameters": {"preview_n": requested, "preview_output": "data"}}}])
     execute(loop, "preview_data", {"name": "orders", "n": 2})

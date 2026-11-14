@@ -72,7 +72,7 @@ def test_actual_sdk_offers_typed_terminal_and_host_binds_required_products(engin
     draft=prepare_terminal_draft(loop,_submission(frame,{'content':[],'products':chosen})).as_dict()
     assert draft['schema']==CURRENT_ANSWER_SCHEMA
     # Independent original oracle; no model repeats any claim or requirement ID.
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     claims={c['id']:c for c in snapshot_for_turn(loop).as_dict()['claims']}
     selected=[claims[p['ref']] for s in draft['sections'] for p in s['parts'] if p['kind']=='claim']
     assert len(selected)==2
@@ -248,7 +248,7 @@ def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_bind
         record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,{
             'requirement_revision':state.requirement_revision,
             'bindings':[{'delivery_id':delivery,'catalogue_ids':[candidates[1]['id']]}]})
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     host=snapshot_for_turn(loop).as_dict()
     bound=next(r for r in host['requirements'] if r['text']=='计算orders的amount均值及independent的记录数')
     assert independent['id'] in bound['claim_ids']

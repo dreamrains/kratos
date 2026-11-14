@@ -100,7 +100,8 @@ def test_removed_report_route_has_no_compatibility_endpoint(tmp_path):
 
 def test_export_includes_publication_receipt_and_pending_findings(engine):
     """Exports carry the same accepted source and explicit evidence gap."""
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,cfg=engine
@@ -180,7 +181,8 @@ def test_s3_html_business_cell_keeps_literal_newline_and_safe_special_characters
 @pytest.mark.parametrize('original',['  保留开头与结尾  \n','原文后有空格   '])
 def test_exact_accepted_answer_export_preserves_whitespace_and_source_binding(engine,original):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import encode
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply

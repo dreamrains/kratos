@@ -560,7 +560,7 @@ def _upload_native_request(loop, user, *, permissions=("tool_search", "load_data
     discover_tools()
     from tests.support.publication_runtime import prepare_original_request, kernel_request_frame
     from tests.support.execution_authorization import authorize_existing_request
-    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import publication_prompt
     prepare_original_request(loop,user)
     authorize_existing_request(loop,permitted=permissions)
     kernel_request_frame(loop,permissions)

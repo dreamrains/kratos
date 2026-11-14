@@ -11,8 +11,10 @@ import pandas as pd
 import pytest
 
 from data_agent.agent.publication.contracts import encode,digest
-from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,read_answer
-from data_agent.agent.publication.service import PublicationService
+from data_agent.agent.publication.runtime import read_answer
+from tests.support.publication_runtime import snapshot_for_turn
+from tests.support.publication_runtime import publish, commit
+from tests.support.publication_runtime import PublicationService
 from data_agent.session.history import load_canonical_history,load_session
 from tests.test_trusted_publication_runtime import request,draft
 from tests.test_trusted_publication_semantics import engine,execute
@@ -168,7 +170,8 @@ def test_trial_runtime_requests_one_revision_then_locally_limits_final_sentence(
     """The approved replacement limits one bad part in one audit, without revision loops."""
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.llm.client import Response
     loop,_=engine
     request(loop,"解释当前结果",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}},kind="result",purposes=["interpretation"])
@@ -195,7 +198,7 @@ def test_trial_review_locates_plain_open_answer_without_typed_blocks(engine):
     """Plain prose is archived and rejected; it cannot bypass typed admission."""
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
-    from data_agent.agent.publication.runtime import publish
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})

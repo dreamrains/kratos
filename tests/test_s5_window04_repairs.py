@@ -115,7 +115,7 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
     from data_agent.agent.publication.requirements import bind_requirements, project_requirements
     from tests.support.publication_runtime import update_requirements
     from data_agent.agent.publication.contracts import HostSnapshot, encode
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     content = "说明缺口；只给一个补证动作；不要编造已完成结果"
     state = AnalysisSessionState("offline")
     ids = update_requirements(state, history(content), source_ref(content), [
@@ -239,7 +239,7 @@ def test_actual_classifier_client_preserves_action_and_constraint_through_regist
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.agent.llm_intent import classify_intent_llm
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.plan_inputs import declare_original_requirements
     from data_agent.session.history import save_session
     loop,cfg = engine

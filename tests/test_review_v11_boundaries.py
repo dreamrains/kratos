@@ -82,7 +82,7 @@ def test_complete_current_identifier_with_numeric_suffix_is_not_a_scientific_cla
 
 
 def test_shared_history_requirement_is_projected_once_without_destroying_host_proof():
-    from data_agent.agent.publication.contracts import public_inherited_answer
+    from tests.support.publication_runtime import public_inherited_answer
     q = request('继续阅读旧结果。')
     identity = {'answer_id': 'original', 'content_sha256': digest('原正文'), 'snapshot_digest': digest('原快照')}
     inherited = {'answer_ref': identity, 'reply_id': 'original_reply', 'business_requirement_id': 'business',

@@ -710,7 +710,9 @@ def test_normal_chart_write_failure_user_chain_s3_chart_write(engine,monkeypatch
 
 @pytest.mark.parametrize('stage',['collection','commit'])
 def test_heatmap_metadata_immutable_range_proof_s3_chart_modes(engine,stage):
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,collect_products
+ from data_agent.agent.publication.runtime import collect_products
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish, commit
  loop,cfg=engine;loop.context.workspace.add('orders',_chart_modes_frame('heat_finite'));request(loop,'交付热图',{'kind':'chart','scope':{'datasets':['orders']}});rid,result=execute(loop,'create_chart',_chart_modes_args('heat_finite','orders'))
  assert result['completion_gap'] and result['correlation_audit']['pairwise_counts']['a']['b']==4
  path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref'];raw=path.read_bytes();before=list(loop.context.analysis_state.accepted_answers)
@@ -1049,7 +1051,9 @@ def test_count_nonfinite_entries_remains_count_s3_chart_finite(engine,monkeypatc
 @pytest.mark.parametrize('stage',['collection','commit'])
 @pytest.mark.parametrize('chart_type',['bar','scatter','histogram'])
 def test_finite_chart_metadata_proof_s3_chart_finite(engine,monkeypatch,stage,chart_type):
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit,collect_products
+ from data_agent.agent.publication.runtime import collect_products
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish, commit
  import plotly.graph_objects as go
  def no_png(*a,**kw):raise RuntimeError('controlled original first PNG failure')
  monkeypatch.setattr(go.Figure,'to_image',no_png);loop,cfg=engine;case=chart_type+'_nonfinite';loop.context.workspace.add('orders',_finite_chart_frame(case));request(loop,'交付原范围图表',{'kind':'chart','scope':{'datasets':['orders']}});rid,result=execute(loop,'create_chart',_finite_chart_args(case,'orders'));assert result['completion_gap'] and result['observation_audit']['columns']['amount']['nonfinite_count']==1;path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref'];raw=path.read_bytes();before=list(loop.context.analysis_state.accepted_answers)
@@ -1364,7 +1368,8 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
  import data_agent.tools.visualization as v
  from data_agent.tools.data_io import load_data
  from data_agent.agent.publication.facts import load_receipt_result
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish
  from tests.test_source_unit_boundary import _ac25_unit_plan
  from tests.test_slice3_method_integrity import _p1_original_call
  loop,cfg=engine;frame=_chart_aggregation_frame('count_empty')

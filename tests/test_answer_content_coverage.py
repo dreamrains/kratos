@@ -2,8 +2,9 @@ from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHE
 from tests.test_trusted_publication_pipeline import accept_all
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
-from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
-from data_agent.agent.publication.service import PublicationService
+from tests.support.publication_runtime import snapshot_for_turn
+from tests.support.publication_runtime import publish, commit
+from tests.support.publication_runtime import PublicationService
 from data_agent.agent.publication.contracts import encode
 from tests.support.publication_runtime import update_requirements
 from data_agent.session.history import save_session,load_canonical_history
@@ -80,7 +81,7 @@ def test_ac19_host_rejects_model_binding_to_unknown_fact(engine,route):
                 slot:{'disposition':'accept','reason':'收入已交付；复购率没有结果，不能由收入代签。'}
                 for slot in q['parts']}}))
         loop.auxiliary_llm_client=SimpleNamespace(chat_once=review)
-        from data_agent.agent.publication.runtime import publish
+        from tests.support.publication_runtime import publish
         body,error=publish(loop,raw);assert error is None
         answer=loop._accepted_answer
     assert len(calls)==1

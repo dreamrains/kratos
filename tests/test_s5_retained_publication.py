@@ -10,7 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from data_agent.agent.publication.contracts import digest, encode
-from data_agent.agent.publication.service import PublicationService
+from tests.support.publication_runtime import PublicationService
 from tests.support.audit_return import bind
 from tests.test_trusted_publication_pipeline import claim, requirement, snapshot, draft, text_part, outcomes
 from tests.test_trusted_publication_semantics import engine

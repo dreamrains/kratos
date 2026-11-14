@@ -11,7 +11,7 @@ from typing import NamedTuple
 from data_agent.config import get_config
 from data_agent.agent.execution_authorization import require_tool_permission as _require_execution_permission
 from data_agent.session.history import CanonicalHistorySnapshot, load_canonical_history
-from .contracts import ContractError, HostSnapshot, PreparedDraft, accepted_render_rows, continuation_requirement_identity, encode, digest, SCHEMA, READABLE_SCHEMAS, parse_draft, strict_loads
+from .contracts import ContractError, HostSnapshot, PreparedDraft, accepted_render_rows, continuation_requirement_identity, encode, digest, SCHEMA, READABLE_SCHEMAS, strict_loads
 from .facts import load_receipt_result, resolve_artifact
 from .native import resolve_hypothesis_claims
 from .requirements import bind_requirements, project_requirements, target_datasets, presentation_applies
@@ -135,9 +135,9 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=Non
                      _read_attempt=0, _task_requirements=None, _with_rows=False):
     """Rebuild current products, or finish one task projection within the same read proof."""
     claims, gaps, artifacts, effects, artifact_targets = [], [], [], [], {}
-    measurements, native_checks = {}, {}
+    measurements, native_checks, checked_frames = {}, {}, set()
     from .native import OPERATION_TOOLS, RESULT_FIELDS, operation_requested, resolve_operation_effect
-    from .products import _read_current_products, native_product_check
+    from .products import _read_current_products
     for receipt in state.tool_receipts:
         if receipt.get('exploration_only'): continue
         # Business selection is execution provenance, not an extra public
@@ -159,10 +159,8 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=Non
                 artifact_targets[result["artifact_path"]] = target
             if receipt.get('tool_name') == 'create_chart':
                 continue  # Its artifact owner, not a scalar adapter, proves chart delivery.
-            resolved, missing = _read_current_products(receipt, original)
+            resolved, missing = _read_current_products(receipt, original, native_checks if _with_rows else None, checked_frames)
             measurements[rid] = resolved
-            if _with_rows and (resolved or missing):
-                native_checks[rid] = native_product_check(original, resolved, missing)
             claims.extend(resolved)
             gaps.extend(missing)
         except (ValueError,OSError,KeyError,TypeError,OverflowError) as exc:
@@ -344,6 +342,13 @@ def _rebuild_product_view(base, subject):
     return rebuilt
 
 
+def _product_manifest_entry(kind, product, *, digest_key='view_sha256'):
+    row = {'kind': kind, 'ref': product['id'], digest_key: digest(encode(product))}
+    if kind == 'claim' and (subject := _product_subject(product)) is not None:
+        row['subject'] = subject
+    return row
+
+
 def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
     """Read immutable history expectations, never grant current product trust."""
     registered = [ref for ref in loop.context.analysis_state.accepted_answers
@@ -389,22 +394,12 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         if any(part not in origin['render_trace'] for part in previous.get('text_parts', ())):
             raise ContractError('prior_delivery', '沿用文字不属于准确较早原答的实际组成。')
         supported.update(declared)
-    products = {kind: {} for kind in expected}
-    manifest = {'answer_ref': deepcopy(registered_answer_ref), 'content_sha256': answer['content_sha256'], 'products': []}
-    for kind in expected:
-        for ref, prior in expected[kind].items():
-            if (kind, ref) not in rendered | supported:
-                continue
-            subject = _product_subject(prior) if kind == 'claim' else None
-            rebuilt = prior
-            products[kind][ref] = rebuilt
-            row = {'kind': kind, 'ref': ref, 'role': 'rendered' if (kind, ref) in rendered else 'support',
-                   'view_sha256': digest(encode(rebuilt))}
-            if subject is not None:
-                row['subject'] = subject
-            manifest['products'].append(row)
-    if not rendered.issubset({(kind, ref) for kind, rows in products.items() for ref in rows}):
-        raise ContractError('stale_answer_baseline', '准确原答案存在缺失的真实交付产品。')
+    products = {kind: {ref: product for ref, product in rows.items() if (kind, ref) in rendered | supported}
+                for kind, rows in expected.items()}
+    manifest = {'answer_ref': deepcopy(registered_answer_ref), 'content_sha256': answer['content_sha256'],
+                'products': [dict(_product_manifest_entry(kind, product),
+                    role='rendered' if (kind, product['id']) in rendered else 'support')
+                    for kind, rows in products.items() for product in rows.values()]}
     cache[key] = (manifest, products)
     return manifest, products
 
@@ -428,10 +423,11 @@ def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=N
         claims, artifacts, gaps, _, effects = collect_products(
             state, loop.session_id, receipt_ids=receipt_ids, hypothesis_refs=hypotheses)
         canonical_products = _product_maps(claims, artifacts, effects)
+    subjects = {(row['kind'], row['ref']): row.get('subject') for row in manifest['products']}
     products = {kind: {} for kind in expected}
     for kind, rows in expected.items():
         for ref, prior in rows.items():
-            subject = _product_subject(prior) if kind == 'claim' else None
+            subject = subjects[kind, ref]
             base = canonical_products[kind].get(ref)
             rebuilt = _rebuild_product_view(base, subject) if base is not None and kind == 'claim' else base
             if rebuilt != prior:
@@ -520,13 +516,12 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_id
             products = _product_maps(source['claims'], source['artifacts'], source.get('effects', []))
             published = []
             for trace in accepted_render_rows(answer, products):
-                product = products[trace['kind']][trace['ref']]
-                row = {'kind': trace['kind'], 'ref': trace['ref']}
+                kind, ref = trace['kind'], trace['ref']
+                row = _product_manifest_entry(kind, products[kind][ref], digest_key='product_sha256')
                 if trace.get('rendered_text'):
-                    row.update(requirement_ids=trace['requirement_ids'], product_sha256=digest(encode(product)))
-                if trace['kind'] == 'claim':
-                    subject = _product_subject(products['claim'][trace['ref']])
-                    if subject is not None: row['subject'] = subject
+                    row['requirement_ids'] = trace['requirement_ids']
+                else:
+                    del row['product_sha256']
                 published.append(row)
             origins = []
             published_refs = {rid: {row['ref'] for row in published if rid in row.get('requirement_ids', ())}
@@ -971,8 +966,12 @@ def _rewrite_candidates(messages, roots, request, registered, recent_requests):
 
 
 def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=False,
-                      verify_read_sources=(), require_root=False):
+                      verify_read_sources=(), require_root=True):
+    from .turns import current_request_message, current_request_root, prior_request_context
+
     state=loop.context.analysis_state
+    if require_root and current_request_root(state, loop.messages) is None:
+        raise ContractError('request_origin', '当前请求没有唯一规范原问，不能采用历史交付目录。')
     if _save:
         loop._auto_save()
     history=load_canonical_history(loop.session_id)
@@ -981,7 +980,6 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
     effective_requirements = load_confirmed_scope_requirements(state, history, confirmation_records=confirmation_records)
     confirmations=current_confirmation_refs(loop, records=confirmation_records, current_request=True)
     current=set(loop.context.turn_requirement_ids)
-    from .turns import current_request_message, current_request_root, prior_request_context
     from .requirements import request_business_owners
     root = current_request_root(state, history.messages)
     if root is None and require_root:
@@ -1048,7 +1046,7 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
     relevant.update(r['id'] for r in state.tool_receipts if active_ids.intersection(r.get('requirement_ids', []))
                     or current_deliveries.intersection(r.get('required_delivery_ids', [])))
     # Historical pre-root delivery adoption keeps its original inputs.
-    legacy_adoption = root is None and any(r.get('lifecycle_status') == 'active' and not r.get('request_root')
+    legacy_adoption = not require_root and root is None and any(r.get('lifecycle_status') == 'active' and not r.get('request_root')
                           and r.get('necessary_deliveries') for r in scoped.answer_requirements)
     hypotheses = [ref for ref in state.hypothesis_sets
                   if ref.get('business_requirement_id') in owners
@@ -1222,8 +1220,9 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
             elif kind == 'artifact': artifacts = combined
             else: effects = combined
     current_use_views.sort(key=lambda u: (u['requirement_id'], u['delivery_id'], u['kind'], u['ref']))
-    legacy_pending_plan = encode(state.analysis_plan or {})
-    legacy_pending = _legacy_hypothesis_pending(loop, scoped.answer_requirements, gaps, history)
+    legacy_pending_plan = encode(state.analysis_plan or {}) if legacy_adoption else None
+    legacy_pending = (_legacy_hypothesis_pending(loop, scoped.answer_requirements, gaps, history)
+                      if legacy_adoption else {})
     canonical={r["id"]:r for r in scoped.answer_requirements}
     deliveries_by_id = {d['id']:d for r in canonical.values() for d in r.get('necessary_deliveries', [])}
     for req in projected:
@@ -1473,9 +1472,9 @@ def expand_reusable_answer_requirements(view, *, session_id=None):
     return {**view,'reusable_answers':expanded}
 
 
-def publication_prompt(loop, *, base_prompt=""):
+def publication_prompt(loop, *, base_prompt="", _historical_view=False):
     snapshot, baselines = snapshot_for_turn(loop, with_baselines=True, offer_rewrites=True,
-                                            require_root=loop.context.turn_state is not None)
+                                            require_root=not _historical_view)
     instruction = """<accepted_answer_contract>
 选择实际提供的业务工具并给出其真实参数；宿主在执行前登记正式步骤，返回真实结果、来源与限制。工具发现不授予执行权限。
 来源未通过明确原文绑定时，如需在本轮附件上拟合，先给出所选附件的 start_analysis 和同批实际 curve_fitting 参数，让本轮一次独立许可逐项核定。
@@ -1494,7 +1493,8 @@ def publication_prompt(loop, *, base_prompt=""):
     if type(output) is not int: output = cfg.max_tokens
     policy = resolve_request_budget(model, cfg, output)
     from .turns import current_request_root, request_source_view
-    source = request_source_view(loop)
+    read = loop._publication_runtime
+    source = request_source_view(loop, read.history)
     host = snapshot.as_dict()
     carried = {r['id']: r['prior_delivery'] for r in host['requirements'] if r.get('prior_delivery')}
     messages = [{k:v for k,v in m.items() if k not in {"reply_id", "publication_rejected"}}
@@ -1505,7 +1505,6 @@ def publication_prompt(loop, *, base_prompt=""):
         system = base_prompt + "\n\n" + instruction + encode(value)
         return policy.estimate([{"role":"system","content":system}] + messages, tools)["tokens"]
     from .continuation_view import answer_summary, deferred_completed_refs
-    read = loop._publication_runtime
     deferred = deferred_completed_refs(host, loop.context.analysis_state, source['request_id'],
         [b for b in baselines if 'published_products' in b], read_paths=read.read_paths)
     context = model_publication_context(snapshot, loop.context.analysis_state, request_id=source['request_id'],
@@ -2006,9 +2005,26 @@ def _review_once(loop, request):
         return admit_review(request,response,expected_frame=frame)
 
 
-def publish(loop,raw):
+def publish(loop, draft):
+    if not isinstance(draft, PreparedDraft) or draft.snapshot is None:
+        raise ContractError('request_terminal_draft', '新请求须经规范终稿准入。')
+    if _publication_root(loop, draft.snapshot.as_dict()) is None:
+        raise ContractError('request_origin', '当前请求没有唯一规范原问，不能发布。')
     with _publication_phase(loop, 'publish_total', inclusive=True):
-        return _publish(loop, raw)
+        service = _publication_service_for(loop, draft)
+        with _publication_phase(loop, 'service_publish', inclusive=True):
+            answer = service.publish(draft)
+        return _record_candidate(loop, draft, answer)
+
+
+def _publication_root(loop, host):
+    from .turns import current_request_root
+    root = current_request_root(loop.context.analysis_state, loop.messages)
+    if root and any(req.get('request_root') and not req['withdrawn']
+                    and req['id'] == root['id'] and req['source_turn'] == root['source_message_ref']
+                    for req in host['requirements']):
+        return root
+    return None
 
 
 def _review_context(root, registered, prior, answers, prior_messages, read_sources):
@@ -2054,18 +2070,12 @@ def _review_context(root, registered, prior, answers, prior_messages, read_sourc
     return {'prior_requests': prior, 'accepted_answers': list(reversed(historical))} if prior or historical else {}
 
 
-def _publish(loop,raw):
-    snapshot = (raw.snapshot if isinstance(raw, PreparedDraft) else None) or snapshot_for_turn(loop)
-    try:
-        if isinstance(raw, PreparedDraft):
-            if raw.snapshot_digest != snapshot.digest:
-                raise ContractError('stale_terminal_products', '终稿快照已经变化。')
-        else: parse_draft(raw,snapshot.digest)
-    except ContractError as exc:
-        _archive_candidate(loop,snapshot,raw,[{"code":exc.code,"reason":str(exc)}])
-        # The typed admission already built this draft. An invalid internal
-        # document is a host contract fault, never a second model JSON task.
-        raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path) from exc
+def _publication_service_for(loop, raw):
+    snapshot = raw.snapshot
+    if raw.snapshot_digest != snapshot.digest:
+        exc = ContractError('stale_terminal_products', '终稿快照已经变化。')
+        _archive_candidate(loop, snapshot, raw, [{'code': exc.code, 'reason': str(exc)}])
+        raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path)
     cache=getattr(loop,"_publication_service",None)
     if cache is None or cache.snapshot.digest!=snapshot.digest:
         # One audit budget belongs to this turn even if a late snapshot changed.
@@ -2077,12 +2087,14 @@ def _publish(loop,raw):
             prior_context=read.review_context,
             calculation_readbacks=repeated_calculation_readback(loop.messages))
         loop._publication_service=cache
-    with _publication_phase(loop, 'service_publish', inclusive=True):
-        answer=cache.publish(raw)
+    return cache
+
+
+def _record_candidate(loop, raw, answer):
     loop._accepted_answer=answer.as_dict()
     rejected=[t for t in loop._accepted_answer["render_trace"] if t["disposition"] in {"reject","rejected","unassessed"}]
     if rejected or loop._accepted_answer["issues"]:
-        _archive_candidate(loop,snapshot,raw.encoded if isinstance(raw,PreparedDraft) else raw,loop._accepted_answer["issues"]+rejected)
+        _archive_candidate(loop,raw.snapshot,raw.encoded,loop._accepted_answer["issues"]+rejected)
     return loop._accepted_answer["body"],None
 
 
@@ -2107,7 +2119,19 @@ def recheck_publication(loop, read, history, *, expanded=None):
         expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
     messages = list(request_message_owners(expanded))
     _verify_publication_origins(loop, host, messages, read.read_sources)
-    _verify_publication_products(loop, host, read, verify_native=True)
+    if read.read_sources:
+        from .answer_source import complete_reads
+        root = _publication_root(loop, host)
+        if root is None:
+            raise ContractError('request_origin', '准确原答没有当前规范请求。')
+        complete = complete_reads(loop, root['source_message_ref'])
+        for row in read.read_sources:
+            ref = row['answer_ref']
+            source = (ref['path'], ref['sha256'].removeprefix('sha256:'), row['scope'],
+                      '' if row['scope'] == 'raw' else row['view_sha256'])
+            if source not in complete:
+                raise ContractError('stale_answer_baseline', '准确原答的完整读取或原数量已经变化。')
+    _verify_publication_products(loop, host, read)
     return read.snapshot
 
 
@@ -2186,6 +2210,9 @@ def read_answer(session_id,reference):
 
 
 def commit(loop,assistant_msg,final_text):
+    service = getattr(loop, '_publication_service', None)
+    if service is not None and _publication_root(loop, service.snapshot.as_dict()) is None:
+        return '最终回答未能可靠保存，未发布成功结果：request_origin。'
     with _publication_phase(loop, 'commit_total',
             draft_digest=(getattr(loop, '_accepted_answer', None) or {}).get('draft_digest', ''), inclusive=True):
         return _commit(loop, assistant_msg, final_text)
@@ -2221,29 +2248,6 @@ def _published_product_refs(answer):
         if isinstance(artifact, dict) and artifact.get('id'):
             published['artifact'].append(artifact['id'])
     return {kind: list(dict.fromkeys(refs)) for kind, refs in published.items()}
-
-
-def seed_prior_delivery(requirements, answer, fresh_ids):
-    """Historical read-only reconstruction of the former direct-product seed.
-
-    New commit recovery uses the original retained composition below instead
-    of turning a not-yet-committed object into an alleged prior delivery.
-    """
-    published = _published_product_refs(answer)
-    seeded = []
-    for req in requirements:
-        if (req.get('withdrawn') or req.get('inherited_answer') or req.get('gap')
-                or not req.get('request_root')):
-            seeded.append(req)
-            continue
-        carried = {kind: [ref for ref in published[kind] if ref in fresh_ids[kind]]
-                   for kind in ('claim', 'artifact', 'effect')}
-        direct = set(req.get('direct_product_refs', ()))
-        if not direct or not direct <= set(carried['claim']):
-            seeded.append(req)
-            continue
-        seeded.append(dict(req, prior_delivery={'answer_id': answer['answer_id'], 'products': carried}))
-    return seeded
 
 
 def _publish_verified_results(loop, snapshot, issue, submission_trace, *, retain_from=None, require_product=False):
@@ -2378,17 +2382,12 @@ def verify_publication_source_trust(state, rows):
         proof.close()
 
 
-def _verify_publication_products(loop, host, read, *, verify_native=False):
+def _verify_publication_products(loop, host, read):
     from .facts import load_filter_historical_basis
     from .native import resolve_operation_effect
-    from .products import verify_native_product_check, verify_product_seal
+    from .products import verify_product_receipts
 
     state = loop.context.analysis_state
-    current = [r for r in state.tool_receipts if r.get('id') in read.receipt_digests]
-    if (len(current) != len(read.receipt_digests)
-            or {r['id']: digest(encode(r)) for r in current} != read.receipt_digests):
-        raise ContractError('publication_receipt', '终局生成后原回执的参数、来源或归属已变化。')
-    sealed = {r['id'] for r in current if r.get('product_ref') and verify_product_seal(loop.context, r)}
     _verify_answer_sources(loop, host)
     claims = host['claims']
     historical = _filter_historical_producer_receipts(claims, _snapshot_use_views(host))
@@ -2413,27 +2412,23 @@ def _verify_publication_products(loop, host, read, *, verify_native=False):
         if resolve_operation_effect(session_id=loop.session_id, receipt_id=effect['receipt_id']) != effect:
             raise ContractError('publication_effect', '终局生成后操作对象、参数或权限已变化。')
     verify_publication_artifacts(loop.session_id, host['artifacts'])
-    for rid, expected in read.native_checks.items():
-        if rid in sealed or rid in historical or (not verify_native and not isinstance(expected, tuple)):
-            continue
-        original = originals.get(rid) or load_receipt_result(session_id=loop.session_id, receipt_id=rid)
-        verify_native_product_check(original, expected)
+    verify_product_receipts(loop.context, read, originals=originals, historical=historical)
     verify_publication_source_trust(state, read.rows)
 
 
-def _commit(loop,assistant_msg,final_text):
+def _commit(loop,assistant_msg,final_text, *, _fixture=False):
     from data_agent.session.history import commit_accepted_answer
     answer=getattr(loop,"_accepted_answer",None)
     if not answer or answer["body"]!=final_text:
         return "终局没有同一接受答案身份，未发布。"
     try:
+        snapshot = loop._publication_service.snapshot
+        host = snapshot.as_dict()
         previous=[m for m in loop.messages if m.get("answer_id")==answer["answer_id"]]
         if previous:
             if len(previous)!=1 or read_answer(loop.session_id,previous[0]["answer_ref"])["body"]!=final_text:
                 raise ContractError("answer_replay", "答案重复提交身份冲突。")
             return None
-        snapshot=loop._publication_service.snapshot
-        host = snapshot.as_dict()
         current=load_canonical_history(loop.session_id)
         read = loop._publication_runtime
         if read.snapshot.digest != snapshot.digest:
@@ -2453,8 +2448,7 @@ def _commit(loop,assistant_msg,final_text):
         try:
             _verify_publication_products(loop, host, read)
         except (ValueError, OSError, KeyError, TypeError):
-            fresh = snapshot_for_turn(loop, _save=False, require_root=any(
-                req.get('request_root') for req in host['requirements']))
+            fresh = snapshot_for_turn(loop, _save=False, require_root=not _fixture)
             answer = _retain_unchanged_deliveries(loop, snapshot, fresh, answer)
             snapshot, host = fresh, fresh.as_dict()
             read = loop._publication_runtime

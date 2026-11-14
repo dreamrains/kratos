@@ -5,11 +5,9 @@ import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request,draft
-from data_agent.agent.publication.runtime import snapshot_for_turn
+from tests.support.publication_runtime import snapshot_for_turn
 from data_agent.agent.publication.contracts import encode
-from data_agent.agent.publication.service import PublicationService
-
-
+from tests.support.publication_runtime import PublicationService
 def _small(loop):
     loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=2),"amount":[10,20]}))
 
@@ -110,7 +108,7 @@ def test_described_summary_precedes_supplemental_python_and_host_recomputes_rows
     current=snapshot_for_turn(loop)
     values=_values(current)
     assert values["记录数"]==2 and values["观测日期含首尾日数"]==2 and values["amount：sum"]==30
-    from data_agent.agent.publication.runtime import publish
+    from tests.support.publication_runtime import publish
     body,error=publish(loop,draft(current));assert error is None
     answer=loop._accepted_answer
     assert answer["requirement_outcomes"][0]["status"]=="answered", {"requirements":current.as_dict()["requirements"],"outcomes":answer["requirement_outcomes"]}

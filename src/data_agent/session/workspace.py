@@ -1051,6 +1051,11 @@ def _create_workspace_registry(
             # Host-only existence check for an exact canonical target.
             # No names, identities, columns or raw values are returned.
             return args[0] in storage._datasets
+        if operation == "publication_frame_matches":
+            name, expected = args
+            frame = storage._datasets.get(name)
+            return (frame is not None and storage.get_data_identity(name) == expected
+                    and storage._frame_fingerprint(frame) == expected["fingerprint"])
         if operation == "receipt_identity_matches":
             # Evidence validation compares an already captured host receipt
             # with current storage. A later task may have a narrower raw-data
@@ -1399,6 +1404,10 @@ class WorkspaceProxy:
     def _publication_dataset_exists(self, name: str) -> bool:
         """Host publication checks presence without widening model reads."""
         return self.__operate("publication_exists", name)
+
+    def _publication_frame_matches(self, name, identity):
+        """Recheck original frame bytes without reading or deriving a product."""
+        return self.__operate("publication_frame_matches", name, identity)
 
     def _receipt_identity_matches(self, name: str, expected: dict[str, Any]) -> bool:
         """Check a host receipt against storage without exposing raw data."""

@@ -49,13 +49,15 @@ def _unit_declarations(state, receipt, name, versions):
                 for n in d['scope'].get('datasets', [])))]
 
 
-def source_unit_binding(state, receipt):
+def source_unit_binding(state, receipt, *, live=False):
     """Reuse remains bound to the original unit declarations, not only bytes."""
     name = receipt.get('arguments', {}).get('name')
     identity = receipt.get('data_identities', {}).get(name) or {}
     versions = {v for v in [*identity.get('ancestor_version_ids', []), identity.get('version_id')] if v}
+    from .requirements import business_receipt_current
     declarations = [(req['id'], delivery, native,
-                     {} if native else req.get('source_data_identities', {}))
+                     (business_receipt_current(state, receipt, business_id=req.get('business_requirement_id', req['id']))
+                      if live else {}) if native else req.get('source_data_identities', {}))
                     for req, delivery, native in _unit_declarations(state, receipt, name, versions)]
     return digest(encode(declarations))
 

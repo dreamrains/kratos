@@ -9,7 +9,8 @@ from data_agent.web.app import create_app
 
 def _verified_state(engine,count=1):
     """Declare one/eight actual observations before execution;keep the whole host snapshot."""
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
@@ -255,7 +256,9 @@ def test_s3_pending_basis_is_readable_evidence_instead_of_an_opaque_answer_id(en
 def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_inference(engine, fault):
     from copy import deepcopy
     from types import SimpleNamespace
-    from data_agent.agent.publication.runtime import snapshot_for_turn, publish, commit, read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.contracts import encode, AcceptedAnswer
     from data_agent.agent.workbench_view import build_workbench_view
     from tests.test_trusted_publication_runtime import request

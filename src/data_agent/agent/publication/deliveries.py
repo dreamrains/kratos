@@ -345,13 +345,6 @@ def product_admissions(requirements, available):
     return admissions
 
 
-def candidate_products(requirements, available, *, admissions=None):
-    if admissions is None:
-        admissions = product_admissions(requirements, available)
-    return {key for key, owners in admissions.items()
-            if any('candidate' in roles for roles in owners.values())}
-
-
 def chart_publication_gap(artifact):
     """Exact producer grade, never a title, model verdict or file existence.
 

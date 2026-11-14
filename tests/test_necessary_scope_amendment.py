@@ -22,7 +22,7 @@ _CHANGE='将原amount均值改为2026-09-07至2026-09-12；撤回全表记录数
 
 def _offer(loop, before=None, after=None):
     # The model may name only the catalogue actually offered for this response.
-    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import publication_prompt
     kernel_request_frame(loop,['ask_user_question'])
     publication_prompt(loop)
     frame=kernel_request_frame(loop,['ask_user_question'])

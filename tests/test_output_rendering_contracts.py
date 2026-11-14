@@ -68,8 +68,8 @@ def test_static_failure_is_receipted_once_and_exported_as_partial(context, monke
 def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     from data_agent.agent.publication.contracts import encode
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"D1":[.5,0],"D2":[.4,0],"D3":[.3,0],"D4":[.2,0],"D5":[.15,0],"D6":[.12,0],"D7":[.1,0]}))
@@ -162,8 +162,8 @@ def test_html_export_bounds_wide_content_and_workbench_collapses_details():
 def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivered(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     import pytest
     loop,_ = engine
     loop.context.workspace.add("original_cohorts",pd.DataFrame({"cohort_size":[1,3],"D1":[.17634,.16526],"D7":[.05244,.04956]}))

@@ -10,8 +10,8 @@ import pytest
 
 
 def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_path):
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_runtime import request, draft
     from tests.test_trusted_publication_semantics import execute
     from data_agent.agent.publication.contracts import digest, encode
@@ -40,7 +40,7 @@ def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_p
 @pytest.mark.parametrize('case', ['selected_missing','unselected','satisfied','unassessed','explanation_missing','invalid_span','foreign_reference'])
 def test_unavailable_source_product_only_explains_the_reviewed_original_result(case):
     from data_agent.agent.publication.contracts import source_gap_id, ContractError
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     from data_agent.agent.publication.audit import require_obligation_checks
     from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, outcomes
     from tests.support.audit_return import bind, document
@@ -87,7 +87,7 @@ def test_closed_count_scope_does_not_make_a_broken_amount_product_necessary():
 @pytest.mark.parametrize('missing', [False,True])
 def test_unavailable_optional_product_preserves_independent_actual_result(missing):
     from data_agent.agent.publication.contracts import source_gap_id
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, claim, outcomes
     from tests.support.audit_return import bind, document
     scope={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
@@ -329,7 +329,7 @@ def test_unbound_preview_cannot_create_a_business_or_be_adopted_later(engine):
 
 def test_request_projection_does_not_invent_a_business_owner(engine):
     from data_agent.agent.publication.turns import ensure_request_root
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop, _ = engine
     loop.messages = [{'role':'user','content':'同一业务换成新版本。','request_id':'source_change'}]
     loop._reset_turn_tracking(); loop._auto_save()
@@ -357,7 +357,7 @@ def test_coverage_identity_belongs_to_host_slots_not_repeated_part_ids():
 @pytest.mark.parametrize('prose_disposition',['accept','reject'])
 def test_available_internal_detail_is_not_automatically_published_or_required(prose_disposition,selected):
     from tests.test_trusted_publication_pipeline import requirement,claim,snapshot,draft,text_part,outcomes
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     from tests.support.audit_return import bind,document
     req=dict(requirement(),request_root=True,source_request='报告当前总额；说明它仅限已上传记录。',
         context_claim_ids=['total','internal_detail'],product_claim_ids=['total','internal_detail'])
@@ -424,7 +424,7 @@ def test_review_slots_are_frozen_sets_and_duplicate_json_is_never_repaired():
 def test_partial_original_can_be_rewritten_without_completing_missing_analysis(tmp_path):
     from tests.test_trusted_publication_pipeline import requirement,claim,snapshot,draft,text_part,outcomes
     from data_agent.agent.publication.contracts import digest
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     from tests.support.audit_return import bind,document
     source=dict(requirement('source',claims=['total']),
         source_request='报告当前总额并验证未来增长。')
@@ -539,7 +539,7 @@ def test_failed_source_change_retains_predispatch_necessary_effect(engine):
 
 
 def test_fixed_required_effect_cannot_be_omitted_by_audit_accept():
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_pipeline import requirement, snapshot, claim, draft, text_part, outcomes
     from tests.support.audit_return import bind, document
     req = dict(requirement(claims=['total'],purposes=['interpretation']),request_root=True,

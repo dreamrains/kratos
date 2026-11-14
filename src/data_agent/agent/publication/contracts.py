@@ -948,15 +948,6 @@ class HostSnapshot:
         """Rebind only the journal revision after validating its exact extension."""
         return HostSnapshot(encode(dict(self.as_dict(), history_revision=revision)))
 
-    def with_requirements(self, requirements):
-        """Re-freeze with replaced requirements; full freeze validation applies."""
-        payload = self.as_dict()
-        payload['requirements'] = requirements
-        keys = ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'mode',
-                'requirements', 'claims', 'artifacts', 'data_identities', 'plan_id',
-                'uses_result_context', 'confirmation_refs', 'effects', 'hypotheses',
-                'current_use_views', 'current_use_requirements')
-        return HostSnapshot.freeze(**{key: payload[key] for key in keys if key in payload})
 
 
 def text_unit_spans(original, units):
@@ -974,59 +965,6 @@ def text_unit_spans(original, units):
     if original[cursor:].strip():
         raise ContractError('text_units','原文单元遗漏尾段。')
     return units
-
-
-def parse_draft(raw, snapshot_digest):
-    draft = strict_loads(raw)
-    fields(draft,{"schema","sections"})
-    if draft["schema"] != SCHEMA:
-        raise ContractError("unsupported_schema", "新会话只接受当前 answer_bindings 合同；历史协议仅供只读。")
-    sections = draft["sections"]
-    if not isinstance(sections,list) or len(sections)>64:
-        raise ContractError("invalid_sections", "终局 section 超过上限或格式无效。")
-    total = sum(len(s.get("parts", [])) for s in sections if isinstance(s, dict) and isinstance(s.get("parts"), list))
-    if total > 256:
-        raise ContractError("parts_size", "终局节点超过上限。")
-    issues = []
-    for si,section in enumerate(sections):
-        try:
-            fields(section,{"requirement_ids","parts"})
-            if not refs(section["requirement_ids"]):
-                raise ContractError("unbound_section", "终局 section 没有需求来源。")
-            if not isinstance(section["parts"],list):
-                raise ContractError("invalid_parts", "终局 parts 必须为列表。")
-        except ContractError as exc:
-            issues.append({"code":exc.code,"reason":str(exc),"part_id":f"s{si}"})
-            sections[si] = {"requirement_ids":[],"parts":[]}
-            continue
-        for pi,part in enumerate(section["parts"]):
-            try:
-                if not isinstance(part,dict):
-                    raise ContractError("invalid_part", "终局节点必须为对象。")
-                kind = part.get("kind")
-                if not isinstance(kind, str):
-                    raise ContractError("invalid_kind", "未知终局节点类型。")
-                if kind in {"claim","artifact","effect"}:
-                    fields(part,{"kind","ref"})
-                    text(part["ref"],limit=128)
-                elif kind == "text":
-                    fields(part,{"kind","purpose"},{"text","runs","claim_refs","text_units"})
-                    if ('text' in part) == ('runs' in part):
-                        raise ContractError('invalid_fields', '开放段须择一提交原文或有类型片段。')
-                    if not isinstance(part["purpose"], str) or part["purpose"] not in PURPOSES:
-                        raise ContractError("invalid_purpose", "未知开放片段用途。")
-                    if 'text' in part:
-                        text(part["text"])
-                        if "text_units" in part:text_unit_spans(part["text"],part["text_units"])
-                    part["claim_refs"] = refs(part.get("claim_refs",[]))
-                else:
-                    raise ContractError("invalid_kind", "未知终局节点类型。")
-            except ContractError as exc:
-                # Keep original positions. Model input cannot create this internal node.
-                section["parts"][pi] = {"kind":"invalid","code":exc.code,"reason":str(exc)}
-    draft["issues"] = issues
-    return draft
-
 
 
 @dataclass(frozen=True)
@@ -1191,24 +1129,3 @@ def continuation_requirement_identity(requirement):
             'owner_id', 'original_request', 'source_data_identities', 'effective_changes',
             'source_changes', 'scope_amendments', 'hypothesis_sets') if key in business}
     return identity
-
-
-def public_inherited_answer(inherited):
-    """Semantic view of host-verified inheritance, not reversible proof data.
-
-    The full original reference, support spans/hashes and product manifest stay
-    in HostSnapshot and the ReviewFrame-bound request. This view conveys which
-    original duty was completed without asking a model to re-prove receipts.
-    """
-    reference = inherited['answer_ref']
-    obligations = []
-    for support in inherited['support']:
-        for check in support.get('obligation_checks', []):
-            row = {key: deepcopy(check[key]) for key in ('source','kind','outcome','reason') if key in check}
-            if row not in obligations:
-                obligations.append(row)
-    return {'answer_id': reference['answer_id'], 'reply_id': inherited['reply_id'],
-        'content_sha256': reference['content_sha256'], 'source_snapshot_digest': inherited['source_snapshot_digest'],
-        'business_requirement_id': inherited['business_requirement_id'],
-        'requirement_id': inherited['requirement_id'], 'source_turn': inherited['source_turn'],
-        'outcome': deepcopy(inherited['outcome']), 'obligations': obligations}

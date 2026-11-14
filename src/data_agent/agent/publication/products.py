@@ -148,40 +148,65 @@ def read_products(state, receipt):
     return _read_current_products(receipt, load_receipt_result(session_id=state.session_id, receipt_id=receipt['id']))
 
 
-def _read_current_products(receipt, original):
-    from .native import _native_products
+def _read_current_products(receipt, original, checks=None, checked_frames=None):
+    from .native import _native_products, native_dependencies
 
     context, actual_receipt, _, _ = original
     if actual_receipt != receipt:
         raise ContractError('product_receipt_identity', 'Current receipt owner changed.')
     sealed = verify_product_seal(context, receipt)
-    return (sealed["claims"], sealed["gaps"]) if sealed else _native_products(*original)
+    if sealed:
+        return sealed["claims"], sealed["gaps"]
+    _verify_original_frames(context, receipt, original[3], checked_frames if checked_frames is not None else set())
+    if checks is None:
+        return _native_products(*original)
+    inputs = native_dependencies(*original)
+    claims, gaps = _native_products(*original, dependencies=inputs)
+    if claims or gaps:
+        checks[receipt['id']] = inputs
+    return claims, gaps
 
 
-def native_product_check(original, claims, gaps):
-    """Keep the dependency proof for unsealed, immutable fitting outputs."""
-    context, receipt, _, _ = original
-    if receipt['tool_name'] != 'curve_fitting' or receipt['arguments'].get('compare_weights'):
-        return digest(encode([claims, gaps]))
-    from .source_units import source_unit_binding
+def _verify_original_frames(context, receipt, binding, checked_frames):
+    if receipt['tool_name'] == 'list_data':
+        return  # load_receipt_result already verifies the complete catalogue.
+    for name, identity in binding['data_identities'].items():
+        key = name, identity['version_id'], identity['fingerprint']
+        if key not in checked_frames:
+            if not context.workspace._publication_frame_matches(name, identity):
+                raise ContractError('publication_receipt', '原数据内容或版本已变化。')
+            checked_frames.add(key)
 
-    scale = next((c['target']['curve_scale_binding'] for c in claims
-                  if 'curve_scale_binding' in c['target']), None)
-    return source_unit_binding(context.analysis_state, receipt), scale
 
+def verify_product_receipts(context, read, *, receipt_ids=None, originals=None, historical=()):
+    """Independently check receipt bytes and live inputs without projecting results."""
+    from .facts import load_receipt_result
+    from .native import native_dependencies
 
-def verify_native_product_check(original, expected):
-    from .native import _confirmed_curve_scale, _native_products
-    from .source_units import source_unit_binding
-
-    context, receipt, _, _ = original
-    if isinstance(expected, tuple):
-        actual = (source_unit_binding(context.analysis_state, receipt),
-                  _confirmed_curve_scale(context.session_id, receipt))
-    else:
-        actual = digest(encode(_native_products(*original)))
-    if actual != expected:
-        raise ContractError('publication_receipt', '终局生成后原生产品或适用限制已变化。')
+    expected = read.receipt_digests if receipt_ids is None else {
+        rid: read.receipt_digests[rid] for rid in receipt_ids}
+    receipts = [r for r in context.analysis_state.tool_receipts if r.get('id') in expected]
+    if len(receipts) != len(expected) or {r['id']: digest(encode(r)) for r in receipts} != expected:
+        raise ContractError('publication_receipt', '终局生成后原回执的参数、来源或归属已变化。')
+    checked_frames = set()
+    originals = originals or {}
+    for receipt in receipts:
+        rid = receipt['id']
+        if receipt.get('product_ref') and not verify_product_seal(context, receipt) and rid not in read.native_checks:
+            raise ContractError('publication_receipt', '原产品封存的核验实现已变化。')
+        if rid not in historical and (rid in read.native_checks or receipt_ids is not None):
+            original = originals.get(rid) or load_receipt_result(session_id=context.session_id, receipt_id=rid)
+            if rid in read.native_checks:
+                _verify_original_frames(context, receipt, original[3], checked_frames)
+                expected_inputs = read.native_checks[rid]
+                expected_filter = expected_inputs[-1][1]
+                # The source fence already verified the historical filter
+                # original and actual child. A child-self use never requires
+                # the old parent to become a current source again.
+                filter_is_historical = bool(expected_filter and expected_filter['producer_receipt_id'] in historical)
+                if native_dependencies(*original, check_filter=not filter_is_historical) != (
+                        (*expected_inputs[:-1], (False, None)) if filter_is_historical else expected_inputs):
+                    raise ContractError('publication_receipt', '终局生成后原生产品的适用条件已变化。')
 
 
 def verify_product_seal(context, receipt):
@@ -233,7 +258,7 @@ def current_results(state, *, current_request=None, accepted_answers=None):
     groups = []
     context = get_current_context()
     read = context.publication_read if current_request and context and context.session_id == state.session_id else None
-    direct = {}
+    direct, fresh_receipts = {}, set()
     if (read and read.active_requirements == encode([req for req in state.answer_requirements
                                                    if req.get('lifecycle_status') == 'active'])
             and read.receipt_ids == tuple(r['id'] for r in state.tool_receipts)
@@ -244,10 +269,19 @@ def current_results(state, *, current_request=None, accepted_answers=None):
                 if kind in ('claim', 'artifact') and 'default' in owners.get(current_request['id'], ())}
         direct = {p['id']: p for p in host['claims'] + host['artifacts'] if p['id'] in refs}
         if direct:
+            from .runtime import _filter_historical_producer_receipts, _revalidate_filter_scopes
+            selected = [p for p in host['claims'] if p['id'] in refs]
             try:
+                use_views = [use for use in host.get('current_use_views', ()) if use['ref'] in refs]
+                _revalidate_filter_scopes(selected, use_views)
+                historical = _filter_historical_producer_receipts(selected, use_views)
+                proof_receipts = {proof['receipt_id'] for p in selected for proof in p['basis_refs']}
+                verify_product_receipts(context, read, receipt_ids=proof_receipts, historical=historical)
+                fresh_receipts = {p['basis_refs'][0]['receipt_id'] for p in selected}
                 verify_publication_source_trust(state, (row for row in read.rows if row['id'] in refs))
             except (ValueError, OSError, KeyError, TypeError):
                 direct.clear()
+                fresh_receipts.clear()
     if accepted_answers is None:
         from .runtime import read_answer
 
@@ -281,20 +315,16 @@ def current_results(state, *, current_request=None, accepted_answers=None):
                 'compare_periods', 'describe_dataset'}:
             continue
         try:
-            claims, gaps = read_products(state, receipt)
+            if receipt['id'] in fresh_receipts:
+                claims = [p for p in host['claims'] if p['basis_refs'][0]['receipt_id'] == receipt['id']]
+                gaps = [g for g in read.gaps if g.get('receipt_id') == receipt['id']]
+            else:
+                claims, gaps = read_products(state, receipt)
             visible = [c for c in claims if c['id'] not in accepted_claims]
             if not visible and not gaps:
                 continue
-            selected = []
-            for claim in visible:
-                chosen = direct.get(claim['id'])
-                if chosen is None or receipt.get('request_requirement_id') != current_request['id']:
-                    continue
-                if chosen != claim and chosen.get('target', {}).get('source_scope'):
-                    from .runtime import _product_subject, _rebuild_product_view
-                    claim = _rebuild_product_view(claim, _product_subject(chosen))
-                if chosen == claim:
-                    selected.append(chosen)
+            selected = [direct[c['id']] for c in visible if c['id'] in direct
+                        and receipt.get('request_requirement_id') == current_request['id']]
             if receipt['tool_name'] in {'read_file', 'list_files'} and not selected:
                 continue
             row = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],

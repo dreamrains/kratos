@@ -211,8 +211,8 @@ def test_autosave_without_workspace_scope_still_persists_session(context):
 def test_publication_scope_rejects_unperformed_test_and_fit_extrapolation(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"day":range(1,8),"retention":[.4,.3,.25,.2,.15,.12,.1]}))
     request(loop,"拟合当前观测",{'kind': 'series', 'scope': {'datasets': ['orders']}})

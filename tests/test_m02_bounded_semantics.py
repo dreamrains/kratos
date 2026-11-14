@@ -63,8 +63,8 @@ def _observers():
 @pytest.mark.parametrize('split',[False,True])
 def test_original_once_review_sees_and_conditions_and_retained_units_do_not_bypass_it(engine,split):
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.service import PublicationService
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import PublicationService
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_trusted_publication_runtime import request,draft
     from tests.support.audit_return import document,bind
     loop,_=engine;request(loop,'解释我给定的完整AND行动规则。',kind='knowledge')

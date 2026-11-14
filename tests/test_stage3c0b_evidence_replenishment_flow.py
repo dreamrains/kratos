@@ -228,12 +228,12 @@ def test_bounded_replenishment_loop_projects_independent_task_and_completes_from
     assert ensure_dataset_allowed_for_current_task(manager,loop.session_id,dataset="retention").allowed is False
     loop._AgentLoop__context_operation("refresh")
     execute(loop,"describe_dataset",{"name":"orders"})
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     (tmp_path/"replenishment-projection.json").write_text(json.dumps(dict(snapshot=snapshot_for_turn(loop).as_dict(),contracts=state.dataset_contracts,receipts=state.tool_receipts,tasks=manager.list_active_for_scope(session_id=loop.session_id)),ensure_ascii=False,indent=2),encoding="utf-8")
     assert manager.get(independent["id"])["status"]=="completed"
     assert all(t["step_id"]!="step_synthesis" for t in manager.list_active_for_scope(session_id=loop.session_id))
     assert state.evidence_records[0]["evidence_requirement"]=="revenue_per_user"
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     host=snapshot_for_turn(loop).as_dict()
     assert host["requirements"][0]["claim_ids"] and host["requirements"][0]["gap"] is None
     assert state.accepted_answers == []  # Calculation completion does not synthesize or publish an answer.
@@ -243,7 +243,7 @@ def test_bounded_replenishment_loop_projects_independent_task_and_completes_from
 def test_replenishment_failure_isolates_only_the_missing_claim(tmp_path,engine):
     import pandas as pd
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from tests.test_trusted_publication_semantics import execute
     from data_agent.session.task_manager import task_manager as manager
     loop,_=engine;state=loop.context.analysis_state
@@ -268,7 +268,7 @@ def test_replenishment_failure_isolates_only_the_missing_claim(tmp_path,engine):
     assert manager.complete_matching_tasks_from_evidence(loop.session_id,_evidence(contract_id=contract_id))==[]
     loop._AgentLoop__context_operation("refresh")
     execute(loop,"describe_dataset",{"name":"orders"})
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     (tmp_path/"replenishment-projection.json").write_text(json.dumps(dict(snapshot=snapshot_for_turn(loop).as_dict(),contracts=state.dataset_contracts,receipts=state.tool_receipts,tasks=manager.list_active_for_scope(session_id=loop.session_id)),ensure_ascii=False,indent=2),encoding="utf-8")
     assert manager.get(revenue["id"])["status"]=="completed"
     manager.update(retention["id"],status="failed",result_summary="Retention extract is missing the day seven column.",limitations="day7_retention remains unsupported.")

@@ -34,7 +34,7 @@ def _rule_operation_spec(content="NEW_GLOBAL_RULE"):
 
 def test_rule_operation_exact_global_file_cache_and_effect_without_data_claim(engine,monkeypatch):
     from data_agent.agent.publication.native import resolve_operation_effect
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,cfg=engine;rules=_rule_operation_fixture(cfg,monkeypatch);old=rules.path.read_bytes()
     request(loop,"将全局规则替换为NEW_GLOBAL_RULE",_rule_operation_spec())
     rid,result=execute(loop,"update_project_rules",{"content":"NEW_GLOBAL_RULE"})
@@ -83,7 +83,8 @@ def test_rule_operation_rejects_receipt_or_live_rule_tamper(engine,monkeypatch,f
 
 @pytest.mark.parametrize("change",["disk","cache"])
 def test_rule_operation_commit_rechecks_global_file_and_prompt(engine,monkeypatch,change):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine;rules=_rule_operation_fixture(cfg,monkeypatch)
     request(loop,"只更新指定全局规则",_rule_operation_spec());execute(loop,"update_project_rules",{"content":"NEW_GLOBAL_RULE"})
     snap=snapshot_for_turn(loop);host=snap.as_dict();req=host["requirements"][0]
@@ -238,7 +239,7 @@ def _knowledge_operation_spec(args=None):
 @pytest.mark.parametrize("case",["regular","empty","mixed_newlines","sanitized"])
 def test_knowledge_operation_exact_new_row_file_and_existing_effect(engine,monkeypatch,case):
     from data_agent.agent.publication.native import resolve_operation_effect
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     loop,cfg=engine;library,old=_knowledge_operation_fixture(cfg,monkeypatch);args=_knowledge_operation_args(case)
     request(loop,"创建指定正式知识",_knowledge_operation_spec(args));rid,result=execute(loop,"create_knowledge_item",args)
     effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
@@ -297,7 +298,8 @@ def test_knowledge_operation_rejects_result_binding_or_live_item_tamper(engine,m
 
 @pytest.mark.parametrize("change",["disk","metadata","version"])
 def test_knowledge_operation_commit_rechecks_actual_file_and_database(engine,monkeypatch,change):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine;library,old=_knowledge_operation_fixture(cfg,monkeypatch);args=_knowledge_operation_args()
     request(loop,"创建指定正式知识",_knowledge_operation_spec(args));rid,result=execute(loop,"create_knowledge_item",args)
     snap=snapshot_for_turn(loop);req=snap.as_dict()["requirements"][0]
@@ -728,7 +730,8 @@ def test_memory_effect_rejects_result_binding_and_actual_row_tamper(engine,monke
 @pytest.mark.parametrize('action',['create_memory_candidate','confirm_memory'])
 @pytest.mark.parametrize('change',['text','confidence','delete'])
 def test_memory_effect_commit_rechecks_actual_record(engine,monkeypatch,action,change):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,cfg=engine;store,old,args=_memory_effect_fixture(cfg,monkeypatch,action)
     request(loop,'执行指定记忆操作',_memory_effect_spec(action,args));rid,result=execute(loop,action,args)
     snap=snapshot_for_turn(loop);req=snap.as_dict()['requirements'][0]

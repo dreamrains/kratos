@@ -653,6 +653,9 @@ def commit_analysis_plan(payload: dict, *, dispatch_step_id: str | None = None,
     """Commit original domain plan, requirements and workflow in one transaction."""
     state = _current_state()
     if state is None: raise ValueError("Analysis admission requires its current session.")
+    if "scope_resolutions" in payload:
+        from data_agent.agent.publication.contracts import ContractError
+        raise ContractError("scope_resolution", "新计划只采用原问或已生效的原范围确认。")
     if payload.get("contract_version"):
         from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
 

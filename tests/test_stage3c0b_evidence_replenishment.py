@@ -5,7 +5,7 @@ from tests.test_trusted_publication_semantics import engine
 
 
 def test_projection_preserves_original_obligations_and_does_not_register_a_plan(engine):
-    from data_agent.agent.publication.runtime import publication_prompt
+    from tests.support.publication_runtime import publication_prompt
     loop,_=engine
     loop._reset_turn_tracking()
     loop.messages.append({'role':'user','content':'说明两种竞争解释及区分它们所需的证据。','request_id':'original-explanations'})

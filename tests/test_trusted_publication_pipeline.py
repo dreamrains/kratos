@@ -56,7 +56,7 @@ def accept_all(request):
 
 
 def publish(snap, raw, auditor=None):
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     return PublicationService(snap, auditor=auditor).publish(raw).as_dict()
 
 
@@ -190,7 +190,7 @@ def test_model_knowledge_label_cannot_bypass_review_when_result_context_exists()
 
 
 def test_review_is_once_per_turn_and_repeat_publication_is_idempotent():
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     calls = []
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["interpretation"])])
     service = PublicationService(snap, auditor=lambda req: calls.append(req) or accept_all(req))
@@ -527,7 +527,7 @@ def test_s4_reviewed_gap_guidance_keeps_host_status_and_one_existing_audit(gap_s
         {"requirement_ids":["r1"],"parts":[text_part("当前同范围分母尚未核定。", "limitation"),
             text_part("补充同范围分母并确认口径后再重算。", "conditional_action")]},
         {"requirement_ids":["r2"],"parts":[{"kind":"claim","ref":"total"}]}]}, ensure_ascii=False)
-    from data_agent.agent.publication.service import PublicationService
+    from tests.support.publication_runtime import PublicationService
     service = PublicationService(snap, auditor=reviewer)
     answer = service.publish(raw).as_dict()
     assert service.publish(raw).as_dict() == answer and len(calls) == 1

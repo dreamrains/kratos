@@ -183,11 +183,12 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
 @pytest.mark.parametrize('fault',['none','hash','tail'])
 def test_s3_original_e05_reference_cross_interface(engine,route,fault):
  import pandas as pd
- from data_agent.agent.publication.runtime import snapshot_for_turn,model_publication_context
+ from data_agent.agent.publication.runtime import model_publication_context
+ from tests.support.publication_runtime import snapshot_for_turn
  from data_agent.tools.registry import registry
  from data_agent.tools.file_ops import read_file
  from tests.support.publication_runtime import native_operation_request,native_tool_receipt
- from data_agent.agent.publication.runtime import publication_prompt
+ from tests.support.publication_runtime import publication_prompt
  loop,cfg=engine;frame=pd.DataFrame({'amount':range(3000),'label':['row-'+str(i) for i in range(3000)]});loop.context.workspace.add('orders',frame)
  assert loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
  native_operation_request(loop,'报告全部条数',['interpret_dataset','start_analysis','top_n'])
@@ -275,10 +276,11 @@ def test_s3_original_e05_normal_original_detail_read(engine,monkeypatch,fault):
 
 @pytest.mark.parametrize('change',['new_receipt','tamper','missing'])
 def test_s3_original_e09_cached_publication_refreshes_exact_evidence(engine,change):
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish, commit
  from data_agent.session.history import load_canonical_history
  from data_agent.agent.publication.contracts import PreparedDraft,ContractError
- from data_agent.agent.publication.service import PublicationService
+ from tests.support.publication_runtime import PublicationService
  loop,cfg=engine;request(loop,'报告当前真实行数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}});rid,_=execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]});first=snapshot_for_turn(loop);before=first.as_dict();old_service=PublicationService(first);loop._publication_service=old_service;assert not getattr(loop,"_publication_audit_used",False)
  receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid);path=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];physical=path.read_bytes()
  if change=='new_receipt':execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
@@ -504,7 +506,8 @@ def test_s3_original_e10_cross_executor_budget_reason_and_closure(engine,monkeyp
 def test_distribution_business_table_actual_direct_and_registry(engine,route):
  from data_agent.tools.registry import registry
  from data_agent.tools.eda import distribution_analysis
- from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+ from tests.support.publication_runtime import snapshot_for_turn
+ from tests.support.publication_runtime import publish
  from data_agent.agent.publication.contracts import encode
  loop,cfg=engine;loop.context.workspace.add('orders',pd.DataFrame({'amount':[1.,2.,3.,4.]}));scope={'datasets':['orders'],'metrics':['amount']};request(loop,'交付amount完整分布统计',{'kind':'table','scope':scope});args={'name':'orders','columns':'amount'}
  binding=loop._capture_tool_execution_binding('distribution_analysis',args);plan=loop.context.analysis_state.analysis_plan;step=plan['method_plan'][0];binding.update(plan_id=plan['id'],plan_sha256=plan['plan_sha256'],step_id=step['step_id'],requirement_ids=step['requirement_ids'],required_delivery_ids=[d['id'] for d in step['required_deliveries']])

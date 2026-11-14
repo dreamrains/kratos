@@ -22,7 +22,8 @@ def test_packet_carries_curve_values_that_the_final_model_must_not_reconstruct_f
     import numpy as np
     import pandas as pd
     from scipy.optimize import brentq
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     x=np.arange(1,63,dtype=float); design=np.column_stack([np.ones(62),x])
     wave=np.sin(x); noise=wave-design@np.linalg.lstsq(design,wave,rcond=None)[0]
@@ -44,7 +45,8 @@ def test_packet_carries_curve_values_that_the_final_model_must_not_reconstruct_f
 
 
 def test_packet_renders_period_comparison_anchors_from_receipts_not_model_text(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg,rid,result=_v2_full_period(engine)
     assert result["combined"]=={"row_count":71,"day_count":30}
     snapshot=snapshot_for_turn(loop);body,error=publish(loop,_v2_draft(snapshot));assert error is None
@@ -55,7 +57,8 @@ def test_packet_renders_period_comparison_anchors_from_receipts_not_model_text(e
 
 
 def test_metric_period_totals_outscore_calendar_detail_in_the_fact_budget(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg,rid,result=_v2_full_period(engine)
     snapshot=snapshot_for_turn(loop);claims=snapshot.as_dict()["claims"]
     values=[c["value"] for c in claims if c["basis_refs"][0]["result_path"][:2]==["metrics","revenue"]]
@@ -68,7 +71,8 @@ def test_metric_period_totals_outscore_calendar_detail_in_the_fact_budget(engine
 @pytest.mark.parametrize("overlap",[False,True])
 @pytest.mark.parametrize("fault",[None,"wrong_calendar_union","impossible_row_count"])
 def test_combined_period_scope_is_retained_in_the_bounded_fact_budget(engine,overlap,fault):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg,rid,result=_v2_full_period(engine,overlap=overlap)
     if fault:
         from tests.test_r3_comparison_host_claims import _tamper
@@ -89,7 +93,8 @@ def test_combined_period_scope_is_retained_in_the_bounded_fact_budget(engine,ove
 
 
 def test_structured_result_preview_does_not_duplicate_raw_json_into_publication(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg,rid,result=_v2_full_period(engine)
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     receipt["result_preview"]='{"period_a":{"rows":46,"dates":["2026-04-07"]}}'
@@ -114,7 +119,8 @@ def test_loop_persists_packet_without_exposing_receipts_after_finalization(engin
 
 
 def test_terminal_publication_prepares_the_packet_and_rejects_unbound_comparison(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=_v2_comparison(engine)
     proposal=json.loads(_v2_draft(snapshot_for_turn(loop)))
     proposal["sections"][0]["parts"].append({"kind":"claim","ref":"foreign_comparison"})
@@ -126,7 +132,8 @@ def test_terminal_publication_prepares_the_packet_and_rejects_unbound_comparison
 
 def test_three_point_limited_curve_does_not_require_m02_fit_binding(engine):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     loop.context.workspace.add("three",pd.DataFrame({"x":[1,2,3],"value":[10,20,20]}))
     _v2_request(loop,"观察当前三点",{'kind': 'series', 'scope': {'datasets': ['three']}})
@@ -172,7 +179,8 @@ def test_confirmed_analysis_goal_is_guarded_when_semantic_output_is_unavailable(
 
 
 def test_terminal_publication_rebuilds_a_ready_preview_after_late_evidence(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine
     _v2_request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     early,_=_v2_execute(loop,"describe_dataset",{"name":"orders"})
@@ -202,7 +210,8 @@ def test_packet_digest_changes_when_validation_or_result_content_changes(engine)
 
 def test_python_business_output_outranks_replay_metadata_and_keeps_tail_lines(engine):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     loop.context.workspace.add("weighted",pd.DataFrame({"rate":[.17080,.16803]}))
     _v2_request(loop,"比较原普通与加权D1均值",[{'kind':'measurement','scope':{'datasets':['weighted'],'quantity':'value','parameters':{'python_output':key}}} for key in ['ordinary','weighted','weighted_delta']])
@@ -217,7 +226,8 @@ def test_python_business_output_outranks_replay_metadata_and_keeps_tail_lines(en
 
 def test_all_group_request_uses_natural_order_and_retains_twelve_complete_groups(engine):
     import pandas as pd
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,cfg=engine
     loop.context.workspace.add("groups",pd.DataFrame({"name":[f"segment_{i}" for i in range(12)],"revenue":[i*100 for i in range(12)],"count":[i*10 for i in range(12)]}))
     _v2_request(loop,"逐一列出全部分组",{'kind': 'table', 'scope': {'datasets': ['groups']}})
@@ -430,7 +440,8 @@ def test_packet_is_incomplete_without_a_successful_substantive_receipt(engine):
 
 
 def test_packet_uses_only_current_turn_receipts_and_state_roundtrip_preserves_it(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     loop,_=engine
     old_args=dict(_v2_compare_args(),period_a="2026-09-01~2026-09-01",period_b="2026-09-02~2026-09-02")
     old,_=_v2_execute(loop,"compare_periods",old_args)
@@ -1273,7 +1284,9 @@ def test_b03_render_includes_omitted_refs_and_requirement_delivery_state(engine)
 
 
 def test_b03_publication_packet_registers_receipt_artifact(engine):
-    from data_agent.agent.publication.runtime import publish,snapshot_for_turn,commit,read_answer
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
     from tests.test_trusted_publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     from data_agent.session.history import list_artifacts,load_session
@@ -1294,7 +1307,8 @@ def test_b03_publication_packet_registers_receipt_artifact(engine):
 
 
 def test_r1_publication_validator_exception_never_releases_candidate(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.llm.client import Response
     loop,_=engine
     _v2_request(loop,"解释当前记录",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}},kind="result",purposes=["interpretation"])
@@ -1311,7 +1325,8 @@ def test_r1_publication_validator_exception_never_releases_candidate(engine):
 
 
 def test_r1_missing_current_packet_never_releases_candidate(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine
     _v2_request(loop,"计算收入",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
     host=snapshot_for_turn(loop);raw=json.loads(_v2_draft(host));raw["sections"][0]["parts"]=[{"kind":"claim","ref":"fabricated_income_999"}]
@@ -1332,7 +1347,8 @@ def test_r1_exhausted_revision_retains_only_selected_current_receipt_values(engi
 
 
 def test_invalid_internal_draft_rejects_without_rewrite_and_typed_facts_survive(engine):
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     loop,_=engine
     _v2_request(loop,"计算金额合计",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
     _v2_execute(loop,"describe_dataset",{"name":"orders"})
@@ -1366,7 +1382,8 @@ def _v2_confirmed_without_result(engine,content):
     from data_agent.agent.confirmation.runtime import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.agent.publication.runtime import snapshot_for_turn,publish
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
     from data_agent.session.history import load_canonical_history
     loop,cfg=engine
     _v2_request(loop,content,{'kind': 'series', 'scope': {'datasets': ['orders']}})
@@ -1383,7 +1400,7 @@ def _v2_confirmed_without_result(engine,content):
 def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=False):
     from tests.test_trusted_publication_runtime import AppClient,intent_for_app
     from data_agent.agent.intent import TurnIntent
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+    from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.llm.client import Response
     import pandas as pd
     loop,_=engine
@@ -1457,8 +1474,9 @@ def _v2_full_period(engine,*,overlap=False):
 
 
 # Actual source-backed fixtures shared only by the historical behavior tests.
-from data_agent.agent.publication.runtime import snapshot_for_turn,publication_prompt
-from data_agent.agent.publication.service import PublicationService
+from tests.support.publication_runtime import snapshot_for_turn
+from tests.support.publication_runtime import publication_prompt
+from tests.support.publication_runtime import PublicationService
 from data_agent.agent.publication.contracts import encode
 
 def _host_answer(host,payload=None,*,auditor=None):

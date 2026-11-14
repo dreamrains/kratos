@@ -95,7 +95,7 @@ class TestUnitPollutionIsReceiptBound:
         import pandas as pd
         from tests.test_trusted_publication_runtime import request
         from tests.test_trusted_publication_semantics import execute
-        from data_agent.agent.publication.runtime import snapshot_for_turn
+        from tests.support.publication_runtime import snapshot_for_turn
         loop,cfg=engine
         loop.context.workspace.add("orders",pd.DataFrame({"amount":[10]*12}))
         request(loop,"计算金额并解释单位",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}},kind="result",purposes=["interpretation"])
@@ -115,7 +115,7 @@ class TestUnitPollutionIsReceiptBound:
         return snapshot,claim
 
     def _answer(self,snapshot,claim,text,disposition,extra=None,*,runs=None):
-        from data_agent.agent.publication.service import PublicationService
+        from tests.support.publication_runtime import PublicationService
         from data_agent.agent.publication.contracts import encode
         row=snapshot.as_dict()["requirements"][0]
         parts=[{"kind":"claim","ref":claim["id"]},{"kind":"text","purpose":"interpretation","text":text,"claim_refs":[claim["id"]]}]
@@ -167,8 +167,8 @@ class TestUnitPollutionIsReceiptBound:
 
     def test_non_currency_word_elements_do_not_trigger(self,engine):
         from tests.test_trusted_publication_runtime import request
-        from data_agent.agent.publication.runtime import snapshot_for_turn
-        from data_agent.agent.publication.service import PublicationService
+        from tests.support.publication_runtime import snapshot_for_turn
+        from tests.support.publication_runtime import PublicationService
         from data_agent.agent.publication.contracts import encode
         loop,_=engine
         request(loop,"说明数据列与数组元素的区别",kind="knowledge")
