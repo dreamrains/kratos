@@ -262,7 +262,7 @@ def verify_product_seal(context, receipt):
     return sealed
 
 
-def current_results(state, *, current_request=None, accepted_answers=None):
+def current_results(state, *, accepted_answers, current_request=None):
     if state is None:
         return []
     from data_agent.agent.context import get_current_context
@@ -298,15 +298,6 @@ def current_results(state, *, current_request=None, accepted_answers=None):
             except (ValueError, OSError, KeyError, TypeError):
                 direct.clear()
                 fresh_receipts.clear()
-    if accepted_answers is None:
-        from .runtime import read_answer
-
-        accepted_answers = []
-        for reference in state.accepted_answers:
-            try:
-                accepted_answers.append(read_answer(state.session_id, reference))
-            except (ValueError, OSError, KeyError, TypeError):
-                continue
     accepted_claims = set()
     completed_receipts = set()
     receipt_owners = {r['id']:r.get('request_requirement_id') for r in state.tool_receipts}

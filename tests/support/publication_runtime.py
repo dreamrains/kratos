@@ -1163,21 +1163,29 @@ def _compose_sections(service, raw):
 
 
 def _compose_fixture(service, draft, raw_digest):
-    from data_agent.agent.publication.deliveries import product_admissions
+    from data_agent.agent.publication.deliveries import formal_product_owners, product_admissions
     from data_agent.agent.publication.runtime import _product_maps
 
     host = service.snapshot.as_dict()
     products = _product_maps(host['claims'], host['artifacts'], host['effects'])
     admissions = product_admissions(host['requirements'], products)
 
-    def select_sections(nodes, available):
-        selected = {}
-        for node in nodes:
-            if node['kind'] in available and 'error' not in node:
-                selected.setdefault((node['kind'], node['ref']), set()).update(node['requirement_ids'])
-        return selected
-
-    return service._compose(draft, raw_digest, admissions, None, section_selections=select_sections)
+    requirements = {r['id']: r for r in host['requirements']}
+    selected = {}
+    for section in draft['sections']:
+        rids = section['requirement_ids']
+        if not requirements.keys() >= set(rids):
+            continue
+        for part in section['parts']:
+            key = part['kind'], part.get('ref')
+            for rid in rids:
+                req = requirements[rid]
+                if req['withdrawn']:
+                    continue
+                if 'declared' in admissions.get(key, {}).get(rid, ()) or (
+                        key[0] == 'claim' and req.get('request_root') and key[1] in req.get('context_claim_ids', ())):
+                    selected.setdefault(key, set()).add(rid)
+    return service._compose(draft, raw_digest, admissions, formal_product_owners(admissions, selected=selected))
 
 
 from data_agent.agent.publication.service import PublicationService as _CurrentPublicationService

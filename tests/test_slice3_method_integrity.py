@@ -2674,7 +2674,7 @@ def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_p
     from data_agent.agent.publication.runtime import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
-    from data_agent.agent.publication.products import current_results
+    from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.agent.publication.contracts import digest,ContractError
     from data_agent.session.history import load_session
     loop,cfg=engine;request(loop,'计算当前orders记录数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}})
@@ -2694,7 +2694,7 @@ def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_p
         with pytest.raises(ContractError) as rejected:publish(loop,final)
         assert rejected.value.code=='request_terminal_draft'
         assert not loop.context.analysis_state.accepted_answers and not loop._accepted_answer
-        assert any('12' in row['rendered_content'] for row in current_results(loop.context.analysis_state))
+        assert any('12' in row['rendered_content'] for row in build_workbench_view(loop.context.analysis_state)['current_results'])
         answer=None
     # The host document is already compiled. Its corruption never opens a
     # second model JSON task; only the normal typed terminal owns one correction.
@@ -2710,7 +2710,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import digest
     from data_agent.agent.publication.runtime import read_answer
-    from data_agent.agent.publication.products import current_results
+    from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
     from data_agent.tools.data_io import load_data
@@ -2757,7 +2757,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
         # Two invalid original returns close failed. A prior candidate is not
         # repaired or promoted to a new AcceptedAnswer; the real computation stays.
         assert answer is None and not loop.context.analysis_state.accepted_answers
-        assert any('180' in r['rendered_content'] for r in current_results(loop.context.analysis_state))
+        assert any('180' in r['rendered_content'] for r in build_workbench_view(loop.context.analysis_state)['current_results'])
         if streaming:assert any(e['type']=='error' for e in events) and not body
         return
     assert answer and body==answer['body']==message['content'] and '180' in body
@@ -5079,7 +5079,6 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
         expected_status='failed' if case=='validation' else 'completed')
     if case=='validation':
         from tests.support.publication_runtime import assert_native_failure
-        from data_agent.agent.publication.products import current_results
         record=json.loads((tmp_path/'joint-normal-final.json').read_text('utf8'))
         assert_native_failure(loop,record['events'],'create_chart',answer)
         assert not list((cfg.sessions_resolved/loop.session_id/'charts').glob('*.html'))

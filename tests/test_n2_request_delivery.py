@@ -23,10 +23,10 @@ class DirectMain(_NativeProductModel):
         response = super().chat(messages, system=system, **kwargs)
         if any(call.name == 'submit_answer' for call in response.tool_calls):
             from data_agent.agent.context import get_current_context
-            from data_agent.agent.publication.products import current_results
+            from data_agent.agent.workbench_view import build_workbench_view
             state = get_current_context().analysis_state
             root = next(r for r in reversed(state.answer_requirements) if r.get('request_root'))
-            self.live = current_results(state, current_request=root)
+            self.live = build_workbench_view(state, current_request=root)['current_results']
             self.offered = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])['product_slots']
             for call in response.tool_calls:
                 call.arguments = {'content': deepcopy(self.terminal_content)}
@@ -72,7 +72,7 @@ def test_default_host_products_honor_the_authored_position(engine, position):
 
 def test_completed_request_does_not_resurrect_its_unselected_preview(engine):
     from data_agent.agent.publication.runtime import read_answer
-    from data_agent.agent.publication.products import current_results
+    from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.agent.trust_view import build_trust_view
     loop,_=engine
     seed(loop)
@@ -84,7 +84,7 @@ def test_completed_request_does_not_resurrect_its_unselected_preview(engine):
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
     assert any('源表当前顺序前行预览' in g['rendered_content'] for g in main.live)
-    assert current_results(state)==[]
+    assert build_workbench_view(state)['current_results']==[]
     view=build_trust_view(state,session_id=loop.session_id)
     assert not view['workbench']['current_results']
     published=set(published_refs(answer,'claim'))
@@ -365,32 +365,66 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
                                   expected_root_outcome='missing', expected_result_available=False)
     loop.client, loop.auxiliary_llm_client = main, reviewer
-    loop.run_turn_structured('报告orders记录数和amount合计。')
+    original = '报告orders记录数和amount合计。'
+    loop.run_turn_structured(original)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    assert not reviewer.audit_requests
+    review, = reviewer.audit_requests
+    assert [part['text'] for part in review['parts'].values() if part['kind'] == 'request'] == [original]
     assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
-    assert any(t['kind'] == 'claim' and t['disposition'] == 'accepted' for t in answer['render_trace'])
+    selected = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+    assert [(c['target']['statistic'], c['value']) for c in answer['source_snapshot']['claims']
+            if c['id'] in selected] == [('rows', 12)]
     assert not any(t.get('host_obligation_checks') for t in answer['render_trace'])
 
 
-def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine):
-    from data_agent.agent.publication.runtime import read_answer
+@pytest.mark.parametrize('omit_mean', [False, True], ids=['both-results', 'missing-mean'])
+def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, omit_mean):
+    from tests.test_n2_multiturn_context import ReturnAuthor, original_request_gap, run
+
     loop, _ = engine
     data = loop.context.workspace.get('orders').copy()
     data['cost'] = range(1, len(data)+1)
     loop.context.workspace.add('orders', data)
     seed(loop)
-    main = DirectMain('describe_dataset', {'name':'orders','record_count':True,
-                                          'sum_columns':['amount','cost']})
-    loop.client = loop.auxiliary_llm_client = main
-    loop.run_turn_structured('只报告orders的amount合计和cost均值。')
-    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    assert answer['audit_status']=='not_applicable'
+    original = '只报告orders的amount合计和cost均值。'
+    pairs = {('amount', 'sum'), ('cost', 'mean')}
+
+    class ExactProducts(ReturnAuthor):
+        def chat(self, messages, system='', tools=None, **kwargs):
+            response = super().chat(messages, system=system, tools=tools, **kwargs)
+            for call in response.tool_calls:
+                if call.name == 'submit_answer':
+                    view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                    call.arguments['products'] = [
+                        slot for slot, row in view['product_slots'].items()
+                        if (row.get('target', {}).get('metric'), row.get('target', {}).get('statistic')) in pairs
+                    ]
+            return response
+
+        def review_live(self, view):
+            result = super().review_live(view)
+            if omit_mean:
+                return original_request_gap(result, view, original, '原问要求的 cost 均值尚未计算。')
+            return result
+
+    author = ExactProducts(original, [
+        ('start_analysis', {'datasets': ['orders']}),
+        ('describe_dataset', {'name': 'orders', 'record_count': False,
+                              'sum_columns': ['amount'] if omit_mean else ['amount', 'cost']}),
+    ], ('start_analysis', 'describe_dataset'), [], select=None)
+    sdk = []
+    answer = run(loop, author, sdk, streaming=True)
+    c14, = [row for row in sdk if row['purpose'] == 'execution_authorization']
+    assert {row['name'] for row in json.loads(c14['messages'][-1]['content'])['proposed_actions'].values()} == {
+        'start_analysis', 'describe_dataset'
+    }
+    assert sum(row['purpose'] == 'publication_review' for row in sdk) == 1
+    assert all(o['status'] == 'answered' for o in answer['requirement_outcomes']) is not omit_mean
+    assert answer['audit_status'] == 'reviewed'
     refs = set(published_refs(answer, 'claim'))
     actual = {(c['target'].get('metric'), c['target'].get('statistic'), c['value'])
               for c in answer['source_snapshot']['claims'] if c['id'] in refs}
-    assert actual == {('amount','sum',180), ('cost','mean',6.5)}
+    assert actual == ({('amount', 'sum', 180)} if omit_mean else {('amount', 'sum', 180), ('cost', 'mean', 6.5)})
 
 
 

@@ -63,7 +63,7 @@ class PublicationService:
             raise ContractError('request_product_owner', '终稿须有同一次准入的产品归属。')
         return self._compose(draft.as_dict(), digest(draft.encoded), draft.product_admissions, draft.product_owners)
 
-    def _compose(self, draft, raw_digest, admissions, pinned, *, section_selections=None):
+    def _compose(self, draft, raw_digest, admissions, pinned):
         if self._answer_cache is not None and self._answer_cache[0] == raw_digest:
             return self._answer_cache[1]
         host = self.snapshot.as_dict()
@@ -217,7 +217,7 @@ class PublicationService:
                 open_parts.append(node)
         if len(open_parts) > 256:
             raise ContractError('parts_size', '当前开放文字与旧适用文字仍须遵守原256节点上限。')
-        selections = section_selections(nodes, available_products) if section_selections else {}
+        selections = {}
         for node in nodes:
             if node['kind'] != 'text' or 'error' in node:
                 continue

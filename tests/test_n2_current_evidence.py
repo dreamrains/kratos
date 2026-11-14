@@ -532,11 +532,11 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             assert compacted_search
             assert 'create_chart' in loop.context.turn_state.discovered_tools
         if not running_charts and sum(r['tool_name']=='create_chart' for r in receipts)==6:
-            from data_agent.agent.publication.products import current_results
+            from data_agent.agent.workbench_view import build_workbench_view
             from data_agent.agent.publication.turns import current_request_root
             state = loop.context.analysis_state
             root = current_request_root(state, loop.messages)
-            results = current_results(state, current_request=root)
+            results = build_workbench_view(state, current_request=root)['current_results']
             assert not any(row.get('reply_artifacts') for row in results)
             from data_agent.agent.publication.runtime import collect_products
             running_charts.extend(collect_products(state,loop.session_id)[1])

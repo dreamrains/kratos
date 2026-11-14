@@ -29,7 +29,7 @@ def test_selected_method_does_not_create_user_obligations(engine, tool, args):
 
 
 def test_current_product_does_not_need_a_mandatory_delivery(engine):
-    from data_agent.agent.publication.products import current_results
+    from data_agent.agent.workbench_view import build_workbench_view
     loop, _ = engine
     seed(loop)
     run(loop, '报告orders记录数。', [('describe_dataset', {
@@ -41,7 +41,7 @@ def test_current_product_does_not_need_a_mandatory_delivery(engine):
         state.accepted_answers = []  # observe the same persisted pre-answer product
         for req in state.answer_requirements:
             req.pop('necessary_deliveries', None)
-        products = current_results(state)
+        products = build_workbench_view(state)['current_results']
         assert any(p['status'] == 'ready' and '12' in p['rendered_content'] for p in products)
         assert all('/0项' not in p.get('label', '') for p in products)
     finally:

@@ -200,7 +200,7 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     from tests.support.plan_inputs import comparison_goal_deliveries
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
-    from data_agent.agent.publication.products import current_results
+    from data_agent.agent.workbench_view import build_workbench_view
     from tests.support.publication_runtime import snapshot_for_turn
     loop, cfg = engine
     data = pd.read_csv(FIXTURE / 'M01-action.csv', parse_dates=['date'])
@@ -216,7 +216,7 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     assert {key: (value['period_a'], value['period_b']) for key, value in result['metrics'].items()} == {
         'amount': (700, 770), 'campaign_cost': (140, 175), 'net_contribution': (560, 595), 'orders': (70, 77)}
     snapshot_for_turn(loop)  # Persist the same verified sources used by cold product readers.
-    groups = current_results(loop.context.analysis_state)
+    groups = build_workbench_view(loop.context.analysis_state)['current_results']
     group = next(g for g in groups if g['receipt_id'] == rid)
     assert group['status'] == 'ready'
     assert '前期：2026-09-07—2026-09-13（7天；7条）' in group['rendered_content']
@@ -227,7 +227,7 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == rid)
     path = cfg.sessions_resolved / loop.session_id / receipt['detail_ref']['path']
     path.write_bytes(path.read_bytes() + b' ')
-    invalid = next(g for g in current_results(loop.context.analysis_state) if g['id'] == rid)
+    invalid = next(g for g in build_workbench_view(loop.context.analysis_state)['current_results'] if g['id'] == rid)
     assert invalid['status'] == 'unavailable' and invalid['rendered_content'] == ''
 
 

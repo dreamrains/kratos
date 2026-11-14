@@ -1749,7 +1749,11 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
     }, ensure_ascii=False), encoding='utf-8')
     c14, = [r for r in sdk if r['purpose'] == 'execution_authorization']
     doc = json.loads(c14['messages'][-1]['content'])
-    assert (doc.get('attachment_analysis') is None) == (case == 'other-source')
+    assert 'attachment_analysis' not in doc
+    assert {action['name'] for action in doc['proposed_actions'].values()} == {'start_analysis', 'curve_fitting'}
+    fit_action, = [action['action']['arguments'] for action in doc['proposed_actions'].values()
+                   if action['name'] == 'curve_fitting']
+    assert fit_action['name'] == ('orders' if case == 'other-source' else 'independent')
     assert all(r['tool_name'] != 'curve_fitting' for r in receipts)
     assert bool(receipts) == (case in {'changed-arguments', 'changed-source'})
     if case == 'changed-source':
@@ -1789,7 +1793,7 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
             response = super().chat(messages, system=system, **kwargs)
             if any(call.name == 'submit_answer' for call in response.tool_calls):
                 from data_agent.agent.publication import presentation_scope
-                from data_agent.agent.publication.products import current_results
+                from data_agent.agent.workbench_view import build_workbench_view
                 from data_agent.agent.publication.turns import current_request_root
 
                 def refuse_consumer_selection(*args, **kwargs):
@@ -1798,7 +1802,7 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
                 state = loop.context.analysis_state
                 with monkeypatch.context() as patch:
                     patch.setattr(presentation_scope, 'presentation_products', refuse_consumer_selection)
-                    previews.extend(current_results(state, current_request=current_request_root(state, loop.messages)))
+                    previews.extend(build_workbench_view(state, current_request=current_request_root(state, loop.messages))['current_results'])
             return response
 
     sdk = []

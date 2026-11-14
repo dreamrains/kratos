@@ -115,7 +115,7 @@ def _create_execution_authorization_owner():
             instructions += (' 本次reason是reason_sources中精确的原文依据引用，只返回current_request，'
                 '不另写自由长理由。该引用定位本次完整原问，不授予许可')
             instructions += '；所有实际裁决仍须逐槽完整返回。' if legacy else '。'
-        if request.get('attachment_analysis'):
+        if request.get('attachment_analysis'):  # Reproduce historical sealed request bytes.
             instructions += (' attachment_analysis 仅把实际提议的业务登记和拟合槽与本轮真实票据一起呈现。'
                              '核原问确实使用该附件、未指向其他对象，并核实际列、拟合及情景点。'
                              '备用附件、否定或来源不明确时不选；只有两项都符合原问才同时选择。')
@@ -1066,10 +1066,10 @@ def _create_execution_authorization_owner():
                 if encode(actual) == encode(offered) or (tool.name == 'read_file'
                         and actual.get('view') == 'accepted_answer' and offered['offset'] == 0
                         and {**actual, 'offset': 0} == offered):
-                    return True
+                    return slot
             elif encode(proposal['action'] if 'defaults' in row['contract'] else _action(tool.name, arguments)) == encode(action):
-                return True
-        return False
+                return slot
+        return None
 
     def _history_projection(loop, history, root, sources):
         from data_agent.session.public_messages import _expanded_public_history
@@ -1131,8 +1131,6 @@ def _create_execution_authorization_owner():
             if offered_answers:
                 request['rewrite_authorization'] = True
         request['proposed_actions'] = actions
-        if attachment := _attachment_analysis(root, actions):
-            request['attachment_analysis'] = attachment
         if rewrite:
             request['proposed_rewrite'] = rewrite
         request['reason_sources'] = {'current_request': {
@@ -1283,7 +1281,7 @@ def _create_execution_authorization_owner():
         return expected
 
 
-    def _attachment_analysis(root, actions):
+    def _fit_upload_scope(root, actions):
         # Link the actual proposed registration to its actual producer. The
         # ticket pins identity; the independent vote supplies semantic scope.
         uploads = root.get('request_upload_sources', {})
@@ -1301,25 +1299,16 @@ def _create_execution_authorization_owner():
         return None
 
 
-    def _authorized_attachment(loop, root, name, arguments, record):
-        if name not in {'start_analysis', 'curve_fitting'} or record is None or not isinstance(arguments, dict):
+    def _authorized_attachment(loop, root, name, slot, record, pair):
+        if slot != pair['start_slot' if name == 'start_analysis' else 'fit_slot']:
             return None
         original = record['request_original']
-        request = original['input']
-        pair = request.get('attachment_analysis')
-        if not pair or pair != _attachment_analysis(root, request['proposed_actions']):
-            return None
         dataset = pair['dataset']
         ticket = root['request_upload_sources'][dataset]
         identity = ticket['identity']
         if (not {pair['start_slot'], pair['fit_slot']} <= record['allowed_contracts'].keys()
                 or original['source_identities_original'].get(dataset) != identity
                 or not loop.context.workspace._receipt_identity_matches(dataset, identity)):
-            return None
-        from data_agent.tools.registry import registry
-        slot = pair['start_slot'] if name == 'start_analysis' else pair['fit_slot']
-        if (not _same_tool_contract(registry.get(name), original['tool_catalog_original'][slot])
-                or _action(name, arguments, canonical=True) != request['proposed_actions'][slot]['action']):
             return None
         if name == 'curve_fitting' and (root.get('business_request', {}).get('action') != 'start_analysis'
                 or root.get('business_requirement_id') != root['id']
@@ -1344,7 +1333,12 @@ def _create_execution_authorization_owner():
         child_permission = scoped_child_permission(loop, root, name, arguments)
         if child_permission is False:
             deny_action()
-        authorized_upload = _authorized_attachment(loop, root, name, arguments, record)
+        tool = registry.get(name)
+        pair = (_fit_upload_scope(root, record['request_original']['input']['proposed_actions'])
+                if record and tool is not None and isinstance(arguments, dict)
+                and name in {'start_analysis', 'curve_fitting'} else None)
+        granted_slot = _scoped_permitted(loop, root, tool, arguments, record) if pair else None
+        authorized_upload = _authorized_attachment(loop, root, name, granted_slot, record, pair) if pair else None
         check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child_permission,
                                        authorized_upload=authorized_upload)
         if name == 'read_file' and record and record['status'] == 'decided':
@@ -1356,9 +1350,8 @@ def _create_execution_authorization_owner():
             check_unit_proposal(loop, name, arguments)
             return
         if record is not None:
-            tool = registry.get(name)
             if tool is not None and isinstance(arguments, dict):
-                if _scoped_permitted(loop, root, tool, arguments, record):
+                if granted_slot or (not pair and _scoped_permitted(loop, root, tool, arguments, record)):
                     original = record['request_original']
                     if name == 'describe_dataset' and any(
                             arguments['name'] in (proposal.get('business_target') or {}).get('source_data_identities', {})
@@ -1587,7 +1580,7 @@ def _create_execution_authorization_owner():
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
          _canonical, _current_record, _read_original, _tool_contract, _same_tool_contract,
          canonical_action_arguments, _action, _scoped_permitted, _advance_input_sources,
-         _parse_decisions, _allowed, _attachment_analysis, _authorized_attachment, _record_identity))
+         _parse_decisions, _allowed, _fit_upload_scope, _authorized_attachment, _record_identity))
     return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments
 
 
