@@ -923,7 +923,7 @@ def _snapshot_receipt_ids(host):
 
 def _rewrite_candidates(messages, roots, request, registered, recent_requests):
     """Open recent candidates and explicitly referenced originals."""
-    from data_agent.agent.request_language import QUOTED_HISTORY_NAME, literal_business_title
+    from data_agent.agent.request_language import HISTORICAL_DEMONSTRATIVE, QUOTED_HISTORY_NAME, literal_business_title
 
     originals = {row['source_message_ref']: row['original_text'] for row in roots
                  if row.get('lifecycle_status') == 'active' and row.get('request_root')}
@@ -943,9 +943,12 @@ def _rewrite_candidates(messages, roots, request, registered, recent_requests):
         original = originals[source]
         title = literal_business_title(original)
         names = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, original)
-                 for label in match if label} if labels else set()
+                 for label in match if label}
+        named_reference = labels & names or any(re.search(
+            re.escape(name) + r'\s*(?:' + HISTORICAL_DEMONSTRATIVE + r'|的(?:正式|旧|原)?答复)', current)
+            for name in names)
         if (source in recent_requests or aid in request
-                or title and title[1].strip().casefold() in current or labels & names):
+                or title and title[1].strip().casefold() in current or named_reference):
             referenced.add(aid)
     if latest_result:
         referenced.add(latest_result)
