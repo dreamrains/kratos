@@ -133,7 +133,8 @@ def test_program_proposal_rejection_preserves_original_owner_and_correction_budg
 
 @pytest.mark.parametrize('fmt',['markdown','html'])
 @pytest.mark.parametrize('failed',[False,True])
-def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_save(engine,monkeypatch,fmt,failed):
+@pytest.mark.parametrize('wording', ['original', 'separate_export'])
+def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_save(engine,monkeypatch,fmt,failed,wording):
     from data_agent.tools import report
     from data_agent.agent.publication.runtime import export_current_answer_deliveries,read_answer
     from data_agent.agent.publication.native import resolve_operation_effect
@@ -150,9 +151,25 @@ def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_sav
         if failed:raise OSError('Frozen post-save export failure')
         return original(session_id,*args,**kwargs)
     monkeypatch.setattr(report,'export_assistant_reply',export)
-    run(loop,'报告orders的amount原合计，并导出本次已保存报告；未执行效果不能先称已完成。',[
-        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']}),
-        ('export_conversation',{'title':'Original saved report','format':fmt,'include_charts':False,'reply_target':'current_answer'})],partial=True)
+    actions = [
+        ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}),
+        ('export_conversation', {'title': 'Original saved report', 'format': fmt,
+                                 'include_charts': False, 'reply_target': 'current_answer'}),
+    ]
+    if wording == 'original':
+        run(loop, '报告orders的amount原合计，并导出本次已保存报告；未执行效果不能先称已完成。',
+            actions, partial=True)
+    else:
+        question = '请单独计算现有 orders 表的 amount 合计。导出本次已保存报告。未执行效果不能先称已完成。'
+        actions.insert(0, ('start_analysis', {'datasets': ['orders']}))
+        author = PublicModel(actions, partial=True, batch_actions=True)
+        author.bind_new_business = False
+        author.content = question
+        author.coalesce_tools = {name for name, _ in actions}
+        author.authorization_permissions = ('export_conversation',)
+        loop.client = loop.auxiliary_llm_client = author
+        loop.run_turn_structured(question)
+        assert len(author.authorization_requests) == 1
     state=loop.context.analysis_state
     assert len(state.answer_requirements)==1 and not state.answer_requirements[0].get('necessary_deliveries')
     assert len(observed)==1
