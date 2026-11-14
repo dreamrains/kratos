@@ -2383,7 +2383,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--run-dir", type=Path, required=True)
-    parser.add_argument("--model-replay", choices=("native", "m05-prefix", "n2-composition"), default="native",
+    parser.add_argument("--model-replay", choices=("native", "m05-prefix", "n2-composition", "m06-matrix"), default="native",
                         help="Fixed external decisions; never natural-model acceptance")
     parser.add_argument('--n2-terminal-probe', choices=('normal','read-set','wait-stop'), default='normal',
                         help='Provider-disabled N2 original-Q4 lifecycle stimulus only')
@@ -2523,6 +2523,20 @@ def main() -> None:
         def p7_preview_observed():
             preview_observed.set()
             return {"ok": True, "provider_enabled": False}
+    elif args.model_replay == 'm06-matrix':
+        from tests.support.n2_browser_author import M06MatrixAuthor
+        from data_agent.llm.client import LLMClient
+        from data_agent.llm.request_policy import ONE_SHOT
+        from tests.test_unknown_first_answer_review import _sdk_transport
+        from scripts.testing.run_p08_real_matrix import _write_fixtures as write_matrix_fixtures
+
+        fixtures = run_dir / 'original-inputs'
+        fixtures.mkdir()
+        write_matrix_fixtures(fixtures)
+        client = LLMClient(model_id='private/m06-offline', max_tokens=4096,
+                           transport=_sdk_transport(M06MatrixAuthor(trace)), request_policy=ONE_SHOT)
+        app.config['agent_manager'] = AgentManager(client_factory=lambda **_: client,
+            auxiliary_client_factory=client.for_purpose)
     elif args.model_replay == 'n2-composition':
         from tests.support.n2_browser_author import N2BrowserAuthor
         from data_agent.llm.client import LLMClient, _request_purpose

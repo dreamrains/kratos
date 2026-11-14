@@ -116,17 +116,20 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
         expected = parameters(arguments)
     except (ValueError, TypeError):
         return  # The original producer owns malformed parameter diagnostics.
-    owner_receipts = {r['id']: r for r in state.tool_receipts if r['tool_name'] == tool.name
-                      and r.get('request_requirement_id') in members}
-    receipts = set()
-    for rid, receipt in owner_receipts.items():
+    receipts, grouped = set(), set()
+    for receipt in state.tool_receipts:
+        if receipt['tool_name'] != tool.name or receipt.get('request_requirement_id') not in members:
+            continue
         try:
-            if parameters(receipt['arguments']) == expected:
-                receipts.add(rid)
+            earlier = parameters(receipt['arguments'])
         except (ValueError, TypeError):
             continue
-    whole_comparison = tool.name == 'compare_periods' and not expected['dimensions'] and not expected['metric_formulas']
-    if not receipts and not whole_comparison:
+        if earlier == expected:
+            receipts.add(receipt['id'])
+        elif (tool.name == 'compare_periods' and not expected['dimensions'] and not expected['metric_formulas']
+                and earlier['dimensions'] and dict(earlier, dimensions=expected['dimensions']) == expected):
+            grouped.add(receipt['id'])
+    if not (receipts or grouped):
         return
     from .runtime import snapshot_for_turn
     snapshot = snapshot_for_turn(loop)
@@ -134,8 +137,7 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     current = {claim['id'] for claim in host['claims']
                if not claim.get('target', {}).get('completion_gap')
                and (any(proof['receipt_id'] in receipts for proof in claim['basis_refs'])
-                    or whole_comparison and _covers_whole_comparison(
-                        claim, host['claims'], owner_receipts, expected, parameters))}
+                    or grouped and _covers_whole_comparison(claim, host['claims'], grouped, expected['metrics']))}
     for req in host['requirements']:
         rid = req['id']
         if rid not in members:
@@ -173,28 +175,19 @@ def repeated_calculation_readback(messages):
     return {}
 
 
-def _covers_whole_comparison(claim, claims, receipts, expected, normalize):
+def _covers_whole_comparison(claim, claims, receipts, wanted_metrics):
     from .presentation_scope import complete_comparison_metrics
 
     target = claim['target']
     product = target.get('business_product', {})
     scope = product.get('parameters', {})
     if (target.get('tool') != 'compare_periods' or scope.get('comparison_output') != 'comparison'
-            or not scope.get('comparison_dimensions') or len(claim['basis_refs']) != 1):
-        return False
-    basis, = claim['basis_refs']
-    receipt = receipts.get(basis['receipt_id'])
-    if receipt is None:
-        return False
-    try:
-        earlier = normalize(receipt['arguments'])
-    except (ValueError, TypeError):
-        return False
-    if not earlier['dimensions'] or dict(earlier, dimensions=expected['dimensions']) != expected:
+            or not scope.get('comparison_dimensions') or len(claim['basis_refs']) != 1
+            or claim['basis_refs'][0]['receipt_id'] not in receipts):
         return False
     metrics = complete_comparison_metrics(claim, claims)
     return bool(metrics) and all(key in metrics and not metrics[key].get('completion_gaps')
-                                 for key in expected['metrics'])
+                                 for key in wanted_metrics)
 
 
 def answer_summary(baseline):

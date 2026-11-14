@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from contextlib import contextmanager
 from contextvars import ContextVar
+from data_agent.session.history import load_canonical_history
 
 from .contracts import ContractError, SCHEMA, encode, strict_loads
 from data_agent.agent.execution_authorization import permission_identity as _permission_identity, inspect_permission as _inspect_permission
@@ -33,7 +34,6 @@ def current_baseline_metadata_selection(context=None):
     from data_agent.agent.context import get_current_context
     import threading
     import asyncio
-    from data_agent.session.history import load_canonical_history
     ctx = context or get_current_context()
     try:
         task = asyncio.current_task()
@@ -59,7 +59,6 @@ def current_baseline_metadata_owner(context=None):
     a new request and the active-business cursor cannot inherit this right.
     """
     from data_agent.agent.context import get_current_context
-    from data_agent.session.history import load_canonical_history
     from data_agent.session.public_messages import _expanded_public_history
     from .runtime import _selected_rewrite_basis
     from .requirements import _source
@@ -123,7 +122,6 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref):
              and r.get('lifecycle_status') == 'active' and (r.get('request_root') or r['semantic_kind'] == 'result')]
     if not roots:
         raise ContractError('answer_baseline', '准确原接受对象没有可核活动原目标。')
-    from data_agent.session.history import load_canonical_history
     from .requirements import _source
     history = load_canonical_history(loop.session_id)
     for root in roots:
@@ -329,7 +327,6 @@ def request_source_view(loop, history=None):
     resolves them back to canonical offsets; the model never copies text/hash.
     """
     import re
-    from data_agent.session.history import load_canonical_history
     from .contracts import digest
     history = history or load_canonical_history(loop.session_id)
     request = current_request_message(loop.session_id, history.messages)
@@ -432,12 +429,8 @@ def prior_request_context(session_id, history, request_id, *, strict=False, expa
     return list(reversed(context))
 
 
-def prior_request_slots(loop, *, selected=None):
-    """Offer exact prior continuation messages, without semantic segmentation."""
-    from data_agent.session.history import load_canonical_history
-    history=load_canonical_history(loop.session_id)
-    current=current_request_message(loop.session_id, history.messages).get('request_id')
-    roots={r['id']:r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')}
+def _prior_request_rows(state, current, *, selected=None):
+    roots={r['id']:r for r in state.answer_requirements if r.get('request_root')}
     rows=[]
     candidates = roots.values() if selected is None else [roots.get(selected)]
     for req in candidates:
@@ -450,19 +443,14 @@ def prior_request_slots(loop, *, selected=None):
             continue
         rows.append({'id':req['id'],'business_id':business,'source_message_ref':req['source_message_ref'],
             'source_start':req['source_start'],'source_end':req['source_end'],'text':req['original_text']})
-    return _request_span_slots(loop, history, rows, 'request_', 'text')
+    return rows
 
 
-def original_request_slots(loop):
-    """Exact old same-business text, without creating an inferred goal graph."""
-    from data_agent.session.history import load_canonical_history
+def _original_request_rows(state, root):
     from .requirements import selected_business_owners
-    state=loop.context.analysis_state
-    root=current_request_root(state,loop.messages)
     owners=selected_business_owners(state,[root['id']] if root else [])
-    if len(owners)!=1:return {}
+    if len(owners)!=1:return []
     business=next(iter(owners))
-    history=load_canonical_history(loop.session_id)
     rows=[]
     for req in state.answer_requirements:
         if (not req.get('request_root') or req.get('lifecycle_status')!='active'
@@ -472,18 +460,26 @@ def original_request_slots(loop):
         rows.append({'owner_requirement_id':req['id'],'business_requirement_id':business,
             'source_message_ref':req['source_message_ref'],'source_start':a,'source_end':b,
             'original_text':req['original_text']})
-    return _request_span_slots(loop, history, rows, 'original_', 'original_text')
+    return rows
 
 
-def _request_span_slots(loop, history, rows, prefix, text_key):
+def request_context_slots(state, history, request_id, root):
+    """Project both exact-reference namespaces from one canonical history."""
+    prior = _prior_request_rows(state, request_id)
+    original = _original_request_rows(state, root)
+    _verify_request_spans(state.session_id, history, [*prior, *original])
+    return ({f'request_{i}': row for i, row in enumerate(prior)},
+            {f'original_{i}': row for i, row in enumerate(original)})
+
+
+def _verify_request_spans(session_id, history, rows):
     if not rows:
-        return {}
+        return
     from .requirements import canonical_request_sources
-    sources = canonical_request_sources(history, {row['source_message_ref'] for row in rows}, loop.session_id)
+    sources = canonical_request_sources(history, {row['source_message_ref'] for row in rows}, session_id)
     for row in rows:
-        if sources[row['source_message_ref']][row['source_start']:row['source_end']] != row[text_key]:
+        if sources[row['source_message_ref']][row['source_start']:row['source_end']] != row.get('text', row.get('original_text')):
             raise ContractError('requirement_source', '旧原请求与规范历史不一致。')
-    return {prefix+str(i):row for i,row in enumerate(rows)}
 
 
 @contextmanager
@@ -525,7 +521,6 @@ class RequestFrame:
 
     @classmethod
     def capture(cls, loop, *, tools=None, _permission=_permission_identity, _guards=dispatch_guard_identity):
-        from data_agent.session.history import load_canonical_history
         from data_agent.tools.registry import registry
         history = load_canonical_history(loop.session_id)
         view = getattr(loop, "_publication_request_view", {})
@@ -565,9 +560,12 @@ class RequestFrame:
         self.validate_admission(loop)
         offered=json.loads(self.view_json).get('original_request_slots',{})
         row=offered.get(reference) if isinstance(reference,str) else None
-        if row is None or original_request_slots(loop).get(reference)!=row:
+        state = loop.context.analysis_state
+        original = _original_request_rows(state, current_request_root(state, loop.messages)) if row else []
+        if not any(reference == f'original_{i}' and row == candidate for i, candidate in enumerate(original)):
             raise ContractError('scope_amendment_origin','具名变更须选择本次实际提供的同业务旧原请求。',
                 path=['original_ref'],fault_scope='call',recoverability='correct_proposal')
+        _verify_request_spans(loop.session_id, load_canonical_history(loop.session_id), [row])
         return deepcopy(row)
 
     def visible_refs(self):
@@ -635,9 +633,11 @@ class RequestFrame:
         if row is None or row.get('business_id')!=business_id:
             raise ContractError('request_scope_ref','撤回须选择本次实际提供的同业务原追问。',
                 path=['scope','source_request'],fault_scope='call',recoverability='correct_proposal')
-        current=prior_request_slots(loop, selected=row['id'])
-        if row not in current.values():
+        history = load_canonical_history(loop.session_id)
+        current = current_request_message(loop.session_id, history.messages).get('request_id')
+        if _prior_request_rows(loop.context.analysis_state, current, selected=row['id']) != [row]:
             raise ContractError('stale_request_scope','原追问已变化、撤回或不再属于当前业务。')
+        _verify_request_spans(loop.session_id, history, [row])
         return deepcopy(row)
 
     def require_offered_tool(self, loop, registry, name, *, _inspect=_inspect_permission,
@@ -670,7 +670,6 @@ class RequestFrame:
             raise ContractError("request_frame", "响应不属于当前有效请求，不能接受取消、晚到或跨会话结果。")
 
     def validate(self, loop):
-        from data_agent.session.history import load_canonical_history
         self._validate_owner(loop)
         late = getattr(loop, '_late_authorization', None)
         if late and late[0] is self:
@@ -739,7 +738,6 @@ class RequestFrame:
 
 def ensure_request_root(loop):
     """Retain the original request before any selected child or model call."""
-    from data_agent.session.history import load_canonical_history
     from .requirements import ORIGIN
     from .contracts import digest
     history = load_canonical_history(loop.session_id)
@@ -1105,7 +1103,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
 def _stage_rewrite(loop, frame, arguments):
     """Qualify the exact source and stage its relationship for terminal admission."""
     from data_agent.agent.execution_authorization import require_resolved_reference
-    from data_agent.session.history import load_canonical_history
     from .requirements import register_rewrite_style
     from copy import copy
     with loop._tool_lock:

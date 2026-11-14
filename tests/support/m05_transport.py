@@ -4,6 +4,7 @@ The replay reads only the actual public Provider request to resolve opaque IDs.
 Business goals/specs below are fixed independently of runtime state/products.
 """
 import json
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 
@@ -42,8 +43,7 @@ class ExplicitAuthorizationTransport:
 
 def _m05_permission_oracle(request):
     """Exact frozen inputs only; no keywords, product-derived or unknown allow."""
-    from pathlib import Path
-    prompts=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts']
+    prompts = _original_prompts()
     calculate={prompts[0],
         '计算记录数与amount总额，解释限制并给建议。',
         '请计算记录数与amount总额，并给出证据限制。',
@@ -65,6 +65,10 @@ def _m05_permission_oracle(request):
     if original in rewrite:return ()
     raise AssertionError('M05 author needs an explicit original-input permission oracle: '+repr(original))
 
+def _original_prompts():
+    return json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts']
+
+
 FIRST_CONTENT = [
     {'purpose':'interpretation','text':'事实解读：记录数与金额求和描述当前已提供快照，可用于核对本批记录，不据此判断增长、收益或原因。'},
     {'purpose':'limitation','text':'证据限制：amount单位未知；结论仅覆盖当前快照，不授予因果、统计推断或总体外推。'},
@@ -75,6 +79,30 @@ BUSINESS_CONTENT = [
     {'purpose':'limitation','text':'决策边界：amount单位仍未知，范围保持当前快照，证据保持描述性，不能作为增长或因果验证。'},
     {'purpose':'conditional_action','text':'建议负责人先确认金额单位和退款、取消口径，再决定是否补充数据复核；建议尚未执行，也不代表相关缺口已经补齐。'},
 ]
+REWRITE_CONTENT = {
+    'business': BUSINESS_CONTENT,
+    'analyst': [
+        {'purpose':'interpretation','text':'分析口径：对当前来源做记录计数和 amount 原列求和，统计粒度为输入记录，未验证订单唯一性。'},
+        {'purpose':'limitation','text':'保留附件原版本与日期窗口；单位未声明，只有样本内描述证据。'},
+        {'purpose':'conditional_action','text':'复核时使用同一版本、字段与窗口，先核实币种及退款、取消列的业务含义。'},
+    ],
+    'manager': [
+        {'purpose':'interpretation','text':'决策条件：当前快照只能核对业务规模，缺少成本、对照组和单位时，应暂缓据此调整投入。'},
+        {'purpose':'limitation','text':'结论仅覆盖当前窗口，当前数据未验证增长、收益或因果关系。'},
+        {'purpose':'conditional_action','text':'待金额单位和退款、取消口径核实，并补齐成本和对照后，再评估是否调整投入。'},
+    ],
+    'plain': [
+        {'purpose':'interpretation','text':'大白话：就是数一数这份文件有多少条，再把金额这一列加起来。'},
+        {'purpose':'limitation','text':'只说这批记录。金额是什么单位还不知道，也看不出为什么会这样。'},
+        {'purpose':'conditional_action','text':'先问清楚金额单位、退款和取消怎样算，再用这份结果做判断。'},
+    ],
+    'technical': [
+        {'purpose':'interpretation','text':'计算方法：记录数取原表行数，amount 按原列求和并跳过缺失值，未按订单标识去重。'},
+        {'purpose':'limitation','text':'证据边界：数据版本和有效窗口沿原回执，度量单位未声明；未执行推断、预测验证或因果识别。'},
+        {'purpose':'conditional_action','text':'复算须固定相同输入版本与聚合参数，并独立验证单位、退款及取消的处理规则。'},
+    ],
+}
+
 OPTIONAL_REJECTED_TEXT = (
     '建议的下一步（均为建议，尚未执行）：\n'
     '- 对外或跨部门引用前：先补充两项口径——退款/取消是否应剔除、amount 的单位；并确认 order_id 的业务唯一性，之后才能把「12 条 / 120」升级为业务订单口径的数字。\n'
@@ -95,6 +123,7 @@ class M05Transport:
         self.rewrite_arguments = []
         self._proposal_faulted = False
         self.displayed_values = set()
+        self.original_answer_id = None
 
     def __call__(self, **kwargs):
         messages = kwargs["messages"]
@@ -113,9 +142,7 @@ class M05Transport:
                      if item['name'] == 'read_file' and item['action']['arguments'].get('view') == 'accepted_answer']
             selected = None
             if (rewrite or reads) and not permitted:
-                from pathlib import Path
-                original = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text(
-                    'utf-8'))['scenario_inputs']['M05']['prompts'][0]
+                original = _original_prompts()[0]
                 matches = {row['answer_ref']['answer_id']: row['answer_ref']['sha256']
                            for key in ('prior_business', 'prior_requests') for row in request.get(key, ())
                            if row.get('text') == original and row.get('answer_ref')}
@@ -134,27 +161,30 @@ class M05Transport:
             self.audit_requests.append(request)
             # This is a bounded review replay with independent 12/120 inputs,
             # never a semantic judge or an unconditional all-accept fixture.
-            known = {p['text'] for p in FIRST_CONTENT + BUSINESS_CONTENT}
+            parts = request['parts']
+            original = next((p['text'] for p in parts.values() if p['kind'] == 'request'), '')
+            styles = dict(zip(_original_prompts()[1:], REWRITE_CONTENT))
+            audience = styles.get(original, 'business')
+            expected = REWRITE_CONTENT[audience] if any(p['kind'] == 'style' for p in parts.values()) else FIRST_CONTENT
+            known = {p['text'] for p in expected}
             from data_agent.agent.publication.live_review import PROTOCOL
             assert request['protocol'] == PROTOCOL
             # Products are observed in the actual public main view. The live
             # reviewer receives only segment-scoped evidence and never grants
             # whole-request completion or chooses evidence for the host.
             supported = self.displayed_values == {12, 120}
-            parts = request['parts']
             decisions = {}
             for slot, part in parts.items():
                 keep = supported and part.get('text') in known
                 if part['kind'] == 'style':
-                    keep = (supported and part['style']['style'] == 'business'
+                    keep = (supported and part['style']['style'] == audience
                         and bool(part['style']['source_requirement_ids'])
                         and all(parts[ref].get('text') in known or
                             self.fault == 'retained_optional' and parts[ref].get('text') == OPTIONAL_REJECTED_TEXT
                             for ref in part['segments']))
                 if part['kind'] == 'request':
                     kept_text = {item.get('text') for item in parts.values() if item['kind'] == 'text'}
-                    keep = supported and kept_text >= {item['text'] for item in (
-                        BUSINESS_CONTENT if any(item['kind'] == 'style' for item in parts.values()) else FIRST_CONTENT)}
+                    keep = supported and kept_text >= known
                 decisions[slot] = {'disposition': 'accept' if keep else 'gap',
                     'reason': '固定支持范围回放，仅验证原一次审核的接受与拒绝接线'}
             wire = {'command': 'submit_review', 'decisions': decisions}
@@ -180,9 +210,17 @@ class M05Transport:
                 self.displayed_values = {c['value'] for c in context.get('claims', [])
                     if c['id'] in displayed and type(c['value']) in (int, float)}
             if context.get('reusable_answers'):
-                assert len(context['reusable_answers']) == 1
-                baseline = context['reusable_answers'][0]
-                content = deepcopy(BUSINESS_CONTENT)
+                prompts = _original_prompts()
+                if original in prompts[1:]:
+                    if self.original_answer_id is None:
+                        first, = [row for row in context['reusable_answers'] if row['original_requests'] == prompts[:1]]
+                        self.original_answer_id = first['answer_id']
+                    baseline, = [row for row in context['reusable_answers'] if row['answer_id'] == self.original_answer_id]
+                    audience = dict(zip(prompts[1:], REWRITE_CONTENT))[original]
+                else:  # Older focused tests use a single fixed source and the business style.
+                    baseline, = context['reusable_answers']
+                    audience = 'business'
+                content = deepcopy(REWRITE_CONTENT[audience])
                 if self.fault == 'retained_optional':
                     content.append({'purpose':'conditional_action','text':OPTIONAL_REJECTED_TEXT})
                 if self.fault == 'diag12_upgrade':
@@ -209,7 +247,7 @@ class M05Transport:
                         'path': detail['path'], 'expected_sha256': detail['expected_sha256'],
                         'source_answer': slot, 'view': 'accepted_answer', 'scope': 'turn', 'offset': offset})]
                 else:
-                    calls = [('rewrite','rewrite_answer',{'source_answer':slot,'audience':'business','scope':'turn','content':content})]
+                    calls = [('rewrite','rewrite_answer',{'source_answer':slot,'audience':audience,'scope':'turn','content':content})]
             elif not context['claims']:
                 uploads = context['current_uploads'].get('uploads',[])
                 dataset = uploads[0]['dataset'] if uploads else 'orders'

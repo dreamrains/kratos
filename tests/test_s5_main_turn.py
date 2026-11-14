@@ -202,6 +202,74 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     assert all('answer_context' not in r for r in replay.audit_requests)
 
 
+def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, tmp_path):
+    from pathlib import Path
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.session.history import load_session
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
+    from tests.support.m05_transport import M05Transport
+    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+
+    _, cfg = engine
+    spec = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']
+    assets = tmp_path / 'original-inputs'
+    assets.mkdir()
+    _write_fixtures(assets)
+    author = M05Transport()
+    client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=author, request_policy=ONE_SHOT)
+    app = create_app()
+    manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
+    app.config['agent_manager'] = manager
+    sid = 'm05_all_styles'
+    styles = [None, 'business', 'analyst', 'manager', 'plain', 'technical']
+    lead = ['事实解读', '业务判断', '分析口径', '决策条件', '大白话', '计算方法']
+    answers = []
+    with app.test_client() as http:
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO((assets / spec['fixtures'][0]).read_bytes()),
+                                                       spec['fixtures'][0])}, content_type='multipart/form-data')
+        assert ticket.status_code == 200
+        for number, prompt in enumerate(spec['prompts']):
+            before = tuple(manager.get(sid).context.analysis_state.tool_receipts) if number else ()
+            events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt,
+                **({'uploads': [ticket.get_json()]} if not number else {})}))
+            (tmp_path / f'turn-{number+1}.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
+            terminal, = [v for e, v in events if e == 'turn_end']
+            assert terminal['status'] == 'completed', events
+            message, = [m for m in load_session(sid)['messages'] if m.get('reply_id') == terminal['reply_id']
+                        and m.get('answer_ref')]
+            answer = read_answer(sid, message['answer_ref'])
+            assert answer['body'] == terminal['reply_content'] and lead[number] in answer['body']
+            assert answer['audit_status'] == 'reviewed' and all(o['status'] == 'answered' for o in answer['requirement_outcomes']), answer['issues']
+            assert all(marker in answer['body'] for marker in ('2026-09-01', '2026-09-12', '单位未知', '原始数值求和'))
+            refs = {r['ref'] for r in answer['render_trace'] if r['kind'] == 'claim' and r['disposition'] == 'accepted'}
+            selected = {c['id']: c for c in answer['source_snapshot']['claims'] if c['id'] in refs}
+            assert {c['value'] for c in selected.values()} == {12, 120}
+            receipts = manager.get(sid).context.analysis_state.tool_receipts
+            if number:
+                original_ref, _, original = answers[0]
+                rewritten, = [r for r in answer['source_snapshot']['requirements'] if r.get('answer_style')]
+                assert rewritten['answer_style']['style'] == styles[number]
+                assert rewritten['answer_baseline']['answer_id'] == original_ref['answer_id']
+                assert selected == original
+                assert receipts[:len(before)] == list(before)
+                assert {r['tool_name'] for r in receipts[len(before):]} == {'read_file'}
+                assert original_bytes == (cfg.sessions_resolved / sid / original_ref['path']).read_bytes()
+            else:
+                original_bytes = (cfg.sessions_resolved / sid / message['answer_ref']['path']).read_bytes()
+            answers.append((message['answer_ref'], answer, selected))
+    assert len({answer['body'] for _, answer, _ in answers}) == 6
+    assert len(author.authorization_requests) == 5 and len(author.audit_requests) == 6
+    assert [[p['text'] for p in r['parts'].values() if p['kind'] == 'request']
+            for r in author.audit_requests] == [[prompt] for prompt in spec['prompts']]
+    for ref, answer, _ in answers:
+        saved, = [m for m in load_session(sid)['messages'] if m.get('answer_ref') == ref]
+        assert _cold_refresh_export(cfg, sid, saved, answer)['export_sha256']
+
+
 @pytest.mark.parametrize('fault', ['session', 'cancel', 'source', 'extra_source', 'revision', 'owner'])
 def test_frame_rejects_wrong_owner_and_changes_before_acceptance(engine, fault):
     from data_agent.agent.publication.turns import RequestFrame

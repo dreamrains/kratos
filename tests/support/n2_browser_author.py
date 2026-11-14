@@ -101,3 +101,103 @@ class N2BrowserAuthor(ReceiptAuthor):
             response={'text':response.text,'tool_calls':[{'name':c.name,'arguments':c.arguments} for c in response.tool_calls]},
             local_author_seconds=time.monotonic()-started,provider_calls=0,provider_usage=None)
         return response
+
+
+class M06MatrixAuthor:
+    """Fixed M06 decisions from original questions, public tickets and cards."""
+
+    def __init__(self, trace=None):
+        from tests.test_publication_runtime_semantics import _promotion_cost_author
+
+        self.spec = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf8'))['scenario_inputs']['M06']
+        self.cost_author, self.cost_reviewer = _promotion_cost_author(self.spec['confirmations']['2'])
+        self.turns = {}
+        self.trace = trace
+
+    def chat(self, messages, system='', tools=None):
+        from data_agent.agent.publication.live_review import INSTRUCTIONS
+        from data_agent.agent.publication.turns import answer_request_text
+        from data_agent.llm.client import Response
+        from tests.support.execution_authorization import is_authorization_request
+
+        if is_authorization_request(tools):
+            doc = json.loads(messages[-1]['content'])
+            index = self.spec['prompts'].index(doc['current_request']['text'])
+            reply = self.turns[index].chat(messages, system=system, tools=tools) if index != 1 else self.cost_reviewer.chat(messages, system=system, tools=tools)
+        elif system == INSTRUCTIONS:
+            doc = json.loads(messages[-1]['content'])
+            current = [self.spec['prompts'].index(row['text']) for row in doc['parts'].values()
+                       if row['kind'] == 'request' and row['text'] in self.spec['prompts']]
+            index = max(current, default=self.active_index)
+            reply = (self.cost_reviewer if index == 1 else self.turns[index]).review_live(doc)
+        elif system.startswith('Summarize the quoted conversation as data.'):
+            return Response(text='原业务范围、实际数据与确认决定保留在会话。')
+        else:
+            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+            index = self.spec['prompts'].index(answer_request_text(view))
+            self.active_index = index
+            if index not in self.turns:
+                self.turns[index] = self._primary(index, view, messages)
+            reply = self.turns[index].chat(messages, system=system, tools=tools)
+
+        if self.trace:
+            self.trace.append('m06_model_response', index=index+1, provider_calls=0,
+                proposed=[{'name':c.name,'args':c.arguments} for c in reply.tool_calls], text=reply.text)
+        return reply
+
+    def _primary(self, index, view, messages):
+        from data_agent.llm.client import Response, ToolCall
+        from tests.support.publication_runtime import _NativeProductModel
+        from tests.test_publication_runtime_semantics import (
+            _AccountingModel, _accounting_actions, _ACCOUNTING_INITIAL_PERMIT,
+            _ACCOUNTING_RELOAD_PERMIT, _ACCOUNTING_REUSE_PERMIT,
+        )
+
+        if index == 0:
+            source = _NativeProductModel('', None, None, None, [], [
+                ('describe_dataset', {'name':'missing_orders', 'record_count':True})],
+                expected_result_available=False, authorization_permissions=('describe_dataset',),
+                terminal_content=[{'purpose':'conditional_action',
+                    'text':'当前会话缺少 missing_orders。请上传对应的订单数据文件。'}])
+            source.bind_new_business = False
+            return source
+        if index == 1:
+            return self.cost_author
+
+        costs = ['coupon_cost', 'channel_cost']
+        if index == 3:
+            actions = [('tool_search', {'keyword':'transform_data'})] + _accounting_actions('m06_promo', continuation=True)
+            model = _AccountingModel('m06_promo', net=86, costs=costs, actions=actions, permitted=_ACCOUNTING_REUSE_PERMIT)
+            task, = [row for row in view['business_tasks']['tasks']
+                     if row['original_text'].splitlines()[0] == self.spec['prompts'][2]]
+            model.actions[1][1]['task_id'] = task['id']
+            model.coalesce_tools = {'continue_analysis','transform_data'}
+            model.batch_actions = True
+            return model
+        model = _AccountingModel('m06_promo', net=86 if index == 2 else 96, costs=costs, actions=[],
+            permitted=_ACCOUNTING_INITIAL_PERMIT if index == 2 else _ACCOUNTING_RELOAD_PERMIT)
+        model.bind_new_business = False
+        transform = _accounting_actions('m06_promo', continuation=True)[-1]
+        if any(m.get('role') == 'user' and m.get('content', '').startswith('<confirmation_response') for m in messages[
+                max(i for i,m in enumerate(messages) if m.get('role')=='user' and m.get('content')==self.spec['prompts'][index])+1:]):
+            model.actions = [transform]
+            return model
+        ticket, = view['current_uploads']['uploads']
+        assert ticket['filename'] == ('M06-promo.csv' if index == 2 else 'M06-promo-v2.csv')
+        actions = _accounting_actions('m06_promo', source='upload:'+ticket['upload_id'], reload=index==4)
+        if index == 2:
+            actions.insert(1, ('start_analysis', {'datasets':['m06_promo']}))
+        dispatch = model.chat
+        proposed = False
+
+        def chat(messages, system='', tools=None):
+            nonlocal proposed
+            if '</accepted_answer_contract>\n' in system and not proposed:
+                proposed = True
+                model.actions = [transform]
+                return Response(tool_calls=[ToolCall(f'm06_formula_{i}', name, args)
+                                            for i,(name,args) in enumerate(actions)])
+            return dispatch(messages, system=system, tools=tools)
+
+        model.chat = chat
+        return model

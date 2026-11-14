@@ -393,38 +393,82 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
             raw = (engine[1].sessions_resolved/loop.session_id/artifact['path']).read_bytes()
             assert artifact['sha256'] == 'sha256:'+hashlib.sha256(raw).hexdigest()
             assert artifact['target']['parameters']['purpose'] == 'evidence'
-        # The original same-session short continuation consumes the same AA;
-        # no raw data call is offered before the explicit business transition.
         from tests.test_n2_current_evidence import ContinueMain
+        from tests.test_n2_multiturn_context import fixed_client
+        from tests.test_shared_contract_normal_chains import _app, _cold_refresh_export, _events
         from data_agent.agent.publication.runtime import read_answer
-        from data_agent.session.history import load_session
-        reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
-        prior = deepcopy(loop.context.analysis_state.tool_receipts)
+        from data_agent.session.history import load_canonical_history, load_session
+
+        state = loop.context.analysis_state
+        reference = deepcopy(state.accepted_answers[-1])
+        prior = deepcopy(state.tool_receipts)
+        sid = loop.session_id
+        interlude = ReceiptAuthor([], lambda _: False, [{'purpose':'knowledge',
+            'text':'右偏分布的尾部朝向较大的取值。'}])
+        app, warm = _app(interlude, RemainingReview())
+        # A single complete turn cannot be archived before a newer user turn.
+        with app.test_client() as http:
+            warm_loop = warm.get_or_create(session_id=sid)
+            side = _events(http.post('/api/chat', json={'session_id': sid, 'message': '什么是右偏分布？'}))
+            assert [r['status'] for e,r in side if e=='turn_end'] == ['completed']
+            assert warm_loop.context.analysis_state.tool_receipts == prior
+            before = len(load_canonical_history(sid).messages)
+            response = http.post('/api/compact', json={'session_id': sid})
+            assert response.status_code == 200, response.get_json()
+            compacted = load_canonical_history(sid)
+            assert len(compacted.messages) < before, response.get_json()
+            marker, = [m for m in compacted.messages if m.get('canonical_transcript')]
+            from data_agent.session.history import read_canonical_prefix
+            prefix = read_canonical_prefix(sid, marker['canonical_transcript'], marker)
+            assert any(m.get('answer_ref') == reference for m in prefix)
+
+        def forbid_repeat(*args, **kwargs):
+            raise AssertionError('Cold continuation recalculated a completed source.')
+        from data_agent.tools import eda
+        monkeypatch.setattr(eda, '_period_comparison_result', forbid_repeat)
         follow = ContinueMain()
         follow.terminal_content = []
-        loop.client = loop.auxiliary_llm_client = follow
-        loop.run_turn_structured('好的，继续。')
+        dispatches = []
+        app, cold = _app(follow, object())
+        client = fixed_client(follow, dispatches)
+        cold._client_factory = lambda **_: client
+        cold._auxiliary_client_factory = client.for_purpose
+        with app.test_client() as http:
+            assert cold.get(sid) is None and warm_loop is not None
+            refreshed = http.get('/api/sessions/' + sid).get_json()
+            assert any(m.get('answer_ref') == reference and m['content'] == answer['body']
+                       for m in refreshed['messages'])
+            original = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M03']['prompts'][1]
+            events = _events(http.post('/api/chat', json={'session_id': sid, 'message': original}))
+            (tmp_path / 'cold-followup-events.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
+            terminal, = [r for e, r in events if e == 'turn_end']
+            assert terminal['status'] == 'completed', events
+            resumed = cold.get(sid)
+            assert resumed is not warm_loop and resumed is not loop
+            fresh = resumed.context.analysis_state
+            message, = [m for m in load_session(sid)['messages'] if m.get('answer_ref') and m.get('reply_id') == terminal['reply_id']]
+            latest = read_answer(sid, message['answer_ref'])
+            assert latest['body'] == terminal['reply_content']
         assert follow.calls == ['continue_analysis']
         review_call, = follow.audit_requests
         history, = review_call['historical_delivery']
         assert history['answer_id'] == reference['answer_id'] and history['products']
-        assert loop.context.analysis_state.tool_receipts[:len(prior)] == prior
-        assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts[len(prior):]] == ['continue_analysis']
-        assert read_answer(loop.session_id, reference) == answer
-        before = len(loop.messages)
-        from data_agent.session.history import load_canonical_history, save_session
-        history = load_canonical_history(loop.session_id)
-        compacted = loop.compact_context(history.messages, loop._compact_state, token_threshold=0)
-        assert loop._compact_state.has_compacted and len(compacted) < before
-        save_session(compacted, loop.session_id, merge_protect=False,
-                     expected_history_revision=history.revision, expected_history_sha256=history.sha256)
-        loop.messages[:] = load_canonical_history(loop.session_id).messages
-        loop._last_jsonl_idx = len(loop.messages)
-        from data_agent.session.public_messages import public_messages
-        messages = public_messages(load_session(loop.session_id)['messages'], loop.session_id)
-        message, = [m for m in messages if m.get('answer_id') == answer['answer_id']]
-        from tests.test_shared_contract_normal_chains import _cold_refresh_export
-        assert _cold_refresh_export(engine[1],loop.session_id,message,answer)['export']['status'] == 'exported'
+        assert fresh.tool_receipts[:len(prior)] == prior
+        assert [r['tool_name'] for r in fresh.tool_receipts[len(prior):]] == ['continue_analysis']
+        assert read_answer(sid, reference) == answer
+        assert all(o['status'] == 'answered' for o in latest['requirement_outcomes']), latest['issues']
+        trace, = [r for r in latest['render_trace'] if r['kind'] == 'continuation']
+        assert trace['answer_ref'] == reference
+        assert saved['reply_id'] in latest['body']
+        # The completed continuation links back to the six original charts.
+        # Verify the linked public owners and chart bytes without copying them.
+        original_public, = [m for m in refreshed['messages'] if m.get('answer_ref') == reference]
+        public_charts = original_public['accepted_artifacts']
+        assert {a['id']: a['sha256'] for a in public_charts} == {a['id']: a['sha256'] for a in answer['artifact_refs']}
+        assert all(hashlib.sha256((engine[1].sessions_resolved / sid / a['path']).read_bytes()).hexdigest()
+                   == a['sha256'].removeprefix('sha256:') for a in answer['artifact_refs'])
+        assert _cold_refresh_export(engine[1], sid, message, latest)['export_sha256']
+        (tmp_path / 'cold-followup-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
 
 
 def test_original_six_source_http_reaches_real_review_capacity(engine, tmp_path, monkeypatch):

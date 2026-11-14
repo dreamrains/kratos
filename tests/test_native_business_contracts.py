@@ -574,7 +574,7 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
     assert restored.context.analysis_state.accepted_answers[0]==previous
 
 
-@pytest.mark.parametrize('bad_replacement', [False, True])
+@pytest.mark.parametrize('bad_replacement', [False, True, 'stale-conflict'])
 def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source(engine,tmp_path,bad_replacement):
     import io
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
@@ -590,14 +590,29 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
     fixtures = tmp_path / 'original-inputs'
     fixtures.mkdir()
     _write_fixtures(fixtures)
+    answers=[]
     class MatrixAuthor(ScriptedClient):
         def chat(self, messages, system='', tools=None, **kwargs):
             if '</accepted_answer_contract>\n' in system:
                 for message in reversed(messages):
                     if message['role'] == 'user' and (key := self._s2_key(message['content'])):
                         return self._s2_next(key, messages, system, tools)
-            return super().chat(messages, system=system, tools=tools, **kwargs)
+            response = super().chat(messages, system=system, tools=tools, **kwargs)
+            if bad_replacement == 'stale-conflict' and answers and system == INSTRUCTIONS:
+                request = json.loads(messages[-1]['content'])
+                if scenario['prompts'][1] in {p['text'] for p in request['parts'].values() if p['kind'] == 'request'}:
+                    claim, = [c for c in answers[0]['source_snapshot']['claims'] if c['label'] == 'amount：后期']
+                    hypothesis, = [slot for slot,p in request['parts'].items()
+                                   if p['kind'] == 'hypothesis' and p['text'] == '当前观测amount发生变化。']
+                    assert claim['id'] not in {c['id'] for c in request['claims']}
+                    document = json.loads(response.text)
+                    document['decisions'][hypothesis].update(relation='contested', evidence_refs=[claim['id']])
+                    (tmp_path/'stale-conflict-review.json').write_text(json.dumps(
+                        {'request':request, 'response':document, 'old_claim':claim}, ensure_ascii=False), 'utf-8')
+                    response.text = json.dumps(document, ensure_ascii=False)
+            return response
 
+    from data_agent.agent.publication.live_review import INSTRUCTIONS
     model=MatrixAuthor(RunTrace(tmp_path))
     app = create_app()
     client = LLMClient(model_id='private/m04-local', max_tokens=4096, transport=_sdk_transport(model),
@@ -605,12 +620,11 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
     app.config['agent_manager'] = manager
     session_id = loop.session_id + '_m04'
-    answers=[]
     scenario = model._s2_inputs()['M04']
     with app.test_client() as http:
         for index, (prompt, filename) in enumerate(zip(scenario['prompts'], scenario['fixtures']), 1):
             raw = (fixtures / filename).read_bytes()
-            if index == 2 and bad_replacement:
+            if index == 2 and bad_replacement is True:
                 raw = b''
                 state = loop.context.analysis_state
                 previous_refs = deepcopy(state.accepted_answers)
@@ -620,7 +634,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                                content_type='multipart/form-data')
             response = upload if upload.status_code != 200 else http.post('/api/chat', json={
                 'session_id': session_id, 'message': prompt, 'uploads': [upload.get_json()]})
-            if index == 2 and bad_replacement:
+            if index == 2 and bad_replacement is True:
                 assert response.status_code in {400, 422}, response.get_json()
                 assert state.accepted_answers == previous_refs and state.tool_receipts == previous_receipts
                 assert loop.context.workspace._publication_source_identities() == previous_sources
@@ -630,16 +644,29 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             events = _events(response)
             (tmp_path / f'm04-turn-{index}-events.json').write_text(json.dumps(events, ensure_ascii=False, indent=2), 'utf-8')
             terminal, = [data for event, data in events if event == 'turn_end']
-            assert terminal['status'] == 'completed', events
+            if index == 2 and bad_replacement == 'stale-conflict':
+                assert terminal['status'] in {'partial', 'completed'}, events
+            else:
+                assert terminal['status'] == 'completed', events
             loop = manager.get(session_id)
             answers.append(read_answer(session_id, loop.context.analysis_state.accepted_answers[-1]))
     statuses=[[t for t in a['render_trace'] if t.get('kind')=='hypothesis'] for a in answers]
     old_id=statuses[0][0]['ref']
-    assert [cs[0]['relation'] for cs in statuses]==['supported','refuted']
+    stale_conflict = bad_replacement == 'stale-conflict'
+    assert [cs[0]['relation'] for cs in statuses] == ['supported', 'unassessed' if stale_conflict else 'refuted']
     assert all(c['dataset']=='M04-hyp-v2' for c in answers[1]['source_snapshot']['hypotheses'])
     assert '渠道构成导致amount变化' in answers[1]['body'] and any(t['relation']=='unresolved' for t in statuses[1])
     active={r['id'] for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status')=='active'}
-    assert all(o['status']==('answered' if o['requirement_id'] in active else 'withdrawn') for o in answers[1]['requirement_outcomes']),answers[1]['requirement_outcomes']
+    if stale_conflict:
+        assert statuses[1][0]['semantic_reviewed'] is False
+        assert any(issue['code'] == 'invalid_fields' for issue in answers[1]['issues'])
+        assert 'contested' not in {t['relation'] for t in statuses[1]}
+        current_claims = {c['id'] for c in answers[1]['source_snapshot']['claims']
+                          if c.get('target', {}).get('dataset') == 'M04-hyp-v2'}
+        assert any(t['ref'] in current_claims and t['disposition'] == 'accepted'
+                   for t in answers[1]['render_trace'] if t['kind'] == 'claim')
+    else:
+        assert all(o['status']==('answered' if o['requirement_id'] in active else 'withdrawn') for o in answers[1]['requirement_outcomes']),answers[1]['requirement_outcomes']
     assert read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[0])==answers[0]
     assert not any(c['ref']==old_id for c in statuses[1])
     assert not any(c.get('name')=='record_analysis_plan' for m in loop.messages for c in m.get('tool_calls',[]))

@@ -715,24 +715,9 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     assert not has_numeric_literal(answer["body"], '999')
 
 
-@pytest.mark.parametrize('wrong_metric', [False, True])
-def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engine, tmp_path, wrong_metric):
-    import io
-    from pathlib import Path
-    from scripts.testing.run_p08_http_matrix import _choice
-    from scripts.testing.run_p08_real_matrix import _write_fixtures
-    from data_agent.agent.publication.runtime import read_answer
+def _promotion_cost_author(frozen, *, wrong_metric=False):
     from data_agent.llm.client import Response, ToolCall
-    from data_agent.session.history import load_session
-    from tests.test_shared_contract_normal_chains import _app, _events
 
-    matrix = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))
-    scenario = matrix['scenario_inputs']['M06']
-    original = scenario['prompts'][1]
-    frozen = scenario['confirmations']['2']
-    inputs = tmp_path / 'matrix'
-    inputs.mkdir()
-    _write_fixtures(inputs)
     source = 'M01-sales'
     registration = ('start_analysis', {'datasets': [source]})
     total = ('describe_dataset', {'name': source, 'record_count': wrong_metric,
@@ -762,6 +747,27 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}])
     reviewer = _NativeProductModel('', None, None, None, [],
         authorization_permissions=('ask_user_question', 'start_analysis', 'describe_dataset'))
+    return author, reviewer
+
+
+@pytest.mark.parametrize('wrong_metric', [False, True])
+def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engine, tmp_path, wrong_metric):
+    import io
+    from pathlib import Path
+    from scripts.testing.run_p08_http_matrix import _choice
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    from tests.test_shared_contract_normal_chains import _app, _events
+
+    matrix = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))
+    scenario = matrix['scenario_inputs']['M06']
+    original = scenario['prompts'][1]
+    frozen = scenario['confirmations']['2']
+    inputs = tmp_path / 'matrix'
+    inputs.mkdir()
+    _write_fixtures(inputs)
+    author, reviewer = _promotion_cost_author(frozen, wrong_metric=wrong_metric)
     app, manager = _app(author, reviewer)
     sid = 'm06_original_cost_choice'
     with app.test_client() as http:
@@ -794,6 +800,93 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
     assert len(reviewer.authorization_requests) == len(reviewer.audit_requests) == 1
     assert not any(c['target'].get('statistic') == 'accounting_net' for c in shown)
     assert '尚未计算' in accepted['body'] and '缺反事实证据' in accepted['body']
+
+
+def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp_path):
+    import hashlib
+    import io
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+    from scripts.testing.run_p08_http_matrix import _choice
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
+    from tests.support.n2_browser_author import M06MatrixAuthor
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.test_shared_contract_normal_chains import _events, _cold_refresh_export
+
+    _, cfg = engine
+    author = M06MatrixAuthor()
+    dispatches = []
+    client = fixed_client(author, dispatches)
+    app = create_app()
+    manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
+    app.config['agent_manager'] = manager
+    inputs = tmp_path / 'original-inputs'
+    inputs.mkdir()
+    _write_fixtures(inputs)
+    sid = 'm06_five'
+    staged = {s['before_prompt']: s['fixtures'] for s in author.spec['upload_stages']}
+    answers, cards = [], {}
+    with app.test_client() as http:
+        for number, original in enumerate(author.spec['prompts'], 1):
+            uploads = []
+            for filename in staged.get(number, []):
+                raw = (inputs / filename).read_bytes()
+                ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), filename)},
+                                   content_type='multipart/form-data')
+                assert ticket.status_code == 200
+                assert ticket.get_json()['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+                uploads.append(ticket.get_json())
+            events = _events(http.post('/api/chat', json={'message': original, 'session_id': sid, 'uploads': uploads}))
+            (tmp_path / f'turn-{number}.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
+            suspended = [r for e, r in events if e == 'suspended']
+            if frozen := author.spec['confirmations'].get(str(number)):
+                card, = suspended
+                choice = _choice(card, frozen)
+                assert choice
+                # Refresh in the normal public route before consuming the same card.
+                current = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+                assert (current['confirmation_id'], current['version'], current['options']) == (
+                    card['confirmation_id'], card['version'], card['options'])
+                resume = {'session_id': sid, 'confirmation_id': card['confirmation_id'],
+                          'expected_version': card['version'], 'user_response': choice,
+                          'idempotency_key': f'matrix_{number}'}
+                events = _events(http.post('/api/chat/resume', json=resume))
+                (tmp_path / f'resume-{number}.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
+                stored = manager.get(sid)._confirmation_runtime().get(sid, card['confirmation_id'])
+                assert stored.response_id == resume['idempotency_key'] and stored.response == choice
+                cards[number] = stored
+            else:
+                assert not suspended
+            end, = [r for e, r in events if e == 'turn_end']
+            assert end['status'] == 'completed', events
+            message, = [m for m in load_session(sid)['messages'] if m.get('answer_ref')
+                        and m.get('reply_id') == end['reply_id']]
+            answer = read_answer(sid, message['answer_ref'])
+            assert answer['body'] == end['reply_content'] and answer['audit_status'] == 'reviewed'
+            assert original in [r['source_request'] for r in answer['source_snapshot']['requirements'] if r.get('request_root')]
+            answers.append((message, answer))
+            if number == 1:
+                assert 'missing_orders' in answer['body'] and answer['body'].count('请上传') == 1
+                assert not answer['source_snapshot']['claims'] and all(o['status'] != 'answered' for o in answer['requirement_outcomes'])
+            elif number == 2:
+                assert '120（单位未知）' in answer['body'] and '尚未计算' in answer['body'] and '缺反事实证据' in answer['body']
+                assert not any(c['target'].get('statistic') == 'accounting_net' for c in answer['source_snapshot']['claims'])
+            else:
+                facts = [c for c in answer['source_snapshot']['claims'] if c['target'].get('statistic') == 'accounting_net']
+                origin = cards[5 if number == 5 else 3]
+                rendered = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+                selected = [c for c in facts if c['target'].get('dataset') == 'm06_promo' and c['id'] in rendered]
+                assert selected, facts
+                assert {(c['value'], c['unit'], c['derivation']['confirmation_id']) for c in selected} == {
+                    ('96' if number == 5 else '86', None, origin.confirmation_id)}
+    assert cards[3].data_version != cards[5].data_version
+    assert len({card.confirmation_id for card in cards.values()}) == 3
+    assert len([row for row in dispatches if row['purpose'] == 'execution_authorization']) == 5
+    assert len([row for row in dispatches if row['purpose'] == 'publication_review']) == 5
+    assert _cold_refresh_export(cfg, sid, *answers[-1])['export_sha256']
+    (tmp_path / 'actual-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
 
 
 @pytest.mark.parametrize("ambiguous,restart,explicit,wrong_ticket",[

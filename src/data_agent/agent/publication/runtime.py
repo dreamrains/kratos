@@ -1440,11 +1440,11 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
             '原问可仍有未完成的表达或解释，按真实缺口继续；这些已交付产品无需搜索工具或再计算。')
     from .requirements import business_task_binding
     context['business_tasks'] = business_task_binding(loop.context)
-    from .turns import prior_request_slots, original_request_slots
-    context['request_slots'] = prior_request_slots(loop)
-    context['original_request_slots'] = original_request_slots(loop)
+    from .turns import request_context_slots
     # The current canonical request is independent of the persistent business.
     current_request = current_request_root(loop.context.analysis_state, loop.messages)
+    context['request_slots'], context['original_request_slots'] = request_context_slots(
+        loop.context.analysis_state, read.history, source['request_id'], current_request)
     context['business_binding'] = deepcopy(current_request.get('business_request')) if current_request else None
     if current_request and current_request.get('business_continuation'):
         context['business_continuation'] = {key:deepcopy(value)
