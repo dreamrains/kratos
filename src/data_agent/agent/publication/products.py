@@ -279,8 +279,8 @@ def current_results(state, *, current_request=None, accepted_answers=None):
             and read.receipt_digests == {r['id']: digest(encode(r)) for r in state.tool_receipts
                                         if r['id'] in read.receipt_digests}):
         host = read.snapshot.as_dict()
-        refs = {ref for (kind, ref), owners in read.admissions.items()
-                if kind in ('claim', 'artifact') and 'default' in owners.get(current_request['id'], ())}
+        refs = {ref for (kind, ref), owners in read.default_owners.items()
+                if kind in ('claim', 'artifact') and current_request['id'] in owners}
         direct = {p['id']: p for p in host['claims'] + host['artifacts'] if p['id'] in refs}
         if direct:
             from .contracts import retained_use_claims

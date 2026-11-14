@@ -10,6 +10,7 @@ def _create_execution_authorization_owner():
     from dataclasses import asdict, dataclass, replace
     import hashlib
     import json
+    import re
     from pathlib import Path
 
     from .publication.contracts import ContractError, digest, encode, fields, strict_loads
@@ -930,7 +931,7 @@ def _create_execution_authorization_owner():
     def _research_allowed(source, name, loop=None, *, root=None, replacements=()):
         if name not in {'record_evidence_record', 'propose_hypotheses'}:
             return True
-        from .request_language import keyword_group_state
+        from .request_language import QUOTED_HISTORY_NAME, keyword_group_state
         terms = ('竞争假设', '竞争性假设', 'competing hypotheses',
                  '竞争原因', '竞争性原因', '竞争解释', '竞争性解释',
                  'competing causes', 'competing explanations')
@@ -939,6 +940,11 @@ def _create_execution_authorization_owner():
         if keyword_group_state(source['text'].casefold(), terms) == 'affirmative':
             return True
         if name == 'propose_hypotheses' and loop is not None:
+            # An explicit original proposition to test is a hypothesis even
+            # when the user asks to reconcile competing evidence for one claim.
+            if re.search(r'(?:^|[，。；！？\n])\s*(?:请\s*)?检验\s*(?:' + QUOTED_HISTORY_NAME + ')',
+                         source['text']):
+                return True
             # Re-judging the already-registered hypothesis business after a
             # version change stays inside that business's own scope. A fresh
             # registration on any other business keeps the original terms.

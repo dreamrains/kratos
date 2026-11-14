@@ -542,6 +542,46 @@ def test_c14_prioritizes_short_title_reference_under_shared_history_budget(engin
     _c14_shared_budget(engine, tmp_path, '丙那项，再补算 amount 总额。')
 
 
+def test_publication_review_does_not_open_over_budget_optional_knowledge(engine, tmp_path, monkeypatch):
+    from data_agent.agent.publication import runtime
+
+    loop, _ = engine
+    sdk = []
+    short_question = '什么是右偏？'
+    long_question = '请解释不同尺度下的统计比较。'
+    final_question = '什么是中位数？'
+    short = run(loop, ReturnAuthor(short_question, [], 'none',
+        [{'purpose': 'knowledge', 'text': '右偏分布的右尾较长。'}]), sdk, streaming=True)
+    long_text = '有效的比较需要说明单位，不能直接比较不同量纲的绝对水平。' * 160
+    long = run(loop, ReturnAuthor(long_question, [], 'none',
+        [{'purpose': 'knowledge', 'text': long_text}]), sdk, streaming=True)
+    assert len(long['body'].encode('utf-8')) > 12_000
+
+    reads = []
+    review_context = runtime._review_context
+
+    def measure(root, registered, prior, read, messages, sources):
+        def observe(ref):
+            reads.append(ref['answer_id'])
+            return read(ref)
+
+        return review_context(root, registered, prior, observe, messages, sources)
+
+    monkeypatch.setattr(runtime, '_review_context', measure)
+    offset = len(sdk)
+    answer = run(loop, ReturnAuthor(final_question, [], 'none',
+        [{'purpose': 'knowledge', 'text': '中位数是排在数据中间的值。'}]), sdk, streaming=True)
+    review, = [r for r in sdk[offset:] if r['purpose'] == 'publication_review']
+    view = json.loads(review['messages'][-1]['content'])
+    assert short['answer_id'] in reads and long['answer_id'] not in reads
+    history = view['prior_context']
+    assert {row['answer_id'] for row in history['accepted_answers']} == {short['answer_id']}
+    assert {row['text'] for row in history['prior_requests']} >= {short_question, long_question}
+    assert '中位数是排在数据中间的值。' in answer['body']
+    (tmp_path/'actual-review.json').write_text(json.dumps(
+        {'reads':reads, 'request':review, 'formal_answer_id':answer['answer_id']}, ensure_ascii=False), 'utf8')
+
+
 @pytest.mark.parametrize('question', [
     '丙那项，仍按原口径补 amount 合计。',
     '回到独立业务丙方案，仍按原口径补 amount 合计。',

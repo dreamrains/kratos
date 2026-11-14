@@ -75,8 +75,14 @@ def curve(row):
                  or product.get('parameters', {}).get('curve_output') == 'sensitivity'))
 
 
+def _missing_m03_measurement(row):
+    target = row.get('target', {})
+    return (target.get('dataset'), row.get('label')) in {
+        ('M03-source-2', 'amount：前期'), ('M03-source-4', 'amount：相对变化')}
+
+
 def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
-                 review_budget=None):
+                 review_budget=None, partial_m03=False):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     _, cfg = engine
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
@@ -106,6 +112,11 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         actions += [('create_chart', {'data': n, 'chart_type': 'line', 'x_col': 'date', 'y_col': 'amount',
                      'purpose': 'evidence', 'scale_mode': 'raw', 'title': n}) for n in names]
         choose = lambda row: comparison(row) or row['kind'] == 'artifact'
+        if partial_m03:
+            choose = lambda row: row['kind'] == 'artifact' or (
+                row.get('target', {}).get('tool') == 'compare_periods'
+                and row['target']['business_product']['kind'] == 'measurement'
+                and not _missing_m03_measurement(row))
         content = [{'purpose': 'limitation', 'text': '各来源分别比较原值，单位未声明；'
                     '相邻两日不是同比，不合并为跨来源业务总额，也不能证明因果。'}]
         prompt = matrix['prompts'][0]
@@ -128,6 +139,18 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
             if unavailable and system == INSTRUCTIONS:
                 self.wire.append(json.loads(messages[-1]['content']))
                 raise HardRequestTimeout('Controlled original single review unavailable.')
+            if partial_m03 and system == INSTRUCTIONS:
+                view = json.loads(messages[-1]['content'])
+                self.wire.append(view)
+                claims = {row['id']:row for row in view['claims']}
+                selected = [claims[p['source']] for p in view['products'].values() if p['kind'] == 'claim']
+                assert not any((c.get('dataset'), c['label']) in {
+                    ('M03-source-2', 'amount：前期'), ('M03-source-4', 'amount：相对变化')} for c in selected)
+                assert sum(p['kind'] == 'artifact' for p in view['products'].values()) == 6
+                decisions = {slot:{'disposition':'gap' if part['kind']=='request' else 'accept',
+                    'reason':'原第二来源前期值与第四来源相对变化尚未交付。'}
+                    for slot,part in view['parts'].items()}
+                return Response(text=json.dumps({'command':'submit_review','decisions':decisions}, ensure_ascii=False))
             if not omit_points or system != INSTRUCTIONS:
                 return super().chat(messages, system=system, **kwargs)
             view = json.loads(messages[-1]['content'])
@@ -280,7 +303,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         assert not reviewer.wire and not any(r['purpose'] == 'publication_review' for r in sdk)
         assert any(i['code'] == 'request_context_capacity' for i in answer['issues']), answer['issues']
     assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (
-        not omit_points and not audit_unavailable)
+        not omit_points and not partial_m03 and not audit_unavailable)
 
     cold = _cold_refresh_export(cfg, sid, saved, answer)
     required = {'M01':['700.0','770.0','560.0','595.0','2.2727'],
@@ -307,7 +330,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     return loop, saved, answer, main, reviewer
 
 
-@pytest.mark.parametrize('scenario', ['M01', 'M02', 'M03'])
+@pytest.mark.parametrize('scenario', ['M01', 'M02', 'M03', 'M03-partial'])
 def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_path, monkeypatch, scenario):
     from plotly.graph_objects import Figure
     def png_unavailable(*args, **kwargs):
@@ -339,7 +362,9 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         monkeypatch.setattr(runtime, 'snapshot_for_turn', watch(runtime.snapshot_for_turn))
         monkeypatch.setattr(deliveries, 'catalogue', watch(deliveries.catalogue))
         monkeypatch.setattr(native, '_native_products', watch(native._native_products))
-    loop, saved, answer, main, review = run_original(engine, tmp_path, scenario)
+    partial_m03 = scenario == 'M03-partial'
+    loop, saved, answer, main, review = run_original(
+        engine, tmp_path, 'M03' if partial_m03 else scenario, partial_m03=partial_m03)
     selected = set(published_refs(answer, 'claim'))
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in selected]
     assert all(answer['body'][t['start']:t['end']] == t['rendered_text'] for t in answer['render_trace']
@@ -383,8 +408,14 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         assert '未做留出验证、回测或外部验证' in answer['body']
     else:
         from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
-        assert len(claims) == len(answer['artifact_refs']) == 6
-        for number in range(1, 7):
+        assert len(answer['artifact_refs']) == 6
+        if partial_m03:
+            assert any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
+            assert {c['target']['dataset'] for c in claims} == {f'M03-source-{i}' for i in range(1, 7)}
+            assert not any(_missing_m03_measurement(c) for c in claims)
+        else:
+            assert len(claims) == 6
+        for number in (() if partial_m03 else range(1, 7)):
             claim, = [c for c in claims if c['scope']['dataset'] == 'M03-source-'+str(number)]
             metric = complete_comparison_metrics(claim, answer['source_snapshot']['claims'])['amount']
             assert [metric[k] for k in ('period_a', 'period_b', 'diff', 'change_pct')] == [10*number,11*number,number,10]
@@ -426,7 +457,16 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
             raise AssertionError('Cold continuation recalculated a completed source.')
         from data_agent.tools import eda
         monkeypatch.setattr(eda, '_period_comparison_result', forbid_repeat)
-        follow = ContinueMain()
+        class ColdFollow(ContinueMain):
+            def chat(self, messages, system='', **kwargs):
+                result = super().chat(messages, system=system, **kwargs)
+                for call in result.tool_calls:
+                    if partial_m03 and call.name == 'submit_answer':
+                        call.arguments['products'] = [slot for slot, row in self.views[-1]['product_slots'].items()
+                                                      if _missing_m03_measurement(row)]
+                return result
+
+        follow = ColdFollow()
         follow.terminal_content = []
         dispatches = []
         app, cold = _app(follow, object())
@@ -457,9 +497,17 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         assert [r['tool_name'] for r in fresh.tool_receipts[len(prior):]] == ['continue_analysis']
         assert read_answer(sid, reference) == answer
         assert all(o['status'] == 'answered' for o in latest['requirement_outcomes']), latest['issues']
-        trace, = [r for r in latest['render_trace'] if r['kind'] == 'continuation']
-        assert trace['answer_ref'] == reference
-        assert saved['reply_id'] in latest['body']
+        if partial_m03:
+            ids = set(published_refs(latest, 'claim'))
+            additions = [c for c in latest['source_snapshot']['claims'] if c['id'] in ids - selected]
+            assert {(c['target']['dataset'], c['label'], c['value']) for c in additions} == {
+                ('M03-source-2', 'amount：前期', 20), ('M03-source-4', 'amount：相对变化', 10)}
+            old_receipts = {r['id'] for r in prior if r['tool_name'] == 'compare_periods'}
+            assert all({b['receipt_id'] for b in c['basis_refs']} <= old_receipts for c in additions)
+        else:
+            trace, = [r for r in latest['render_trace'] if r['kind'] == 'continuation']
+            assert trace['answer_ref'] == reference
+            assert saved['reply_id'] in latest['body']
         # The completed continuation links back to the six original charts.
         # Verify the linked public owners and chart bytes without copying them.
         original_public, = [m for m in refreshed['messages'] if m.get('answer_ref') == reference]
@@ -467,6 +515,11 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         assert {a['id']: a['sha256'] for a in public_charts} == {a['id']: a['sha256'] for a in answer['artifact_refs']}
         assert all(hashlib.sha256((engine[1].sessions_resolved / sid / a['path']).read_bytes()).hexdigest()
                    == a['sha256'].removeprefix('sha256:') for a in answer['artifact_refs'])
+        with app.test_client() as http:
+            for chart in public_charts:
+                chart_bytes = http.get('/api/files/' + chart['path'])
+                assert chart_bytes.status_code == 200
+                assert 'sha256:' + hashlib.sha256(chart_bytes.data).hexdigest() == chart['sha256']
         assert _cold_refresh_export(engine[1], sid, message, latest)['export_sha256']
         (tmp_path / 'cold-followup-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
 

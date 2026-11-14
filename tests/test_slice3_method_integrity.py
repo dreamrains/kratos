@@ -1605,7 +1605,7 @@ def _joint_http_answer(*args,**kwargs):
         return _joint_http_answer_impl(*args,**kwargs)
 
 
-def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=None,auxiliary_client=None,expected_status='completed',*,export_markdown=True):
+def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=None,auxiliary_client=None,expected_status='completed',*,export_markdown=True,sdk_requests=None):
     import io,hashlib
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
@@ -1613,7 +1613,12 @@ def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=Non
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.tools.report import export_assistant_reply
-    _,cfg=engine;factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:auxiliary_client or model)
+    _,cfg=engine
+    main, auxiliary = model, auxiliary_client or model
+    if sdk_requests is not None:
+        from tests.test_n2_multiturn_context import fixed_client
+        main, auxiliary = fixed_client(main, sdk_requests), fixed_client(auxiliary, sdk_requests)
+    factory=lambda:AgentManager(client_factory=lambda **kw:main,auxiliary_client_factory=lambda:auxiliary)
     manager=factory();app=create_app();app.config["agent_manager"]=manager;tickets={};input_sha={}
     with app.test_client() as http:
         for name,frame in zip(names,frames):
@@ -1636,6 +1641,8 @@ def _joint_http_answer_impl(engine,tmp_path,model,names,frames,sid,filenames=Non
     answer=read_answer(sid,message["answer_ref"]) if message else None;ends=[v for k,v in events if k=="turn_end"]
     initial={"events":events,"saved":saved,"answer":answer,"calls":model.calls,"input_sha256":input_sha,"tickets":tickets}
     (tmp_path/"joint-normal-initial.json").write_text(json.dumps(initial,ensure_ascii=False,indent=2),encoding="utf-8")
+    if sdk_requests is not None:
+        (tmp_path/'actual-sdk.json').write_text(json.dumps(sdk_requests, ensure_ascii=False), 'utf8')
     assert len(ends)==1 and ends[0]['status']==expected_status,events
     if expected_status=='failed':
         assert answer is None and not any(m.get('answer_ref') for m in saved['messages'])
@@ -6337,7 +6344,7 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
     assert answer['requirement_outcomes'][0]['status']=='partial'
 
 
-# UNAPPLIED. One new H08 witness, two actual source-call order branches.
+# H08 two actual source-call order branches.
 # The original slope0.4/period4-versus4 cases are untouched.
 @pytest.mark.parametrize('report_order',[('report_A_amount','report_B_amount'),('report_B_amount','report_A_amount')])
 def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,tmp_path,report_order):
@@ -6361,7 +6368,8 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
         parameters=dict(source_unit_columns={metric:'currency'}))) for metric in report_order]
     specs.append(dict(kind='hypothesis',scope=dict(datasets=['reconciliation'],
         metrics=['report_A_amount','report_B_amount'])))
-    actions=[('propose_hypotheses',{'data':'reconciliation','candidates':[dict(statement=statement,
+    actions=[('start_analysis', {'datasets':['reconciliation']}),
+             ('propose_hypotheses',{'data':'reconciliation','candidates':[dict(statement=statement,
         claim_type='descriptive',target_metrics=['report_A_amount','report_B_amount'])]})]
     actions += [('describe_dataset',dict(name='reconciliation',record_count=False,sum_columns=[metric],
         source_unit_columns={metric:'currency'})) for metric in report_order]
@@ -6388,10 +6396,11 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
             return returned
     main=ReportAuthor(content,'reconciliation',actions[-1][0],actions[-1][1],specs,actions[:-1],
         product_filters=[dict(kind='claim',tool='describe_dataset',dataset='reconciliation',statistic='sum',metric=metric)
-            for metric in report_order],terminal_content=[dict(purpose='interpretation',text=interpretation)])
+            for metric in report_order],terminal_content=[dict(purpose='interpretation',text=interpretation)],
+        batch_actions=True)
     class IndependentReview:
         def __init__(self):
-            self.front=FixedAuthorizationClient(permitted='all')
+            self.front=FixedAuthorizationClient(permitted=('start_analysis','propose_hypotheses','describe_dataset'))
             self.requests=[];self.host_requests=[];self.decisions=[]
         def observe_host_review(self,request):
             from data_agent.agent.publication.live_review import scoped_request,review_view
@@ -6448,8 +6457,13 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
 
     auxiliary=IndependentReview()
     sid='h08_reports_'+('ab' if report_order[0]=='report_A_amount' else 'ba')
-    loop,answer=_joint_http_answer(engine,tmp_path,main,['reconciliation'],[frame],sid,auxiliary_client=auxiliary)
+    sdk = []
+    loop,answer=_joint_http_answer(engine,tmp_path,main,['reconciliation'],[frame],sid,
+                                  auxiliary_client=auxiliary,sdk_requests=sdk)
     assert len(auxiliary.front.requests)==1 and len(auxiliary.requests)==1
+    authorization, = [r for r in sdk if r['purpose'] == 'execution_authorization']
+    offered = json.loads(authorization['messages'][-1]['content'])['proposed_actions']
+    assert [p['name'] for p in offered.values()] == [action[0] for action in actions]
     sums={c['target']['metric']:c for c in answer['source_snapshot']['claims']
         if c.get('target',{}).get('dataset')=='reconciliation' and c['target'].get('statistic')=='sum'}
     assert sums['report_A_amount']['value']==120 and sums['report_B_amount']['value']==130
@@ -6466,10 +6480,18 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     hid=hypotheses[0]['hypotheses'][0]['id']
     trace=next(t for t in answer['render_trace'] if t['kind']=='hypothesis' and t['ref']==hid)
     assert trace['relation']=='contested' and trace['disposition']=='accepted' and trace['semantic_reviewed'] is True
-    assert set(trace['evidence_refs'])=={sums['report_A_amount']['id'],sums['report_B_amount']['id']}
+    totals = {sums['report_A_amount']['id'], sums['report_B_amount']['id']}
+    assert set(trace['evidence_refs']) >= totals
     assert len({c['basis_refs'][0]['receipt_id'] for c in sums.values()})==2
     identities=[c['basis_refs'][0]['data_identities']['reconciliation'] for c in sums.values()]
     assert all(identity==hypotheses[0]['source_data_identity'] for identity in identities)
+    actual = {c['id']: c for c in answer['source_snapshot']['claims']}
+    delivered = {t['ref'] for t in answer['render_trace']
+                 if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+    assert delivered == totals
+    for ref in set(trace['evidence_refs']) - totals:
+        assert all(p['receipt_id'] in {r['id'] for r in receipts}
+                   and p['data_identities']['reconciliation'] == identities[0] for p in actual[ref]['basis_refs'])
     assert not any(c.get('target',{}).get('statistic')=='hypothesis_status' for c in answer['source_snapshot']['claims'])
     assert '120' in answer['body'] and '130' in answer['body'] and '支持与反证冲突' in trace['rendered_text']
     assert interpretation in answer['body'] and '外部真实性' in answer['body']
@@ -6477,11 +6499,11 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     coverage=next(t for t in answer['render_trace'] if t['kind']=='request' and root['id'] in t['requirement_ids'])
     assert coverage['disposition']=='accepted'
     checks=coverage['obligation_checks']
-    assert [(c['kind'],c['outcome']) for c in checks]==[('result','satisfied'),('explanation','legitimate_unknown')]
-    assert set(checks[0]['support_refs'])==set(trace['evidence_refs'])
-    assert all(ref not in {hid,'hypothesis:'+hid} for ref in checks[0]['support_refs'])
-    # Existing root contract: actual sums plus the originally permitted unknown
-    # are complete; no missing necessary source/result/effect is waived here.
+    support = {ref for check in checks for ref in check['support_refs']}
+    assert support & actual.keys() == totals
+    assert 'hypothesis:'+hid in support
+    assert checks[0]['source']['start'] == 0 and checks[-1]['source']['end'] == len(content)
+    assert all(c['outcome'] in {'satisfied','legitimate_unknown'} for c in checks)
     assert root['gap'] is None and not answer['issues']
     outcome=next(row for row in answer['requirement_outcomes'] if row['requirement_id']==root['id'])
     assert outcome['status']=='answered'

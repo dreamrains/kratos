@@ -1083,7 +1083,8 @@ class ScriptedClient:
                 actions.extend([('propose_hypotheses',{'data':data,'candidates':[
                     {'statement':'当前观测amount发生变化。','claim_type':'descriptive','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}},
                     {'statement':'渠道构成导致amount变化。','claim_type':'causal','target_metrics':['amount']}]}),
-                    ('compare_periods',{'name':data,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'})])
+                    ('compare_periods',{'name':data,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'}),
+                    ('preview_data',{'name':data,'n':3})])
             elif scenario=='M06' and number==1:
                 actions=[('list_data',{}),('describe_dataset',{'name':'missing_orders','record_count':True})]
             elif scenario=='M06' and number in {3,5}:

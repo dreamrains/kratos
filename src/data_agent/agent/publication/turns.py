@@ -920,68 +920,68 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         input_retirement = None
         continuation = None
         from .native import INPUT_OPERATIONS
-        if tool.name in INPUT_OPERATIONS:
-            # Keep the original permission/frame boundary before retirement.
-            from data_agent.tools.registry import registry
-            from data_agent.agent.execution_authorization import require_tool_permission
-            frame.validate_admission(loop)
-            frame.require_offered_tool(loop, registry, tool.name)
-            require_tool_permission(loop, tool.name, arguments)
-        try:
-            with task_manager.plan_transaction():
-                if tool.name in INPUT_OPERATIONS:
-                    frame.validate_admission(loop)
-                    if tool.name == 'reload_data':
-                        from data_agent.web.blueprints.uploads import require_historical_reload_offer
-
-                        require_historical_reload_offer(loop, frame, arguments)
-                    scope = loop.context.workspace_scope
-                    if scope is not None and scope.phase not in {'legacy','error'}:
-                        if not callable(on_input_preparation):
-                            raise ContractError('input_transaction_owner', 'Input preparation needs this invocation rollback owner.')
-                        if scope.plan_id and task_manager.get_active_plan_id(loop.session_id, loop.context.project_name or '') != scope.plan_id:
-                            raise ContractError('stale_admission', 'The original task plan changed before input preparation.')
-                        sources = frame.admitted_sources(loop)
-                        input_retirement = loop.prepare_for_bound_upload()
-                        # Same-invocation cleanup only; never a model product,
-                        # receipt field, cache or alternative permission proof.
-                        on_input_preparation(input_retirement, sources)
-                if tool.name in {'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source'}:
-                    from data_agent.tools.analysis_flow import _business_owner
-                    from .native import operation_spec
-                    with bind_turn_owner(loop,frame):
-                        owner = root if tool.name=='start_analysis' else _business_owner(
-                            data=arguments.get('data') if tool.name=='replace_current_analysis_source' else None,
-                            task_id=arguments.get('task_id'))[2]
-                    if tool.name=='withdraw_current_analysis':
-                        from data_agent.tools.analysis_flow import _withdrawal
-                        _withdrawal(loop,frame,owner,arguments.get('scope'))
-                    spec=operation_spec(tool.name,arguments)
-                    transition = {**deepcopy(spec),'owner_id':owner['id'],'source_message_ref':frame.request_id}
-                    if tool.name == 'continue_analysis' and independent_continuation(
-                            root, owner, proposed=arguments.get('obligations') is not None):
-                        continuation = transition
-                    else:
-                        root['business_request'] = transition
-                outputs = [normalize_delivery(dict(d, requirement_id=root['id'], label=tool.name + ':' + str(i))) for i, d in enumerate(declarations)]
-                root['uses_data'] = True
-                state.requirement_revision += 1
-                loop.context.requirement_revision = state.requirement_revision
-                frame._validate_owner(loop)
-                state.save()
-        except Exception as error:
-            if getattr(error, 'code', None) == 'input_rollback_conflict':
-                raise  # Never overwrite a successor after compensation refused.
-            # The task transaction restores task files; restore the original
-            # preparation projection/scope too, never a successor projection.
-            if input_retirement is not None:
-                loop.rollback_bound_upload(input_retirement)
-            state.__dict__.clear();state.__dict__.update(before)
-            loop.context.turn_requirement_ids=previous_ids
-            loop.context.requirement_revision=state.requirement_revision
+        with task_manager.authority_guard():
             if tool.name in INPUT_OPERATIONS:
-                state.save(touch=False)
-            raise
+                from data_agent.tools.registry import registry
+                from data_agent.agent.execution_authorization import require_tool_permission
+
+                frame.validate_admission(loop)
+                frame.require_offered_tool(loop, registry, tool.name)
+                require_tool_permission(loop, tool.name, arguments)
+            try:
+                with task_manager.plan_transaction():
+                    if tool.name in INPUT_OPERATIONS:
+                        if tool.name == 'reload_data':
+                            from data_agent.web.blueprints.uploads import require_historical_reload_offer
+
+                            require_historical_reload_offer(loop, frame, arguments)
+                        scope = loop.context.workspace_scope
+                        if scope is not None and scope.phase not in {'legacy','error'}:
+                            if not callable(on_input_preparation):
+                                raise ContractError('input_transaction_owner', 'Input preparation needs this invocation rollback owner.')
+                            if scope.plan_id and task_manager.get_active_plan_id(loop.session_id, loop.context.project_name or '') != scope.plan_id:
+                                raise ContractError('stale_admission', 'The original task plan changed before input preparation.')
+                            sources = frame.admitted_sources(loop)
+                            input_retirement = loop.prepare_for_bound_upload()
+                            # Same-invocation cleanup only; never a model product,
+                            # receipt field, cache or alternative permission proof.
+                            on_input_preparation(input_retirement, sources)
+                    if tool.name in {'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source'}:
+                        from data_agent.tools.analysis_flow import _business_owner
+                        from .native import operation_spec
+                        with bind_turn_owner(loop,frame):
+                            owner = root if tool.name=='start_analysis' else _business_owner(
+                                data=arguments.get('data') if tool.name=='replace_current_analysis_source' else None,
+                                task_id=arguments.get('task_id'))[2]
+                        if tool.name=='withdraw_current_analysis':
+                            from data_agent.tools.analysis_flow import _withdrawal
+                            _withdrawal(loop,frame,owner,arguments.get('scope'))
+                        spec=operation_spec(tool.name,arguments)
+                        transition = {**deepcopy(spec),'owner_id':owner['id'],'source_message_ref':frame.request_id}
+                        if tool.name == 'continue_analysis' and independent_continuation(
+                                root, owner, proposed=arguments.get('obligations') is not None):
+                            continuation = transition
+                        else:
+                            root['business_request'] = transition
+                    outputs = [normalize_delivery(dict(d, requirement_id=root['id'], label=tool.name + ':' + str(i))) for i, d in enumerate(declarations)]
+                    root['uses_data'] = True
+                    state.requirement_revision += 1
+                    loop.context.requirement_revision = state.requirement_revision
+                    frame._validate_owner(loop)
+                    state.save()
+            except Exception as error:
+                if getattr(error, 'code', None) == 'input_rollback_conflict':
+                    raise  # Never overwrite a successor after compensation refused.
+                # The task transaction restores task files; restore the original
+                # preparation projection/scope too, never a successor projection.
+                if input_retirement is not None:
+                    loop.rollback_bound_upload(input_retirement)
+                state.__dict__.clear();state.__dict__.update(before)
+                loop.context.turn_requirement_ids=previous_ids
+                loop.context.requirement_revision=state.requirement_revision
+                if tool.name in INPUT_OPERATIONS:
+                    state.save(touch=False)
+                raise
         binding = {'requirement_ids': [root['id']], 'required_delivery_ids': [d['id'] for d in outputs],
                    'execution_deliveries': outputs, 'method': tool.name, 'method_parameters': deepcopy(arguments)}
         if domain_only: binding['input_data_identities'] = {}

@@ -35,6 +35,7 @@ class _PublicationRead(NamedTuple):
     turn_receipt_ids: tuple
     receipt_ids: tuple
     admissions: dict
+    default_owners: dict
     rewrite_products: dict | None
     native_checks: dict
     active_requirements: str
@@ -500,6 +501,13 @@ def _selected_rewrite_basis(loop, history, effective_requirements, read=None):
     return refs[0], answer
 
 
+def _registered_reply(message, registered):
+    ref = message.get('answer_ref')
+    if (ref and not any(message.get(k) for k in ('publication_rejected', 'execution_internal', 'inherited_from'))
+            and registered.get(ref['answer_id']) == ref):
+        return ref
+
+
 def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_ids=None, detailed_ids=None, expanded=None, settlement=None, reused=None):
     """Verified canonical accepted objects offered as comparison, never facts."""
     history = history or load_canonical_history(loop.session_id)
@@ -514,10 +522,8 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_id
     if answer_id is not None:
         answer_ids = {answer_id}
     for message in messages:
-        if message.get('publication_rejected') or message.get('execution_internal') or message.get('inherited_from'):
-            continue
-        ref = message.get('answer_ref')
-        if not ref or registered.get(ref['answer_id']) != ref or (answer_ids is not None and ref['answer_id'] not in answer_ids):
+        ref = _registered_reply(message, registered)
+        if not ref or answer_ids is not None and ref['answer_id'] not in answer_ids:
             continue
         try:
             answer = read_answer(loop.session_id, ref) if read is None else read(ref)
@@ -933,13 +939,14 @@ def _rewrite_candidates(messages, roots, request, registered, recent_requests):
               for label in match if label}
     latest_result, referenced = None, set()
     for source, message in messages:
-        ref = message.get('answer_ref')
-        if (source not in originals or not ref or registered.get(ref['answer_id']) != ref
-                or message.get('publication_rejected') or message.get('execution_internal') or message.get('inherited_from')):
+        if source not in originals or not (ref := _registered_reply(message, registered)):
             continue
         aid = ref['answer_id']
         if message.get('context_kind') != 'knowledge':
             latest_result = aid
+        if source in recent_requests or aid in request:
+            referenced.add(aid)
+            continue
         original = originals[source]
         title = literal_business_title(original)
         names = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, original)
@@ -947,8 +954,7 @@ def _rewrite_candidates(messages, roots, request, registered, recent_requests):
         named_reference = labels & names or any(re.search(
             re.escape(name) + r'\s*(?:' + HISTORICAL_DEMONSTRATIVE + r'|的(?:正式|旧|原)?答复)', current)
             for name in names)
-        if (source in recent_requests or aid in request
-                or title and title[1].strip().casefold() in current or named_reference):
+        if title and title[1].strip().casefold() in current or named_reference:
             referenced.add(aid)
     if latest_result:
         referenced.add(latest_result)
@@ -1029,12 +1035,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     prior_requests = prior_request_context(loop.session_id, history, last_request, expanded=expanded)
     recent_requests = {row['request_id'] for row in prior_requests}
     for request_id, message in prior_messages:
-        ref = message.get('answer_ref')
-        if (not ref or offered.get(ref['answer_id']) != ref or message.get('inherited_from')
-                or message.get('publication_rejected') or message.get('execution_internal')):
-            continue
-        if ref['answer_id'] in answer_ids or request_id in members or (
-                ref['path'], ref['sha256'].removeprefix('sha256:')) in read_paths:
+        if (ref := _registered_reply(message, offered)) and (ref['answer_id'] in answer_ids
+                or request_id in members or (ref['path'], ref['sha256'].removeprefix('sha256:')) in read_paths):
             read_relevant(ref)
     source_answers = {a['answer_id']: a for a in answers.values()
                       if a is not None and a['answer_id'] in answer_ids}
@@ -1048,7 +1050,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         active_ids = {r['id'] for r in scoped.answer_requirements if r.get('lifecycle_status') == 'active'}
         relevant.update(r['id'] for r in state.tool_receipts if active_ids.intersection(r.get('requirement_ids', []))
                         or current_deliveries.intersection(r.get('required_delivery_ids', [])))
-    from .deliveries import catalogue, product_admissions, project_deliveries
+    from .deliveries import catalogue, formal_product_owners, product_admissions, project_deliveries
     hypotheses = [ref for ref in state.hypothesis_sets if ref.get('business_requirement_id') in owners]
     if fixture is None:
         products = collect_products(state, loop.session_id, receipt_ids=relevant,
@@ -1357,12 +1359,13 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     receipt_ids = _snapshot_receipt_ids({'claims': claims, 'artifacts': artifacts, 'effects': effects})
     receipt_ids.update(g['receipt_id'] for g in gaps if g.get('receipt_id') in native_checks)
     receipt_digests = {r['id']: digest(encode(r)) for r in state.tool_receipts if r.get('id') in receipt_ids}
+    admissions = product_admissions(projected, available)
     loop._publication_runtime = _PublicationRead(
         delivery_projection, snapshot, history, gaps,
         _review_context(root, offered, prior_requests, read_relevant, prior_messages, read_sources), prior_messages,
         (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources, source_catalog, read_paths,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
-        product_admissions(projected, available), selected_products, native_checks,
+        admissions, formal_product_owners(admissions), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']))
     return (snapshot, list(baselines.values())) if with_baselines else snapshot
 
@@ -1454,9 +1457,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
                       for b in context['reusable_answers']}
     # Presentation choices are offered by the same immutable request frame.
     # They are not answer targets, requirements, or another product store.
-    from .deliveries import formal_product_owners
-    admissions = loop._publication_runtime.admissions
-    default_products = formal_product_owners(admissions)
+    admissions, default_products = read.admissions, read.default_owners
     from .presentation_scope import mechanical_settlements
     from .turns import answer_owner
     owner = answer_owner(host['requirements'], source['request_id'])
@@ -1890,20 +1891,21 @@ def _review_context(root, registered, prior, read, prior_messages, read_sources)
     historical = []
     remaining = 12_000
     for source, message in reversed(prior_messages):
-        ref = message.get('answer_ref')
-        if (not ref or registered.get(ref['answer_id']) != ref or message.get('inherited_from')
-                or message.get('publication_rejected') or message.get('execution_internal') or (
-                ref['answer_id'] not in explicit
-                and (source not in request_ids or message.get('context_kind') != 'knowledge'))):
+        ref = _registered_reply(message, registered)
+        if not ref:
+            continue
+        selected = ref['answer_id'] in explicit
+        content = message.get('content')
+        if not selected and (source not in request_ids or message.get('context_kind') != 'knowledge'
+                             or isinstance(content, str) and len(content.encode('utf-8')) > remaining):
             continue
         answer = read(ref)
         if answer is None:
-            if ref['answer_id'] in explicit:
+            if selected:
                 raise ContractError('stale_answer_baseline', '原审核所用的准确答复当前不可读。')
             continue
         host = answer['source_snapshot']
         prior_root = next((r for r in host['requirements'] if r.get('request_root')), None)
-        selected = answer['answer_id'] in explicit
         knowledge = (prior_root and prior_root['source_turn'] in request_ids and answer['audit_status'] == 'reviewed'
                      and not any(host.get(key) for key in ('claims', 'artifacts', 'effects', 'data_identities'))
                      and any(row['requirement_id'] == prior_root['id'] and row['status'] == 'answered'
@@ -2031,9 +2033,8 @@ def retain_repair_draft(loop, code):
     document['submission_trace']['repair_capacity_refusal'] = issue
     loop._publication_service = PublicationService(fresh, auditor=None, model_view_issue=issue,
         rule_context=getattr(loop, '_publication_rule_context', {}))
-    from .deliveries import formal_product_owners
     admissions = saved.product_admissions if saved else read.admissions
-    owners = saved.product_owners if saved else formal_product_owners(admissions)
+    owners = saved.product_owners if saved else read.default_owners
     body, _ = publish(loop, PreparedDraft(encode(document), fresh.digest, snapshot=fresh,
         product_admissions=admissions, product_owners=owners))
     return body
@@ -2108,6 +2109,8 @@ def _without_invalid_artifacts(read, host, invalid):
     return read._replace(snapshot=HostSnapshot(encode(host)),
         admissions={key: owners for key, owners in read.admissions.items()
                     if key[0] != 'artifact' or key[1] not in invalid},
+        default_owners={key: owners for key, owners in read.default_owners.items()
+                        if key[0] != 'artifact' or key[1] not in invalid},
         receipt_digests={rid: sha for rid, sha in read.receipt_digests.items()
                          if rid not in removed_receipts or rid in read.native_checks},
         rows=[row for row in read.rows if row['id'] not in invalid])
@@ -2126,11 +2129,11 @@ def _published_product_refs(answer):
 
 
 def _publish_verified_results(loop, snapshot, issue, submission_trace, *, retain_from=None, require_product=False):
-    from .deliveries import formal_product_owners
     service = PublicationService(snapshot, model_view_issue=issue)
-    admissions = loop._publication_runtime.admissions
+    read = loop._publication_runtime
+    admissions = read.admissions
     if retain_from is None:
-        owners = formal_product_owners(admissions)
+        owners = read.default_owners
     else:
         owners = {}
         for trace in accepted_render_rows(retain_from, {'claim', 'artifact', 'effect'}, visible=True):

@@ -64,31 +64,28 @@ def test_original_and_cross_interface_search_queries_find_actual_capability(engi
     found=next(t for t in result['tools'] if t['name']==expected)
     assert set(found)=={'name','description','description_truncated','relevance'} and len(found['description'])<=200
 
-@pytest.mark.parametrize('research',[False,True])
+@pytest.mark.parametrize('research',[False,True,'quoted','negated'])
 def test_core_domain_operations_are_in_actual_first_sdk_view(engine,research):
     loop,_=engine
     loop._reset_turn_tracking()
-    content='检验当前orders数据。'+('提出竞争假设并记录证据。' if research else '')
+    content = '检验当前orders数据。' + {
+        False: '', True: '提出竞争假设并记录证据。',
+        'quoted': '请检验“两个报告记录的是同一件事”。',
+        'negated': '不要检验“两个报告记录的是同一件事”。',
+    }[research]
     loop.messages.append(dict(role='user',content=content,request_id='native-first-view'))
     loop._prepare_analysis_turn(content)
     required={'preview_data','propose_hypotheses','record_evidence_record',
               'continue_analysis','replace_current_analysis_source','withdraw_current_analysis'}
-    from data_agent.agent.execution_authorization import authorize_once
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    front=FixedAuthorizationClient(permitted=required)
-    previous_auxiliary=loop.auxiliary_llm_client
-    try:
-        loop.auxiliary_llm_client=front
-        authorize_once(loop)
-    finally:
-        loop.auxiliary_llm_client=previous_auxiliary
-    assert len(front.requests)==1
-    assert front.requests[0]['current_request']['text']==content
-    assert front.requests[0]['binding']['request_id']=='native-first-view'
-    definitions={t['name']:t for t in loop._prepare_provider_request()['tools']}
-    if not research:
-        assert {'propose_hypotheses','record_evidence_record'}.isdisjoint(definitions)
-        required-={'propose_hypotheses','record_evidence_record'}
+    prepared = loop._prepare_provider_request()
+    assert any(m['role'] == 'user' and m['content'] == content for m in loop.messages)
+    definitions={t['name']:t for t in prepared['tools']}
+    if research is not True:
+        assert 'record_evidence_record' not in definitions
+        required.remove('record_evidence_record')
+    if research not in (True, 'quoted'):
+        assert 'propose_hypotheses' not in definitions
+        required.remove('propose_hypotheses')
     assert required<=definitions.keys()
     from data_agent.tools.registry import registry
     assert all(definitions[n]['parameters']==registry.get(n).argument_schema() for n in required)

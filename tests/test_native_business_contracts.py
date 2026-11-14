@@ -650,6 +650,23 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 assert terminal['status'] == 'completed', events
             loop = manager.get(session_id)
             answers.append(read_answer(session_id, loop.context.analysis_state.accepted_answers[-1]))
+            answer = answers[-1]
+            dataset = f'M04-hyp-v{index}'
+            preview, = [r for r in loop.context.analysis_state.tool_receipts
+                        if r['tool_name'] == 'preview_data' and r['arguments']['name'] == dataset]
+            from data_agent.agent.publication.facts import load_receipt_result
+            from data_agent.agent.context import use_agent_context
+            with use_agent_context(loop.context):
+                _, _, original, _ = load_receipt_result(session_id=session_id, receipt_id=preview['id'])
+            expected_amounts = [10, 20, 20] if index == 1 else [10, 10, 10]
+            assert [row['amount'] for row in original['data']] == expected_amounts
+            assert [str(row['date'])[:10] for row in original['data']] == [f'2026-09-0{i}' for i in range(1, 4)]
+            trace_ids = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+            rendered, = [c for c in answer['source_snapshot']['claims'] if c['id'] in trace_ids
+                         and c['target']['business_product'].get('parameters', {}).get('preview_output') == 'data'
+                         and c['target']['dataset'] == dataset]
+            assert rendered['value'] == original['data'] and rendered['unit'] is None
+            assert rendered['basis_refs'][0]['receipt_id'] == preview['id']
     statuses=[[t for t in a['render_trace'] if t.get('kind')=='hypothesis'] for a in answers]
     old_id=statuses[0][0]['ref']
     stale_conflict = bad_replacement == 'stale-conflict'

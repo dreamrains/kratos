@@ -2079,7 +2079,10 @@ def upload_input_requested(root, name, action, target=None):
     change = r'(?:(?:把|将)\s*[^，,。；;]+?\s*)?改用\s*' + operand
     load = r'(?:加载|载入|导入)(?:为|到|至|成)?\s*'
     if action == 'load_data':
+        named_operand = rf'(?:{operand}|附件)' if len(uploads) == 1 else operand
         requested = (operand + r'(?:\s*请先)?\s*' + load + _source_operand(target)
+                     + r'|(?:加载|载入|导入)\s*' + named_operand
+                     + r'\s*(?:把|将)其命名为\s*' + _source_operand(target)
                      + r'|' + change + r'\s*[，,]\s*' + load + _source_operand(target))
     else:
         if len(uploads) == 1:
