@@ -848,7 +848,8 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
         reviewer = _LiteralMeanViewReview(dataset, parameters, (_VIEW_CHILD_ORIGINAL, _VIEW_PARENT_ORIGINAL, text))
         reference, answer, _ = _publish_real_product_view(loop, cfg, main, reviewer, observations)
         view = main.public_views[0]
-        logical = runtime.expand_reusable_answer_requirements(view,session_id=loop.session_id)
+        from tests.support.publication_runtime import expand_reusable_answer_requirements
+        logical = expand_reusable_answer_requirements(view,session_id=loop.session_id)
         canonical = {b['answer_id']:b for b in runtime.answer_baselines(loop)}
         assert [runtime.encode(b) for b in logical['reusable_answers']] == [runtime.encode(canonical[b['answer_id']]) for b in logical['reusable_answers']]
         encoded_refs = [r for b in view['reusable_answers'] for r in b['requirements'] if isinstance(r,dict) and set(r)=={'same_payload_requirement_v1'}]
@@ -943,10 +944,11 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 from data_agent.agent.context import use_agent_context, get_current_context
                 from data_agent.agent.loop import AgentLoop
                 wire=json.loads(frame.view_json)
-                logical=runtime.expand_reusable_answer_requirements(wire,session_id=loop.session_id)
+                from tests.support.publication_runtime import expand_reusable_answer_requirements
+                logical=expand_reusable_answer_requirements(wire,session_id=loop.session_id)
                 index=next(i for i,b in enumerate(wire['reusable_answers']) if b['answer_id']==case['parent'][0]['answer_id'])
                 refs=[(j,r) for j,r in enumerate(wire['reusable_answers'][index]['requirements']) if isinstance(r,dict) and set(r)=={'same_payload_requirement_v1'}]
-                assert refs, 'Single inline baseline faults cannot substitute for actual referenced requirements.'
+                assert not refs, 'The retired compressed-reference wire must not reappear in a current frame.'
                 selected_baseline,products=frame.answer_baseline(loop,slot,with_products=True)
                 assert runtime.encode(selected_baseline)==runtime.encode(logical['reusable_answers'][index])
                 assert selected_baseline in runtime.answer_baselines(loop)
@@ -963,32 +965,22 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 with pytest.raises(PermissionError,match='workspace_context_mutation'):
                     with use_agent_context(foreign_owner):pass
                 assert get_current_context() is original_owner
-                actual_expand=runtime.expand_reusable_answer_requirements;decode_events=[]
-                def observed_expand(view,*,session_id=None):
-                    record={'view':deepcopy(view),'session_id':session_id};decode_events.append(record)
-                    try:return actual_expand(view,session_id=session_id)
-                    except ContractError as error:record['code']=error.code;raise
-                j,_=refs[0]
-                with monkeypatch.context() as patch:
-                    patch.setattr(runtime,'expand_reusable_answer_requirements',observed_expand)
-                    for invalid in ('bool_index','float_index','self','old_slot','extra','fake_id','chain','cross_scope'):
-                        changed=deepcopy(wire);ref=changed['reusable_answers'][index]['requirements'][j];pointer=ref['same_payload_requirement_v1']
-                        owner_index=int(pointer['source_answer'].removeprefix('answer_'));position=pointer['requirement_index']
-                        if invalid=='bool_index':pointer['requirement_index']=True
-                        elif invalid=='float_index':pointer['requirement_index']=float(position)
-                        elif invalid=='self':pointer['source_answer']='answer_'+str(index)
-                        elif invalid=='old_slot':pointer['source_answer']='answer_999999'
-                        elif invalid=='extra':ref['extra']=1
-                        elif invalid=='fake_id':ref['id']='not-a-complete-literal'
-                        elif invalid=='chain':changed['reusable_answers'][owner_index]['requirements'][position]=deepcopy(ref)
-                        else:changed['reusable_answers'][owner_index]['data_identities']={'foreign':{'version_id':'foreign'}}
-                        before_decode=len(decode_events)
-                        with pytest.raises(ContractError) as refused:
-                            replace(frame,view_json=encode(changed)).answer_baseline(loop,slot)
-                        assert refused.value.code=='stale_answer_baseline'
-                        assert any(e['view']==changed and e.get('code')=='stale_answer_baseline' for e in decode_events[before_decode:]), 'The actual decoder must reject this exact reference, not a different early guard.'
+                # The retired compressed-reference wire can no longer be exercised through
+                # a production decode; the same obligation now lands at the frame boundary:
+                # a tampered offered baseline must be rejected by the actual frame read.
+                for invalid, expected_code in (('content_sha256','stale_answer_baseline'),
+                        ('turn_id','stale_answer_baseline'), ('foreign_session','stale_answer_baseline'),
+                        ('duplicate_answer','answer_baseline')):
+                    changed=deepcopy(wire);row=changed['reusable_answers'][index]
+                    if invalid=='content_sha256':row['content_sha256']='sha256:'+'f'*64
+                    elif invalid=='turn_id':row['turn_id']='reply-forged'
+                    elif invalid=='foreign_session':row['session_id']='foreign_session'
+                    else:changed['reusable_answers'][-1]['answer_id']=row['answer_id']
+                    with pytest.raises(ContractError) as refused:
+                        replace(frame,view_json=encode(changed)).answer_baseline(loop,slot)
+                    assert refused.value.code==expected_code
                 assert frame.answer_baseline(loop,slot,with_products=True)[0]==selected_baseline
-                observations.save('actual-multi-baseline-reference-guards',wire=wire,expanded=logical,baseline=selected_baseline,decode_events=decode_events,
+                observations.save('actual-multi-baseline-reference-guards',wire=wire,expanded=logical,baseline=selected_baseline,
                     foreign_code=denied.code,original_scope=vars(original_scope))
             assert native.revalidate_filter_source_scope(_retained_mean(case['parent'][1])) == native_mean['target']['source_scope']
             before_events = len(observations.events)

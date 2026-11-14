@@ -638,7 +638,7 @@ def test_curve_leaf_reuses_only_its_exact_original_product(fault):
     if fault=='scope':leaf['scope']['time_scope']='another-window'
     if fault=='metric':leaf['target']['metric']='cost'
     if fault=='value':leaf['value']=999
-    renderer=Renderer();renderer.bind_curve_products([parent,leaf])
+    renderer=Renderer();renderer.bind_products([parent,leaf])
     for c in [parent,leaf]:renderer.add_claim(c,part_id=c['id'],ref=c['id'],requirement_ids=[c['id']])
     body=renderer.body
     assert len({(t['start'],t['end']) for t in renderer.trace})==(1 if fault is None else 2)

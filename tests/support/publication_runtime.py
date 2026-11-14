@@ -1255,3 +1255,125 @@ def coverage_slots(request):
     requests=[p for p in request['parts'] if p.get('kind')=='request']
     return {('request' if len(requests)==1 else 'request_'+str(i)):p
         for i,p in enumerate(requests)}
+
+
+def expand_answer_references(context):
+    """Test decoder for the production reference-role compaction round trip."""
+    from data_agent.agent.publication.answer_references import _fail
+    roles, result = context.get('reference_roles', []), {}
+    for slot, original in context.get('answer_references', {}).items():
+        row = deepcopy(original)
+        if 'role_ref' in row:
+            index = row.pop('role_ref')
+            if type(index) is not int or not 0 <= index < len(roles) or 'producer_role' in row:
+                _fail('context', '方法描述索引不属于当前完整请求。')
+            row['producer_role'] = deepcopy(roles[index])
+        result[slot] = row
+    return result
+
+
+def resolve_reference(catalog, ref, kind=None):
+    """Test resolver for explicit catalogue handles in bounded-expression witnesses."""
+    from data_agent.agent.publication.answer_references import _lookup
+    row = _lookup(catalog, ref)
+    if kind is not None and row['kind'] != kind:
+        from data_agent.agent.publication.answer_references import _fail
+        _fail('kind', '来源引用类型与当前用途不一致。')
+    return deepcopy(row)
+
+
+_REUSABLE_REQUIREMENT_REF = 'same_payload_requirement_v1'
+_REUSABLE_BASELINE_FIELDS = frozenset({'answer_id','session_id','turn_id','content_sha256',
+    'body','source_requirement_ids','requirement_outcomes','published_products','requirements','data_identities'})
+_REUSABLE_BASELINE_OPTIONAL = frozenset({'obligation_origins', 'published_text', 'claims'})
+_REUSABLE_REQUIREMENT_REQUIRED = frozenset({'id','text','source_turn','claim_ids',
+    'open_purposes','artifact_ids','gap','withdrawn'})
+_REUSABLE_REQUIREMENT_OPTIONAL = frozenset({'context_claim_ids','product_claim_ids',
+    'product_artifact_ids','product_effect_ids','effect_ids','source_request','pending_deliveries','uncovered_request_spans',
+    'gap_context','verified_limits','answer_constraint','answer_style','request_root',
+    'business_context','business_request','business_continuation','required_business_effects','necessary_scope','execution_boundary','inherited_answer',
+    'required_delivery_contracts','required_delivery_refs','direct_product_refs','prior_delivery'})
+
+
+def _complete_reusable_requirement_literal(value):
+    return (isinstance(value,dict) and _REUSABLE_REQUIREMENT_REQUIRED.issubset(value)
+        and isinstance(value.get('id'),str) and bool(value['id'].strip()))
+
+
+def _known_reusable_requirement(value):
+    return (_complete_reusable_requirement_literal(value)
+        and set(value).issubset(_REUSABLE_REQUIREMENT_REQUIRED|_REUSABLE_REQUIREMENT_OPTIONAL))
+
+
+def _reusable_requirement_reference_present(view):
+    if not isinstance(view,dict) or not isinstance(view.get('reusable_answers'),list):return False
+    return any(isinstance(item,dict) and _REUSABLE_REQUIREMENT_REF in item
+        and not _complete_reusable_requirement_literal(item)
+        for row in view['reusable_answers'] if isinstance(row,dict)
+        for item in (row.get('requirements') if isinstance(row.get('requirements'),list) else []))
+
+
+def _reusable_requirement_container(view, session_id=None):
+    if not isinstance(view,dict):return None
+    rows,slots=view.get('reusable_answers'),view.get('answer_slots')
+    if not isinstance(rows,list) or not rows or not isinstance(slots,dict):return None
+    if session_id is not None and (not isinstance(session_id,str) or not session_id.strip()):return None
+    seen=set();expected={};owner=session_id
+    for index,row in enumerate(rows):
+        if (not isinstance(row,dict) or not _REUSABLE_BASELINE_FIELDS.issubset(row)
+                or set(row)-_REUSABLE_BASELINE_FIELDS-_REUSABLE_BASELINE_OPTIONAL):return None
+        if 'obligation_origins' in row and not isinstance(row['obligation_origins'],list):return None
+        if any(not isinstance(row.get(k),str) or not row[k].strip()
+               for k in ('answer_id','session_id','turn_id','content_sha256')):return None
+        if row['answer_id'] in seen:return None
+        seen.add(row['answer_id']);expected['answer_'+str(index)]=row['answer_id']
+        if owner is None:owner=row['session_id']
+        if row['session_id']!=owner:return None
+        if (not isinstance(row['body'],str) or not isinstance(row['requirements'],list)
+                or not isinstance(row['source_requirement_ids'],list)
+                or not isinstance(row['requirement_outcomes'],list)
+                or not isinstance(row['published_products'],list)
+                or not isinstance(row['data_identities'],dict)):return None
+    if set(slots)!=set(expected) or any(type(slots[k]) is not str or slots[k]!=v for k,v in expected.items()):return None
+    return rows,slots,owner
+
+
+def expand_reusable_answer_requirements(view, *, session_id=None):
+    """Historical read-only codec for sealed same-payload-requirement wire.
+
+    The producer of this wire retired with the single-composition catalogue;
+    this copy decodes sealed originals for tests only and never runs in src.
+    """
+    from data_agent.agent.publication.contracts import ContractError, encode
+    if not _reusable_requirement_reference_present(view):return view
+    def reject(reason,path=()):
+        raise ContractError('stale_answer_baseline',reason,path=path)
+    container=_reusable_requirement_container(view,session_id)
+    if container is None:reject('原答案引用的同次目录身份、字段或槽不可核。',['reusable_answers'])
+    rows,slots,session=container
+    positions={'answer_'+str(i):i for i in range(len(rows))}
+    expanded=deepcopy(rows)
+    for index,row in enumerate(rows):
+        for position,item in enumerate(row['requirements']):
+            if (not isinstance(item,dict) or _REUSABLE_REQUIREMENT_REF not in item
+                    or _complete_reusable_requirement_literal(item)):continue
+            path=['reusable_answers',index,'requirements',position]
+            ref=item[_REUSABLE_REQUIREMENT_REF]
+            if (set(item)!={_REUSABLE_REQUIREMENT_REF} or not isinstance(ref,dict)
+                    or set(ref)!={'source_answer','requirement_index'}):
+                reject('原答案必要范围引用形状不合法。',path)
+            slot,offset=ref['source_answer'],ref['requirement_index']
+            if type(slot) is not str or slot not in positions or type(offset) is not int or offset<0:
+                reject('原答案必要范围引用必须使用本次槽和非负整数索引。',path)
+            owner=positions[slot]
+            if owner>=index:reject('原答案必要范围只能引用严格更早的原完整行。',path)
+            target=rows[owner]
+            try:same_source=encode(target['data_identities'])==encode(row['data_identities'])
+            except (ValueError,TypeError):reject('原答案必要范围的原来源身份不可核。',path)
+            if target['session_id']!=session or not same_source or offset>=len(target['requirements']):
+                reject('原答案必要范围引用超出本次同源完整对象。',path)
+            value=target['requirements'][offset]
+            if not _known_reusable_requirement(value) or _REUSABLE_REQUIREMENT_REF in value:
+                reject('原答案必要范围引用不能形成链、循环或未知对象。',path)
+            expanded[index]['requirements'][position]=deepcopy(value)
+    return {**view,'reusable_answers':expanded}

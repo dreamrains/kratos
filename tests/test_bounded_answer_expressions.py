@@ -12,8 +12,9 @@ import pytest
 from data_agent.agent.publication.answer_expressions import evaluate
 from data_agent.agent.publication.answer_references import (
     build_reference_catalog, compile_runs, public_reference_catalog, quantity_run_schema,
-    resolve_reference, selected_inline_claim_refs, validate_host_bindings, verify_literal,
+    selected_inline_claim_refs, validate_host_bindings, verify_literal,
 )
+from tests.support.publication_runtime import resolve_reference
 from data_agent.agent.publication.contracts import ContractError
 from data_agent.agent.publication.numeric_literals import literal_spec, literal_value_for_unit, numeric_atoms
 

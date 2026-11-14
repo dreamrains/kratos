@@ -588,10 +588,6 @@ class Renderer:
         return encode([proofs,scope,claim["unit"],target.get("metric"),target.get("parameters"),
                        {k:target.get(k) for k in ("curve_display","source_unit_proof","source_unit_proofs")}])
 
-    def bind_curve_products(self, claims):
-        # Historical internal caller; the compositor has one implementation.
-        self.bind_products(claims)
-
     def bind_products(self, claims):
         """Compose exact receipt/scope peers, including metadata-only views.
 

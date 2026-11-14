@@ -4,10 +4,10 @@ This service has no tool executor, planner, storage or Provider transport. The
 application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
-from .audit import review_parts, source_gap_products, AGGREGATE_KINDS, AUDIT_REQUEST_SCHEMA
+from .audit import review_parts, source_gap_products, AUDIT_REQUEST_SCHEMA
 from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, text_unit_spans
 from .deliveries import chart_publication_gap, formal_product_owners
-from .renderer import Renderer, STATUS_LABELS
+from .renderer import Renderer
 
 
 def supported_open_goals(requirements, goal_ids, purpose, *, pure_consultation=False):

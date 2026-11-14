@@ -370,20 +370,6 @@ def compact_reference_roles(context):
         context.update(after)
 
 
-def expand_answer_references(context):
-    """Decode only the actual public wire; no private host catalog is read."""
-    roles, result = context.get('reference_roles', []), {}
-    for slot, original in context.get('answer_references', {}).items():
-        row = deepcopy(original)
-        if 'role_ref' in row:
-            index = row.pop('role_ref')
-            if type(index) is not int or not 0 <= index < len(roles) or 'producer_role' in row:
-                _fail('context', '方法描述索引不属于当前完整请求。')
-            row['producer_role'] = deepcopy(roles[index])
-        result[slot] = row
-    return result
-
-
 def run_schema():
     from .illustrations import schema as example_schema
     from .program_arithmetic import schema as program_schema
@@ -450,14 +436,6 @@ def _lookup(catalog, ref):
     if not isinstance(ref, str) or ref not in catalog:
         _fail('foreign', '引用不在本次允许的宿主目录。')
     return catalog[ref]
-
-
-def resolve_reference(catalog, ref, kind=None):
-    """Resolve an explicit current handle without searching by value or label."""
-    row = _lookup(catalog, ref)
-    if kind is not None and row['kind'] != kind:
-        _fail('kind', '来源引用类型与当前用途不一致。')
-    return deepcopy(row)
 
 
 def _format(value, decimals, style):

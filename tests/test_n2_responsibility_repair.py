@@ -230,7 +230,8 @@ def test_public_request_context_shares_whole_original_without_losing_refs(engine
 
 
 def test_repeated_reference_roles_roundtrip_with_distinct_sources_values_and_units():
-    from data_agent.agent.publication.answer_references import compact_reference_roles, expand_answer_references
+    from data_agent.agent.publication.answer_references import compact_reference_roles
+    from tests.support.publication_runtime import expand_answer_references
     from data_agent.agent.publication.contracts import ContractError, encode
     role = {'kind': 'observed_value', 'producer': 'independent fixture producer',
             'method': 'A long method descriptor retains every parameter and boundary ' * 6}

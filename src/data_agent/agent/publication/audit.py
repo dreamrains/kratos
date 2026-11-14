@@ -47,13 +47,11 @@ class AuditSubmission:
 
 
 def decision_slots(request):
-    if '_review_decisions' in request:return request['_review_decisions']
     return {'part_'+str(i):p for i,p in enumerate(request['parts'])}
 
 
 def reference_slots(request):
     """A request-local dictionary; persisted proofs retain their exact identities."""
-    if '_review_references' in request:return request['_review_references']
     identities = list(dict.fromkeys(ref for p in request['parts']
         for ref in review_evidence_refs(request, p)))
     return {'e'+str(i):ref for i,ref in enumerate(identities)}

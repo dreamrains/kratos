@@ -408,6 +408,7 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
     import hashlib
     from data_agent.agent.publication import runtime
     from data_agent.agent.publication.contracts import ContractError, encode
+    from tests.support.publication_runtime import expand_reusable_answer_requirements
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     directory = Path(__file__).parent / 'fixtures' / 'requirements-third-repair-20261101'
     import gzip
@@ -430,7 +431,7 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
         patch.setattr(runtime,'answer_baselines',no_private_fallback)
         patch.setattr(runtime,'read_answer',no_private_fallback)
         compact = legacy['actual-reusable-55']
-        restored = runtime.expand_reusable_answer_requirements(compact,session_id=sid)
+        restored = expand_reusable_answer_requirements(compact,session_id=sid)
         assert encode(original)==original_encoded
         assert len(original['reusable_answers'])==10 and sum(len(b['requirements']) for b in original['reusable_answers'])==55
         assert hashlib.sha256(encode(original['reusable_answers']).encode()).hexdigest()==fixture['expected']['canonical_reusable_answers_sha256']
@@ -442,7 +443,7 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
             assert [encode(r) for r in before['requirements']]==[encode(r) for r in after['requirements']]
             assert {k:v for k,v in before.items() if k!='requirements'}=={k:v for k,v in after.items() if k!='requirements'}
         assert {k:v for k,v in compact.items() if k not in {'reusable_answers','model_view_instruction'}}=={k:v for k,v in original.items() if k not in {'reusable_answers','model_view_instruction'}}
-        assert encode(runtime.expand_reusable_answer_requirements(restored,session_id=sid))==encode(restored)
+        assert encode(expand_reusable_answer_requirements(restored,session_id=sid))==encode(restored)
         for i,j,reference in pointers(compact):
             owner=int(reference[tag]['source_answer'].removeprefix('answer_'))
             position=reference[tag]['requirement_index']
@@ -453,7 +454,7 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
         singleton=deepcopy(original)
         singleton['reusable_answers']=singleton['reusable_answers'][:1]
         singleton['answer_slots']={'answer_0':singleton['reusable_answers'][0]['answer_id']}
-        assert encode(runtime.expand_reusable_answer_requirements(singleton,session_id=sid))==encode(singleton)
+        assert encode(expand_reusable_answer_requirements(singleton,session_id=sid))==encode(singleton)
         # No schema is learned from this fixture: unknown complete literals stay
         # literal even when the unknown extra key has the reserved tag spelling.
         unknown=deepcopy(original)
@@ -461,7 +462,7 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
         literal[tag]={'source_answer':'answer_0','requirement_index':0}
         unknown['reusable_answers'][0]['requirements'][0]=deepcopy(literal)
         unknown['reusable_answers'][1]['requirements'][0]=deepcopy(literal)
-        assert encode(runtime.expand_reusable_answer_requirements(unknown,session_id=sid))==encode(unknown)
+        assert encode(expand_reusable_answer_requirements(unknown,session_id=sid))==encode(unknown)
 
         i,j,_=pointers(compact)[0]
         for fault in ('bool_index','float_index','negative_index','large_index','self','future','unknown_slot',
@@ -487,7 +488,7 @@ def test_actual_requirement_values_codec_and_public_cost_adapter_preserve_full_t
             elif fault=='duplicate_answer':changed['reusable_answers'][i]['answer_id']=changed['reusable_answers'][owner]['answer_id']
             else:changed['answer_slots'][pointer['source_answer']]='foreign_prior_request_answer'
             with pytest.raises(ContractError) as refused:
-                runtime.expand_reusable_answer_requirements(changed,session_id=sid)
+                expand_reusable_answer_requirements(changed,session_id=sid)
             assert refused.value.code=='stale_answer_baseline'
             assert refused.value.fault_scope=='turn' and refused.value.recoverability=='stop'
 
