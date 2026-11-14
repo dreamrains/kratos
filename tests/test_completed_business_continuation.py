@@ -309,7 +309,7 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
         with use_agent_context(cold.context):
             assert not cold.context.workspace._publication_dataset_exists('orders')
             snapshot = snapshot_for_turn(cold)
-            assert not cold._publication_read_sources and not cold._publication_source_catalog
+            assert not cold._publication_runtime.read_sources and not cold._publication_runtime.source_catalog
             return snapshot
 
     after = Context().run(cold_read)

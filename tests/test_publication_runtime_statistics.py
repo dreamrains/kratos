@@ -33,7 +33,7 @@ def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_miss
 
 def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_distinct_public_gaps(engine):
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.workbench_view import build_workbench_view
     loop,_=engine
@@ -166,7 +166,7 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.publication.runtime import snapshot_for_turn
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     loop,cfg=engine
     loop.context.workspace.add("orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry())

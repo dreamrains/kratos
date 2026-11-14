@@ -21,7 +21,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
     from pathlib import Path
     import pandas as pd
     import plotly.graph_objects as go
-    from data_agent.agent.publication.requirements import record_execution_targets
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.publication.service import PublicationService
@@ -463,7 +463,7 @@ def test_original_six_reuse_operations_pass_actual_request_registration(engine):
     from pathlib import Path
     from data_agent.agent.llm_intent import classify_intent_llm
     from tests.support.plan_inputs import declare_original_requirements
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     from data_agent.session.history import save_session,load_canonical_history
     archived=json.loads((Path(__file__).parent/"fixtures/p5-reuse-20261009.json").read_text(encoding="utf-8"))
     client=SimpleNamespace(manages_request_timeout=True,chat=lambda *a,**k:SimpleNamespace(text=archived["visible_json"]))

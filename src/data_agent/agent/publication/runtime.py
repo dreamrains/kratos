@@ -24,17 +24,20 @@ class _PublicationRead(NamedTuple):
     snapshot: HostSnapshot
     history: CanonicalHistorySnapshot
     gaps: list
-    prior_requests: list
-    answers: dict
+    review_context: dict
     messages: list
     plan_sha: str | None
     receipt_digests: dict
     rows: list
     read_sources: list
+    source_catalog: dict
+    read_paths: set
     turn_receipt_ids: tuple
     receipt_ids: tuple
     admissions: dict
     rewrite_products: dict | None
+    native_checks: dict
+    active_requirements: str
 
 
 @contextmanager
@@ -53,10 +56,12 @@ def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
 def current_request_uses_data(loop):
     from .turns import current_request_message
     latest = current_request_message(loop.session_id, loop.messages).get('request_id')
-    current=set(loop.context.turn_requirement_ids)
-    return any(r.get("lifecycle_status")=="active" and r.get("presentation_role") != "constraint" and ((r.get("uses_data",False) if r.get("request_root") else r["semantic_kind"]!="knowledge") or r.get("necessary_deliveries")) and (r["id"] in current or r.get("source_message_ref")==latest) for r in loop.context.analysis_state.answer_requirements)
-
-
+    current = set(loop.context.turn_requirement_ids)
+    return any(r.get('lifecycle_status') == 'active' and r.get('presentation_role') != 'constraint'
+               and (r['id'] in current or r.get('source_message_ref') == latest)
+               and ((r.get('uses_data') if r.get('request_root') else r['semantic_kind'] != 'knowledge')
+                    or r.get('necessary_deliveries'))
+               for r in loop.context.analysis_state.answer_requirements)
 
 
 def _chart_completion_binding(session_id, receipt, result, binding):
@@ -129,8 +134,10 @@ def _chart_completion_binding(session_id, receipt, result, binding):
 def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=None,
                      _read_attempt=0, _task_requirements=None, _with_rows=False):
     """Rebuild current products, or finish one task projection within the same read proof."""
-    claims,identities,gaps,artifacts,artifact_targets,effects=[],{},[],[],{},[]
-    measurements = {}
+    claims, gaps, artifacts, effects, artifact_targets = [], [], [], [], {}
+    measurements, native_checks = {}, {}
+    from .native import OPERATION_TOOLS, RESULT_FIELDS, operation_requested, resolve_operation_effect
+    from .products import _read_current_products, native_product_check
     for receipt in state.tool_receipts:
         if receipt.get('exploration_only'): continue
         # Business selection is execution provenance, not an extra public
@@ -139,11 +146,10 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=Non
         rid=receipt.get("id")
         if not rid or receipt_ids is not None and rid not in receipt_ids: continue
         try:
-            from .native import OPERATION_TOOLS,operation_requested,resolve_operation_effect
             if operation_requested(receipt.get("tool_name"),receipt.get("arguments",{})):
                 effect=resolve_operation_effect(session_id=session_id,receipt_id=rid)
                 if effect is not None:
-                    effects.append(effect);identities.update(effect["data_identities"])
+                    effects.append(effect)
                 if receipt["tool_name"] not in {"transform_data","top_n","synthesize_time_series","run_python"} or not receipt['arguments'].get('inputs',True):continue
             original = load_receipt_result(session_id=session_id, receipt_id=rid)
             _, _, result, binding = original
@@ -151,20 +157,16 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=Non
                 target = {"dataset": receipt.get("arguments", {}).get("name") or next(iter(binding["data_identities"])), "tool": receipt["tool_name"], "parameters": deepcopy(receipt.get("arguments", {})), "data_identities":deepcopy(binding["data_identities"]), "receipt_id":rid}
                 target.update(_chart_completion_binding(session_id, receipt, result, binding))
                 artifact_targets[result["artifact_path"]] = target
-                identities.update(binding["data_identities"])
             if receipt.get('tool_name') == 'create_chart':
                 continue  # Its artifact owner, not a scalar adapter, proves chart delivery.
-            from .products import _read_current_products
             resolved, missing = _read_current_products(receipt, original)
             measurements[rid] = resolved
+            if _with_rows and (resolved or missing):
+                native_checks[rid] = native_product_check(original, resolved, missing)
             claims.extend(resolved)
             gaps.extend(missing)
-            identities.update(binding["data_identities"])
-            for claim in resolved:
-                for proof in claim["basis_refs"]: identities.update(proof["data_identities"])
         except (ValueError,OSError,KeyError,TypeError,OverflowError) as exc:
-            from .native import RESULT_FIELDS
-            if receipt.get("tool_name") in set(RESULT_FIELDS) | OPERATION_TOOLS | {"describe_dataset","compare_periods","create_chart"}:
+            if receipt.get("tool_name") in RESULT_FIELDS.keys() | OPERATION_TOOLS | {"describe_dataset","compare_periods","create_chart"}:
                 gaps.append({"receipt_id":rid,"reason":str(exc),"code":getattr(exc,"code","receipt_unavailable")})
     for reference in state.hypothesis_sets if hypothesis_refs is None else hypothesis_refs:
         try:
@@ -172,9 +174,8 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=Non
             candidate=json.loads(path.read_text(encoding="utf-8"))
             resolved, missing = resolve_hypothesis_claims(session_id=session_id, hypothesis_set=candidate,
                 evidence_records=state.evidence_records, measurements=measurements)
-            claims.extend(resolved); gaps.extend(missing)
-            for claim in resolved:
-                for basis in claim["basis_refs"]: identities.update(basis["data_identities"])
+            claims.extend(resolved)
+            gaps.extend(missing)
         except (ValueError,OSError,KeyError,TypeError) as exc:
             gaps.append({"hypothesis_id":reference.get("id"),"reason":str(exc)})
     # Actual existing artifact manifest; no model-created path or synthetic chart.
@@ -230,8 +231,8 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=Non
         raise ContractError('source_trust_changed', '来源证明在只读快照构造期间持续变化，未交付复用结果。')
     if _task_requirements is not None:
         return task_projection
-    products = claims, artifacts, gaps, identities, effects
-    return (*products, rows) if _with_rows else products
+    products = claims, artifacts, gaps, _product_identities(claims, artifacts, effects), effects
+    return (*products, rows, native_checks) if _with_rows else products
 
 
 def _restrict_catalogue(rows, claims, artifacts, effects):
@@ -292,6 +293,14 @@ def _verify_answer_sources(loop, snapshot, *, filter_diagnostics=False):
            for req in snapshot['requirements'] for item in req.get('verified_limits', [])
            if item['kind'] in {'dataset_absence', 'dataset_presence'}):
         raise ContractError('publication_source_presence', '答复相关数据集的存在性已变化。')
+
+
+def _product_identities(claims, artifacts, effects):
+    identities = {name: identity for claim in claims for proof in claim['basis_refs']
+                  for name, identity in proof['data_identities'].items()}
+    for product in (*artifacts, *effects):
+        identities.update(product.get('target', product).get('data_identities', {}))
+    return identities
 
 
 def _product_maps(claims, artifacts=(), effects=()):
@@ -961,7 +970,8 @@ def _rewrite_candidates(messages, roots, request, registered, recent_requests):
     return referenced
 
 
-def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=False, verify_read_sources=()):
+def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=False,
+                      verify_read_sources=(), require_root=False):
     state=loop.context.analysis_state
     if _save:
         loop._auto_save()
@@ -971,13 +981,18 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
     effective_requirements = load_confirmed_scope_requirements(state, history, confirmation_records=confirmation_records)
     confirmations=current_confirmation_refs(loop, records=confirmation_records, current_request=True)
     current=set(loop.context.turn_requirement_ids)
-    from .turns import current_request_message
-    last_request = current_request_message(loop.session_id, history.messages).get('request_id')
-    lookups = source_lookups(loop, history, last_request)
-    current.update(r["id"] for r in state.answer_requirements if r.get("source_message_ref")==last_request or r.get("retired_by",{}).get("source_message_ref")==last_request or any(ref["source_message_ref"]==last_request for ref in r.get("continuation_refs",[])))
-    from .turns import current_request_root, prior_request_context
+    from .turns import current_request_message, current_request_root, prior_request_context
     from .requirements import request_business_owners
     root = current_request_root(state, history.messages)
+    if root is None and require_root:
+        raise ContractError('request_origin', '当前请求没有唯一规范原问，不能采用历史交付目录。')
+    last_request = (root['source_message_ref'] if root else
+                    current_request_message(loop.session_id, history.messages).get('request_id'))
+    lookups = source_lookups(loop, history, last_request)
+    current.update(r['id'] for r in state.answer_requirements
+                   if r.get('source_message_ref') == last_request
+                   or r.get('retired_by', {}).get('source_message_ref') == last_request
+                   or any(ref['source_message_ref'] == last_request for ref in r.get('continuation_refs', [])))
     owners = request_business_owners(state, root) if root else {}
     from types import SimpleNamespace
     scoped = SimpleNamespace(
@@ -1039,7 +1054,7 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
                   if ref.get('business_requirement_id') in owners
                   or not ref.get('business_requirement_id') and legacy_adoption]
     from .deliveries import catalogue, matches, product_admissions, project_deliveries
-    all_claims, all_artifacts, all_gaps, _, all_effects, collected_rows = collect_products(
+    all_claims, all_artifacts, all_gaps, _, all_effects, collected_rows, native_checks = collect_products(
         state, loop.session_id, receipt_ids=None if legacy_adoption else relevant,
         hypothesis_refs=hypotheses, _with_rows=True)
     if legacy_adoption:
@@ -1088,11 +1103,8 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
     artifacts=[a for a in all_artifacts if a.get("target",{}).get("receipt_id") in relevant]
     effects=[e for e in all_effects if e["receipt_id"] in relevant]
     gaps=[g for g in all_gaps if g.get("receipt_id") in relevant or g.get("hypothesis_id")]
-    identities={n:i for c in claims for p in c["basis_refs"] for n,i in p["data_identities"].items()}
-    for product in artifacts+effects:
-        identities.update(product.get("target",product).get("data_identities",{}))
-    # Data existence alone cannot turn pure knowledge into an analysis.
-    if not any(r.get("lifecycle_status")=="active" for r in scoped.answer_requirements): claims,identities,artifacts,effects=[],{},[],[]
+    if not any(r.get("lifecycle_status") == "active" for r in scoped.answer_requirements):
+        claims, artifacts, effects = [], [], []
     rows = _restrict_catalogue(collected_rows, claims, artifacts, effects)
     if subject_views:
         replacements = {row['id']: row for row in catalogue(subject_views, state=state)}
@@ -1209,9 +1221,6 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
             if kind == 'claim': claims = combined
             elif kind == 'artifact': artifacts = combined
             else: effects = combined
-        identities={n:i for c in claims for p in c['basis_refs'] for n,i in p['data_identities'].items()}
-        for product in artifacts+effects:
-            identities.update(product.get('target',product).get('data_identities',{}))
     current_use_views.sort(key=lambda u: (u['requirement_id'], u['delivery_id'], u['kind'], u['ref']))
     legacy_pending_plan = encode(state.analysis_plan or {})
     legacy_pending = _legacy_hypothesis_pending(loop, scoped.answer_requirements, gaps, history)
@@ -1330,16 +1339,12 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
         ref = row['answer_ref']
         if selection is None or ref != selection[0]:
             _baseline_product_views(loop, ref, canonical_products=canonical_products, read=read_relevant)
-    loop._publication_read_sources = read_sources
-    loop._publication_source_catalog = source_catalog
-    loop._publication_complete_read_paths = read_paths
     known_claims = {c['id']: c for c in claims}
     for cid, claim in source_products['claim'].items():
         if cid in known_claims and known_claims[cid] != claim:
             raise ContractError('answer_source_conflict', '当前与原答数量视图冲突。')
         if cid not in known_claims:
             claims.append(claim)
-        identities.update({n: i for p in claim['basis_refs'] for n, i in p['data_identities'].items()})
     for req in projected:
         if req.get('request_root') and req['source_turn'] == last_request and source_products['claim']:
             req['context_claim_ids'] = list(dict.fromkeys(req.get('context_claim_ids', req['claim_ids'])
@@ -1352,17 +1357,22 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
         rows = catalogue(claims, artifacts, effects, state=state, reuse=rows, unchanged=unchanged)
     snapshot=HostSnapshot.freeze(session_id=loop.session_id,turn_id=getattr(loop,"_publication_turn_id","turn"),
         history_revision=history.revision,requirement_revision=state.requirement_revision,mode=mode,
-        requirements=projected,claims=claims,artifacts=artifacts,effects=effects,data_identities=identities,
+        requirements=projected, claims=claims, artifacts=artifacts, effects=effects,
+        data_identities=_product_identities(claims, artifacts, effects),
         plan_id=(state.analysis_plan or {}).get("id", ""),uses_result_context=mode=="result_followup",confirmation_refs=confirmations,
         current_use_views=current_use_views, current_use_requirements=scoped.answer_requirements,
         hypotheses=hypothesis_parts)
     receipt_ids = _snapshot_receipt_ids({'claims': claims, 'artifacts': artifacts, 'effects': effects})
+    receipt_ids.update(g['receipt_id'] for g in gaps if g.get('receipt_id') in native_checks)
     receipt_digests = {r['id']: digest(encode(r)) for r in state.tool_receipts if r.get('id') in receipt_ids}
+    native_checks = {rid: native_checks[rid] for rid in receipt_ids if rid in native_checks}
     loop._publication_runtime = _PublicationRead(
-        delivery_projection, snapshot, history, gaps, prior_requests, answers, prior_messages,
-        (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources,
+        delivery_projection, snapshot, history, gaps,
+        _review_context(root, offered, prior_requests, answers, prior_messages, read_sources), prior_messages,
+        (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources, source_catalog, read_paths,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
-        product_admissions(projected, available), selected_products)
+        product_admissions(projected, available), selected_products, native_checks,
+        encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']))
     return (snapshot, list(baselines.values())) if with_baselines else snapshot
 
 
@@ -1464,7 +1474,8 @@ def expand_reusable_answer_requirements(view, *, session_id=None):
 
 
 def publication_prompt(loop, *, base_prompt=""):
-    snapshot, baselines = snapshot_for_turn(loop, with_baselines=True, offer_rewrites=True)
+    snapshot, baselines = snapshot_for_turn(loop, with_baselines=True, offer_rewrites=True,
+                                            require_root=loop.context.turn_state is not None)
     instruction = """<accepted_answer_contract>
 选择实际提供的业务工具并给出其真实参数；宿主在执行前登记正式步骤，返回真实结果、来源与限制。工具发现不授予执行权限。
 来源未通过明确原文绑定时，如需在本轮附件上拟合，先给出所选附件的 start_analysis 和同批实际 curve_fitting 参数，让本轮一次独立许可逐项核定。
@@ -1494,14 +1505,14 @@ def publication_prompt(loop, *, base_prompt=""):
         system = base_prompt + "\n\n" + instruction + encode(value)
         return policy.estimate([{"role":"system","content":system}] + messages, tools)["tokens"]
     from .continuation_view import answer_summary, deferred_completed_refs
-    read_paths = getattr(loop, '_publication_complete_read_paths', ())
+    read = loop._publication_runtime
     deferred = deferred_completed_refs(host, loop.context.analysis_state, source['request_id'],
-        [b for b in baselines if 'published_products' in b], read_paths=read_paths)
+        [b for b in baselines if 'published_products' in b], read_paths=read.read_paths)
     context = model_publication_context(snapshot, loop.context.analysis_state, request_id=source['request_id'],
                                         soft_budget=cfg.publication_soft_tokens,
-                                        projection=loop._publication_runtime.projection, rows=loop._publication_runtime.rows,
+                                        projection=read.projection, rows=read.rows,
                                         completed_detail=deferred,
-                                        source_claim_ids={row['claim_id'] for row in getattr(loop, '_publication_source_catalog', {}).values()
+                                        source_claim_ids={row['claim_id'] for row in read.source_catalog.values()
                                                           if row.get('claim_id')})
     context.pop("snapshot_digest")
     context['reusable_answers'] = [answer_summary(b) for b in baselines]
@@ -1568,7 +1579,7 @@ def publication_prompt(loop, *, base_prompt=""):
         'expected_sha256':baseline_views[b['answer_id']]['answer_ref']['sha256'].removeprefix('sha256:'),
         'source_view': {'view': 'accepted_answer', 'source_answer': 'answer_'+str(i), 'scopes': ['turn', 'session']}}
         for i,b in enumerate(baselines)}
-    context['read_answer_sources'] = deepcopy(getattr(loop, '_publication_read_sources', []))
+    context['read_answer_sources'] = deepcopy(read.read_sources)
     context['product_slots'] = {}
     from .products import complete_product_groups
     complete_groups = complete_product_groups(available['claim'].values())
@@ -1610,7 +1621,7 @@ def publication_prompt(loop, *, base_prompt=""):
         rule_context=getattr(loop, '_effective_rule_context', {}))
     # Source-specific operands are restricted to saved rendered products/paths;
     # a supporting claim does not expose every unrendered leaf in its receipt.
-    source_catalog = getattr(loop, '_publication_source_catalog', {})
+    source_catalog = read.source_catalog
     source_ids = {r['claim_id'] for r in source_catalog.values() if r.get('claim_id')}
     reference_catalog = {ref: row for ref, row in reference_catalog.items()
                          if row.get('claim_id') not in source_ids or ref in source_catalog}
@@ -1700,7 +1711,7 @@ def publication_prompt(loop, *, base_prompt=""):
     loop._publication_model_view_issue=context.get('model_view_issue')
     loop._publication_request_view = context
     loop._publication_terminal_products = {**available, 'baseline_views': baseline_views,
-        'read_sources': deepcopy(getattr(loop, '_publication_read_sources', [])),
+        'read_sources': deepcopy(read.read_sources),
         'terminal_references': {slot: {'ref': ref, 'operand': reference_catalog[ref]}
                                 for slot, ref in operand_slots.items()
                                 if slot in context['answer_references']}}
@@ -2000,21 +2011,16 @@ def publish(loop,raw):
         return _publish(loop, raw)
 
 
-def _review_context(loop, history, prior, answers, prior_messages):
+def _review_context(root, registered, prior, answers, prior_messages, read_sources):
     """Use original request context and only exact accepted historical material."""
-    from .turns import current_request_root
-
-    state = loop.context.analysis_state
-    root = current_request_root(state, history.messages)
     if not root:
         return {}
     request_ids = {row['request_id'] for row in prior}
-    explicit = {row['answer_id'] for row in getattr(loop, '_publication_read_sources', ())}
+    explicit = {row['answer_id'] for row in read_sources}
     if root.get('source_answer_id'):
         explicit.add(root['source_answer_id'])
     historical = []
     remaining = 12_000
-    registered = {ref['answer_id']: ref for ref in state.accepted_answers}
     for source, message in reversed(prior_messages):
         ref = message.get('answer_ref')
         if not ref or registered.get(ref['answer_id']) != ref or (
@@ -2068,7 +2074,7 @@ def _publish(loop,raw):
         read = loop._publication_runtime
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             rule_context=getattr(loop,"_publication_rule_context",{}),
-            prior_context=_review_context(loop, read.history, read.prior_requests, read.answers, read.messages),
+            prior_context=read.review_context,
             calculation_readbacks=repeated_calculation_readback(loop.messages))
         loop._publication_service=cache
     with _publication_phase(loop, 'service_publish', inclusive=True):
@@ -2085,11 +2091,14 @@ def recheck_publication(loop, read, history, *, expanded=None):
     host = read.snapshot.as_dict()
     state = loop.context.analysis_state
     if (tuple(r['id'] for r in state.tool_receipts) != read.receipt_ids
-            or tuple(loop.context.turn_receipt_ids) != read.turn_receipt_ids):
+            or tuple(loop.context.turn_receipt_ids) != read.turn_receipt_ids
+            or any(g.get('receipt_id') and g['receipt_id'] not in read.native_checks for g in read.gaps)):
         return None
     plan = state.analysis_plan or {}
     if (host['turn_id'] != loop._publication_turn_id or state.requirement_revision != host['requirement_revision']
             or plan.get('id', '') != host['plan_id'] or plan.get('plan_sha256') != read.plan_sha
+            or read.active_requirements != encode([req for req in state.answer_requirements
+                                                   if req.get('lifecycle_status') == 'active'])
             or current_confirmation_refs(loop, current_request=True) != host['confirmation_refs']):
         raise ContractError('publication_origin', '原需求、计划或确认已变化。')
     from data_agent.session.history import request_message_owners
@@ -2098,8 +2107,8 @@ def recheck_publication(loop, read, history, *, expanded=None):
         expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
     messages = list(request_message_owners(expanded))
     _verify_publication_origins(loop, host, messages, read.read_sources)
-    if _verify_publication_products(loop, host, read, require_seals=True):
-        return read.snapshot
+    _verify_publication_products(loop, host, read, verify_native=True)
+    return read.snapshot
 
 
 def retain_repair_draft(loop, code):
@@ -2142,7 +2151,7 @@ def retain_repair_draft(loop, code):
             fresh = issued.with_history_revision(history.revision)
             loop._publication_runtime = read._replace(snapshot=fresh, history=history)
     if fresh is None:
-        fresh = snapshot_for_turn(loop)
+        fresh = snapshot_for_turn(loop, require_root=True)
         if saved and saved.snapshot.with_history_revision(fresh.as_dict()['history_revision']) != fresh:
             raise ContractError('stale_terminal_repair', '预算阻断后产品或提交围栏已变化。')
     if saved:
@@ -2281,7 +2290,7 @@ def retain_verified_results(loop, reason, *, frame=None):
     try:
         if frame is not None:
             frame.validate(loop)
-        snapshot = snapshot_for_turn(loop)
+        snapshot = snapshot_for_turn(loop, require_root=True)
         if frame is not None:
             pinned = strict_loads(frame.products_json)
             for kind, key in [('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects')]:
@@ -2337,12 +2346,42 @@ def _verify_publication_origins(loop, host, messages, read_sources):
                          kind=source['type'], description=source['description'], expected_sha256=source['sha256'])
 
 
-def _verify_publication_products(loop, host, read, *, require_seals=False):
-    from data_agent.agent.artifact_refs import begin_collect_read_proof
+def verify_publication_artifacts(session_id, artifacts):
     from data_agent.session.history import list_artifacts
+
+    manifest = {}
+    for row in list_artifacts(session_id) if artifacts else ():
+        if row.get('source') != 'publication':
+            manifest.setdefault(row['id'], []).append(row)
+    for artifact in artifacts:
+        records = manifest.get(artifact['id'], ())
+        if len(records) != 1 or _registered_artifact(session_id, records[0]) != {
+                k: v for k, v in artifact.items() if k != 'target'}:
+            raise ContractError('publication_artifact', '原产物登记已变化。')
+        if target := artifact.get('target'):
+            _, receipt, result, binding = load_receipt_result(session_id=session_id, receipt_id=target['receipt_id'])
+            if (receipt['tool_name'] != target['tool'] or receipt.get('arguments', {}) != target['parameters']
+                    or binding['data_identities'] != target['data_identities']
+                    or result.get('artifact_path') != records[0]['path']
+                    or any(target.get(k) != v for k, v in _chart_completion_binding(session_id, receipt, result, binding).items())):
+                raise ContractError('publication_artifact', '原产物的工具、参数、范围或路径已变化。')
+
+
+def verify_publication_source_trust(state, rows):
+    from data_agent.agent.artifact_refs import begin_collect_read_proof
+
+    proof = begin_collect_read_proof(state, state.session_id)
+    try:
+        if next(_product_trust_gaps(state, rows, read_proof=proof), None) or not proof.finish():
+            raise ContractError('source_trust_changed', '当前来源证明无法复核。')
+    finally:
+        proof.close()
+
+
+def _verify_publication_products(loop, host, read, *, verify_native=False):
     from .facts import load_filter_historical_basis
     from .native import resolve_operation_effect
-    from .products import verify_product_seal
+    from .products import verify_native_product_check, verify_product_seal
 
     state = loop.context.analysis_state
     current = [r for r in state.tool_receipts if r.get('id') in read.receipt_digests]
@@ -2350,22 +2389,18 @@ def _verify_publication_products(loop, host, read, *, require_seals=False):
             or {r['id']: digest(encode(r)) for r in current} != read.receipt_digests):
         raise ContractError('publication_receipt', '终局生成后原回执的参数、来源或归属已变化。')
     sealed = {r['id'] for r in current if r.get('product_ref') and verify_product_seal(loop.context, r)}
-    if require_seals and any(proof['receipt_id'] not in sealed
-            for claim in host['claims'] for proof in claim['basis_refs']
-            if proof['receipt_id'] != claim.get('target', {}).get('source_scope', {}).get('producer_receipt_id')):
-        return False
     _verify_answer_sources(loop, host)
     claims = host['claims']
     historical = _filter_historical_producer_receipts(claims, _snapshot_use_views(host))
-    bindings, tools = {}, {}
+    originals = {}
     for claim in claims:
         for proof in claim['basis_refs']:
             rid = proof['receipt_id']
-            if rid not in bindings:
-                _, receipt, _, bindings[rid] = (load_filter_historical_basis(historical[rid], rid) if rid in historical
-                                                else load_receipt_result(session_id=loop.session_id, receipt_id=rid))
-                tools[rid] = receipt['tool_name']
-            if tools[rid] != proof['tool_name'] or any(bindings[rid].get(key) != proof.get(key) for key in (
+            if rid not in originals:
+                originals[rid] = (load_filter_historical_basis(historical[rid], rid) if rid in historical
+                                  else load_receipt_result(session_id=loop.session_id, receipt_id=rid))
+            _, receipt, _, binding = originals[rid]
+            if receipt['tool_name'] != proof['tool_name'] or any(binding.get(key) != proof.get(key) for key in (
                     'result_sha256', 'data_identities', 'catalog_binding', 'file_binding', 'skills_binding', 'mcp_binding')):
                 raise ContractError('publication_receipt', '终局生成后原结果已变化。')
         if source := claim.get('derivation', {}).get('source_artifact'):
@@ -2377,30 +2412,13 @@ def _verify_publication_products(loop, host, read, *, require_seals=False):
     for effect in host.get('effects', []):
         if resolve_operation_effect(session_id=loop.session_id, receipt_id=effect['receipt_id']) != effect:
             raise ContractError('publication_effect', '终局生成后操作对象、参数或权限已变化。')
-    manifest = {}
-    if host['artifacts']:
-        for row in list_artifacts(loop.session_id):
-            if row.get('source') != 'publication':
-                manifest.setdefault(row['id'], []).append(row)
-    for artifact in host['artifacts']:
-        frozen = {k: v for k, v in artifact.items() if k != 'target'}
-        records = manifest.get(artifact['id'], ())
-        if len(records) != 1 or _registered_artifact(loop.session_id, records[0]) != frozen:
-            raise ContractError('publication_artifact', '终局生成后原产物登记已变化。')
-        if target := artifact.get('target'):
-            _, receipt, result, binding = load_receipt_result(session_id=loop.session_id, receipt_id=target['receipt_id'])
-            if (receipt['tool_name'] != target['tool'] or receipt.get('arguments', {}) != target['parameters']
-                    or binding['data_identities'] != target['data_identities']
-                    or result.get('artifact_path') != records[0]['path']
-                    or any(target.get(k) != v for k, v in _chart_completion_binding(loop.session_id, receipt, result, binding).items())):
-                raise ContractError('publication_artifact', '终局生成后原产物的工具、参数、范围或路径已变化。')
-    proof = begin_collect_read_proof(state, loop.session_id)
-    try:
-        if next(_product_trust_gaps(state, read.rows, read_proof=proof), None) or not proof.finish():
-            raise ContractError('source_trust_changed', '终局生成后当前来源证明无法复核。')
-    finally:
-        proof.close()
-    return True
+    verify_publication_artifacts(loop.session_id, host['artifacts'])
+    for rid, expected in read.native_checks.items():
+        if rid in sealed or rid in historical or (not verify_native and not isinstance(expected, tuple)):
+            continue
+        original = originals.get(rid) or load_receipt_result(session_id=loop.session_id, receipt_id=rid)
+        verify_native_product_check(original, expected)
+    verify_publication_source_trust(state, read.rows)
 
 
 def _commit(loop,assistant_msg,final_text):
@@ -2428,11 +2446,15 @@ def _commit(loop,assistant_msg,final_text):
             raise ContractError('publication_plan', '终局生成后原计划身份已变化。')
         if current_confirmation_refs(loop, current_request=True) != host['confirmation_refs']:
             raise ContractError('publication_confirmation', '终局生成后确认身份已变化。')
+        if read.active_requirements != encode([req for req in loop.context.analysis_state.answer_requirements
+                                               if req.get('lifecycle_status') == 'active']):
+            raise ContractError('publication_revision', '终局生成后原需求内容已变化。')
         _verify_publication_origins(loop, host, read.messages, read.read_sources)
         try:
             _verify_publication_products(loop, host, read)
         except (ValueError, OSError, KeyError, TypeError):
-            fresh = snapshot_for_turn(loop, _save=False)
+            fresh = snapshot_for_turn(loop, _save=False, require_root=any(
+                req.get('request_root') for req in host['requirements']))
             answer = _retain_unchanged_deliveries(loop, snapshot, fresh, answer)
             snapshot, host = fresh, fresh.as_dict()
             read = loop._publication_runtime
@@ -2475,105 +2497,93 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
     if read_answer(loop.session_id,source["answer_ref"])!=answer:raise ContractError("operation_reply","Saved answer changed before export.")
     _revalidate_filter_scopes(answer['source_snapshot']['claims'], _snapshot_use_views(answer['source_snapshot']),
                               loop=loop, snapshot=answer['source_snapshot'])
-    state=loop.context.analysis_state;plan=state.analysis_plan or {}
+    state = loop.context.analysis_state
     current={r["id"] for r in answer["source_snapshot"]["requirements"] if not r["withdrawn"]}
-    from .turns import current_request_message
-    request_id = current_request_message(loop.session_id, loop.messages).get('request_id')
-    for req in state.answer_requirements:
-        if req["id"] not in current or req.get("lifecycle_status")!="active":continue
-        pending={d['id']:(d,None) for d in req.get('necessary_deliveries',[])}
-        # Native deferred calls are execution proposals of this exact original
-        # request. They schedule an actual effect after persistence, without
-        # manufacturing a new necessary delivery or accepting a producer flag
-        # as proof that an export already happened.
-        from .facts import load_receipt_result
-        for registered in list(state.tool_receipts):
-            if (registered.get('tool_name')!='export_conversation'
-                    or req.get('source_message_ref')!=request_id
-                    or registered.get('request_requirement_id')!=req['id']
-                    or registered.get('arguments',{}).get('reply_target')!='current_answer'):
-                continue
+    from .turns import current_request_root
+    req = current_request_root(state, loop.messages)
+    if req is None or req['id'] not in current:
+        return
+    pending = {}
+    # Native deferred calls are execution proposals of this exact original
+    # request. They schedule an actual effect after persistence, without
+    # manufacturing a new necessary delivery or accepting a producer flag
+    # as proof that an export already happened.
+    for registered in list(state.tool_receipts):
+        if (registered.get('tool_name')!='export_conversation'
+                or registered.get('request_requirement_id')!=req['id']
+                or registered.get('arguments',{}).get('reply_target')!='current_answer'):
+            continue
+        try:
+            _,receipt,result,_=load_receipt_result(session_id=loop.session_id,receipt_id=registered['id'],operation=True)
+        except (ValueError,OSError,KeyError,TypeError):
+            loop._post_commit_export_failed=True
+            loop._post_commit_export_notice='报告导出失败；原分析答案已保存，延后导出请求原件不可核。'
+            continue
+        if result.get('status')!='deferred' or result.get('reply_target')!='current_answer':continue
+        spec=operation_spec('export_conversation',receipt['arguments'])
+        for d in receipt.get('execution_deliveries',[]):
+            if (d.get('kind')=='operation' and d.get('scope',{}).get('operation')==spec
+                    and d['id'] in receipt.get('required_delivery_ids',[])
+                    and d.get('requirement_id')==req['id']):
+                pending[d['id']] = d, receipt, spec['arguments']
+    for delivery, accepted, args in pending.values():
+        prior=[r for r in state.tool_receipts if r.get("tool_name")=="export_conversation" and delivery["id"] in r.get("required_delivery_ids",[])]
+        done=False
+        for receipt in prior:
             try:
-                _,receipt,result,_=load_receipt_result(session_id=loop.session_id,receipt_id=registered['id'],operation=True)
-            except (ValueError,OSError,KeyError,TypeError):
-                loop._post_commit_export_failed=True
-                loop._post_commit_export_notice='报告导出失败；原分析答案已保存，延后导出请求原件不可核。'
-                continue
-            if result.get('status')!='deferred' or result.get('reply_target')!='current_answer':continue
-            spec=operation_spec('export_conversation',receipt['arguments'])
-            for d in receipt.get('execution_deliveries',[]):
-                if (d.get('kind')=='operation' and d.get('scope',{}).get('operation')==spec
-                        and d['id'] in receipt.get('required_delivery_ids',[])
-                        and d.get('requirement_id')==req['id']):
-                    pending[d['id']]=(d,receipt)
-        for delivery,accepted in pending.values():
-            op=delivery.get("scope",{}).get("operation",{})
-            if delivery["kind"]!="operation" or op.get("action")!="export_conversation" or op.get("arguments",{}).get("reply_target")!="current_answer":continue
-            steps=[step for step in plan.get("method_plan",[]) if req["id"] in step.get("requirement_ids",[]) and any(d.get("id")==delivery["id"] for d in step.get("required_deliveries",[]))]
-            if accepted is None and len(steps)!=1:continue
-            args=operation_spec("export_conversation",op["arguments"])["arguments"]
-            prior=[r for r in state.tool_receipts if r.get("tool_name")=="export_conversation" and delivery["id"] in r.get("required_delivery_ids",[])]
-            done=False
-            for receipt in prior:
-                try:
-                    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=receipt["id"])
-                    if effect and effect.get("details",{}).get("source_reply")==source:done=True;break
-                except (ValueError,OSError,KeyError,TypeError):pass
-            if done:continue
-            failure=req.get("source_binding",{}).get("operation_failures",{}).get(delivery["id"],{})
-            if failure.get("source_reply")==source:
-                loop._post_commit_export_failed=True
-                loop._post_commit_export_notice=failure["reason"]
-                continue
-            before_receipts=deepcopy(state.tool_receipts)
-            before_requirements=deepcopy(state.answer_requirements)
-            before_turn_receipts=list(loop.context.turn_receipt_ids)
-            binding=loop._capture_tool_execution_binding("export_conversation",args)
-            # Both branches below overwrite plan/step identity. This rare path
-            # keeps the original reader fallback, never a captured active hint.
-            binding.pop("plan_artifact_locator", None)
-            if accepted is not None:
-                for key in ('plan_id','plan_sha256','step_id','task_id','task_plan_id','execution_deliveries','method','method_parameters','input_data_identities'):
-                    if key in accepted:binding[key]=deepcopy(accepted[key])
-            else:
-                binding.update(plan_id=plan["id"],plan_sha256=plan["plan_sha256"],step_id=steps[0]["step_id"])
-            binding.update(request_requirement_id=req['id'],requirement_ids=[req["id"]],required_delivery_ids=[delivery["id"]])
-            binding["operation_binding"]["source_reply"]=deepcopy(source)
-            turn_state=getattr(loop.context,"turn_state",None)
-            try:
-                _require_permission(loop, "export_conversation", args)
-                if turn_state is not None:
-                    turn_state.ensure_can_call("export_conversation",args,source_version=source["answer_ref"]["sha256"])
-                    turn_state.record_tool_call("export_conversation",args,source_version=source["answer_ref"]["sha256"])
-                with rollback_atomic_writes():
-                    result=export_assistant_reply(loop.session_id,format=args["format"],reply_id=source["reply_id"],title=args["title"],include_charts=args["include_charts"],_in_transaction=True)
-                    if result.get("error"):raise ValueError(result["error"])
-                    result.update(parameters=args,source_reply=deepcopy(source))
-                    result["outputs"]=_conversation_outputs(loop.session_id,result)
-                    if read_answer(loop.session_id,source["answer_ref"])!=answer:raise ValueError("Original accepted answer changed during export")
-                    rid=loop._record_turn_tool_result("export_conversation",encode(result),args,"post_commit_"+delivery["id"],result,execution_binding=binding)
-                    if not rid:raise ValueError("Original export receipt could not be saved")
-                    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
-                    notice=effect_text(effect);state.save()
-                    if turn_state is not None:turn_state.record_tool_success()
-            except Exception as exc:
-                state.tool_receipts=before_receipts
-                state.answer_requirements=before_requirements
-                loop.context.turn_receipt_ids=before_turn_receipts
-                result={"error":"Current accepted report export failed: "+str(exc),"error_type":"conversation_export_failed","source_reply":source}
-                loop._record_turn_tool_result("export_conversation",encode(result),args,"post_commit_failed_"+delivery["id"],result,execution_binding=binding)
-                notice="报告导出失败；原分析答案已保存。"
-                failed_req=next(r for r in state.answer_requirements if r["id"]==req["id"])
-                failed_req.setdefault("source_binding",{}).setdefault("operation_failures",{}).setdefault(delivery["id"],{"code":"conversation_export_failed","reason":notice}).update(source_reply=deepcopy(source),details=deepcopy(result))
-                state.save()
-                loop._post_commit_export_failed=True
-                if turn_state is not None:turn_state.record_tool_error("export_conversation",args,result["error"])
-            loop._post_commit_export_events.append({"type":"tool_call","name":"export_conversation","tool_call_id":"post_commit_"+delivery["id"],"arguments":args,"round":0})
-            loop._post_commit_export_notice="；".join(filter(None,[getattr(loop,"_post_commit_export_notice",""),notice]))
-            from data_agent.tools.registry import ToolResult
-            web=ToolResult.from_str(encode(result)).to_web()
-            web['summary']=notice
-            loop._post_commit_export_events.append({"type":"tool_result","name":"export_conversation","tool_call_id":"post_commit_"+delivery["id"],"web":web,"duration_ms":0})
+                effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=receipt["id"])
+                if effect and effect.get("details",{}).get("source_reply")==source:done=True;break
+            except (ValueError,OSError,KeyError,TypeError):pass
+        if done:continue
+        failure=req.get("source_binding",{}).get("operation_failures",{}).get(delivery["id"],{})
+        if failure.get("source_reply")==source:
+            loop._post_commit_export_failed=True
+            loop._post_commit_export_notice=failure["reason"]
+            continue
+        before_receipts=deepcopy(state.tool_receipts)
+        before_requirements=deepcopy(state.answer_requirements)
+        before_turn_receipts=list(loop.context.turn_receipt_ids)
+        binding=loop._capture_tool_execution_binding("export_conversation",args)
+        binding.pop("plan_artifact_locator", None)
+        for key in ('plan_id','plan_sha256','step_id','task_id','task_plan_id','execution_deliveries','method','method_parameters','input_data_identities'):
+            if key in accepted:binding[key]=deepcopy(accepted[key])
+        binding.update(request_requirement_id=req['id'],requirement_ids=[req["id"]],required_delivery_ids=[delivery["id"]])
+        binding["operation_binding"]["source_reply"]=deepcopy(source)
+        turn_state=getattr(loop.context,"turn_state",None)
+        try:
+            _require_permission(loop, "export_conversation", args)
+            if turn_state is not None:
+                turn_state.ensure_can_call("export_conversation",args,source_version=source["answer_ref"]["sha256"])
+                turn_state.record_tool_call("export_conversation",args,source_version=source["answer_ref"]["sha256"])
+            with rollback_atomic_writes():
+                result=export_assistant_reply(loop.session_id,format=args["format"],reply_id=source["reply_id"],title=args["title"],include_charts=args["include_charts"],_in_transaction=True)
+                if result.get("error"):raise ValueError(result["error"])
+                result.update(parameters=args,source_reply=deepcopy(source))
+                result["outputs"]=_conversation_outputs(loop.session_id,result)
+                if read_answer(loop.session_id,source["answer_ref"])!=answer:raise ValueError("Original accepted answer changed during export")
+                rid=loop._record_turn_tool_result("export_conversation",encode(result),args,"post_commit_"+delivery["id"],result,execution_binding=binding)
+                if not rid:raise ValueError("Original export receipt could not be saved")
+                effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+                notice=effect_text(effect);state.save()
+                if turn_state is not None:turn_state.record_tool_success()
+        except Exception as exc:
+            state.tool_receipts=before_receipts
+            state.answer_requirements=before_requirements
+            loop.context.turn_receipt_ids=before_turn_receipts
+            result={"error":"Current accepted report export failed: "+str(exc),"error_type":"conversation_export_failed","source_reply":source}
+            loop._record_turn_tool_result("export_conversation",encode(result),args,"post_commit_failed_"+delivery["id"],result,execution_binding=binding)
+            notice="报告导出失败；原分析答案已保存。"
+            failed_req=next(r for r in state.answer_requirements if r["id"]==req["id"])
+            failed_req.setdefault("source_binding",{}).setdefault("operation_failures",{}).setdefault(delivery["id"],{"code":"conversation_export_failed","reason":notice}).update(source_reply=deepcopy(source),details=deepcopy(result))
+            state.save()
+            loop._post_commit_export_failed=True
+            if turn_state is not None:turn_state.record_tool_error("export_conversation",args,result["error"])
+        loop._post_commit_export_events.append({"type":"tool_call","name":"export_conversation","tool_call_id":"post_commit_"+delivery["id"],"arguments":args,"round":0})
+        loop._post_commit_export_notice="；".join(filter(None,[getattr(loop,"_post_commit_export_notice",""),notice]))
+        from data_agent.tools.registry import ToolResult
+        web=ToolResult.from_str(encode(result)).to_web()
+        web['summary']=notice
+        loop._post_commit_export_events.append({"type":"tool_result","name":"export_conversation","tool_call_id":"post_commit_"+delivery["id"],"web":web,"duration_ms":0})
 
 
 class ReadOnlySessionError(ValueError):

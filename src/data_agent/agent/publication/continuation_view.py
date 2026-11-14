@@ -129,7 +129,7 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
     if not receipts and not whole_comparison:
         return
     from .runtime import snapshot_for_turn
-    snapshot = snapshot_for_turn(loop)
+    snapshot = snapshot_for_turn(loop, require_root=True)
     host = snapshot.as_dict()
     current = {claim['id'] for claim in host['claims']
                if not claim.get('target', {}).get('completion_gap')

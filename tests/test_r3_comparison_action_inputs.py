@@ -64,7 +64,7 @@ def scenario(engine, *, fault=None, fragments=False):
         "metric_formulas":{"cost_per_order":{"operator":"ratio_of_sums","numerator":"campaign_cost","denominator":"orders"}}})
     if fragments:
         from data_agent.session.history import load_canonical_history
-        from data_agent.agent.publication.requirements import update_requirements
+        from tests.support.publication_runtime import update_requirements
         spans = ["只有下一同口径七日窗口净贡献不低于基准期", "成本每单不高于本期", "否则暂停预算并复核"]
         update_requirements(loop.context.analysis_state, load_canonical_history(loop.session_id),
             loop.messages[-1]["request_id"],

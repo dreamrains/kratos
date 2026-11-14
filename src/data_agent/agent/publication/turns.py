@@ -1097,7 +1097,7 @@ def _stage_rewrite(loop, frame, arguments):
     """Qualify the exact source and stage its relationship for terminal admission."""
     from data_agent.agent.execution_authorization import require_resolved_reference
     from data_agent.session.history import load_canonical_history
-    from .requirements import update_requirements
+    from .requirements import register_rewrite_style
     from copy import copy
     with loop._tool_lock:
         frame.validate(loop)
@@ -1127,16 +1127,10 @@ def _stage_rewrite(loop, frame, arguments):
             source_data_identities=deepcopy(baseline['data_identities']),
             context_sources=[{'requirement_id':r['id'], **{k:deepcopy(r.get(k,{})) for k in
                 ('source_message_ref','business_scope','source_data_identities')}} for r in roots])
-        ids = update_requirements(staged, load_canonical_history(loop.session_id), frame.request_id,
-            [{'op':'add','start':0,'end':len(root['original_text']),'kind':'presentation',
-              'presentation_role':'style','presentation_style':arguments['audience'],
-              'presentation_scope':arguments['scope'],'source_answer_id':baseline['answer_id']}],
-            expected_revision=state.requirement_revision)
-        style = next(r for r in staged.answer_requirements if r['id'] in ids)
-        style['context_sources'] = deepcopy(root['context_sources'])
-        new_ids = list(dict.fromkeys([root['id']] + [r['id'] for r in roots] + ids))
-        if (encode(staged.answer_requirements) != encode(state.answer_requirements)
-                and staged.requirement_revision == state.requirement_revision):
+        style_id = register_rewrite_style(staged, load_canonical_history(loop.session_id), root,
+                                          arguments['audience'], arguments['scope'])
+        new_ids = list(dict.fromkeys([root['id'], *(r['id'] for r in roots), style_id]))
+        if staged.answer_requirements != state.answer_requirements:
             staged.requirement_revision += 1
         frame.validate(loop)
         state.answer_requirements = staged.answer_requirements
@@ -1380,7 +1374,8 @@ def _prepare_terminal_draft(loop, response):
             # The fresh failure path keeps the original per-product diagnostics.
             pass
     if fresh_snapshot is None:
-        fresh_snapshot = snapshot_for_turn(loop, _save=not introduced, verify_read_sources=source_views)
+        fresh_snapshot = snapshot_for_turn(loop, _save=not introduced,
+                                          verify_read_sources=source_views, require_root=True)
     if introduced:
         rewrite_products = loop._publication_runtime.rewrite_products
         if rewrite_products is None:

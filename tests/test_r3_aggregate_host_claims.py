@@ -371,7 +371,7 @@ def _grouped(engine, *, dated=False):
     # subject through the original fixture owner. No scope is appended here.
     # Then adopt the byte-verified row through the original catalogue API.
     from tests.support.plan_inputs import declare_goal_deliveries
-    from data_agent.agent.publication.requirements import record_execution_targets
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.session.history import load_canonical_history
     declare_goal_deliveries(loop,[])

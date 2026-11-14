@@ -427,7 +427,7 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
     from data_agent.tools.data_io import load_data
     from data_agent.tools.file_ops import write_file
     from data_agent.agent.publication.native import resolve_native_products
-    from data_agent.agent.publication.requirements import record_execution_targets
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.session.history import load_canonical_history
     from tests.test_trusted_publication_runtime import request
     loop,cfg=engine
@@ -466,7 +466,7 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
 def _s1_register(loop, content, specs, *, dependencies=False):
     # Unit plan/algorithm setup, not a model/public-entry acceptance fixture.
     from data_agent.session.history import save_session,load_canonical_history
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.tools.registry import registry
     state=loop.context.analysis_state

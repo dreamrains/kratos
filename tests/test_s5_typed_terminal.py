@@ -242,7 +242,7 @@ def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_bind
     assert independent['value']==3
     state=loop.context.analysis_state
     if select:
-        from data_agent.agent.publication.requirements import record_execution_targets
+        from tests.support.publication_runtime import record_execution_targets
         from data_agent.session.history import load_canonical_history
         delivery=next(d['id'] for d in state.answer_requirements[0]['necessary_deliveries'] if d['scope'].get('quantity')=='mean')
         record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,{

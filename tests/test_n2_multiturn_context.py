@@ -1590,7 +1590,7 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
 
 
 @pytest.mark.parametrize('mode', ['same-batch', 'split', 'changed-metric', 'changed-object', 'unbound-attachment'])
-def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_path, mode):
+def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_path, mode, monkeypatch):
     from data_agent.llm.client import ToolCall
     from tests.test_native_business_contracts import seed
     from tests.test_upload_object_binding import _single_business_upload
@@ -1609,12 +1609,26 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
     actions = [ToolCall('register', 'start_analysis', {'datasets': ['orders']}),
                ToolCall('compute', 'describe_dataset', measure)]
     rounds = [actions] if mode == 'same-batch' else [[action] for action in actions]
+    previews = []
 
     class Author(ReturnAuthor):
         def chat(self, messages, system='', **kwargs):
             if '</accepted_answer_contract>\n' in system and rounds:
                 return Response(tool_calls=rounds.pop(0))
-            return super().chat(messages, system=system, **kwargs)
+            response = super().chat(messages, system=system, **kwargs)
+            if any(call.name == 'submit_answer' for call in response.tool_calls):
+                from data_agent.agent.publication import presentation_scope
+                from data_agent.agent.publication.products import current_results
+                from data_agent.agent.publication.turns import current_request_root
+
+                def refuse_consumer_selection(*args, **kwargs):
+                    pytest.fail('Workbench must consume the publication selection.')
+
+                state = loop.context.analysis_state
+                with monkeypatch.context() as patch:
+                    patch.setattr(presentation_scope, 'presentation_products', refuse_consumer_selection)
+                    previews.extend(current_results(state, current_request=current_request_root(state, loop.messages)))
+            return response
 
     sdk = []
     author = Author(question, [], ('start_analysis', 'describe_dataset'), [], select=None, statistic='sum')
@@ -1634,3 +1648,5 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
     else:
         assert len(receipts) == 1 and values == {('orders', 180)}
         assert not permissions
+        live = '\n'.join(row.get('reply_content', '') for row in previews)
+        assert '180' in live and '记录数：12' not in live

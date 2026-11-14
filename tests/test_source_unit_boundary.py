@@ -179,7 +179,7 @@ def _ac25_register_same_deliveries(loop,route,marker):
 def test_ac25_original_unit_delivery_survives_same_scope_plan_replacement(engine,tmp_path,route,change):
     from pathlib import Path
     from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     from data_agent.session.history import save_session,load_canonical_history
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));
     from tests.test_slice3_method_integrity import _joint_trust_original

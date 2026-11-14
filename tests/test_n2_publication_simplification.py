@@ -313,6 +313,32 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
     def png_unavailable(*args, **kwargs):
         raise OSError('Optional PNG unavailable; actual HTML remains required.')
     monkeypatch.setattr(Figure, 'to_image', png_unavailable)
+    from data_agent.agent.publication import deliveries, native, runtime
+    from data_agent.agent.publication import turns
+    rebuilds = []
+
+    def watch(original):
+        def observed(*args, **kwargs):
+            if checking_terminal[0]:
+                rebuilds.append(original.__name__)
+            return original(*args, **kwargs)
+        return observed
+
+    checking_terminal = [False]
+    if scenario == 'M02':
+        prepare = turns._prepare_terminal_draft
+
+        def checked_terminal(*args, **kwargs):
+            checking_terminal[0] = True
+            try:
+                return prepare(*args, **kwargs)
+            finally:
+                checking_terminal[0] = False
+
+        monkeypatch.setattr(turns, '_prepare_terminal_draft', checked_terminal)
+        monkeypatch.setattr(runtime, 'snapshot_for_turn', watch(runtime.snapshot_for_turn))
+        monkeypatch.setattr(deliveries, 'catalogue', watch(deliveries.catalogue))
+        monkeypatch.setattr(native, '_native_products', watch(native._native_products))
     loop, saved, answer, main, review = run_original(engine, tmp_path, scenario)
     selected = set(published_refs(answer, 'claim'))
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in selected]
@@ -329,6 +355,8 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         assert ACTION in answer['body']
         assert '2026-09-07' in answer['body'] and '2026-09-20' in answer['body']
     elif scenario == 'M02':
+        receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting']
+        assert 'product_ref' not in receipt and not rebuilds
         products = {tuple(c['basis_refs'][0]['result_path']): c for c in claims}
         points = products[('points',)]
         assert [(p['x'], p['y']) for p in points['value']] == list(zip(range(1, 8), [.55,.42,.31,.24,.18,.13,.1]))

@@ -4638,7 +4638,7 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
 def test_original_a08_temporary_style_preserves_session_preference_after_cold_read(engine, route, style_op):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.intent import TurnIntent
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     from tests.support.plan_inputs import declare_original_requirements
     from data_agent.agent.synthesis_policy import derive_synthesis_policy
     from data_agent.agent.analysis_state import load_analysis_state
@@ -4688,7 +4688,7 @@ def test_original_a08_temporary_style_preserves_session_preference_after_cold_re
 def test_original_a08_invalid_preference_scope_is_atomic(scope, role):
     from copy import deepcopy
     from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     from data_agent.agent.publication.contracts import ContractError
     from tests.test_trusted_publication_semantics import history, source_ref, change
     state = AnalysisSessionState("a08_invalid")

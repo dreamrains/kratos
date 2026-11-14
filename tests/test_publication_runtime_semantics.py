@@ -1208,7 +1208,7 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
 @pytest.mark.parametrize("new_target",[False,True])
 def test_knowledge_with_registered_data_example_uses_audit_but_cannot_acquire_new_target(engine,new_target):
     from data_agent.agent.publication.runtime import snapshot_for_turn,current_request_uses_data
-    from data_agent.agent.publication.requirements import record_execution_targets
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.session.history import load_canonical_history
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
@@ -1233,7 +1233,7 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     from io import StringIO
     from pathlib import Path
     import pandas as pd
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     from data_agent.agent.publication.runtime import snapshot_for_turn
     from data_agent.session.history import load_canonical_history, save_session
     trace=json.loads((Path(__file__).parent/"fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))

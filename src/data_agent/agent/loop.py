@@ -576,6 +576,14 @@ class AgentLoop:
     def context(self, context: AgentContext) -> None:
         self.__context_operation("replace", context)
 
+    @property
+    def _publication_runtime(self):
+        return self.context.publication_read
+
+    @_publication_runtime.setter
+    def _publication_runtime(self, read):
+        self.context.publication_read = read
+
     def __init__(
         self,
         client: Optional[LLMClient] = None,
@@ -1342,7 +1350,7 @@ class AgentLoop:
         self._resumed_analysis_goal_id = ""
         self._resumed_business_confirmation_id = ""
         self._publication_turn_id="turn_"+uuid.uuid4().hex
-        self._publication_runtime=None
+        self._publication_runtime = None
         self._publication_service=None
         self._publication_audit_used=False
         self._publication_review_metrics=None
@@ -2969,7 +2977,8 @@ class AgentLoop:
         self._request_budget_estimate = projected
         return {"messages":messages, "tools":tools, "system":system}
 
-    def _model_round(self, round_num: int, *, streaming: bool, _authorization_needed=_authorization_needed):
+    def _model_round(self, round_num: int, *, streaming: bool, products_changed=None,
+                     _authorization_needed=_authorization_needed):
         """The transport adapter ends at one complete, locally bound response."""
         from data_agent.llm.client import StreamComplete, StreamTextDelta, bind_request_frame, bind_request_purpose
         from data_agent.llm.request_policy import close_stream
@@ -2982,6 +2991,9 @@ class AgentLoop:
                 raise ContractError('execution_authorization_budget_state', '正常模型调用缺少原请求执行预算。')
             yield {"type": "llm_call_start", "round": round_num, "purpose": "main"}
             request = self._prepare_provider_request()
+            if products_changed is not None:
+                yield products_changed
+                products_changed = None
             if request is None:
                 raise ValueError("invalid_tool_message_sequence")
             frame = RequestFrame.capture(self, tools=request["tools"])
@@ -3013,6 +3025,8 @@ class AgentLoop:
                 failure['pre_dispatch_capacity'] = True
             if code == "execution_authorization_storage":
                 failure["phase"] = getattr(exc, "phase", None)
+            if products_changed is not None:
+                yield products_changed
             yield failure
         finally:
             close_stream(stream)
@@ -3495,6 +3509,7 @@ class AgentLoop:
         final_text = ""
         round_num = 0
         self._ensure_mcp_initialized()
+        products_changed = None
 
         while True:
             round_num += 1
@@ -3540,7 +3555,7 @@ class AgentLoop:
             round_failure_detail = ""
             round_failure_phase = None
             pre_dispatch_capacity = False
-            for ev in self._model_round(round_num, streaming=streaming):
+            for ev in self._model_round(round_num, streaming=streaming, products_changed=products_changed):
                 if ev["type"] == "_response":
                     response = ev["response"]
                     streamed_text = ev["streamed_text"]
@@ -3557,6 +3572,7 @@ class AgentLoop:
                 else:
                     yield ev
 
+            products_changed = None
             # Check interrupt after streaming round
             if self._interrupt_event.is_set():
                 yield {"type": "error", "message": "Turn interrupted by user"}
@@ -3701,7 +3717,9 @@ class AgentLoop:
             # Process tool calls
             suspended = False
             for ev in self._process_tool_calls(response, round_num):
-                if ev["type"] != "finalized":
+                if ev["type"] == "products_changed":
+                    products_changed = ev
+                elif ev["type"] != "finalized":
                     yield ev
                 if ev["type"] in {"suspended", "error", "finalized"}:
                     suspended = True

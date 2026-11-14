@@ -470,7 +470,7 @@ def _answer_targets_capture(cfg,n,v):
 
 
 def _answer_targets_invoke(loop,p,route):
- from data_agent.agent.publication.requirements import record_execution_targets
+ from tests.support.publication_runtime import record_execution_targets
  from data_agent.session.history import load_canonical_history
  assert route in {'owner','direct','registry'}  # Original producer routes remain distinct.
  assert registry.get('record_answer_targets') is None

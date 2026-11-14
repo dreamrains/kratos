@@ -279,7 +279,8 @@ def test_forecast_status_without_forecast_does_not_complete_requirement(engine):
 
 
 def test_different_result_goals_cannot_share_one_identical_candidate_mapping(engine):
-    from data_agent.agent.publication.requirements import update_requirements,bind_requirements,project_requirements
+    from data_agent.agent.publication.requirements import bind_requirements, project_requirements
+    from tests.support.publication_runtime import update_requirements
     from tests.test_trusted_publication_semantics import history,source_ref,change
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine

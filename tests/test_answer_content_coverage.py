@@ -5,7 +5,7 @@ from tests.test_trusted_publication_runtime import request,draft
 from data_agent.agent.publication.runtime import snapshot_for_turn,publish,commit
 from data_agent.agent.publication.service import PublicationService
 from data_agent.agent.publication.contracts import encode
-from data_agent.agent.publication.requirements import update_requirements
+from tests.support.publication_runtime import update_requirements
 from data_agent.session.history import save_session,load_canonical_history
 import json
 import pytest

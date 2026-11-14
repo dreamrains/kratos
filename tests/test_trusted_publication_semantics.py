@@ -30,7 +30,8 @@ def change(content,span,kind="result",op="add",**extra):
 
 
 def test_nine_requirements_are_not_truncated_and_replay_is_idempotent():
-    from data_agent.agent.publication.requirements import update_requirements, project_requirements
+    from data_agent.agent.publication.requirements import project_requirements
+    from tests.support.publication_runtime import update_requirements
     content="；".join("指标"+str(i) for i in range(9))
     state=AnalysisSessionState("s1")
     proposals=[change(content,"指标"+str(i)) for i in range(9)]
@@ -46,7 +47,7 @@ def test_nine_requirements_are_not_truncated_and_replay_is_idempotent():
 
 @pytest.mark.parametrize("fault",["revision","summary","digest","duplicate_message","assistant","offset","unknown_target","unknown_field"])
 def test_invalid_requirement_change_is_atomic_and_cannot_create_completion(fault):
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     state=AnalysisSessionState("s1")
     content="计算收入并解释方法"
     snap=history(content)
@@ -68,7 +69,8 @@ def test_invalid_requirement_change_is_atomic_and_cannot_create_completion(fault
 
 
 def test_replacement_and_withdrawal_keep_original_sources_without_reviving_old_obligations():
-    from data_agent.agent.publication.requirements import update_requirements, project_requirements
+    from data_agent.agent.publication.requirements import project_requirements
+    from tests.support.publication_runtime import update_requirements
     state=AnalysisSessionState("s1")
     first="计算7日收入和复购率"
     ids=update_requirements(state,history(first),source_ref(first),[change(first,"7日收入"),change(first,"复购率")],expected_revision=0)
@@ -212,7 +214,8 @@ def test_weak_predicate_and_saved_status_cannot_verify_the_complete_hypothesis(e
 
 
 def test_missing_historical_origin_limits_only_that_requirement():
-    from data_agent.agent.publication.requirements import update_requirements, project_requirements
+    from data_agent.agent.publication.requirements import project_requirements
+    from tests.support.publication_runtime import update_requirements
     state=AnalysisSessionState("s1")
     old,new="计算旧窗口收入","计算当前记录数"
     old_id=update_requirements(state,history(old),source_ref(old),[change(old,"旧窗口收入")],expected_revision=0)[0]
@@ -224,7 +227,7 @@ def test_missing_historical_origin_limits_only_that_requirement():
 
 
 def test_withdrawn_requirement_history_does_not_exhaust_current_publication_budget():
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     state=AnalysisSessionState("long_chat")
     messages=[];previous=None
     for number in range(130):
@@ -242,7 +245,7 @@ def test_withdrawn_requirement_history_does_not_exhaust_current_publication_budg
 
 
 def test_style_replacement_preserves_unfinished_facts_and_chart_delivery():
-    from data_agent.agent.publication.requirements import update_requirements
+    from tests.support.publication_runtime import update_requirements
     state=AnalysisSessionState("s1")
     first="计算收入；展示六图；给分析师说明"
     ids=update_requirements(state,history(first),source_ref(first),[
@@ -260,7 +263,8 @@ def test_style_replacement_preserves_unfinished_facts_and_chart_delivery():
 
 def test_targets_complete_original_question_without_minting_facts(engine):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.requirements import record_execution_targets,bind_requirements
+    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
@@ -285,7 +289,8 @@ def test_targets_complete_original_question_without_minting_facts(engine):
 @pytest.mark.parametrize("timing", ["before_plan", "other_delivery"])
 def test_explicit_target_adopts_verified_existing_native_fact_without_reexecuting(engine, timing):
     from tests.support.publication_runtime import request, draft
-    from data_agent.agent.publication.requirements import record_execution_targets, bind_requirements
+    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products, snapshot_for_turn, publish, model_publication_context
     from data_agent.session.history import load_canonical_history
 
@@ -318,7 +323,7 @@ def test_explicit_target_adopts_verified_existing_native_fact_without_reexecutin
 @pytest.mark.parametrize("fault", ["version", "dataset", "quantity", "window", "tampered", "python_scope"])
 def test_explicit_adoption_never_grants_new_source_or_retrospective_python_scope(engine, fault):
     from tests.support.publication_runtime import request
-    from data_agent.agent.publication.requirements import record_execution_targets
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.agent.publication.deliveries import catalogue, matches
     from data_agent.session.history import load_canonical_history
@@ -352,7 +357,7 @@ def test_explicit_adoption_never_grants_new_source_or_retrospective_python_scope
 @pytest.mark.parametrize("fault",["revision","boolean_revision","duplicate","unknown","withdrawn","knowledge","tool","dataset","extra_fact","origin","save"])
 def test_target_batch_rejects_atomically_without_changing_canonical_demand(engine,monkeypatch,fault):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.requirements import record_execution_targets
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
@@ -385,7 +390,7 @@ def test_target_tool_uses_same_session_history_and_updates_revision(engine):
     execute(loop,"describe_dataset",{"name":"orders"})
     claims,_,_,_,_=collect_products(state,loop.session_id)
     claim=next(c for c in claims if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="mean")
-    from data_agent.agent.publication.requirements import record_execution_targets
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.session.history import load_canonical_history
     output=record_execution_targets(state,load_canonical_history(loop.session_id),loop.context.workspace,
         {"requirement_revision":state.requirement_revision,"bindings":[{
@@ -400,7 +405,7 @@ def test_target_tool_uses_same_session_history_and_updates_revision(engine):
 
 def test_target_completion_cannot_retarget_an_existing_metric(engine):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.requirements import record_execution_targets
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
@@ -415,7 +420,8 @@ def test_target_completion_cannot_retarget_an_existing_metric(engine):
 
 @pytest.mark.parametrize("fault", [None, "unknown", "kind", "changed_scope", "withdrawn"])
 def test_equivalent_continuation_reuses_canonical_business_goal_atomically(fault):
-    from data_agent.agent.publication.requirements import update_requirements, project_requirements
+    from data_agent.agent.publication.requirements import project_requirements
+    from tests.support.publication_runtime import update_requirements
     material = json.loads(__import__("pathlib").Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m03_delivery_collection"]
     first, continuation = material["prompts"][0], material["continuation"]["content"]
     state = AnalysisSessionState("offline_original_m03")
@@ -460,7 +466,8 @@ def test_independent_goals_keep_individual_coverage_without_text_conflict(engine
 @pytest.mark.parametrize("fault", [None, "changed_statistic", "changed_window", "unrelated_dataset"])
 def test_execution_refines_technical_candidate_without_changing_business_bounds(engine,fault):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.requirements import record_execution_targets,bind_requirements
+    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state

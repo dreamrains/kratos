@@ -1,7 +1,7 @@
 """Plan fixtures register a real canonical user goal before invoking the tool."""
 from copy import deepcopy
 import uuid
-from data_agent.agent.publication.requirements import update_requirements
+from tests.support.publication_runtime import update_requirements
 from data_agent.session.history import push_message, load_canonical_history
 
 

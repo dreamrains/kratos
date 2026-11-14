@@ -903,122 +903,36 @@ def validate_confirmed_necessary_scope(value):
             raise ContractError('necessary_scope_shape','已确认范围原文位置无效。')
 
 
-def update_requirements(state, snapshot, source_message_ref, changes, *, expected_revision):
-    if type(expected_revision) is not int or expected_revision != state.requirement_revision:
-        raise ContractError("requirement_revision", "需求 revision 已变化。")
-    content = _source(snapshot, source_message_ref)
-    if not isinstance(changes, list) or len(changes) > 128:
-        raise ContractError("requirement_changes", "需求变更必须为有界列表。")
-    staged = deepcopy(state.answer_requirements)
-    if any(not isinstance(r, dict) or r.get("origin") != ORIGIN for r in staged):
-        raise ContractError("legacy_requirements", "旧需求协议不能继续运行，请新建会话。")
-    original = encode(staged)
-    ids, touched = [], set()
-    for proposal in changes:
-        fields(proposal, {"op", "start", "end", "kind"}, {"target_id","business_scope","source_answer_id","presentation_style","presentation_role","presentation_scope","purposes","change_axis"})
-        op, start, end, kind = (proposal[k] for k in ("op", "start", "end", "kind"))
-        if op == "replace":
-            axis = proposal.get("change_axis")
-            if axis not in {"goal", "source", "presentation"} or (kind == "presentation") != (axis == "presentation"):
-                raise ContractError("requirement_change_axis", "替换必须明确目标、来源或表达轴，且与目标类型相容。")
-        elif "change_axis" in proposal:
-            raise ContractError("requirement_change_axis", "只有replace可以声明change_axis。")
-        if (not isinstance(op,str) or op not in {"add", "replace", "withdraw", "reuse"}
-                or not isinstance(kind,str) or kind not in KINDS
-                or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(content)):
-            raise ContractError("requirement_change", "需求操作、类型或原文范围无效。")
-        if "source_answer_id" in proposal: text(proposal["source_answer_id"],limit=128)
-        scope_issue=None
-        if "business_scope" in proposal:
-            from .deliveries import validate_business_scope
-            try: validate_business_scope(proposal["business_scope"])
-            except (ContractError,TypeError) as exc:
-                if op!="add" or any(p.get("op","add")!="add" for p in changes):
-                    raise ContractError("unresolved_business_scope", str(exc)) from exc
-                scope_issue={"code":"unresolved_business_scope","field":"business_scope","reason":str(exc),"proposal":deepcopy(proposal["business_scope"]),"proposal_sha256":digest(encode(proposal["business_scope"]))}
-        if "presentation_style" in proposal and proposal["presentation_style"] not in {"business","analyst","manager","plain","technical"}:
-            raise ContractError("requirement_style", "表达偏好无效。")
-        if "presentation_role" in proposal and (kind!="presentation" or proposal["presentation_role"] not in {"style","delivery","explanation","constraint"}):
-            raise ContractError("requirement_role", "表达需求职责无效。")
-        if proposal.get("presentation_role") == "constraint" and any(k in proposal for k in (
-                "business_scope", "purposes", "source_answer_id", "presentation_style", "presentation_scope")):
-            raise ContractError("constraint_binding", "全篇约束不能引入事实、开放片段或原答案交付绑定。")
-        if "presentation_scope" in proposal and (
-                kind != "presentation" or proposal.get("presentation_role") != "style"
-                or not proposal.get("presentation_style")
-                or not isinstance(proposal["presentation_scope"], str)
-                or proposal["presentation_scope"] not in {"turn", "session"}):
-            raise ContractError("requirement_presentation_scope", "表达偏好生效范围无效。")
-        if "purposes" in proposal:
-            purposes=proposal["purposes"]
-            if not isinstance(purposes,list) or not 1<=len(purposes)<=4 or any(not isinstance(v,str) or v not in {"knowledge","interpretation","limitation","conditional_action"} for v in purposes) or len(set(purposes))!=len(purposes):
-                raise ContractError("requirement_purposes", "交付用途无效。")
-        span = text(content[start:end])
-        source = {"source_message_ref":source_message_ref,"source_start":start,"source_end":end}
-        temporary_override = False
-        if op != "add":
-            target = proposal.get("target_id")
-            found = [r for r in staged if r["id"] == target and r["lifecycle_status"] == "active"]
-            if len(found) != 1 or target in touched:
-                raise ContractError("requirement_target", "需求目标未知、已撤回或在同批重复修改。")
-            touched.add(target)
-            if op == "replace" and kind != found[0]["semantic_kind"]:
-                raise ContractError("requirement_change_axis", "表达替换不能撤回业务目标；替换须保持目标类型。")
-            if op == "reuse":
-                if kind != found[0]["semantic_kind"] or set(proposal) - {"op", "start", "end", "kind", "target_id"}:
-                    raise ContractError("requirement_reuse", "等价复用必须引用同类原目标，不能改变执行范围或身份。")
-                reference = dict(source, original_text=span, source_history_revision=snapshot.revision, source_history_digest=snapshot.sha256)
-                references = found[0].setdefault("continuation_refs", [])
-                if reference not in references:
-                    references.append(reference)
-                ids.append(target)
-                continue
-            temporary_override = (op == "replace" and kind == "presentation"
-                and proposal.get("presentation_role") == "style" and proposal.get("presentation_style")
-                and proposal.get("presentation_scope", "turn") == "turn"
-                and found[0].get("presentation_role") == "style"
-                and found[0].get("presentation_scope", "session") == "session")
-            if not temporary_override:
-                found[0].update(lifecycle_status="withdrawn",retired_by=source)
-        elif "target_id" in proposal:
-            raise ContractError("requirement_target", "新增需求不能携带替换目标。")
-        if op == "withdraw":
-            continue
-        rid = "rq_" + hashlib.sha256(encode([state.session_id,source_message_ref,start,end,kind]).encode()).hexdigest()[:20]
-        existing = [r for r in staged if r["id"] == rid]
-        if existing:
-            if existing[0]["lifecycle_status"] != "active":
-                raise ContractError("requirement_revival", "旧输入不能复活已撤回需求。")
-        else:
-            staged.append(dict(id=rid,original_text=span,semantic_kind=kind,lifecycle_status="active",origin=ORIGIN,
-                               business_scope={},source_history_revision=snapshot.revision,source_history_digest=snapshot.sha256,**source))
-        if "business_scope" in proposal:
-            req=next(r for r in staged if r["id"]==rid)
-            if scope_issue: req["scope_issue"]=scope_issue
-            else: req["business_scope"]=deepcopy(proposal["business_scope"])
-        if "source_answer_id" in proposal: next(r for r in staged if r["id"]==rid)["source_answer_id"]=proposal["source_answer_id"]
-        req=next(r for r in staged if r["id"]==rid)
-        if op=="replace" and proposal["change_axis"]=="source" and not temporary_override:
-            req["source_binding"]={"status":"pending","replaces_requirement_id":target}
-        for key in ("presentation_style","presentation_role","presentation_scope","purposes"):
-            if key in proposal: req[key]=deepcopy(proposal[key])
-        if req.get("presentation_role")=="style" and req.get("presentation_style"):
-            # New unspecified preferences belong only to their source request.
-            # Missing scope in historical records retains its original semantics.
-            req.setdefault("presentation_scope", "turn")
-            for prior in staged:
-                same_scope = (prior.get("presentation_scope", "session") == req["presentation_scope"]
-                    and (req["presentation_scope"] == "session" or prior.get("source_message_ref") == source_message_ref))
-                if prior["id"]!=rid and prior.get("presentation_role")=="style" and prior.get("presentation_style") and prior["lifecycle_status"]=="active" and same_scope:
-                    prior.update(lifecycle_status="withdrawn",retired_by=source)
-
-        ids.append(rid)
-    # History retains retired obligations; the current snapshot and each
-    # change batch have their own bounds. History length is not a turn budget.
-    if encode(staged) != original:
-        state.answer_requirements = staged
-        state.requirement_revision += 1
-    return ids
+def register_rewrite_style(state, history, root, audience, scope):
+    """Persist the style selected by the current typed rewrite transaction."""
+    request_id = root['source_message_ref']
+    source = _source(history, request_id)
+    if (source != root['original_text'] or root['source_start'] != 0
+            or root['source_end'] != len(source)):
+        raise ContractError('requirement_origin', '当前改写的规范原问已变化。')
+    text(source)
+    rid = 'rq_' + hashlib.sha256(encode(
+        [state.session_id, request_id, 0, len(source), 'presentation']).encode()).hexdigest()[:20]
+    requirements = state.answer_requirements
+    style = next((row for row in requirements if row['id'] == rid), None)
+    if style is not None and style['lifecycle_status'] != 'active':
+        raise ContractError('requirement_revival', '旧输入不能复活已撤回需求。')
+    if style is None:
+        style = dict(id=rid, original_text=source, semantic_kind='presentation',
+            lifecycle_status='active', origin=ORIGIN, business_scope={}, source_message_ref=request_id,
+            source_start=0, source_end=len(source), source_history_revision=history.revision,
+            source_history_digest=history.sha256)
+        requirements.append(style)
+    style.update(presentation_role='style', presentation_style=audience, presentation_scope=scope,
+        source_answer_id=root['source_answer_id'], context_sources=deepcopy(root['context_sources']))
+    for prior in requirements:
+        if (prior['id'] != rid and prior.get('presentation_role') == 'style'
+                and prior.get('presentation_style') and prior['lifecycle_status'] == 'active'
+                and prior.get('presentation_scope', 'session') == scope
+                and (scope == 'session' or prior['source_message_ref'] == request_id)):
+            prior.update(lifecycle_status='withdrawn',
+                retired_by={key: style[key] for key in ('source_message_ref', 'source_start', 'source_end')})
+    return rid
 
 
 def project_requirements(state, snapshot, bindings, *, historical_bindings=True):
@@ -1214,56 +1128,6 @@ def selected_business_task(root, binding, task_id=None):
         and r.resolution_action=='record_confirmation_answer'
         and r.resolution_params.get('business_task_binding')==binding and r.response in tasks}
     return (next(iter(choices)), True) if len(choices)==1 else (None, False)
-
-
-def record_execution_targets(state, history, workspace, payload):
-    """Bind existing delivery IDs to freshly verified host catalogue IDs."""
-    from .deliveries import catalogue, matches
-    from .runtime import collect_products
-    fields(payload,{"requirement_revision","bindings"})
-    if type(payload["requirement_revision"]) is not int or payload["requirement_revision"]!=state.requirement_revision:
-        raise ContractError("requirement_revision","需求版本已变化。")
-    rows=payload["bindings"]
-    if not isinstance(rows,list) or not 1<=len(rows)<=128:
-        raise ContractError("delivery_bindings","绑定数量无效。")
-    claims,artifacts,_,_,effects=collect_products(state,state.session_id)
-    products={r["id"]:r for r in catalogue(claims,artifacts,effects)}
-    staged=deepcopy(state.answer_requirements); seen=set()
-    for index, row in enumerate(rows):
-        fields(row,{"delivery_id","catalogue_ids"})
-        did=text(row["delivery_id"],limit=128)
-        owners=[(req,d) for req in staged if req.get("lifecycle_status")=="active" and not req.get('request_root')
-                for d in req.get("necessary_deliveries",[]) if d["id"]==did]
-        if len(owners)!=1 or did in seen: raise ContractError("delivery_identity","交付未知、重复或已撤回。",path=['bindings',index,'delivery_id'],fault_scope='call',recoverability='correct_proposal')
-        req,delivery=owners[0];seen.add(did)
-        original=_source(history,req["source_message_ref"])
-        if original[req["source_start"]:req["source_end"]]!=req["original_text"]:
-            raise ContractError("requirement_origin","原需求来源已变化。")
-        ids=row["catalogue_ids"]
-        if not isinstance(ids,list) or not 1<=len(ids)<=128 or len(set(encode(i) for i in ids))!=len(ids):
-            raise ContractError("catalogue_ids","引用必须是唯一的有界宿主目录ID。",path=['bindings',index,'catalogue_ids'],fault_scope='call',recoverability='correct_proposal')
-        expected=req.get("source_data_identities",{})
-        if any(not workspace._receipt_identity_matches(n,i) for n,i in expected.items()):
-            raise ContractError("requirement_version","原业务来源版本已变化。")
-        if any(not isinstance(i,str) or i not in products or products[i].get("source_message_ref") not in {None,req["source_message_ref"]} or not matches(delivery,products[i],expected,explicit=True) for i in ids):
-            raise ContractError("delivery_mismatch","目录产品不符合原交付的来源、指标、窗口或类型。",path=['bindings',index,'catalogue_ids'],fault_scope='call',recoverability='correct_proposal')
-        req.setdefault("catalogue_bindings",{})[did]=list(ids)
-    before=deepcopy(vars(state))
-    try:
-        if staged!=state.answer_requirements:
-            import json
-            from data_agent.utils.atomic_files import rollback_atomic_writes
-            with rollback_atomic_writes():
-                state.answer_requirements=staged
-                state.requirement_revision+=1
-                path=state.save()
-                if json.loads(path.read_text(encoding="utf-8"))!=state.to_dict():
-                    raise ContractError("target_persistence", "目标绑定持久化读回不一致。")
-    except BaseException:
-        vars(state).clear()
-        vars(state).update(before)
-        raise
-    return {"requirement_revision":state.requirement_revision,"bound_delivery_ids":sorted(seen),"status":"host_verified_bindings"}
 
 
 def _context_claim_ids(requirement, claims, owned, prior_ids):
