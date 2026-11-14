@@ -4,7 +4,7 @@ from datetime import datetime
 import math
 
 from .contracts import ContractError, encode, digest, fields, text
-from .facts import load_receipt_result, resolve_artifact, _result_claim
+from .facts import load_receipt_result, resolve_artifact
 
 DESCRIBE_FIELD_STATISTICS = ("missing_count", "missing_pct", "unique_values", "top_values")
 DESCRIBE_NUMERIC_STATISTICS = ("sum", "mean", "std", "min", "25%", "50%", "75%", "max")
@@ -956,9 +956,9 @@ def _claim(receipt,binding,path,value,label,unit=None,scope="",limitations=(),de
     return result
 
 
-def resolve_native_products(*,session_id,receipt_id,result_paths=()):
+def resolve_native_products(*,session_id,receipt_id):
     """Resolve the receipt's verified facts and gaps independently."""
-    return _native_products(*load_receipt_result(session_id=session_id, receipt_id=receipt_id), result_paths=result_paths)
+    return _native_products(*load_receipt_result(session_id=session_id, receipt_id=receipt_id))
 
 
 def native_dependencies(context, receipt, result, binding, *, check_filter=True):
@@ -988,8 +988,8 @@ _PREVIEW_LABELS = {'data': '源表当前顺序前行预览', 'observation': '预
                    'rows': '预览实际返回行数', 'columns': '预览源列', 'shape': '预览源表形状'}
 
 
-def _native_products(context, receipt, result, binding, *, result_paths=(), dependencies=None, effect=None):
-    session_id, receipt_id, tool = context.session_id, receipt['id'], receipt['tool_name']
+def _native_products(context, receipt, result, binding, *, dependencies=None, effect=None):
+    session_id, tool = context.session_id, receipt['tool_name']
     if receipt["tool_name"] in DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
     binding=dict(binding,session_id=session_id)
     if not isinstance(result,dict): raise ContractError("native_shape", "原生结果不是结构化对象。")
@@ -1436,32 +1436,6 @@ def _native_products(context, receipt, result, binding, *, result_paths=(), depe
         params=receipt.get("arguments",{})
         metric=params.get("value_col") or params.get("target_col") or params.get("y_col")
         if metric: claim["target"].setdefault("metric",metric)
-    # Project only descendants of an already validated public measurement.
-    # Metadata, stdout and closed derivations cannot acquire field authority.
-    public=list(facts)
-    # Python exposes named business products at its result root. Keep each
-    # product whole; recursively duplicating array cells makes the model view
-    # grow with every fitted point and lets incidental internals look deliverable.
-    paths=list(result_paths)
-    for path in paths:
-        if any(c["basis_refs"][0]["result_path"]==path for c in facts): continue
-        parent=next((c for c in public if c["target"].get("deliverable",True) and not c.get("derivation")
-            and len(c["basis_refs"])==1 and len(path)>len(c["basis_refs"][0]["result_path"])
-            and path[:len(c["basis_refs"][0]["result_path"])]==c["basis_refs"][0]["result_path"]),None)
-        if parent is None: continue
-        label=parent["label"]+" / "+" / ".join(str(k) for k in path[len(parent["basis_refs"][0]["result_path"]):])
-        try:
-            projected = _result_claim(context, receipt, result, binding,
-                claim_id="c_"+digest(encode([receipt_id,path,label]))[7:31],label=label,result_path=path,
-                scope=parent["scope"],limitations=parent["limitations"])
-        except ContractError as exc:
-            if exc.code=="result_field": continue
-            raise
-        projected["target"]=deepcopy(parent["target"])
-        projected["target"]["deliverable"]=projected["value"] is not None
-        if not projected["target"].get("metric") and isinstance(path[-1],str):
-            projected["target"]["metric"]=path[-1]
-        facts.append(projected)
     for claim in facts:
         product=_minimal_business_product(claim,receipt,result)
         if product is not None: claim["target"]["business_product"]=product

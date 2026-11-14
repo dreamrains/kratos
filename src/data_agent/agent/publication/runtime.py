@@ -139,15 +139,18 @@ def _artifact_target(session_id, receipt, result, binding, *, producer_products=
             **_chart_completion_binding(session_id, receipt, result, binding, producer_products=producer_products)}
 
 
-def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=None,
-                     _read_attempt=0, _task_requirements=None, _with_rows=False, previous_checks=None):
+def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
+                     receipt_originals=None, _read_attempt=0, _task_requirements=None,
+                     _with_rows=False, previous_checks=None):
     """Rebuild current products, or finish one task projection within the same read proof."""
     claims, gaps, artifacts, effects, artifact_receipts, artifact_targets = [], [], [], [], [], {}
     measurements, native_checks, checked_frames = {}, {}, set()
     previous_checks = previous_checks or {}
     from .native import OPERATION_TOOLS, RESULT_FIELDS, operation_requested, _operation_effect
     from .products import _read_current_products
-    for receipt in state.tool_receipts:
+    receipts = (state.tool_receipts if receipt_originals is None else
+                (original[1] for original in receipt_originals.values()))
+    for receipt in receipts:
         if receipt.get('exploration_only'): continue
         # Business selection is execution provenance, not an extra public
         # delivery or completion obligation for the original question.
@@ -157,7 +160,8 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=Non
         try:
             action = receipt["tool_name"]
             operation = operation_requested(action, receipt.get("arguments", {}))
-            original = load_receipt_result(session_id=session_id, receipt_id=rid, operation=operation)
+            original = (receipt_originals[rid] if receipt_originals is not None else
+                        load_receipt_result(session_id=session_id, receipt_id=rid, operation=operation))
             effect = None
             if operation:
                 effect = _operation_effect(*original)
@@ -181,7 +185,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=Non
         except (ValueError,OSError,KeyError,TypeError,OverflowError) as exc:
             if receipt.get("tool_name") in RESULT_FIELDS.keys() | OPERATION_TOOLS | {"describe_dataset","compare_periods","create_chart"}:
                 gaps.append({"receipt_id":rid,"reason":str(exc),"code":getattr(exc,"code","receipt_unavailable")})
-    for reference in state.hypothesis_sets if hypothesis_refs is None else hypothesis_refs:
+    for reference in hypothesis_refs:
         try:
             path=Path(reference["artifact_path"])
             candidate=json.loads(path.read_text(encoding="utf-8"))
@@ -232,7 +236,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=Non
         rows = _restrict_catalogue(rows, claims, artifacts, effects)
         if _task_requirements is not None:
             _, task_projection = project_deliveries(
-                _task_requirements(), claims, artifacts, effects=effects,
+                _task_requirements, claims, artifacts, effects=effects,
                 product_gaps=gaps, _trust_read_proof=read_proof, rows=rows,
             )
         # The final fence covers all groups used by both read-only stages.
@@ -940,7 +944,7 @@ def _rewrite_candidates(messages, roots, request, registered, recent_requests):
 
 
 def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=False,
-                      verify_read_sources=(), previous_read=None, rewrite_source=None):
+                      verify_read_sources=(), previous_read=None, rewrite_source=None, issued_receipts=None):
     from .turns import current_request_root
 
     state = loop.context.analysis_state
@@ -954,12 +958,12 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
         raise ContractError('request_origin', '当前请求没有唯一规范原问。')
     return _snapshot_for_request(loop, history, root, root['source_message_ref'],
         with_baselines=with_baselines, offer_rewrites=offer_rewrites, verify_read_sources=verify_read_sources,
-        previous_read=previous_read, rewrite_source=rewrite_source)
+        previous_read=previous_read, rewrite_source=rewrite_source, issued_receipts=issued_receipts)
 
 
 def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=False,
                           offer_rewrites=False, verify_read_sources=(), previous_read=None,
-                          rewrite_source=None, fixture=None):
+                          rewrite_source=None, fixture=None, issued_receipts=None):
     from .turns import prior_request_context
     from .requirements import load_confirmed_scope_requirements, request_business_owners
 
@@ -1023,13 +1027,15 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     source_answers = {a['answer_id']: a for a in answers.values()
                       if a is not None and a['answer_id'] in answer_ids}
     current_deliveries = {d['id'] for req in scoped.answer_requirements for d in req.get('necessary_deliveries', [])}
-    relevant = set(loop.context.turn_receipt_ids)
-    for answer in answers.values():
-        if answer is not None:
-            relevant.update(_snapshot_receipt_ids(answer['source_snapshot']))
-    active_ids = {r['id'] for r in scoped.answer_requirements if r.get('lifecycle_status') == 'active'}
-    relevant.update(r['id'] for r in state.tool_receipts if active_ids.intersection(r.get('requirement_ids', []))
-                    or current_deliveries.intersection(r.get('required_delivery_ids', [])))
+    relevant = set(issued_receipts or ())
+    if issued_receipts is None:
+        relevant.update(loop.context.turn_receipt_ids)
+        for answer in answers.values():
+            if answer is not None:
+                relevant.update(_snapshot_receipt_ids(answer['source_snapshot']))
+        active_ids = {r['id'] for r in scoped.answer_requirements if r.get('lifecycle_status') == 'active'}
+        relevant.update(r['id'] for r in state.tool_receipts if active_ids.intersection(r.get('requirement_ids', []))
+                        or current_deliveries.intersection(r.get('required_delivery_ids', [])))
     from .deliveries import catalogue, product_admissions, project_deliveries
     hypotheses = [ref for ref in state.hypothesis_sets if ref.get('business_requirement_id') in owners]
     if fixture is None:
@@ -1136,11 +1142,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         return settlements[key]
 
     related = {answer['answer_id'] for answer in answers.values() if answer is not None}
-    for source, message in prior_messages:
-        ref = message.get('answer_ref')
-        if (source in recent_requests and message.get('context_kind') == 'knowledge' and ref
-                and offered.get(ref['answer_id']) == ref and not message.get('inherited_from')):
-            read_relevant(ref)
     offered_ids = (_rewrite_candidates(prior_messages, state.answer_requirements, root['original_text'], offered,
                                       recent_requests)
                    if offer_rewrites and root else set())
@@ -1210,7 +1211,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     current_use_views.sort(key=lambda u: (u['requirement_id'], u['delivery_id'], u['kind'], u['ref']))
     canonical={r["id"]:r for r in scoped.answer_requirements}
     deliveries_by_id = {d['id']:d for r in canonical.values() for d in r.get('necessary_deliveries', [])}
-    historical_limits = fixture.limits(scoped, history, gaps) if fixture else {}
     for req in projected:
         original=canonical[req["id"]]
         req.setdefault("pending_deliveries", [])
@@ -1254,8 +1254,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                     and item["dataset"] in d["scope"].get("datasets",[])
                     and (not d["scope"].get("hypothesis_ids") or item["hypothesis_id"] in d["scope"]["hypothesis_ids"]))
                 if (unit or hypothesis) and item not in req["verified_limits"]:req["verified_limits"].append(deepcopy(item))
-        req['verified_limits'].extend(item for item in historical_limits.get(req['id'], ())
-                                      if item not in req['verified_limits'])
+    if fixture is not None:
+        fixture.restore_limits(scoped, history, gaps, projected)
     # Only final retained, currently authorized host claims can enter the
     # candidate's execution projection. Technical source-trust filtering has
     # completed; numerical products remain independently unchanged.
@@ -1345,10 +1345,9 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     receipt_ids = _snapshot_receipt_ids({'claims': claims, 'artifacts': artifacts, 'effects': effects})
     receipt_ids.update(g['receipt_id'] for g in gaps if g.get('receipt_id') in native_checks)
     receipt_digests = {r['id']: digest(encode(r)) for r in state.tool_receipts if r.get('id') in receipt_ids}
-    native_checks = {rid: native_checks[rid] for rid in receipt_ids if rid in native_checks}
     loop._publication_runtime = _PublicationRead(
         delivery_projection, snapshot, history, gaps,
-        _review_context(root, offered, prior_requests, answers, prior_messages, read_sources), prior_messages,
+        _review_context(root, offered, prior_requests, read_relevant, prior_messages, read_sources), prior_messages,
         (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources, source_catalog, read_paths,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         product_admissions(projected, available), selected_products, native_checks,
@@ -1965,7 +1964,7 @@ def _publication_root(loop, host):
     return None
 
 
-def _review_context(root, registered, prior, answers, prior_messages, read_sources):
+def _review_context(root, registered, prior, read, prior_messages, read_sources):
     """Use original request context and only exact accepted historical material."""
     if not root:
         return {}
@@ -1977,11 +1976,12 @@ def _review_context(root, registered, prior, answers, prior_messages, read_sourc
     remaining = 12_000
     for source, message in reversed(prior_messages):
         ref = message.get('answer_ref')
-        if not ref or registered.get(ref['answer_id']) != ref or (
+        if (not ref or registered.get(ref['answer_id']) != ref or message.get('inherited_from')
+                or message.get('publication_rejected') or message.get('execution_internal') or (
                 ref['answer_id'] not in explicit
-                and (source not in request_ids or message.get('context_kind') != 'knowledge')):
+                and (source not in request_ids or message.get('context_kind') != 'knowledge'))):
             continue
-        answer = answers.get(encode(ref))
+        answer = read(ref)
         if answer is None:
             if ref['answer_id'] in explicit:
                 raise ContractError('stale_answer_baseline', '原审核所用的准确答复当前不可读。')
@@ -2153,7 +2153,9 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
     """On product invalidation, keep only independently verified old products."""
     old, current = previous.as_dict(), fresh.as_dict()
     fence = ('session_id', 'turn_id', 'history_revision', 'requirement_revision', 'plan_id', 'confirmation_refs')
-    if any(old[key] != current[key] for key in fence):
+    if any(old[key] != current[key] for key in fence) or [
+            continuation_requirement_identity(req) for req in old['requirements']] != [
+            continuation_requirement_identity(req) for req in current['requirements']]:
         raise ContractError('publication_snapshot', '答复的原请求、确认或执行计划已变化。')
     lost = False
     for kind in ('claims', 'artifacts', 'effects'):
@@ -2167,6 +2169,33 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
     return _publish_verified_results(loop, fresh,
         {'code': 'publication_product_invalidated', 'reason': '部分来源或产物在提交前失效，相关结果和解释未完成。'},
         answer.get('submission_trace', {}), retain_from=answer)
+
+
+def _without_invalid_artifacts(read, host, invalid):
+    """Withdraw only damaged artifacts from an issued, independently checked snapshot."""
+    affected = {need for need, item in read.projection.items()
+                if invalid.intersection(item['artifact_ids'])}
+    # Required and historical delivery need their own gap and source checks.
+    if affected or any(
+            invalid.intersection(req['artifact_ids'])
+            or invalid.intersection(req.get('prior_delivery', {}).get('products', {}).get('artifact', ()))
+            or any(p['ref'] in invalid for p in req.get('inherited_answer', {}).get('products', ()))
+            or any(p['ref'] in invalid for p in req.get('answer_baseline', {}).get('published_products', ()))
+            for req in host['requirements']):
+        return None
+    host['artifacts'] = [a for a in host['artifacts'] if a['id'] not in invalid]
+    for req in host['requirements']:
+        for key in ('product_artifact_ids', 'direct_product_refs', 'display_product_refs'):
+            if key in req:
+                req[key] = [ref for ref in req[key] if ref not in invalid]
+    removed_receipts = _snapshot_receipt_ids(read.snapshot.as_dict()) - _snapshot_receipt_ids(host)
+    host['data_identities'] = _product_identities(host['claims'], host['artifacts'], host['effects'])
+    return read._replace(snapshot=HostSnapshot(encode(host)),
+        admissions={key: owners for key, owners in read.admissions.items()
+                    if key[0] != 'artifact' or key[1] not in invalid},
+        receipt_digests={rid: sha for rid, sha in read.receipt_digests.items()
+                         if rid not in removed_receipts or rid in read.native_checks},
+        rows=[row for row in read.rows if row['id'] not in invalid])
 
 
 def _published_product_refs(answer):
@@ -2184,27 +2213,20 @@ def _published_product_refs(answer):
 def _publish_verified_results(loop, snapshot, issue, submission_trace, *, retain_from=None, require_product=False):
     from .deliveries import formal_product_owners
     service = PublicationService(snapshot, model_view_issue=issue)
-    sections = []
     admissions = loop._publication_runtime.admissions
-    selected = {}
-    if retain_from is not None:
-        host = snapshot.as_dict()
-        available = _product_maps(host['claims'], host['artifacts'], host['effects'])
-        admissions = deepcopy(admissions)
-        retained_refs = {}
-        for trace in accepted_render_rows(retain_from, available, visible=True):
-            retained_refs.setdefault((trace['kind'], trace['ref']), set()).update(trace['requirement_ids'])
-        for key, candidates in admissions.items():
-            for rid, roles in candidates.items():
-                if rid not in retained_refs.get(key, ()):
-                    roles.discard('default')
-        selected = {key: [rid for rid, roles in admissions.get(key, {}).items()
-                          if rid in previous and {'candidate', 'selected', 'declared'} <= roles]
-                    for key, previous in retained_refs.items()}
-        sections = [{'requirement_ids': rids, 'parts': [{'kind': kind, 'ref': ref}]}
-                    for (kind, ref), rids in selected.items() if rids]
-    owners = formal_product_owners(admissions, selected=selected)
-    draft = PreparedDraft(encode({'schema': SCHEMA, 'sections': sections,
+    if retain_from is None:
+        owners = formal_product_owners(admissions)
+    else:
+        owners = {}
+        for trace in accepted_render_rows(retain_from, {'claim', 'artifact', 'effect'}, visible=True):
+            key = trace['kind'], trace['ref']
+            current = admissions.get(key, {})
+            retained = [rid for rid in trace['requirement_ids']
+                        if (roles := current.get(rid)) and
+                        ('default' in roles or {'candidate', 'selected', 'declared'} <= roles)]
+            if retained:
+                owners[key] = list(dict.fromkeys([*owners.get(key, ()), *retained]))
+    draft = PreparedDraft(encode({'schema': SCHEMA, 'sections': [],
         'submission_trace': submission_trace}), snapshot.digest, snapshot=snapshot,
         product_admissions=admissions, product_owners=owners)
     retained = service.publish(draft).as_dict()
@@ -2225,6 +2247,10 @@ def retain_verified_results(loop, reason, *, frame=None):
     try:
         if frame is not None:
             frame.validate(loop)
+            pinned = strict_loads(frame.products_json)
+            pinned_receipts = _snapshot_receipt_ids({
+                'claims': pinned['claim'].values(), 'artifacts': pinned['artifact'].values(),
+                'effects': pinned['effect'].values()})
         read = getattr(loop, '_publication_runtime', None)
         history = None
         if frame is not None and read is not None and read.history.sha256 == frame.history_digest:
@@ -2235,9 +2261,9 @@ def retain_verified_results(loop, reason, *, frame=None):
         snapshot = (recheck_publication(loop, read, history) if history is not None
                     and history.sha256 == read.history.sha256 else None)
         if snapshot is None:
-            snapshot = snapshot_for_turn(loop, previous_read=read)
+            snapshot = snapshot_for_turn(loop, previous_read=read,
+                issued_receipts=pinned_receipts if frame is not None else None)
         if frame is not None:
-            pinned = strict_loads(frame.products_json)
             for kind, key in [('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects')]:
                 if any(pinned.get(kind, {}).get(row['id']) != row for row in snapshot.as_dict().get(key, [])):
                     return None
@@ -2304,7 +2330,8 @@ def _verify_publication_origins(loop, host, messages, read_sources):
                          kind=source['type'], description=source['description'], expected_sha256=source['sha256'])
 
 
-def verify_publication_artifacts(session_id, artifacts, *, receipt_original=None, producer_products=None):
+def verify_publication_artifacts(session_id, artifacts, *, receipt_original=None, producer_products=None,
+                                 invalid=None):
     from data_agent.session.history import list_artifacts
 
     manifest = {}
@@ -2312,20 +2339,22 @@ def verify_publication_artifacts(session_id, artifacts, *, receipt_original=None
         if row.get('source') != 'publication':
             manifest.setdefault(row['id'], []).append(row)
     for artifact in artifacts:
-        records = manifest.get(artifact['id'], ())
-        if len(records) != 1 or _registered_artifact(session_id, records[0]) != {
-                k: v for k, v in artifact.items() if k != 'target'}:
-            raise ContractError('publication_artifact', '原产物登记已变化。')
-        if target := artifact.get('target'):
-            rid = target['receipt_id']
-            _, receipt, result, binding = (receipt_original(rid) if receipt_original else
-                                           load_receipt_result(session_id=session_id, receipt_id=rid))
-            if (receipt['tool_name'] != target['tool'] or receipt.get('arguments', {}) != target['parameters']
-                    or binding['data_identities'] != target['data_identities']
-                    or result.get('artifact_path') != records[0]['path']
-                    or any(target.get(k) != v for k, v in _chart_completion_binding(session_id, receipt, result, binding,
-                        producer_products=producer_products).items())):
-                raise ContractError('publication_artifact', '原产物的工具、参数、范围或路径已变化。')
+        try:
+            records = manifest.get(artifact['id'], ())
+            if len(records) != 1 or _registered_artifact(session_id, records[0]) != {
+                    k: v for k, v in artifact.items() if k != 'target'}:
+                raise ContractError('publication_artifact', '原产物登记已变化。')
+            if target := artifact.get('target'):
+                rid = target['receipt_id']
+                _, receipt, result, binding = (receipt_original(rid) if receipt_original else
+                                               load_receipt_result(session_id=session_id, receipt_id=rid))
+                if result.get('artifact_path') != records[0]['path'] or target != _artifact_target(
+                        session_id, receipt, result, binding, producer_products=producer_products):
+                    raise ContractError('publication_artifact', '原产物的工具、参数、范围或路径已变化。')
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            if invalid is None:
+                raise
+            invalid[artifact['id']] = {'code': getattr(exc, 'code', 'publication_artifact'), 'reason': str(exc)}
 
 
 def verify_publication_source_trust(state, rows):
@@ -2337,6 +2366,12 @@ def verify_publication_source_trust(state, rows):
             raise ContractError('source_trust_changed', '当前来源证明无法复核。')
     finally:
         proof.close()
+
+
+class _PublicationArtifactsChanged(ContractError):
+    def __init__(self, invalid):
+        super().__init__('publication_artifact', '提交前部分产物失效。')
+        self.invalid = invalid
 
 
 def _verify_publication_products(loop, host, read):
@@ -2374,9 +2409,13 @@ def _verify_publication_products(loop, host, read):
         if _operation_effect(*original(effect['receipt_id'], operation=True)) != effect:
             raise ContractError('publication_effect', '终局生成后操作对象、参数或权限已变化。')
     verify_product_receipts(loop.context, read, originals=originals, historical=historical)
+    invalid = {}
     verify_publication_artifacts(loop.session_id, host['artifacts'], receipt_original=original,
-        producer_products={rid: check.claims for rid, check in read.native_checks.items() if rid not in historical})
+        producer_products={rid: read.native_checks[rid].claims for rid in read.receipt_digests
+                           if rid in read.native_checks and rid not in historical}, invalid=invalid)
     verify_publication_source_trust(state, read.rows)
+    if invalid:
+        raise _PublicationArtifactsChanged(invalid)
 
 
 def _commit(loop,assistant_msg,final_text, *, refresh=None):
@@ -2402,14 +2441,34 @@ def _commit(loop,assistant_msg,final_text, *, refresh=None):
         _verify_publication_origins(loop, host, read.messages, read.read_sources)
         try:
             _verify_publication_products(loop, host, read)
+            narrowed = read
+        except _PublicationArtifactsChanged as exc:
+            try:
+                _archive_candidate(loop, snapshot, encode(answer),
+                    [dict(reason, artifact_id=ref) for ref, reason in exc.invalid.items()],
+                    diagnostic={'stage': 'commit'})
+            except (ValueError, OSError, KeyError, TypeError):
+                pass
+            narrowed = _without_invalid_artifacts(read, host, set(exc.invalid))
         except (ValueError, OSError, KeyError, TypeError):
-            fresh = (refresh or snapshot_for_turn)(loop, _save=False, previous_read=read,
-                verify_read_sources=read.read_sources)
+            narrowed = None
+        if narrowed is not read:
+            if narrowed is None:
+                if refresh is None:
+                    fresh = snapshot_for_turn(loop, _save=False, previous_read=read,
+                        verify_read_sources=read.read_sources, issued_receipts=read.receipt_digests)
+                else:
+                    fresh = refresh(loop, _save=False, previous_read=read, verify_read_sources=read.read_sources)
+                narrowed = loop._publication_runtime
+                host = fresh.as_dict()
+                _verify_publication_state(loop, host, narrowed)
+                _verify_publication_origins(loop, host, narrowed.messages, narrowed.read_sources)
+            else:
+                fresh = narrowed.snapshot
+                host = fresh.as_dict()
+                loop._publication_runtime = narrowed
             answer = _retain_unchanged_deliveries(loop, snapshot, fresh, answer)
-            snapshot, host = fresh, fresh.as_dict()
-            read = loop._publication_runtime
-            _verify_publication_origins(loop, host, read.messages, read.read_sources)
-            _verify_publication_products(loop, host, read)
+            _verify_publication_products(loop, host, narrowed)
             assistant_msg['content'] = answer['body']
         if host["mode"]=="consultation" and not host["uses_result_context"]:
             assistant_msg["context_kind"]="knowledge"

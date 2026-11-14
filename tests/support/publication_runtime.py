@@ -1012,8 +1012,14 @@ def snapshot_for_turn(loop, *, _save=True, **kwargs):
             raise ContractError('hypothesis_pending_context', 'Original pending-role plan changed before snapshot freeze.')
         return pending
 
+    def restore_limits(scoped, history, gaps, projected):
+        limits = legacy_limits(scoped, history, gaps)
+        for req in projected:
+            req['verified_limits'].extend(item for item in limits.get(req['id'], ())
+                                          if item not in req['verified_limits'])
+
     fixture = SimpleNamespace(collect=collect, restore_projections=restore_projections,
-        selections=_historical_selections(state.answer_requirements), limits=legacy_limits)
+        selections=_historical_selections(state.answer_requirements), restore_limits=restore_limits)
     return runtime._snapshot_for_request(loop, history, None, last_request, fixture=fixture, **kwargs)
 
 

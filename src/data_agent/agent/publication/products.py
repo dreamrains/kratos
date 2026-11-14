@@ -99,7 +99,7 @@ def seal_products(loop, receipt):
     return True
 
 
-def read_products(state, receipt):
+def read_products(state, receipt, *, previous=None):
     """Check original bytes, ownership, current source and verifier; never execute."""
     from data_agent.config import get_config
     from data_agent.session.workspace import persisted_receipt_identity_matches
@@ -142,7 +142,7 @@ def read_products(state, receipt):
                         raise ContractError('product_source_stale', '目录来源的实际持久快照或身份不可核。')
                 if not context.workspace._restore_persisted_namespace_metadata():
                     raise ContractError('product_source_stale', '完整目录身份、帧或血缘快照不一致。')
-                result = resolve_native_products(session_id=state.session_id, receipt_id=receipt['id'], result_paths=())
+                result = resolve_native_products(session_id=state.session_id, receipt_id=receipt['id'])
                 if (path.read_bytes() != raw or any(not persisted_receipt_identity_matches(
                         state.session_id, name, info['data_identity']) for name, info in datasets.items())):
                     raise ContractError('product_source_stale', '目录持久来源在读取期间变化。')
@@ -153,7 +153,8 @@ def read_products(state, receipt):
                     raise ContractError('product_source_stale', '原计算来源版本或原件不可核，不能冷读为当前产品。')
             return read_products(context.analysis_state, receipt)
     from .facts import load_receipt_result
-    return _read_current_products(receipt, load_receipt_result(session_id=state.session_id, receipt_id=receipt['id']))
+    return _read_current_products(receipt, load_receipt_result(session_id=state.session_id, receipt_id=receipt['id']),
+                                  previous=previous)
 
 
 def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None):
@@ -167,7 +168,7 @@ def _read_current_products(receipt, original, checks=None, checked_frames=None, 
         return sealed["claims"], sealed["gaps"]
     _verify_original_frames(context, receipt, original[3], checked_frames if checked_frames is not None else set())
     effect_options = {"effect": effect} if effect is not None else {}
-    if checks is None:
+    if checks is None and previous is None:
         return _native_products(*original, **effect_options)
     inputs = native_dependencies(*original)
     identity = digest(encode(receipt))
@@ -175,7 +176,7 @@ def _read_current_products(receipt, original, checks=None, checked_frames=None, 
         claims, gaps = deepcopy(previous.claims), deepcopy(previous.gaps)
     else:
         claims, gaps = _native_products(*original, dependencies=inputs, **effect_options)
-    if claims or gaps:
+    if checks is not None and (claims or gaps):
         checks[receipt['id']] = NativeProductRead(identity, inputs, deepcopy(claims), deepcopy(gaps))
     return claims, gaps
 
@@ -334,7 +335,8 @@ def current_results(state, *, current_request=None, accepted_answers=None):
                 claims = [p for p in host['claims'] if p['basis_refs'][0]['receipt_id'] == receipt['id']]
                 gaps = [g for g in read.gaps if g.get('receipt_id') == receipt['id']]
             else:
-                claims, gaps = read_products(state, receipt)
+                previous = read.native_checks.get(receipt['id']) if read else None
+                claims, gaps = read_products(state, receipt, previous=previous) if previous else read_products(state, receipt)
             visible = [c for c in claims if c['id'] not in accepted_claims]
             if not visible and not gaps:
                 continue

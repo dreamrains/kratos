@@ -1068,12 +1068,12 @@ def selected_business_task(root, binding, task_id=None):
     return (next(iter(choices)), True) if len(choices)==1 else (None, False)
 
 
-def _context_claim_ids(requirement, claims, owned, prior_ids):
+def _context_claim_ids(requirement, claims, owned):
     scope=set(target_datasets(requirement)); allowed=[]
     for claim in claims:
-        if claim["id"] in owned or prior_ids is not None and claim["id"] in prior_ids:
+        if claim["id"] in owned:
             allowed.append(claim["id"]);continue
-        if prior_ids is not None or requirement.get('request_root'): continue
+        if requirement.get('request_root'): continue
         sources={n for p in claim["basis_refs"] for n in p["data_identities"]}
         if not sources or not sources.issubset(scope): continue
         parameters=claim.get("target",{}).get("parameters",{})
@@ -1275,7 +1275,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
     bindings={}
     for req in state.answer_requirements:
         if req.get("lifecycle_status")!="active": continue
-        binding={};bindings[req["id"]]=binding;prior_ids=None
+        binding={};bindings[req["id"]]=binding
         if req.get("presentation_role") == "constraint": continue
         if req.get('request_root') and not req.get('source_answer_id'):
             business = req.get('business_requirement_id', req['id'])
@@ -1399,14 +1399,14 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
         if produced: binding["artifact_ids"]=list(dict.fromkeys(produced))
         if operated: binding["effect_ids"]=list(dict.fromkeys(operated))
         if missing: binding["gap"]={"status":"failed" if any(g["status"]=="failed" for g in missing) else "evidence_insufficient" if any(g["status"]=="evidence_insufficient" for g in missing) else "not_computed","reason":"；".join(dict.fromkeys(g["reason"] for g in missing))}
-        if req["semantic_kind"]=="result" and not deliveries and prior_ids is None:
+        if req["semantic_kind"]=="result" and not deliveries:
             binding["gap"]={"status":"not_computed","reason":"原业务目标尚未在执行前声明必要交付；成功工具调用不自动代表目标完成。"}
         purposes=list(req.get("purposes",[]))
         purposes.extend(d["kind"] for d in deliveries if d["kind"] in OPEN_KINDS)
         if not purposes and req["semantic_kind"] in {"knowledge","presentation","conditional_action"}:
             purposes=[{"knowledge":"knowledge","presentation":"interpretation","conditional_action":"conditional_action"}[req["semantic_kind"]]]
         if purposes: binding["open_purposes"]=list(dict.fromkeys(purposes))
-        contextual=_context_claim_ids(req,claims,binding.get("claim_ids",[]),prior_ids)
+        contextual=_context_claim_ids(req,claims,binding.get("claim_ids",[]))
         if contextual: binding["context_claim_ids"]=contextual
         if req.get('presentation_role')=='style':
             # Style describes the whole answer. Explicit extra content belongs

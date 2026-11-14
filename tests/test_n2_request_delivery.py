@@ -218,14 +218,51 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
     assert '180' in answer['body'] and path.read_bytes()==original
 
 
-def test_actual_preview_workbench_shares_context_and_keeps_every_original_field(engine):
+def test_actual_preview_workbench_shares_context_and_keeps_every_original_field(engine, monkeypatch):
+    from data_agent.agent.publication import native, products
+    from data_agent.session.task_manager import task_manager
+
     loop, _ = engine
     seed(loop)
+    preview_reads, task_reads = [], []
+    render = products.current_results
+    project = native._native_products
+    task_inputs = task_manager._task_delivery_inputs
+    in_workbench = False
+
+    def observe_workbench(*args, **kwargs):
+        nonlocal in_workbench
+        in_workbench = True
+        try:
+            return render(*args, **kwargs)
+        finally:
+            in_workbench = False
+
+    def observe_product(context, receipt, *args, **kwargs):
+        if in_workbench:
+            preview_reads.append(receipt['id'])
+        return project(context, receipt, *args, **kwargs)
+
+    def observe_task(task):
+        inputs = task_inputs(task)
+        if inputs is not None:
+            state, _, _, originals = inputs
+            task_reads.append((task['id'], set(originals), {r['id'] for r in state.tool_receipts}))
+        return inputs
+
+    monkeypatch.setattr(products, 'current_results', observe_workbench)
+    monkeypatch.setattr(native, '_native_products', observe_product)
+    monkeypatch.setattr(task_manager, '_task_delivery_inputs', observe_task)
     main = DirectMain('preview_data', {'name':'orders', 'n':12})
     main.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = main
     loop.run_turn_structured('分析orders，先预览原始记录；本轮不把预览作为完整分析结论。')
     preview, = [g for g in main.live if '源表当前顺序前行预览' in g['rendered_content']]
+    assert 'reply_content' not in preview and preview['receipt_id'] not in preview_reads
+    task, = [task for task in task_manager.list_active_for_scope(session_id=loop.session_id)
+             if task['completed_by'] == 'verified_deliveries']
+    assert any(tid == task['id'] and receipts == {preview['receipt_id']} and receipts < catalogue
+               for tid, receipts, catalogue in task_reads)
     body = preview['rendered_content']
     assert body.count('来源与口径：orders；') == 1
     assert body.count('仅源表当前顺序前行预览；不表示全表交付、随机样本或总体推断。') == 1

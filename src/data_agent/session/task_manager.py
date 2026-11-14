@@ -819,10 +819,16 @@ class TaskManager:
             inputs = self._task_delivery_inputs(task)
             if inputs is None:
                 return {}
-            state, session_id, requirements = inputs
+            state, session_id, requirements, originals = inputs
+            candidates = {(req.get('business_requirement_id'), name)
+                          for req in requirements for delivery in req['necessary_deliveries']
+                          if delivery['kind'] == 'hypothesis' for name in delivery['scope']['datasets']}
             try:
                 return collect_products(
-                    state, session_id, _read_attempt=read_attempt, _task_requirements=requirements,
+                    state, session_id, receipt_originals=originals,
+                    hypothesis_refs=[ref for ref in state.hypothesis_sets
+                                     if (ref.get('business_requirement_id'), ref.get('dataset')) in candidates],
+                    _read_attempt=read_attempt, _task_requirements=requirements,
                 )
             except ContractError as error:
                 if error.code != "source_trust_changed" or read_attempt:
@@ -846,9 +852,9 @@ class TaskManager:
         step=next((s for s in plan.get("method_plan",[]) if s["step_id"]==task.get("step_id")),None)
         if step is None or sorted(task.get("required_delivery_ids",[]))!=sorted(d["id"] for d in step["required_deliveries"] if d["kind"] not in OPEN_KINDS) or sorted(task.get("requirement_ids",[]))!=step["requirement_ids"]: return None
         history=load_canonical_history(ctx.session_id)
-        active=[r for r in state.answer_requirements if r.get("lifecycle_status")=="active"]
+        active = [r for r in state.answer_requirements if r.get('lifecycle_status') == 'active'
+                  and r['id'] in task['requirement_ids']]
         for req in active:
-            if req["id"] not in task.get("requirement_ids",[]): continue
             try:
                 original=_source(history,req["source_message_ref"])
                 if original[req["source_start"]:req["source_end"]]!=req["original_text"]: return None
@@ -860,11 +866,11 @@ class TaskManager:
         # root with a produced child's identity or trust a current alias alone.
         from data_agent.agent.publication.facts import load_receipt_result, load_execution_plan
         from data_agent.agent.publication.requirements import receipt_input_identities, business_receipt_current
-        from data_agent.agent.publication.native import OPERATION_TOOLS
+        from data_agent.agent.publication.native import operation_requested
         from data_agent.agent.publication.contracts import encode
         inputs = set(step.get('dataset_inputs', []))
         step_identities = {}
-        matching = []
+        originals = {}
         for receipt in state.tool_receipts:
             if (receipt.get('plan_id') != task.get('analysis_plan_id')
                     or receipt.get('step_id') != task.get('step_id')
@@ -891,39 +897,29 @@ class TaskManager:
                     if (original_plan.get('id') != plan.get('id') or len(original_steps) != 1
                             or encode(original_steps[0]) != encode(step)):
                         continue
-                _, verified, _, binding = load_receipt_result(session_id=ctx.session_id,
-                    receipt_id=receipt['id'], operation=receipt['tool_name'] in OPERATION_TOOLS)
-                original_inputs = receipt_input_identities(verified)
+                original = load_receipt_result(session_id=ctx.session_id,
+                    receipt_id=receipt['id'], operation=operation_requested(receipt['tool_name'], receipt.get('arguments', {})))
+                original_inputs = receipt_input_identities(original[1])
                 if not inputs.issubset(original_inputs):
                     continue
                 identities = {n: deepcopy(original_inputs[n]) for n in inputs}
-                if any(binding['data_identities'].get(n) != identity
+                if any(original[3]['data_identities'].get(n) != identity
                        or not ctx.workspace._receipt_identity_matches(n, identity)
                        or not ctx.workspace._publication_persisted_identity_matches(n, identity)
                        for n, identity in identities.items()):
                     continue
-                matching.append(identities)
             except (ValueError, OSError, KeyError, TypeError, PermissionError):
                 continue
-        if not matching:
+            if any(n in step_identities and step_identities[n] != i for n, i in identities.items()):
+                return None
+            step_identities.update(identities)
+            originals[receipt['id']] = original
+        if not originals:
             return None
-        for identities in matching:
-            for name, identity in identities.items():
-                if name in step_identities and step_identities[name] != identity:
-                    return None
-                step_identities[name] = identity
-        # Without an owned, current receipt the task cannot complete. Do not
-        # rebuild the entire product ledger merely to discard it below. A
-        # successful path still performs the original full fresh collection.
-        def requirements():
-            execution = deepcopy(active)
-            for req in execution:
-                if req['id'] in task.get('requirement_ids', []):
-                    req['necessary_deliveries'] = [deepcopy(d) for d in step['required_deliveries'] if d['requirement_id'] == req['id']]
-                    req['source_data_identities'] = deepcopy(step_identities)
-            return execution
-
-        return state, ctx.session_id, requirements
+        requirements = [dict(req, necessary_deliveries=[
+                d for d in step['required_deliveries'] if d['requirement_id'] == req['id']],
+                source_data_identities=step_identities) for req in active]
+        return state, ctx.session_id, requirements, originals
 
     def reconcile_deliveries(self, session_id):
         """Receipt arrival advances factual steps only after every delivery closes."""

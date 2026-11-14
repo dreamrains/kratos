@@ -654,7 +654,16 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
             raise
     monkeypatch.setattr(runtime,'_retain_unchanged_deliveries',observed_retention)
     changed=[]
+    active = False
+    collect = runtime.collect_products
+    reads = []
+    def observe_collect(*args, **kwargs):
+        if active:
+            reads.append(kwargs.get('receipt_ids'))
+        return collect(*args, **kwargs)
+    monkeypatch.setattr(runtime, 'collect_products', observe_collect)
     def invalidate_one_actual_chart(loop,message,text):
+        nonlocal active
         answer=loop._accepted_answer
         if answer and not changed:
             assert not loop.context.analysis_state.accepted_answers
@@ -666,10 +675,15 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
             (tmp_path/'invalidated-chart.original.html').write_bytes(raw)
             path.write_bytes(raw+b'\n<!-- controlled late integrity fault -->')
             changed.append(artifact['id'])
-        return original(loop,message,text)
+        active = True
+        try:
+            return original(loop,message,text)
+        finally:
+            active = False
     monkeypatch.setattr(runtime,'_commit',invalidate_one_actual_chart)
     _,_,answer,_,review=run_original(engine,tmp_path,'M03',reduced=True)
     assert len(review.wire)==1 and len(changed)==1
+    assert not reads
     assert len(answer['artifact_refs'])==5 and changed[0] not in {a['id'] for a in answer['artifact_refs']}
     assert len(published_refs(answer,'claim'))==6
     assert all(r['status']=='partial' for r in answer['requirement_outcomes'])
