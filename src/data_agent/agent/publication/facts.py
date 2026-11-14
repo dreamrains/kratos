@@ -254,7 +254,13 @@ def source_limitations(binding, limitations):
 
 def resolve_result_claim(*, session_id, receipt_id, claim_id, label, result_path,
                          unit=None, scope=None, limitations=()):
-    _,receipt,payload,binding = load_receipt_result(session_id=session_id,receipt_id=receipt_id)
+    original = load_receipt_result(session_id=session_id, receipt_id=receipt_id)
+    return _result_claim(*original, claim_id=claim_id, label=label, result_path=result_path,
+                         unit=unit, scope=scope, limitations=limitations)
+
+
+def _result_claim(context, receipt, payload, binding, *, claim_id, label, result_path,
+                  unit=None, scope=None, limitations=()):
     identities = binding["data_identities"]
     if not isinstance(result_path,(list,tuple)) or not result_path or len(result_path)>16:
         raise ContractError("result_field_path", "需要具体的有界结果字段路径。")
@@ -278,7 +284,7 @@ def resolve_result_claim(*, session_id, receipt_id, claim_id, label, result_path
             "scope":{"dataset":dataset,"population":scope.get("population", "当前工具读取范围"),
                      "time_scope":scope.get("time_scope", ""),"grain":scope.get("grain", "")},
             "limitations":source_limitations(binding,list(limitations) or ["仅描述已执行工具输出，未授予因果或外部验证强度"]),
-            "basis_refs":[{"receipt_id":receipt_id,"session_id":session_id,"tool_name":receipt["tool_name"],
+            "basis_refs":[{"receipt_id":receipt["id"],"session_id":context.session_id,"tool_name":receipt["tool_name"],
                            "result_sha256":binding["result_sha256"],"data_identities":deepcopy(identities),
                            "result_path":list(result_path)}]}
 

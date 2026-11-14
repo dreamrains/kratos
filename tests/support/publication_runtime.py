@@ -1,7 +1,7 @@
 """Public-input model and session fixtures shared by publication contract tests."""
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
-from data_agent.agent.publication.contracts import encode
+from data_agent.agent.publication.contracts import digest, encode
 from types import SimpleNamespace
 from data_agent.agent.loop import AgentLoop as _NativeScopeLoop
 _native_scope_guard = _NativeScopeLoop._current_task_scope_guard
@@ -897,7 +897,12 @@ def publish(loop, raw):
             raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path) from exc
         draft = PreparedDraft(raw, snapshot.digest, snapshot=snapshot)
     service = runtime._publication_service_for(loop, draft)
-    answer = service.publish(draft) if isinstance(raw, PreparedDraft) else _compose_sections(service, raw)
+    if not isinstance(raw, PreparedDraft):
+        answer = _compose_sections(service, raw)
+    elif draft.product_admissions is None:
+        answer = _compose_fixture(service, draft.as_dict(), digest(draft.encoded))
+    else:
+        answer = service.publish(draft)
     return runtime._record_candidate(loop, draft, answer)
 
 
@@ -905,20 +910,165 @@ def commit(loop, assistant_msg, final_text):
     """Exercise the same commit fences on an explicitly constructed fixture."""
     from data_agent.agent.publication.runtime import _commit
 
-    return _commit(loop, assistant_msg, final_text, _fixture=True)
+    return _commit(loop, assistant_msg, final_text, refresh=snapshot_for_turn)
 
 
-def publication_prompt(loop, **kwargs):
-    """Inspect the original fixture view outside the AgentLoop SDK path."""
-    from data_agent.agent.publication.runtime import publication_prompt as current_prompt
+def model_publication_context(snapshot, state, *, budget=None, measure=None, soft_budget=None):
+    """Legacy fixture view with the original projection-only capacity oracle."""
+    from data_agent.agent.publication.runtime import model_publication_context as render
+    from data_agent.agent.publication.continuation_view import deferred_completed_refs
+    from data_agent.agent.publication.deliveries import matches, project_deliveries
+    from data_agent.config import get_config
+    from data_agent.llm.request_policy import count_request_tokens
 
-    return current_prompt(loop, _historical_view=loop.context.turn_state is None, **kwargs)
+    host = snapshot.as_dict()
+    host_ids = {r['id'] for r in host['requirements']}
+    original = [r for r in state.answer_requirements
+                if r['id'] in host_ids and r.get('lifecycle_status') == 'active' and not r.get('request_root')]
+    rows, projection = project_deliveries(original, host['claims'], host['artifacts'],
+        effects=host.get('effects', []), historical_selections=_historical_selections(original))
+    reusable, visible = [], set()
+    for row in rows:
+        ids = [d['id'] for req in original for d in req.get('necessary_deliveries', [])
+               if matches(d, row, req.get('source_data_identities', {}), explicit=True)
+               and row.get('source_message_ref') in {None, req['source_message_ref']}]
+        if ids:
+            reusable.append({'id': row['id'], 'delivery_ids': ids})
+            visible.update(row['claim_ids'])
+    context = render(snapshot, state, request_id=None, rows=rows, projection=projection,
+                     completed_detail=deferred_completed_refs(host, state, None, []), extra_visible_claims=visible)
+    context["reusable_products"] = reusable
+    if budget is None and soft_budget is None:
+        return context
+    cfg = get_config()
+    if soft_budget is not None or measure is None:
+        view_tokens = count_request_tokens(cfg.model_id, [{"role":"system","content":encode(context)}],
+                                           tokenizer_path=cfg.model_tokenizer)["tokens"]
+    if soft_budget is not None:
+        context["model_view_budget"] = {"soft_target_tokens":soft_budget, "expanded_past_soft_target":view_tokens > soft_budget}
+    if budget is None or (measure(context) if measure is not None else view_tokens) <= budget:
+        return context
+    return {"snapshot_digest":snapshot.digest,"model_view_schema":"publication_model_view.v1",
+            "model_view_issue":{"code":"publication_context_size","reason":"必要交付及上下文超过当前模型完整请求的token容量预算；宿主保留全部已核事实，开放解释本轮未核，需分批完成。"},
+            "requirements":[{"id":r["id"],"source_turn":r["source_turn"],"withdrawn":r["withdrawn"]} for r in host["requirements"]],
+            "claims":[],"artifacts":[],"model_view_instruction":"必要目录超预算；仅用实际submit_answer通道提交content=[]，宿主保留事实及容量缺口。不得补值、生成未核解释或宣称全部完成。"}
 
-def snapshot_for_turn(loop, **kwargs):
-    """Inspect explicitly constructed pre-root fixtures through the original projection."""
-    from data_agent.agent.publication.runtime import snapshot_for_turn as snapshot_current
 
-    return snapshot_current(loop, **{'require_root': False, **kwargs})
+def publication_prompt(loop, *, base_prompt=""):
+    """Inspect a fixture view through the same model transport projection."""
+    from data_agent.agent.publication.runtime import _publication_prompt
+
+    snapshot, baselines = snapshot_for_turn(loop, with_baselines=True, offer_rewrites=True)
+    return _publication_prompt(loop, snapshot, baselines, base_prompt)
+
+
+def snapshot_for_turn(loop, *, _save=True, **kwargs):
+    """Interpret the original pre-root section-author fixture offline."""
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.deliveries import matches
+    from data_agent.agent.publication.turns import current_request_message, current_request_root
+    from data_agent.session.history import load_canonical_history
+
+    state = loop.context.analysis_state
+    if current_request_root(state, loop.messages):
+        return runtime.snapshot_for_turn(loop, _save=_save, **kwargs)
+    if _save:
+        loop._auto_save()
+    history = load_canonical_history(loop.session_id)
+    request = current_request_message(loop.session_id, history.messages)
+    last_request = request.get('request_id')
+
+    def legacy_requirements(scoped):
+        return [req for req in scoped.answer_requirements if req.get('lifecycle_status') == 'active'
+                and not req.get('request_root') and req.get('necessary_deliveries')]
+
+    def collect(scoped, relevant, hypotheses):
+        requirements = legacy_requirements(scoped)
+        if requirements:
+            hypotheses = hypotheses + [ref for ref in state.hypothesis_sets if not ref.get('business_requirement_id')]
+        products = runtime.collect_products(state, loop.session_id, receipt_ids=None if requirements else relevant,
+                                             hypothesis_refs=hypotheses, _with_rows=True)
+        for row in products[-2]:
+            if any(matches(d, row, req.get('source_data_identities', {}), explicit=True)
+                   and row.get('source_message_ref') in {None, req['source_message_ref']}
+                   for req in requirements for d in req['necessary_deliveries']):
+                relevant.update(row['receipt_ids'])
+        return products
+
+    def restore_projections(scoped, rows):
+        if legacy_requirements(scoped):
+            by_id = {req['id']: req for req in scoped.answer_requirements}
+            for row in rows:
+                if projection := by_id[row['id']].get('response_projection'):
+                    row['response_projection'] = deepcopy(projection)
+
+    def legacy_limits(scoped, journal, gaps):
+        if not legacy_requirements(scoped):
+            return {}
+        plan = encode(state.analysis_plan or {})
+        pending = _legacy_hypothesis_pending(loop, scoped.answer_requirements, gaps, journal)
+        if pending and plan != encode(state.analysis_plan or {}):
+            from data_agent.agent.publication.contracts import ContractError
+            raise ContractError('hypothesis_pending_context', 'Original pending-role plan changed before snapshot freeze.')
+        return pending
+
+    fixture = SimpleNamespace(collect=collect, restore_projections=restore_projections,
+        selections=_historical_selections(state.answer_requirements), limits=legacy_limits)
+    return runtime._snapshot_for_request(loop, history, None, last_request, fixture=fixture, **kwargs)
+
+
+def _historical_selections(requirements):
+    return {req['id']: req['catalogue_bindings'] for req in requirements
+            if not req.get('request_root') and req.get('catalogue_bindings')}
+
+
+def _legacy_hypothesis_pending(loop, requirements, gaps, history):
+    """Project resolved legacy role limitations, never semantic relations."""
+    if not gaps:
+        return {}
+    from data_agent.agent.context import get_current_context
+    state = loop.context.analysis_state
+    context = get_current_context()
+    if (context is None or context.session_id != loop.session_id
+            or context.analysis_state is not state):
+        return {}
+    from data_agent.agent.publication.facts import MAX_RESULT_BYTES
+    from data_agent.agent.publication.runtime import _legacy_hypothesis_plan_owner
+    from data_agent.config import get_config
+    from pathlib import Path
+    selected = {row['id'] for row in requirements}
+    result = {}
+    for gap in gaps:
+        item, part = gap.get('public_context'), gap.get('semantic_part')
+        if (gap.get('business_requirement_id') is not None
+                or not isinstance(item,dict) or item.get('kind') != 'hypothesis_pending'
+                or not isinstance(part,dict) or part.get('business_requirement_id')):
+            continue
+        try:
+            refs = [ref for ref in state.hypothesis_sets
+                    if ref.get('id') == part.get('hypothesis_set_id')]
+            if len(refs) != 1:
+                continue
+            path = Path(refs[0]['artifact_path']).resolve()
+            own = (get_config().sessions_resolved/loop.session_id).resolve()
+            if not path.is_relative_to(own) or path.stat().st_size > MAX_RESULT_BYTES:
+                continue
+            candidate = json.loads(path.read_text(encoding='utf-8'))
+            owner = _legacy_hypothesis_plan_owner(context,candidate,
+                requirement_ids=selected,history=history)
+            if (owner is None or part.get('candidate_plan_id') != candidate['plan_id']
+                    or gap.get('plan_id') != candidate['plan_id']
+                    or part.get('source_artifact',{}).get('sha256') != refs[0].get('sha256')
+                    or item.get('dataset') != candidate['dataset']
+                    or part.get('hypothesis_id') != item.get('hypothesis_id')
+                    or not any(row['id'] == item['hypothesis_id'] for row in candidate['hypotheses'])):
+                continue
+            pending = result.setdefault(owner,[])
+            if item not in pending:
+                pending.append(deepcopy(item))
+        except (ValueError,OSError,KeyError,TypeError):
+            continue
+    return result
 
 
 def parse_draft(raw, snapshot_digest):
@@ -1003,7 +1153,25 @@ def _compose_sections(service, raw):
                             inline_claim_refs=compiled['selected_claim_refs'])
             except ContractError as exc:
                 section['parts'][i] = {'kind': 'invalid', 'code': exc.code, 'reason': str(exc)}
-    return service._compose(draft, raw_digest, None, None)
+    return _compose_fixture(service, draft, raw_digest)
+
+
+def _compose_fixture(service, draft, raw_digest):
+    from data_agent.agent.publication.deliveries import product_admissions
+    from data_agent.agent.publication.runtime import _product_maps
+
+    host = service.snapshot.as_dict()
+    products = _product_maps(host['claims'], host['artifacts'], host['effects'])
+    admissions = product_admissions(host['requirements'], products)
+
+    def select_sections(nodes, available):
+        selected = {}
+        for node in nodes:
+            if node['kind'] in available and 'error' not in node:
+                selected.setdefault((node['kind'], node['ref']), set()).update(node['requirement_ids'])
+        return selected
+
+    return service._compose(draft, raw_digest, admissions, None, section_selections=select_sections)
 
 
 from data_agent.agent.publication.service import PublicationService as _CurrentPublicationService
@@ -1015,7 +1183,9 @@ class PublicationService(_CurrentPublicationService):
         from data_agent.agent.publication.contracts import PreparedDraft
 
         if isinstance(raw, PreparedDraft):
-            return super().publish(raw)
+            if raw.snapshot_digest != self.snapshot.digest or raw.product_admissions is not None:
+                return super().publish(raw)
+            return _compose_fixture(self, raw.as_dict(), digest(raw.encoded))
         return _compose_sections(self, raw)
 
 

@@ -327,9 +327,18 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     model.authorization_permissions=('read_file',)
     loop.client = loop.auxiliary_llm_client = model
     snapshot = runtime.snapshot_for_turn
-    in_commit, commit_projections = [], []
+    in_commit, commit_projections, selected_baselines = [], [], []
     commit = runtime._commit
     catalogue = deliveries.catalogue
+    baselines = runtime.answer_baselines
+
+    def observed_baselines(*args, **kwargs):
+        if kwargs.get('answer_id') == old['answer_id']:
+            selected_baselines.append('selection')
+        if old['answer_id'] in (kwargs.get('reused') or {}):
+            assert kwargs['reused'][old['answer_id']]['body'] == old['body']
+            selected_baselines.append('reuse')
+        return baselines(*args, **kwargs)
 
     def observed_commit(*args):
         in_commit.append(True)
@@ -349,10 +358,12 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
         return catalogue(*args, **kwargs)
 
     monkeypatch.setattr(runtime, '_commit', observed_commit)
+    monkeypatch.setattr(runtime, 'answer_baselines', observed_baselines)
     monkeypatch.setattr(runtime, 'snapshot_for_turn', observed_snapshot)
     monkeypatch.setattr(deliveries, 'catalogue', observed_catalogue)
     loop.run_turn_structured('以简明方式保留原结果、单位和来源。')
     assert not commit_projections
+    assert selected_baselines[-2:] == ['selection', 'reuse']
     current = read_answer(loop.session_id, state.accepted_answers[-1])
     assert current['answer_id'] != old['answer_id']
     assert all(o['status']=='answered' for o in current['requirement_outcomes']), current['issues']

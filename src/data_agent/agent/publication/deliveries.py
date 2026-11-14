@@ -506,7 +506,7 @@ def record_chart_delivery_failure(context, binding, arguments, structured_data, 
 
 
 def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=(),
-                       state=None, _trust_read_proof=None, historical_bindings=True, rows=None, kinds=None):
+                       state=None, _trust_read_proof=None, historical_selections=None, rows=None, kinds=None, qualified=None):
     if rows is None:
         rows = catalogue(claims, artifacts, effects, state=state)
     result = {}
@@ -531,7 +531,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
     for req in requirements:
         if req.get("lifecycle_status")!="active": continue
         expected=req.get("source_data_identities",{})
-        selected = req.get('catalogue_bindings', {}) if historical_bindings and not req.get('request_root') else {}
+        selected = (historical_selections or {}).get(req['id'], {})
         scope_owned=set()
         if req.get('confirmed_necessary_scope') and req.get('business_requirement_id'):
             scope_owned = current_receipts(req['business_requirement_id'])
@@ -539,7 +539,9 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             if delivery["kind"] in OPEN_KINDS or kinds is not None and delivery['kind'] not in kinds:
                 continue
             delivery_scope_owned=scope_owned
-            if (not req.get('confirmed_necessary_scope') and req.get('request_root')
+            need = delivery['id']
+            cached = qualified.get(need) if qualified is not None else None
+            if (cached is None and not req.get('confirmed_necessary_scope') and req.get('request_root')
                     and req.get('business_requirement_id') and delivery['kind']=='measurement'
                     # The canonical ID shape only selects a possible v1 read.
                     # Eligibility still requires the fresh exact owner proof.
@@ -560,9 +562,17 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                         and proof['source_data_identities']=={n:expected.get(n)
                             for n in delivery['scope']['datasets']}):
                     delivery_scope_owned = current_receipts(proof['business_requirement_id'])
-            candidates=[r for r in rows if matches(delivery,r,expected,explicit=delivery["id"] in selected
-                or bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
-                and (not r.get("source_message_ref") or r["source_message_ref"]==req["source_message_ref"])]
+            if cached is None:
+                candidates=[r for r in rows if matches(delivery,r,expected,explicit=delivery["id"] in selected
+                    or bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
+                    and (not r.get("source_message_ref") or r["source_message_ref"]==req["source_message_ref"])]
+                from data_agent.agent.artifact_refs import trust_delivery_gap
+                trust_gap = trust_delivery_gap(getattr(ctx, "analysis_state", None), delivery, **trust_options) if ctx else None
+                if qualified is not None:
+                    qualified[need] = ({row['id'] for row in candidates}, trust_gap, delivery_scope_owned)
+            else:
+                eligible, trust_gap, delivery_scope_owned = cached
+                candidates = [row for row in rows if row['id'] in eligible]
             if delivery["id"] not in selected:
                 # Whole products cover their internal cells; retain a specific
                 # child only when its business type/scope excludes the parent.
@@ -571,8 +581,6 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                     and paths[r["id"]][:len(paths[other["id"]])]==paths[other["id"]] for other in candidates)]
             if delivery["id"] in selected:
                 candidates=[r for r in candidates if r["id"] in selected[delivery["id"]]]
-            from data_agent.agent.artifact_refs import trust_delivery_gap
-            trust_gap = trust_delivery_gap(getattr(ctx, "analysis_state", None), delivery, **trust_options) if ctx else None
             if trust_gap:
                 candidates = []
             gaps=[r["completion_gap"] for r in candidates if r["completion_gap"]]

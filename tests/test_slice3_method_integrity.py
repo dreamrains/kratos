@@ -4173,7 +4173,7 @@ def test_original_cp08_real_stdout_tail_recovery_never_promotes_prose(engine,tmp
 def test_original_cp12_large_single_group_last_required_group_and_unknown_count(engine,tmp_path,route,fault):
     import hashlib
     from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import model_publication_context
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
     from data_agent.tools.file_ops import read_file

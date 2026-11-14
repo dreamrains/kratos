@@ -291,7 +291,8 @@ def test_explicit_target_adopts_verified_existing_native_fact_without_reexecutin
     from tests.support.publication_runtime import request, draft
     from data_agent.agent.publication.requirements import bind_requirements
     from tests.support.publication_runtime import record_execution_targets
-    from data_agent.agent.publication.runtime import collect_products, model_publication_context
+    from tests.support.publication_runtime import model_publication_context
+    from data_agent.agent.publication.runtime import collect_products
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
     from data_agent.session.history import load_canonical_history

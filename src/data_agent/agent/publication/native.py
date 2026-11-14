@@ -4,7 +4,7 @@ from datetime import datetime
 import math
 
 from .contracts import ContractError, encode, digest, fields, text
-from .facts import load_receipt_result, resolve_artifact, resolve_result_claim
+from .facts import load_receipt_result, resolve_artifact, _result_claim
 
 DESCRIBE_FIELD_STATISTICS = ("missing_count", "missing_pct", "unique_values", "top_values")
 DESCRIBE_NUMERIC_STATISTICS = ("sum", "mean", "std", "min", "25%", "50%", "75%", "max")
@@ -563,7 +563,11 @@ def historical_source_operation(context, receipt, raw):
 
 
 def resolve_operation_effect(*,session_id,receipt_id):
-    context,receipt,result,binding=load_receipt_result(session_id=session_id,receipt_id=receipt_id,operation=True)
+    return _operation_effect(*load_receipt_result(session_id=session_id, receipt_id=receipt_id, operation=True))
+
+
+def _operation_effect(context, receipt, result, binding):
+    session_id, receipt_id = context.session_id, receipt["id"]
     action=receipt["tool_name"]
     if not operation_requested(action,receipt["arguments"]):return None
     spec = operation_spec(action, receipt['arguments'])
@@ -984,7 +988,7 @@ _PREVIEW_LABELS = {'data': '源表当前顺序前行预览', 'observation': '预
                    'rows': '预览实际返回行数', 'columns': '预览源列', 'shape': '预览源表形状'}
 
 
-def _native_products(context, receipt, result, binding, *, result_paths=(), dependencies=None):
+def _native_products(context, receipt, result, binding, *, result_paths=(), dependencies=None, effect=None):
     session_id, receipt_id, tool = context.session_id, receipt['id'], receipt['tool_name']
     if receipt["tool_name"] in DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
     binding=dict(binding,session_id=session_id)
@@ -994,7 +998,7 @@ def _native_products(context, receipt, result, binding, *, result_paths=(), depe
     _, _, scale_binding, aggregate_inputs, (filtered, filter_proof) = dependencies
     # Reject a mismatched execution dataset before accepting any field.
     _claim(receipt,binding,["dataset"],None,"范围")
-    if receipt["tool_name"]=="transform_data":
+    if tool == "transform_data" and effect is None:
         _validate_transform_result(receipt,result,binding)
     if receipt["tool_name"]=="what_if_simulation":
         if result.get("mode")=="optimize":_validate_allocation_result(receipt,result)
@@ -1093,12 +1097,15 @@ def _native_products(context, receipt, result, binding, *, result_paths=(), depe
             fact['limitations'] = list(result.get('limitations', fact['limitations']))
             fact['scope']['time_scope'] = encode(result['observation_window']) if result.get('observation_window') else ''
     elif receipt["tool_name"] == "compare_periods":
-        from data_agent.tools.eda import _comparison_metric_arguments
-        _,declared_formulas=_comparison_metric_arguments(receipt['arguments'])
-        for period in ("period_a","period_b"):
-            part=result[period]
-            if part["day_count"] != _days(*part["range"]) or type(part["rows"]) is not int or part["rows"]<0:
-                raise ContractError("native_period", "时段日数或记录数不匹配。")
+        actual = context.workspace._publication_period_comparison_result(receipt["arguments"])
+        if actual is None:
+            raise ContractError("result_contract_mismatch", "时段比较的真实来源不可核。")
+        if (encode(actual.get("combined")) != encode(result.get("combined"))
+                or any(encode(actual[period][key]) != encode(result[period][key])
+                       for period in ("period_a", "period_b") for key in ("rows", "day_count"))):
+            raise ContractError("native_combined_scope", "合并范围日历并集或源记录数不匹配；不能重复计重叠窗口。")
+        if encode(actual) != encode(result):
+            raise ContractError("result_contract_mismatch", "时段比较原合计、差值、日均、完整分组或真实范围与实际来源不一致。")
         scope=encode({p:result[p]["range"] for p in ("period_a","period_b")})
         groups=[]
         if result.get("dimensions"):
@@ -1110,83 +1117,41 @@ def _native_products(context, receipt, result, binding, *, result_paths=(), depe
                 groups.append((["metrics",metric],metric,metric,item,("period_a","period_b","diff")))
         if not groups: raise ContractError("native_metrics", "该比较结果尚无完整指标组。")
         for path,label,metric,item,keys in groups:
-            exact=item.get("exact_aggregates")
-            if not isinstance(exact,dict) or set(exact)!=set(keys):
-                raise ContractError("native_precision", "比较缺少原精度测量，不能从舍入值恢复。")
-            aggregation=item.get("aggregation",{"operator":"sum"})
-            if aggregation.get("operator")=="ratio_of_sums":
-                fields(aggregation,{"operator","numerator","denominator","operand_sums"})
-                formula=declared_formulas.get(metric)
-                if not isinstance(formula,dict) or any(aggregation.get(k)!=formula.get(k) for k in ("operator","numerator","denominator")):
-                    raise ContractError("native_ratio_definition","窗口比率公式与原执行参数不一致。")
-                unknown=[]
-                for period in keys[:2]:
-                    operands=aggregation["operand_sums"][period]
-                    fields(operands,{"numerator","denominator"})
-                    if operands["denominator"] in (None,0) or operands["numerator"] is None:
-                        unknown.append(period)
-                        if exact[period] is not None:
-                            raise ContractError("native_ratio","零分母或缺失输入不能授予比率。")
-                    else:
-                        _number(operands["numerator"]);_number(operands["denominator"])
-                        if exact[period]!=operands["numerator"]/operands["denominator"]:
-                            raise ContractError("native_ratio","窗口比率不等于原分子合计除以原分母合计。")
-                if unknown:
-                    if item.get("status")!="evidence_insufficient" or exact[keys[2]] is not None or item.get("change_pct") is not None:
-                        raise ContractError("native_ratio","存在未知期值时不能授予差值或相对变化。")
-                    gap={"status":"evidence_insufficient","reason":"窗口比率的分母为零或原列合计缺失："+", ".join(unknown)+"。差值与相对变化未知。"}
-                    for key,title in zip(keys[:2],("前期","后期")):
-                        if item.get(key)!=(round(exact[key],4) if exact[key] is not None else None):
-                            raise ContractError("native_display","比率期值显示与原测量不一致。")
-                        add(path+["exact_aggregates",key],exact[key],label+"："+title,None,scope)
-                        facts[-1]["target"].update(metric=metric,statistic="ratio_of_sums",completion_gap=gap)
-                        facts[-1]["limitations"].append("窗口比率的分母为零或原列合计缺失："+", ".join(unknown)+"；差值与相对变化未知。")
-                        facts[-1]["limitations"].append("窗口比率 = SUM("+aggregation["numerator"]+") / SUM("+aggregation["denominator"]+")；不是逐行比率之和")
-                    continue
-            elif aggregation.get("operator")!="sum":
-                raise ContractError("native_aggregation","未知聚合算术。")
-            if aggregation.get("operator")=="sum" and any(v is None for v in exact.values()):
-                if exact[keys[2]] is not None or item.get("change_pct") is not None or item.get("status")!="evidence_insufficient":raise ContractError("native_sum","未知合计不能授予差值或相对变化。")
-                for key,title in zip(keys,("前期","后期","差值")):
-                    if exact[key] is not None:_number(exact[key])
-                    if item.get(key)!=(round(exact[key],4) if exact[key] is not None else None):raise ContractError("native_display","未知合计显示与原值不一致。")
-                    add(path+["exact_aggregates",key],exact[key],label+"："+title,None,scope)
-                    facts[-1]["target"]["metric"]=metric
-                add(path+["change_pct"],None,label+"：相对变化","percent",scope);facts[-1]["target"]["metric"]=metric
-                continue
-            for value in exact.values(): _number(value)
-            a,b,d=(exact[k] for k in keys)
-            if b-a != d: raise ContractError("native_difference", "比较差值不等于原两期值相减。")
-            if any(type(item[k]) not in {int,float} or item[k] != round(exact[k],4) for k in keys):
-                raise ContractError("native_display", "比较显示值与原精度不一致。")
-            pct=item.get("change_pct")
-            expected=round(d/abs(a)*100,2) if a!=0 else None
-            if pct != expected or (pct is not None and type(pct) not in {int,float}):
-                raise ContractError("native_percent", "相对变化或零分母处理不正确。")
-            for key,title in zip(keys,("前期","后期","差值")):
+            exact = item["exact_aggregates"]
+            aggregation = item["aggregation"]
+            ratio = aggregation["operator"] == "ratio_of_sums"
+            keys_to_publish = keys
+            if ratio:
+                formula = ("窗口比率 = SUM(" + aggregation["numerator"] + ") / SUM("
+                           + aggregation["denominator"] + ")；不是逐行比率之和")
+                missing = [period for period, operands in aggregation["operand_sums"].items()
+                           if operands["denominator"] in (None, 0) or operands["numerator"] is None]
+                if missing:
+                    keys_to_publish = keys[:2]
+                elif any(value is None for value in exact.values()):
+                    raise ContractError("native_ratio", "窗口比率或差值超出原精度可发布范围。")
+            if keys_to_publish == keys and exact[keys[0]] not in (None, 0) and exact[keys[2]] is not None and item['change_pct'] is None:
+                raise ContractError("native_percent", "相对变化超出原精度可发布范围。")
+            for key, title in zip(keys_to_publish, ("前期", "后期", "差值")):
                 add(path+["exact_aggregates",key],exact[key],label+"："+title,None,scope)
+                fact = facts[-1]
+                fact["target"]["metric"] = metric
+                if ratio:
+                    fact["target"]["statistic"] = "ratio_of_sums"
+                    if missing:
+                        limitation = "窗口比率的分母为零或原列合计缺失：" + ", ".join(missing)
+                        fact["target"]["completion_gap"] = {
+                            "status": "evidence_insufficient", "reason": limitation + "。差值与相对变化未知。"}
+                        fact["limitations"].append(limitation + "；差值与相对变化未知。")
+                    fact["limitations"].append(formula)
+            if keys_to_publish == keys:
+                add(path+["change_pct"],item["change_pct"],label+"：相对变化","percent",scope)
                 facts[-1]["target"]["metric"]=metric
-                if aggregation["operator"]=="ratio_of_sums":
-                    facts[-1]["target"]["statistic"]="ratio_of_sums"
-                    facts[-1]["limitations"].append("窗口比率 = SUM("+aggregation["numerator"]+") / SUM("+aggregation["denominator"]+")；不是逐行比率之和")
-            add(path+["change_pct"],pct,label+"：相对变化","percent",scope)
-            facts[-1]["target"]["metric"]=metric
         for period,label in (("period_a","前期"),("period_b","后期")):
             for key,unit in (("rows","条"),("day_count","天")):
                 add([period,key],result[period][key],label+("记录数" if key=="rows" else "含首尾日数"),unit,scope)
-        combined=result["combined"]
-        windows=[[datetime.fromisoformat(v).date() for v in result[p]["range"]] for p in ("period_a","period_b")]
-        overlap=max(0,(min(w[1] for w in windows)-max(w[0] for w in windows)).days+1)
-        total_days=sum(result[p]["day_count"] for p in ("period_a","period_b"))-overlap
-        rows=[result[p]["rows"] for p in ("period_a","period_b")]
-        if (type(combined["day_count"]) is not int or combined["day_count"]!=total_days
-                or type(combined["row_count"]) is not int or not max(rows)<=combined["row_count"]<=sum(rows)
-                or not overlap and combined["row_count"]!=sum(rows)):
-            raise ContractError("native_combined_scope", "合并范围日历并集或源记录数不匹配；不能重复计重叠窗口。")
         for key,label,unit in (("row_count","合并范围记录数","条"),("day_count","合并范围日历日数","天")):
-            add(["combined",key],combined[key],label,unit,scope)
-        actual=context.workspace._publication_period_comparison_result(receipt["arguments"])
-        if actual is None or actual!=result:raise ContractError("result_contract_mismatch","时段比较原合计、差值、日均、完整分组或真实范围与实际来源不一致。")
+            add(["combined",key],result["combined"][key],label,unit,scope)
         comparison_key="comparisons" if result.get("dimensions") else "metrics"
         add([comparison_key],result[comparison_key],"完整时段比较（含真实有效范围）",None,scope)
         facts[-1]["target"].update(deliverable=True)
@@ -1233,15 +1198,11 @@ def _native_products(context, receipt, result, binding, *, result_paths=(), depe
             _validate_did_result(receipt,result)
         if receipt["tool_name"]=="correlation_analysis":
             _validate_correlation_result(receipt,result)
-        if receipt["tool_name"] in _EXACT_WORKSPACE_RESULTS:
+        if tool in _EXACT_WORKSPACE_RESULTS and (effect is None or tool not in {"top_n", "synthesize_time_series"}):
             _validate_workspace_result(context, receipt, result)
         if receipt["tool_name"]=="distribution_analysis":
             _validate_distribution_result(context,receipt,result)
             selected=[key for key in result if key!="_suggested_next"]
-        if receipt["tool_name"]=="forecast" and result.get("forecast"):
-            periods=receipt["arguments"].get("periods",7)
-            if result.get("periods")!=periods or result.get("parameters",{}).get("periods")!=periods or len(result["forecast"])!=periods:
-                raise ContractError("result_contract_mismatch", "Forecast horizon differs from the dispatched business parameters.")
         for key in selected:
             if key in result:
                 value=result[key]
@@ -1438,9 +1399,6 @@ def _native_products(context, receipt, result, binding, *, result_paths=(), depe
             if not isinstance(observed,dict) or result.get("operation")!="group_aggregate" or type(observed.get("rows")) is not int or type(result["rows"]) is not int or not 0<=result["rows"]<=observed["rows"]:
                 raise ContractError("native_source_rows", "聚合源记录数或操作无效。")
             for claim in facts:
-                if claim["basis_refs"][0]["result_path"]==["rows"]:
-                    claim["label"]="派生表 "+result["dataset"]+" 记录数"
-                    claim["unit"]="条"
                 if claim["basis_refs"][0]["result_path"]==["source_observation"]:
                     claim["label"]="源数据观测范围"
                 if claim["basis_refs"][0]["result_path"]==["measurement_records"]:
@@ -1450,7 +1408,7 @@ def _native_products(context, receipt, result, binding, *, result_paths=(), depe
                 add(path,_days(window["min"],window["max"]),"源观测日期含首尾日数","天",window["min"]+"/"+window["max"],
                     {"operator":"inclusive_calendar_days","operand_paths":[path+["min"],path+["max"]]})
         if result["operation"]=="resample":
-            details=_resample_effect_details(context,receipt["arguments"],result)
+            details = effect if effect is not None else _resample_effect_details(context, receipt["arguments"], result)
             for claim in facts:
                 if claim["basis_refs"][0]["result_path"] in (["measurement_records"],["resample_audit"]):
                     claim["limitations"].append("空日期桶或全缺失 sum 为未知；真实观测零保留为零。")
@@ -1493,7 +1451,7 @@ def _native_products(context, receipt, result, binding, *, result_paths=(), depe
         if parent is None: continue
         label=parent["label"]+" / "+" / ".join(str(k) for k in path[len(parent["basis_refs"][0]["result_path"]):])
         try:
-            projected=resolve_result_claim(session_id=session_id,receipt_id=receipt_id,
+            projected = _result_claim(context, receipt, result, binding,
                 claim_id="c_"+digest(encode([receipt_id,path,label]))[7:31],label=label,result_path=path,
                 scope=parent["scope"],limitations=parent["limitations"])
         except ContractError as exc:

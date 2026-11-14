@@ -408,7 +408,7 @@ def test_original_python_output_cannot_satisfy_professional_result_review(engine
 
 
 def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unassessed(engine):
-    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import model_publication_context
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
@@ -4121,7 +4121,8 @@ def test_diagnostic_closed_source_guard_rejects_forged_counts_or_method_validati
 
 @pytest.mark.parametrize("output",["comparison","observation"])
 def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projection(engine,tmp_path,output):
-    from data_agent.agent.publication.runtime import model_publication_context, read_answer
+    from tests.support.publication_runtime import model_publication_context
+    from data_agent.agent.publication.runtime import read_answer
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish, commit
     from data_agent.session.history import load_session
@@ -4164,7 +4165,7 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
 
 
 def test_large_requested_table_expands_past_64k_tokens_and_hard_limit_never_truncates_rows(engine,monkeypatch):
-    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import model_publication_context
     from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.llm.request_policy import count_request_tokens
     from data_agent.agent.publication.contracts import encode
@@ -4186,7 +4187,7 @@ def test_large_requested_table_expands_past_64k_tokens_and_hard_limit_never_trun
 
 def test_explanation_context_keeps_nonowned_source_claims_and_all_limits(engine):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import model_publication_context
     from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     request(loop,"报告当前合计并解释",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}},purposes=["interpretation"])

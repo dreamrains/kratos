@@ -276,11 +276,9 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
          'bindings_json', 'products_json', 'rules_json', 'method_json', 'plan_state_json')}
     token = digest(encode({'frame': frozen, 'arguments': raw}))
     loop._terminal_repair = {'token': token, 'parts': parts, 'arguments': deepcopy(raw),
-        'channel': channel, 'frame': frozen,
+        'channel': channel, 'frame': frozen, 'prepared': prepared, 'runtime': loop._publication_runtime,
         'raw_arguments': original if isinstance(original, str) else encode(raw),
         'issues': deepcopy(issues)}
-    if prepared is not None:
-        loop._terminal_repair.update(prepared=prepared, runtime=loop._publication_runtime)
     exc = ContractError('terminal_parts_repair', '终稿存在可重提的局部部件。',
                         fault_scope='call', recoverability='correct_proposal')
     exc.feedback = {'repair_of': token, 'parts': [
@@ -576,6 +574,9 @@ class RequestFrame:
         return visible
 
     def answer_baseline(self, loop, answer_slot, *, with_products=False):
+        return self._read_baseline(loop, answer_slot, with_products=with_products)[2]
+
+    def _read_baseline(self, loop, answer_slot, *, with_products=False):
         import json
         from .runtime import answer_baselines, _baseline_product_views, _archive_product_failure, read_answer
         offered = json.loads(self.view_json).get('reusable_answers', [])
@@ -607,6 +608,7 @@ class RequestFrame:
             if with_products:
                 with selected_baseline_metadata(loop, self, baseline, ref):
                     _, products = _baseline_product_views(loop, ref, read=selected)
+                baseline = (baseline, products)
         except (ValueError, OSError, KeyError, TypeError) as cause:
             exc = (cause if isinstance(cause, ContractError) and cause.code == 'stale_answer_baseline'
                    else ContractError('stale_answer_baseline', '准确原答案原件或完整视图不能重新核定。'))
@@ -616,7 +618,7 @@ class RequestFrame:
                     stage='selected_baseline', first_error=cause)
             if exc is cause: raise
             raise exc from cause
-        return (baseline, products) if with_products else baseline
+        return ref, original, baseline
 
     def prior_request(self,loop,slot,*,business_id):
         import json
@@ -1107,7 +1109,8 @@ def _stage_rewrite(loop, frame, arguments):
         pinned = json.loads(frame.products_json).get('baseline_views', {}).get(answer_id)
         if pinned:
             require_resolved_reference(loop, pinned['answer_ref'], arguments=arguments)
-        baseline = frame.answer_baseline(loop, arguments['source_answer'])
+        selection = frame._read_baseline(loop, arguments['source_answer'])
+        _, _, baseline = selection
         # Preserve the existing no-new-prose mechanical product re-presentation.
         # Authored rewriting must read its own exact source/scope completely.
         if arguments['content'] and not any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
@@ -1139,7 +1142,7 @@ def _stage_rewrite(loop, frame, arguments):
         loop.context.turn_requirement_ids = new_ids
         loop.context.requirement_revision = state.requirement_revision
         loop._prompt_cache_dirty = True
-        return baseline
+        return selection
 
 
 def prepare_terminal_draft(loop, response):
@@ -1322,34 +1325,36 @@ def _prepare_terminal_draft(loop, response):
         try:
             if 'product' in item and item['product'] not in slots:
                 raise ContractError('request_product_slot', '展示产品未在本次实际请求提供。', path=['product'])
-            if 'text_units' in item and 'text' in item:
-                from .contracts import text_unit_spans
-                text_unit_spans(item['text'], item['text_units'])
-            if 'runs' not in item:
-                if item.get('literal_references'):
-                    inline_content[index] = compile_literal_references(item['text'],
-                        [{**row, 'value': resolve_run_slots(row['value'], offered_slots)}
-                         for row in item['literal_references']], reference_catalog)
-                continue
-            runs = [resolve_run_slots(run, offered_slots) for run in item['runs']]
-            compiled = compile_runs(runs, reference_catalog)
-            if len(compiled['text']) > 12000:
-                raise ContractError('typed_terminal_schema', '引用渲染后的正文超过原长度上限。')
-            inline_content[index] = compiled
+            compiled = None
+            if 'runs' in item:
+                compiled = compile_runs([resolve_run_slots(run, offered_slots) for run in item['runs']],
+                                        reference_catalog)
+                if len(compiled['text']) > 12000:
+                    raise ContractError('typed_terminal_schema', '引用渲染后的正文超过原长度上限。')
+            elif item.get('literal_references'):
+                compiled = compile_literal_references(item['text'],
+                    [{**row, 'value': resolve_run_slots(row['value'], offered_slots)}
+                     for row in item['literal_references']], reference_catalog)
             if 'text_units' in item:
                 from .contracts import text_unit_spans
                 from .answer_references import slice_host_bindings
-                for span in text_unit_spans(compiled['text'], item['text_units']):
-                    slice_host_bindings(compiled['text'], compiled['host_bindings'], span['start'], span['end'])
+                value = compiled['text'] if compiled is not None else item['text']
+                for span in text_unit_spans(value, item['text_units']):
+                    if compiled is not None:
+                        slice_host_bindings(value, compiled['host_bindings'], span['start'], span['end'])
+            if compiled is not None:
+                inline_content[index] = compiled
         except ContractError as exc:
             local_errors[index] = exc
             local_diagnostics.append({'code': exc.code, 'reason': str(exc),
                 'path': ['content', index] + exc.path, 'part_id': f'content:{index}'})
     if channel == 'rewrite_answer':
         _request_part_repair(loop, frame, raw, channel, original, local_diagnostics)
-        baseline = _stage_rewrite(loop, frame, raw)
+        rewrite_source = _stage_rewrite(loop, frame, raw)
+        _, _, baseline = rewrite_source
         selected = {(p['kind'],p['ref']) for p in baseline['published_products']}
     else:
+        rewrite_source = None
         selections = list(raw.get('products', []))
         selections.extend(item['product'] for index,item in enumerate(raw['content'])
                           if index not in local_errors and 'product' in item)
@@ -1376,7 +1381,7 @@ def _prepare_terminal_draft(loop, response):
             pass
     if fresh_snapshot is None:
         fresh_snapshot = snapshot_for_turn(loop, _save=not introduced,
-                                          verify_read_sources=source_views, require_root=True)
+                                          verify_read_sources=source_views, previous_read=read, rewrite_source=rewrite_source)
     if introduced:
         rewrite_products = loop._publication_runtime.rewrite_products
         if rewrite_products is None:
@@ -1478,13 +1483,6 @@ def _prepare_terminal_draft(loop, response):
                 raise ContractError('unbound_text_quantity',
                     '数量须使用本次真实引用或既有规则/示例/程序算术合同；宿主不能猜绑：'+
                     encode([atom['literal'] for atom in pending]), path=['content',index,'text'])
-            if 'text_units' in item:
-                from .contracts import text_unit_spans
-                spans = text_unit_spans(rendered_text,item['text_units'])
-                if compiled:
-                    from .answer_references import slice_host_bindings
-                    for span in spans:
-                        slice_host_bindings(rendered_text,compiled['host_bindings'],span['start'],span['end'])
         except ContractError as exc:
             # No guessed binding or reference repair. The original publisher
             # owns partial delivery, rejected parts and unmet obligations.

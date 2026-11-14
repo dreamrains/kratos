@@ -202,28 +202,28 @@ def _closed_requests(loop, request_id):
 
 def provided_outputs(loop, request_id=None):
     """Current-request transport frontier, reconstructed from original proof."""
-    import hashlib
     request_id = _request_id(loop) if request_id is None else request_id
-    cached = getattr(loop, '_provided_tool_outputs', None)
-    if not isinstance(cached, dict) or cached.get('request_id') != request_id:
-        cached = loop._provided_tool_outputs = {'request_id': request_id, 'outputs': set()}
-    outputs = set(cached['outputs'])
+    cached = getattr(loop, '_provided_tool_outputs', {})
+    outputs = set(cached.get('outputs', ())) if cached.get('request_id') == request_id else set()
     for request in _closed_requests(loop, request_id):
-        outputs.update((m.get('tool_call_id'), hashlib.sha256(m['content'].encode('utf-8')).hexdigest())
-                       for m in request['messages'] if m.get('role') == 'tool' and isinstance(m.get('content'), str))
+        outputs.update(_provided_output_keys(request))
     return outputs
+
+
+def _provided_output_keys(request):
+    return {(m.get('tool_call_id'), digest(m['content']).removeprefix('sha256:'))
+            for m in request['messages'] if m.get('role') == 'tool' and isinstance(m.get('content'), str)}
 
 
 def record_provided(loop, frame, request):
     """After full response/frame closure; never edit canonical messages."""
-    import hashlib
     from data_agent.config import get_config
     from data_agent.session.history import _read_meta_file
     from data_agent.utils.atomic_files import write_bytes_atomic
-    outputs = provided_outputs(loop, frame.request_id)
-    outputs.update((m.get('tool_call_id'), hashlib.sha256(m['content'].encode('utf-8')).hexdigest())
-                   for m in request['messages'] if m.get('role') == 'tool' and isinstance(m.get('content'), str))
-    loop._provided_tool_outputs = {'request_id': frame.request_id, 'outputs': outputs}
+    cached = getattr(loop, '_provided_tool_outputs', {})
+    if cached.get('request_id') != frame.request_id:
+        cached = loop._provided_tool_outputs = {'request_id': frame.request_id, 'outputs': set()}
+    cached['outputs'].update(_provided_output_keys(request))
     if not any(m.get('role') == 'tool' and _page(m.get('content')) for m in request['messages']):
         return
     proof = {'schema': 'provided_source_request.v1', 'request_id': frame.request_id,

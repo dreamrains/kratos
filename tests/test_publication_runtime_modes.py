@@ -523,7 +523,7 @@ def test_python_business_parameters_bind_before_execution_without_method_authori
 @pytest.mark.parametrize("charts", [False, True])
 def test_complete_six_source_declared_products_fit_model_view_without_repeated_step_ids(engine, charts):
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures
-    from data_agent.agent.publication.runtime import model_publication_context
+    from tests.support.publication_runtime import model_publication_context
     from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.contracts import encode

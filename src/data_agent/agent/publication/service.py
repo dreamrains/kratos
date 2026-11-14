@@ -6,7 +6,7 @@ application owns receipt resolution, the one turn instance and durable commit.
 from copy import deepcopy
 from .audit import review_parts, source_gap_products, AGGREGATE_KINDS, AUDIT_REQUEST_SCHEMA
 from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, text_unit_spans
-from .deliveries import chart_publication_gap, formal_product_owners, product_admissions
+from .deliveries import chart_publication_gap, formal_product_owners
 from .renderer import Renderer, STATUS_LABELS
 
 
@@ -59,9 +59,11 @@ class PublicationService:
     def publish(self, draft):
         if not isinstance(draft, PreparedDraft) or draft.snapshot_digest != self.snapshot.digest:
             raise ContractError('stale_terminal_products', '终稿与当前发布快照不同。')
+        if draft.product_admissions is None or draft.product_owners is None:
+            raise ContractError('request_product_owner', '终稿须有同一次准入的产品归属。')
         return self._compose(draft.as_dict(), digest(draft.encoded), draft.product_admissions, draft.product_owners)
 
-    def _compose(self, draft, raw_digest, admissions, pinned):
+    def _compose(self, draft, raw_digest, admissions, pinned, *, section_selections=None):
         if self._answer_cache is not None and self._answer_cache[0] == raw_digest:
             return self._answer_cache[1]
         host = self.snapshot.as_dict()
@@ -71,8 +73,6 @@ class PublicationService:
         artifacts = {a["id"]:a for a in host["artifacts"]}
         effects = {e["id"]:e for e in host.get("effects",[])}
         available_products = {'claim': claims, 'artifact': artifacts, 'effect': effects}
-        if admissions is None:
-            admissions = product_admissions(requirements.values(), available_products)
         # Actual empirical context, independent of needs_analysis/input routing.
         from .review_contract import quantity_binding_context
         numeric_context=quantity_binding_context(host,requirements=list(active.values()),
@@ -217,15 +217,13 @@ class PublicationService:
                 open_parts.append(node)
         if len(open_parts) > 256:
             raise ContractError('parts_size', '当前开放文字与旧适用文字仍须遵守原256节点上限。')
-        selections = {}
+        selections = section_selections(nodes, available_products) if section_selections else {}
         for node in nodes:
-            if pinned is None and node['kind'] in available_products and 'error' not in node:
-                selections.setdefault((node['kind'], node['ref']), set()).update(node['requirement_ids'])
-            elif node['kind'] == 'text' and 'error' not in node:
-                # A compiled complete inline result is an explicit selection,
-                # independent of the surrounding open prose's review outcome.
-                for ref in node.get('inline_claim_refs', ()):
-                    selections.setdefault(('claim', ref), set()).update(inline_owners(ref, node['requirement_ids']))
+            if node['kind'] != 'text' or 'error' in node:
+                continue
+            # A complete inline result may extend the pinned composition.
+            for ref in node.get('inline_claim_refs', ()):
+                selections.setdefault(('claim', ref), set()).update(inline_owners(ref, node['requirement_ids']))
         product_owners = formal_product_owners(admissions, selected=selections, pinned=pinned)
         products_by_owner = {rid: [] for rid in active}
         for (_, ref), owners in product_owners.items():

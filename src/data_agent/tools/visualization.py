@@ -274,7 +274,7 @@ def _chart_source_matches(proof, receipt, dataset, identity, result_binding):
                 and expected == result_binding.get('result_sha256'))))
 
 
-def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, result_binding):
+def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, result_binding, *, producer_products=None):
     """Reopen the original native product from its receipt, including on save."""
     from data_agent.agent.publication.contracts import digest, encode
     from data_agent.agent.publication.products import read_products
@@ -286,7 +286,8 @@ def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, 
         receipt = receipts[rid]
         if receipt.get('exploration_only'):
             raise ValueError('Exploration does not prove a chart product')
-        claims, _ = read_products(state, receipt)
+        claims = (producer_products[rid] if producer_products is not None and rid in producer_products
+                  else read_products(state, receipt)[0])
         for claim in claims:
             if claim['id'] == ref:
                 products.setdefault(encode(claim), claim)
@@ -437,7 +438,7 @@ def _chart_evidence(evidence_ids, dataset, result_binding):
     return products, unresolved, unbound
 
 
-def verify_chart_product_evidence(context, metadata):
+def verify_chart_product_evidence(context, metadata, *, producer_products=None):
     """Validate persisted native source proof without requiring a live model view."""
     bindings = metadata.get('evidence_products', {})
     if not bindings:
@@ -450,7 +451,7 @@ def verify_chart_product_evidence(context, metadata):
         identity = context.workspace._publication_data_identity(dataset)
         for ref, expected in bindings.items():
             actual, _ = _chart_product_proof(state, receipts, ref, expected['receipt_ids'], dataset,
-                                             identity, metadata.get('result_binding'))
+                                             identity, metadata.get('result_binding'), producer_products=producer_products)
             if ref not in metadata['evidence_ids'] or actual != expected:
                 raise ValueError('Persisted chart product identity changed')
     except (AttributeError, ValueError, TypeError, KeyError, OSError) as exc:

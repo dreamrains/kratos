@@ -8,11 +8,19 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 from .contracts import ContractError, accepted_render_rows, digest, encode
 
 CONTRACT = "receipt_products.v2"
 SEALABLE_TOOLS = frozenset({"describe_dataset", "compare_periods"})
+
+
+class NativeProductRead(NamedTuple):
+    receipt_digest: str
+    dependencies: tuple
+    claims: list
+    gaps: list
 
 
 def complete_product_groups(claims):
@@ -148,7 +156,7 @@ def read_products(state, receipt):
     return _read_current_products(receipt, load_receipt_result(session_id=state.session_id, receipt_id=receipt['id']))
 
 
-def _read_current_products(receipt, original, checks=None, checked_frames=None):
+def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None):
     from .native import _native_products, native_dependencies
 
     context, actual_receipt, _, _ = original
@@ -158,12 +166,17 @@ def _read_current_products(receipt, original, checks=None, checked_frames=None):
     if sealed:
         return sealed["claims"], sealed["gaps"]
     _verify_original_frames(context, receipt, original[3], checked_frames if checked_frames is not None else set())
+    effect_options = {"effect": effect} if effect is not None else {}
     if checks is None:
-        return _native_products(*original)
+        return _native_products(*original, **effect_options)
     inputs = native_dependencies(*original)
-    claims, gaps = _native_products(*original, dependencies=inputs)
+    identity = digest(encode(receipt))
+    if previous and previous.receipt_digest == identity and previous.dependencies == inputs:
+        claims, gaps = deepcopy(previous.claims), deepcopy(previous.gaps)
+    else:
+        claims, gaps = _native_products(*original, dependencies=inputs, **effect_options)
     if claims or gaps:
-        checks[receipt['id']] = inputs
+        checks[receipt['id']] = NativeProductRead(identity, inputs, deepcopy(claims), deepcopy(gaps))
     return claims, gaps
 
 
@@ -198,7 +211,7 @@ def verify_product_receipts(context, read, *, receipt_ids=None, originals=None, 
             original = originals.get(rid) or load_receipt_result(session_id=context.session_id, receipt_id=rid)
             if rid in read.native_checks:
                 _verify_original_frames(context, receipt, original[3], checked_frames)
-                expected_inputs = read.native_checks[rid]
+                expected_inputs = read.native_checks[rid].dependencies
                 expected_filter = expected_inputs[-1][1]
                 # The source fence already verified the historical filter
                 # original and actual child. A child-self use never requires
@@ -269,12 +282,14 @@ def current_results(state, *, current_request=None, accepted_answers=None):
                 if kind in ('claim', 'artifact') and 'default' in owners.get(current_request['id'], ())}
         direct = {p['id']: p for p in host['claims'] + host['artifacts'] if p['id'] in refs}
         if direct:
+            from .contracts import retained_use_claims
             from .runtime import _filter_historical_producer_receipts, _revalidate_filter_scopes
             selected = [p for p in host['claims'] if p['id'] in refs]
             try:
                 use_views = [use for use in host.get('current_use_views', ()) if use['ref'] in refs]
-                _revalidate_filter_scopes(selected, use_views)
-                historical = _filter_historical_producer_receipts(selected, use_views)
+                uses = [*selected, *retained_use_claims(selected, use_views)]
+                _revalidate_filter_scopes(uses)
+                historical = _filter_historical_producer_receipts(uses)
                 proof_receipts = {proof['receipt_id'] for p in selected for proof in p['basis_refs']}
                 verify_product_receipts(context, read, receipt_ids=proof_receipts, historical=historical)
                 fresh_receipts = {p['basis_refs'][0]['receipt_id'] for p in selected}

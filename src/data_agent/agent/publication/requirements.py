@@ -875,7 +875,7 @@ def register_rewrite_style(state, history, root, audience, scope):
     return rid
 
 
-def project_requirements(state, snapshot, bindings, *, historical_bindings=True):
+def project_requirements(state, snapshot, bindings):
     _history(snapshot)
     if not isinstance(bindings, dict) or set(bindings) - {r.get("id") for r in state.answer_requirements}:
         raise ContractError("requirement_binding", "绑定包含未知需求。")
@@ -963,8 +963,6 @@ def project_requirements(state, snapshot, bindings, *, historical_bindings=True)
                     if r.get('request_root') and r.get('business_requirement_id')==r['id']
                     and r.get('lifecycle_status')=='active' and r['source_message_ref']!=req['source_message_ref']]
         if req.get('request_root'): projected['request_root'] = True
-        if historical_bindings and not req.get('request_root') and req.get('response_projection'):
-            projected['response_projection'] = deepcopy(req['response_projection'])
         if req.get('confirmed_necessary_scope'):
             projected['necessary_scope']=deepcopy(req['confirmed_necessary_scope'])
         for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','direct_product_refs','gap_context'):
@@ -1439,13 +1437,8 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             has_context = has_context or bool(origin.get('context_claim_ids') or origin.get('claim_ids')
                 or origin.get('artifact_ids') or origin.get('effect_ids')
                 or origin.get('product_artifact_ids') or origin.get('product_effect_ids'))
-            # result_path differs across facts, but all proof identity fields
-            # (including method, result SHA and source versions) must agree.
-            anchors={encode({k:v for k,v in p.items() if k!='result_path'})
-                for cid in origin.get('context_claim_ids', origin.get('claim_ids', [])) for p in by_id[cid]['basis_refs']}
-            inherited.extend(cid for cid in origin.get('context_claim_ids',origin.get('claim_ids',[]))
-                if cid in by_id and by_id[cid]['basis_refs'] and all(
-                    encode({k:v for k,v in p.items() if k!='result_path'}) in anchors for p in by_id[cid]['basis_refs']))
+            inherited.extend(cid for cid in origin.get('context_claim_ids', origin.get('claim_ids', []))
+                             if cid in by_id and by_id[cid]['basis_refs'])
         if req.get('source_answer_id'):
             # Exact accepted reuse carries only products actually published by
             # that selected answer. Current business receipts may include later
