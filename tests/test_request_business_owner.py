@@ -232,17 +232,16 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     from data_agent.session.history import load_canonical_history
     loop, _ = engine
     text = '请分析名为 missing_orders 的数据集；如果不存在，请明确说明缺口，并只给一个具体下一步动作，不要列出多个替代路径，不要编造结果或宣称完成。'
-    record = {'claim':'未取得missing_orders数据','dataset':'missing_orders','method':'describe_dataset',
-        'tool_calls':['describe_dataset'],'result_summary':'尚无原计算', 'limitations':['未计算'],'confidence':'low'}
     class Model(_NativeProductModel):
         def __init__(self):
             super().__init__(text, None, None, None, [], [
-                ('describe_dataset', {'name':'missing_orders'}),
-                ('record_evidence_record', {'record_json':record})],
+                ('describe_dataset', {'name':'missing_orders'})],
                 expected_result_available=False)
             self.bind_new_business = False
             self.expected_root_kind = 'result'
         def chat(self, messages, system='', **kwargs):
+            if '</accepted_answer_contract>\n' in system:
+                assert 'record_evidence_record' not in {tool['name'] for tool in kwargs['tools']}
             response = super().chat(messages, system=system, **kwargs)
             if response.tool_calls and response.tool_calls[0].name == 'submit_answer':
                 response.tool_calls[0].arguments['content'] = [{'purpose':'conditional_action',
@@ -254,7 +253,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     assert not state.active_business_requirement_id and not state.tool_receipts
     assert not state.evidence_records and not state.analysis_plan
     issues = [m['tool_issue'] for m in loop.messages if m.get('tool_issue')]
-    assert {i['code'] for i in issues} == {'dataset_missing','business_binding_required'}
+    assert {i['code'] for i in issues} == {'dataset_missing'}
     assert all(i['fault_scope']=='call' and i['recoverability']=='correct_proposal' for i in issues)
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     root = answer['source_snapshot']['requirements'][0]

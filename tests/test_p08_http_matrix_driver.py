@@ -107,14 +107,20 @@ def test_frozen_option_choice_uses_stable_value_not_mutable_prose():
     assert driver._choice(good, "select_value other") is None
 
 
-def test_product_observation_is_available_before_stream_terminal(monkeypatch, capsys):
+def test_product_observation_is_available_before_stream_terminal(tmp_path, monkeypatch, capsys):
+    import hashlib
+
     driver = _driver()
+    monkeypatch.setattr(driver, '_HTTP_ORIGINALS_ROOT', tmp_path)
     class Live(_SSE):
         def iter_lines(self, *, decode_unicode, chunk_size):
             assert decode_unicode and chunk_size == 1
             assert 'session_started' in capsys.readouterr().out
             yield 'event: turn_start'
             yield 'data: {"session_id":"session_one","turn_id":"live"}'
+            yield ''
+            yield 'event: llm_call_start'
+            yield 'data: {"purpose":"execution_authorization","round":1}'
             yield ''
             yield 'event: products_changed'
             yield 'data: {"session_id":"session_one","turn_id":"live"}'
@@ -124,9 +130,23 @@ def test_product_observation_is_available_before_stream_terminal(monkeypatch, ca
             yield 'event: turn_end'
             yield 'data: {"session_id":"session_one","turn_id":"live","status":"completed"}'
     monkeypatch.setattr(driver.requests, 'post', lambda *a, **kw: Live([]))
-    monkeypatch.setattr(driver, '_json', lambda *a, **kw: {'status': 'completed', 'turn_id': 'live'})
+    body = 'A visible result'
+    def get_projection(method, url):
+        if url.endswith('/trust'):
+            return {'inflight_reply': {'turn_id': 'live', 'content': body}}
+        return {'status': 'completed', 'turn_id': 'live'}
+
+    monkeypatch.setattr(driver, '_json', get_projection)
     result = driver._chat('http://127.0.0.1:1', '/api/chat', {'message': 'original'})
-    assert [r['event'] for r in result['client_observations']] == ['turn_start', 'products_changed', 'turn_end']
+    start, call, changed, visible, terminal = result['client_observations']
+    assert [r['event'] for r in (start, call, changed, visible, terminal)] == [
+        'turn_start', 'llm_call_start', 'products_changed', 'verified_result_visible', 'turn_end',
+    ]
+    assert call['purpose'] == 'execution_authorization' and call['round'] == 1
+    assert 0 <= changed['observed_ms'] <= visible['observed_ms'] <= result['terminal_elapsed_ms']
+    assert terminal['observed_ms'] == result['terminal_elapsed_ms']
+    assert (tmp_path / visible['original']).read_bytes() == body.encode()
+    assert visible['content_sha256'] == 'sha256:' + hashlib.sha256(body.encode()).hexdigest()
 
 
 def test_provider_ledger_must_close_each_physical_call(monkeypatch):
@@ -348,7 +368,7 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
     driver=_driver();_,cfg=engine
     run=cfg.sessions_resolved.parent
     (run/"fixtures").mkdir()
-    data=("date,amount\n"+"".join(f"2026-09-{i:02},10\n" for i in range(1,13))).encode()
+    data=("order_id,date,amount\n"+"".join(f"O{i:02},2026-09-{i:02},10\n" for i in range(1,13))).encode()
     (run/"fixtures/M01-sales.csv").write_bytes(data)
     contract=json.loads(Path("scripts/testing/p08_real_matrix_contract.json").read_text("utf-8"))
     freeze={"matrix":["M01","M05"],"call_cap":1,"fixtures":{"M01-sales.csv":driver._sha(run/"fixtures/M01-sales.csv")},

@@ -59,8 +59,11 @@ def test_provider_ledger_distinguishes_stream_return_from_exhaustion(tmp_path):
     assert events == ["started", "dispatched"]
     assert list(stream) == ["delta", "terminal"]
     stream.close()
-    events = [json.loads(line)["event"] for line in ledger.path.read_text().splitlines()]
-    assert events == ["started", "dispatched", "stream_exhausted"]
+    started, dispatched, exhausted = [json.loads(line) for line in ledger.path.read_text().splitlines()]
+    assert [row["event"] for row in (started, dispatched, exhausted)] == [
+        "started", "dispatched", "stream_exhausted",
+    ]
+    assert started["at"] <= dispatched["at"] <= exhausted["first_chunk_at"] <= exhausted["at"]
     assert called == ["frozen-model"]
 
 
@@ -130,9 +133,12 @@ def test_provider_ledger_write_fault_fails_closed_before_transport(tmp_path, mon
 def test_provider_ledger_nonstream_completion_is_accounted(tmp_path):
     launcher = _launcher_module()
     ledger = launcher.ProviderLedger(tmp_path / "provider-calls.jsonl", 1)
-    assert ledger.wrap(lambda **_kwargs: {"ok": True})() == {"ok": True}
-    events = [json.loads(line)["event"] for line in ledger.path.read_text().splitlines()]
-    assert events == ["started", "dispatched", "completed"]
+    from data_agent.llm.client import bind_request_purpose
+    with bind_request_purpose("publication_review"):
+        assert ledger.wrap(lambda **_kwargs: {"ok": True})() == {"ok": True}
+    events = [json.loads(line) for line in ledger.path.read_text().splitlines()]
+    assert [row["event"] for row in events] == ["started", "dispatched", "completed"]
+    assert events[0]["purpose"] == "publication_review"
     with pytest.raises(RuntimeError, match="call cap reached"):
         ledger.wrap(lambda **_kwargs: None)()
 

@@ -618,8 +618,13 @@ def _create_execution_authorization_owner():
                 answers.append(row['answer_ref'])
         remaining -= sum(map(_history_row_size, rows))
         for key, request_ids in optional:
+            if remaining <= 0:
+                break
+            allow_excerpt = len(request_ids) > 1 or key in ranked_owners
+            if not allow_excerpt and len(encode(originals[request_ids[0]]).encode('utf-8')) >= remaining:
+                continue
             group_rows = _fit_business_rows([verified_row(rid) for rid in request_ids], remaining, references,
-                                            allow_excerpt=len(request_ids) > 1 or key in ranked_owners)
+                                            allow_excerpt=allow_excerpt)
             rows.extend(group_rows)
             remaining -= sum(map(_history_row_size, group_rows))
             exclude.update(row['request_id'] for row in group_rows)
@@ -922,7 +927,7 @@ def _create_execution_authorization_owner():
         return True
 
 
-    def _research_allowed(source, name, loop=None):
+    def _research_allowed(source, name, loop=None, *, root=None, replacements=()):
         if name not in {'record_evidence_record', 'propose_hypotheses'}:
             return True
         from .request_language import keyword_group_state
@@ -939,8 +944,20 @@ def _create_execution_authorization_owner():
             # registration on any other business keeps the original terms.
             from .publication.turns import current_business_owner
             owner = current_business_owner(loop)
-            return bool(owner and any(r.get('business_requirement_id') == owner['id']
-                                      for r in loop.context.analysis_state.hypothesis_sets))
+            state = loop.context.analysis_state
+            research = {r.get('business_requirement_id') for r in state.hypothesis_sets}
+            if owner and owner['id'] in research:
+                return True
+            if root is None:
+                return False
+            from .publication.requirements import upload_input_requested
+            uploads = root.get('request_upload_sources', {})
+            return any(
+                root_req['id'] in research and root_req.get('business_requirement_id') == root_req['id']
+                and root_req.get('lifecycle_status') == 'active'
+                and old_name in root_req.get('source_data_identities', {})
+                and new_name in uploads and upload_input_requested(root, new_name, 'reload_data', old_name)
+                for root_req in state.answer_requirements for old_name, new_name in replacements)
         return False
 
 
@@ -1189,8 +1206,16 @@ def _create_execution_authorization_owner():
     def discoverable_tool_names(loop):
         """Registry metadata remains separate from permission to execute a proposal."""
         from data_agent.tools.registry import registry
-        _, _, source, _ = _canonical(loop)
-        return frozenset(name for name in registry.tool_names if _research_allowed(source, name, loop))
+        _, root, source, _ = _canonical(loop)
+        # Discover a hypothesis proposal before the actual replacement only
+        # where the original names a current uploaded replacement.
+        uploads = root.get('request_upload_sources', {})
+        replacements = [(name, uploaded) for req in loop.context.analysis_state.answer_requirements
+                        if req.get('request_root') and req.get('business_requirement_id') == req['id']
+                        for name in req.get('source_data_identities', {})
+                        for uploaded in uploads] if uploads else ()
+        return frozenset(name for name in registry.tool_names
+                         if _research_allowed(source, name, loop, root=root, replacements=replacements))
 
 
     def _advance_input_sources(loop, root, record, current):
@@ -1317,8 +1342,14 @@ def _create_execution_authorization_owner():
                     else:
                         before = _advance_input_sources(loop, root, record, current)
                     dataset = arguments.get('name') if name == 'describe_dataset' else None
-                    if (dataset in before and current.get(dataset) == before[dataset]
-                            if isinstance(dataset, str) else current == before):
+                    if isinstance(dataset, str):
+                        if dataset in before and current.get(dataset) == before[dataset]:
+                            return
+                        if (dataset not in before and dataset not in current
+                                and not loop.context.workspace._publication_dataset_exists(dataset)):
+                            raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
+                                                path=['name'], fault_scope='call', recoverability='correct_proposal')
+                    elif current == before:
                         return
         if record and record['status'] == 'decided' and isinstance(arguments, dict):
             try:
@@ -1343,11 +1374,17 @@ def _create_execution_authorization_owner():
         root = canonical[1]
         if _current_record(loop, canonical) is not None:
             return ()
+        replacements = [(call.arguments['data'], call.arguments['replacement']) for call in calls
+                        if call.name == 'replace_current_analysis_source'
+                        and not registry.get(call.name).argument_errors(call.arguments)]
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         proposed = []
         for call in calls:
             tool = registry.get(call.name)
-            if tool is None or not _research_allowed(source, call.name, loop) or tool.argument_errors(call.arguments):
+            if tool is None or tool.argument_errors(call.arguments):
+                continue
+            candidates = [pair for pair in replacements if pair[1] == call.arguments.get('data')]
+            if not _research_allowed(source, call.name, loop, root=root, replacements=candidates):
                 continue
             if (current_request_local_permission(loop, root, call.name, call.arguments, bound)
                     or scoped_child_permission(loop, root, call.name, call.arguments) is True):

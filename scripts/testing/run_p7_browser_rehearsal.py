@@ -1083,7 +1083,7 @@ class ScriptedClient:
                 actions.extend([('propose_hypotheses',{'data':data,'candidates':[
                     {'statement':'当前观测amount发生变化。','claim_type':'descriptive','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}},
                     {'statement':'渠道构成导致amount变化。','claim_type':'causal','target_metrics':['amount']}]}),
-                    ('compare_periods',{'name':data,'date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'})])
+                    ('compare_periods',{'name':data,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'})])
             elif scenario=='M06' and number==1:
                 actions=[('list_data',{}),('describe_dataset',{'name':'missing_orders','record_count':True})]
             elif scenario=='M06' and number in {3,5}:
@@ -1123,6 +1123,10 @@ class ScriptedClient:
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1
         self.trace.append('s2_native_decision',scenario=scenario,number=number,step=self._rounds[marker])
         if queues[key]:
+            if scenario == 'M04' and all(name in offered for name, _ in queues[key]):
+                calls = queues[key]
+                queues[key] = []
+                return self._response(calls=calls)
             name,args=queues[key][0]
             if name not in offered:return self._response(calls=[('tool_search',{'keyword':self._discovery_keyword(name)})])
             queues[key].pop(0)
@@ -1180,6 +1184,29 @@ class ScriptedClient:
                     'tool_calls':[{'id':c.id,'name':c.name,'arguments':deepcopy(c.arguments),
                                    'raw_arguments':c.raw_arguments} for c in response.tool_calls]})
             return response
+        if isinstance(request, dict) and request.get('protocol') == 'open_content_review.verdict.v2':
+            v1, v2 = self._s2_inputs()['M04']['prompts']
+            originals = {part['text'] for part in request['parts'].values() if part['kind'] == 'request'}
+            if originals and originals <= {v1, v2}:
+                is_v2 = v2 in originals
+                dataset = 'M04-hyp-v2' if is_v2 else 'M04-hyp-v1'
+                prior, current = (10, 10) if is_v2 else (10, 20)
+                claims = {row['label']: row['value'] for row in request['claims']
+                          if row.get('dataset') == dataset}
+                comparison = claims.get('完整时段比较（含真实有效范围）', {}).get('amount', {})
+                assert (comparison.get('period_a'), comparison.get('period_b'),
+                        comparison.get('diff')) == (prior, current, current - prior)
+                decisions = {}
+                for slot, part in request['parts'].items():
+                    vote = {'disposition': 'accept', 'reason': '已核当前版本的原比较与描述性边界。'}
+                    if part['kind'] == 'hypothesis':
+                        relation = 'unresolved'
+                        if part['text'] == '当前观测amount发生变化。':
+                            relation = 'supported' if current != prior else 'refuted'
+                        vote.update(relation=relation, limitations=['仅限当前来源窗口的描述性比较。'])
+                    decisions[slot] = vote
+                self.trace.append('scripted_semantic_audit', request=request, decisions=decisions)
+                return self._response(text=json.dumps({'command':'submit_review','decisions':decisions}, ensure_ascii=False))
         if "你是一个数据分析助手的意图分类器" in prompt:
             original_input = prompt.partition("用户输入:")[2].partition("会话上下文:")[0].strip().partition("\n分析文件: ")[0]
             for case, (content, route, _) in P4_REQUESTS.items():

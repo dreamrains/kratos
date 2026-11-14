@@ -75,7 +75,7 @@ def _accounting_actions(dataset, *, source=None, reload=False, continuation=Fals
         'cost_scopes':[['coupon_cost'], ['coupon_cost','channel_cost']]}
     if not continuation:
         actions.append(('ask_user_question', {'measurement_mapping':encode(mapping)}))
-    actions += [('transform_data', {'name':dataset, 'operation':'group_aggregate', 'group_by':['group' if dataset=='m06_promo' else 'channel'],
+    actions += [('transform_data', {'name':dataset, 'operation':'group_aggregate', 'group_by':['channel'],
             'aggregations':[{'column':column, 'functions':['sum']} for column in
                 ['incremental_revenue','coupon_cost','channel_cost']]})]
     return actions
@@ -715,44 +715,92 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     assert not has_numeric_literal(answer["body"], '999')
 
 
-@pytest.mark.parametrize("ambiguous,restart,explicit",[(False,False,False),(True,False,False),(True,True,False),(True,False,True)])
-def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_objects(engine,monkeypatch,ambiguous,restart,explicit):
+@pytest.mark.parametrize("ambiguous,restart,explicit,wrong_ticket",[
+    (False,False,False,False), (True,False,False,False), (True,True,False,False),
+    (True,False,True,False), (False,False,True,True),
+])
+def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_objects(
+        engine,tmp_path,ambiguous,restart,explicit,wrong_ticket):
     import io
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
     from data_agent.web.app import create_app
     from data_agent.web.run_state import RunStates
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     loop,cfg=engine
+    from pathlib import Path
+    matrix = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))
+    original = matrix['scenario_inputs']['M06']['prompts']
+    inputs = tmp_path / 'original-inputs'
+    inputs.mkdir()
+    _write_fixtures(inputs)
     def events(response):
         assert response.status_code==200,response.get_data(as_text=True)
         return [(block.split("\n",1)[0][7:],json.loads(block.split("\ndata: ",1)[1]))
                 for block in response.get_data(as_text=True).split("\n\n") if block.startswith("event:")]
     app=create_app();app.config["agent_manager"]=SimpleNamespace(get_or_create=lambda **kw:loop,get=lambda sid:loop,runs=RunStates())
     previous=None;previous_answer=None;previous_reference=None
+    original_ticket = None
     with app.test_client() as client, observe_review(lambda:loop.auxiliary_llm_client or loop.client):
         for index,(amount,expected) in enumerate([(110,86),(120,96)]):
             if index and ambiguous:
                 from data_agent.web.blueprints.uploads import bind_uploads_to_session,ingest_bound_uploads
                 other=client.post("/api/upload",data={"file":(io.BytesIO(b"amount\n9\n"),"other.csv")},content_type="multipart/form-data").get_json()
                 ingest_bound_uploads(loop,bind_uploads_to_session(loop.session_id,[other]))
-            filename="promo-input.csv" if index==0 else "M06-promo-v2.csv" if explicit else "unrelated-file-name.csv"
-            uploaded=client.post("/api/upload",data={"file":(io.BytesIO(f"group,incremental_revenue,coupon_cost,channel_cost\nall,{amount},14,10\n".encode()),filename)},content_type="multipart/form-data").get_json()
-            user="请加载为 m06_promo，并先确认账面净收益公式" if index==0 else "新上传文件是同一业务对象新版，请重新确认账面净收益公式"
+            filename="M06-promo.csv" if index==0 else "M06-promo-v2.csv" if explicit else "unrelated-file-name.csv"
+            source = inputs / ('M06-promo-v2.csv' if index else 'M06-promo.csv')
+            response = client.post("/api/upload", data={"file": (io.BytesIO(source.read_bytes()), filename)},
+                                   content_type="multipart/form-data")
+            assert response.status_code == 200, response.get_json()
+            uploaded = response.get_json()
+            user=original[2] if index==0 else "新上传文件是同一业务对象新版，请重新确认账面净收益公式"
             if index and explicit:
-                from pathlib import Path
-                user=json.loads(Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m06_explicit_replacement"]["user_input"]
-            actions=_accounting_actions('m06_promo',source=uploaded['filename'],reload=bool(index))
+                user=original[4]
+            if index == 0:
+                original_ticket = uploaded['upload_id']
+            rejected = bool(index and wrong_ticket)
+            ticket = original_ticket if rejected else uploaded['upload_id']
+            actions=_accounting_actions('m06_promo',source='upload:' + ticket,reload=bool(index))
+            if index == 0:
+                actions.insert(1, ('start_analysis', {'datasets': ['m06_promo']}))
             object_choice=bool(index and ambiguous and not explicit)
             def new_model():
                 model_type=_UploadObjectAccountingModel if object_choice else _AccountingModel
-                return model_type('m06_promo',net=expected,costs=['coupon_cost','channel_cost'],
+                author = model_type('m06_promo',net=None if rejected else expected,costs=['coupon_cost','channel_cost'],
                     actions=[] if object_choice else actions,
                     permitted=_ACCOUNTING_RELOAD_PERMIT if index else _ACCOUNTING_INITIAL_PERMIT)
+                if not object_choice:
+                    from data_agent.llm.client import Response, ToolCall
+                    dispatch = author.chat
+
+                    def chat(messages, system='', tools=None, **kwargs):
+                        if '</accepted_answer_contract>\n' in system and not author.authorization_requests:
+                            original_actions = list(author.actions)
+                            offered = {tool.get('function', tool)['name'] for tool in tools}
+                            assert {name for name, _ in original_actions} <= offered
+                            author.actions = [] if rejected else [original_actions[-1]]
+                            return Response(tool_calls=[ToolCall(f'formula_{i}', name, args)
+                                                        for i, (name, args) in enumerate(original_actions)])
+                        return dispatch(messages, system=system, tools=tools, **kwargs)
+
+                    author.chat = chat
+                author.coalesce_tools = frozenset(name for name, _ in actions)
+                author.batch_actions = object_choice
+                return author
             model=new_model();models=[model]
             loop.client=model;loop.auxiliary_llm_client=model
             before_receipts={r['id'] for r in loop.context.analysis_state.tool_receipts}
             suspended=events(client.post("/api/chat",json={"session_id":loop.session_id,"message":user,"uploads":[uploaded]}))
-            terminal=[d for e,d in suspended if e=="turn_end"];assert len(terminal)==1 and terminal[0]["status"]=="suspended"
+            if rejected:
+                assert not [d for e, d in suspended if e == 'suspended']
+                assert {'upload_object_ticket', 'source_replacement_pending'} <= {
+                    m.get('tool_issue', {}).get('code') for m in loop.messages}
+                assert not any(r['id'] not in before_receipts and r['tool_name'] in {'reload_data', 'transform_data'}
+                               for r in loop.context.analysis_state.tool_receipts)
+                assert loop.context.workspace.get_data_identity('m06_promo')['version_id'] == previous.data_version
+                assert read_answer(loop.session_id, previous_reference) == previous_answer
+                break
+            terminal=[d for e,d in suspended if e=="turn_end"];assert len(terminal)==1 and terminal[0]["status"]=="suspended", suspended
             record=loop._confirmation_runtime().checkpoint(loop.session_id)
             if object_choice:
                 assert record.resolution_action=='record_confirmation_answer'
@@ -760,16 +808,16 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 assert record.resolution_params['confirmation_type']=='file_scope'
                 assert all(len(json.loads(o.value))==1 for o in record.options)
                 object_names={json.loads(o.value)[0]['dataset'] for o in record.options}
-                assert object_names=={'promo-input','m06_promo','other'}
+                assert object_names=={'M06-promo','m06_promo','other'}
                 # Inspect persisted host originals here; the main model still sees all public candidates.
                 from data_agent.session.workspace_metadata import workspace_metadata_datasets
                 object_metadata=workspace_metadata_datasets(json.loads((cfg.sessions_resolved/loop.session_id/'workspace_meta.json').read_text(encoding='utf-8')))
                 object_ids={name:loop.context.workspace._publication_data_identity(name) for name in object_names}
                 assert {name:object_metadata[name]['data_identity'] for name in object_names}==object_ids
-                assert object_ids['promo-input']==object_ids['m06_promo']
+                assert object_ids['M06-promo']==object_ids['m06_promo']
                 assert object_ids['other']!=object_ids['m06_promo']
                 object_paths={name:object_metadata[name]['source_path'] for name in object_names}
-                assert object_paths['promo-input'] and object_paths['promo-input']==object_paths['m06_promo']
+                assert object_paths['M06-promo'] and object_paths['M06-promo']==object_paths['m06_promo']
                 assert object_paths['other'] and object_paths['other']!=object_paths['m06_promo']
                 assert all(json.loads(o.value)[0]['upload_id']==uploaded['upload_id']
                     and json.loads(o.value)[0]['relation']=='replace' for o in record.options)
@@ -789,7 +837,10 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 resolved=loop._confirmation_runtime().get(loop.session_id,record.confirmation_id)
                 assert resolved.response==choice and resolved.response_id=='object_choice'
                 assert model.object_selection==json.loads(choice)
-                if restart:assert model.object_proposal is None and not model.authorization_requests
+                if restart:
+                    assert model.object_proposal is None
+                    assert not models[0].authorization_requests
+                    assert len(model.authorization_requests) == 1
                 record=loop._confirmation_runtime().checkpoint(loop.session_id)
                 assert record.resolution_action=="record_confirmation_answer"
                 assert record.confirmation_id!=resolved.confirmation_id
@@ -799,6 +850,9 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
             if previous:assert record.data_version!=previous.data_version and record.confirmation_id!=previous.confirmation_id
             previous=record
             chosen=next(o for o in record.options if o.value!="unconfirmed" and len(json.loads(o.value)["cost_columns"])==2)
+            # The proposal preserved in C14 stops at suspension. Reissue only
+            # that same transform once the public response closes the card.
+            model.actions = [actions[-1]]
             loop.client=model;loop.auxiliary_llm_client=model
             resumed=events(client.post("/api/chat/resume",json={"session_id":loop.session_id,"confirmation_id":record.confirmation_id,"user_response":chosen.value,"expected_version":record.version,"idempotency_key":"version_"+str(index)}))
             terminal=[d for e,d in resumed if e=="turn_end"];assert len(terminal)==1 and terminal[0]["status"]=="completed",resumed
@@ -815,6 +869,24 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
             if previous_answer is not None:
                 assert read_answer(loop.session_id,previous_reference)==previous_answer
             previous_answer=answer;previous_reference=load_session(loop.session_id)['messages'][-1]['answer_ref']
+            if index == 0 and explicit and not wrong_ticket:
+                original_source = record.resolution_params['measurement_mapping']['source_message_ref']
+                reused = _AccountingModel('m06_promo', net=86, costs=['coupon_cost','channel_cost'],
+                    mapping_source=original_source, permitted=_ACCOUNTING_REUSE_PERMIT,
+                    actions=[('tool_search', {'keyword': 'transform_data'})]
+                            + _accounting_actions('m06_promo', continuation=True))
+                reused.coalesce_tools = {'continue_analysis', 'transform_data'}
+                reused.batch_actions = True
+                loop.client = loop.auxiliary_llm_client = reused
+                continuation = events(client.post('/api/chat', json={'session_id': loop.session_id,
+                                                                    'message': original[3]}))
+                assert [d['status'] for e, d in continuation if e == 'turn_end'] == ['completed'], continuation
+                assert not [d for e, d in continuation if e == 'suspended']
+                saved = load_session(loop.session_id)['messages'][-1]
+                reused_answer = read_answer(loop.session_id, saved['answer_ref'])
+                _assert_accounting_originals(loop, cfg, reused_answer, dataset='m06_promo', net=86,
+                    costs=['coupon_cost','channel_cost'], confirmation_id=record.confirmation_id,
+                    response_id='version_0', sums={'incremental_revenue':110,'coupon_cost':14,'channel_cost':10})
 
 
 def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monkeypatch):

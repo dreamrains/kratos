@@ -1420,7 +1420,7 @@ class AgentLoop:
                  'replace_current_analysis_source', 'propose_hypotheses', 'record_evidence_record'}
         root = current_request_root(self.context.analysis_state, self.messages)
         if root and root.get('request_upload_sources'):
-            names.update(('load_data', 'reload_data', 'curve_fitting'))
+            names.update(('load_data', 'reload_data', 'curve_fitting', 'compare_periods', 'transform_data'))
         elif root and self.context.workspace_scope is not None and self.context.workspace_scope.phase == 'synthesis':
             names.add('reload_data')
         turn_state = self.context.turn_state
@@ -2027,6 +2027,9 @@ class AgentLoop:
             history = CanonicalHistorySnapshot(
                 messages, len(messages), _history_sha256(messages), len(messages),
             )
+            if target.get("cost_scopes"):
+                from .local_analysis_permission import require_current_formula_source
+                require_current_formula_source(self, target["dataset"])
             # Refresh the real task permission before the producer reads a frame.
             self.__context_operation("refresh")
             candidate = build_measurement_mapping_candidate(

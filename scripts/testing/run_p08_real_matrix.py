@@ -598,6 +598,7 @@ class ProviderLedger:
     def wrap(self, completion):
         def audited_completion(*args, **kwargs):
             from data_agent.agent.context import get_current_context
+            from data_agent.llm.client import _request_purpose
             context = get_current_context()
             session_id = context.session_id if context is not None else None
             with self._lock:
@@ -649,6 +650,7 @@ class ProviderLedger:
                     self._scenario_counts[scenario] += 1
                     self._scenario_sessions[session_id] = scenario
                 self._record_locked("started", call_number=call_number, model=str(kwargs.get("model") or ""), stream=bool(kwargs.get("stream")), request_path=request_path, request_sha256=request_sha,
+                                    purpose=_request_purpose.get(),
                                     **({"session_id":session_id} if session_id else {}),
                                     **({"scenario":scenario,"scenario_call_number":self._scenario_counts[scenario]} if self.scenario_caps else {}))
                 self._pending.add(call_number)
@@ -698,6 +700,7 @@ class _LedgerStream:
         self._settled = False
         self._source_closed = False
         self.chunks = []
+        self.first_chunk_at = None
 
     def __iter__(self):
         return self
@@ -712,7 +715,8 @@ class _LedgerStream:
         try:
             path, sha = self.ledger._capture(self.call_number, "response", self.chunks)
             payload.update(response_path=path, response_sha256=sha,
-                           received_chunks=len(self.chunks), response_complete=event == "stream_exhausted")
+                           received_chunks=len(self.chunks), first_chunk_at=self.first_chunk_at,
+                           response_complete=event == "stream_exhausted")
         except BaseException as exc:
             self.ledger._finish("stream_failed", self.call_number, reason="response_capture_failed", error_type=type(exc).__name__)
             raise
@@ -721,6 +725,8 @@ class _LedgerStream:
     def __next__(self):
         try:
             chunk = next(self.iterator)
+            if self.first_chunk_at is None:
+                self.first_chunk_at = time.time()
             self.chunks.append(chunk.model_dump() if hasattr(chunk, "model_dump") else chunk)
             return chunk
         except StopIteration:

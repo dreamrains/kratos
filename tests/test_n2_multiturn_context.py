@@ -533,8 +533,9 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     (tmp_path / 'c14-actual-sdk.json').write_text(json.dumps(new_requests, ensure_ascii=False), encoding='utf-8')
 
 
-def test_c14_prioritizes_named_business_under_shared_history_budget(engine, tmp_path):
-    _c14_shared_budget(engine, tmp_path, '回到独立业务丙，按它的原始口径，补算 amount 总额。')
+def test_c14_prioritizes_named_business_under_shared_history_budget(engine, tmp_path, monkeypatch):
+    _c14_shared_budget(engine, tmp_path, '回到独立业务丙，按它的原始口径，补算 amount 总额。',
+                       observe_oversized=monkeypatch)
 
 
 def test_c14_prioritizes_short_title_reference_under_shared_history_budget(engine, tmp_path):
@@ -663,7 +664,12 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         (tmp_path/'literal-reference-sdk.json').write_text(json.dumps(requests, ensure_ascii=False), encoding='utf-8')
         assert not [r for r in requests if r['purpose']=='execution_authorization']
         root, = [r for r in loop.context.analysis_state.answer_requirements if r.get('original_text') == question]
-        assert root['local_history_reference']['incomplete'] is True
+        assert not root.get('business_request') and not root.get('business_requirement_id')
+        assert 'local_history_reference' not in root
+        for row in (r for r in requests if r['purpose']=='main'):
+            current_index, = [i for i, m in enumerate(row['messages'])
+                              if m['role'] == 'user' and m['content'] == question]
+            assert not [m for m in row['messages'][current_index+1:] if m['role'] == 'tool']
         assert sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==3
         return
     if position in {'rewrite-first','early-submit','rewrite-then-independent'}:
@@ -1114,7 +1120,8 @@ def _assert_confirmed_upload_restriction(engine, tmp_path, measurement):
 
 
 def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
-                       attachment_reference=False, heterogeneous=False, switch_attachment=False):
+                       attachment_reference=False, heterogeneous=False, switch_attachment=False,
+                       observe_oversized=None):
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.turns import AUXILIARY_HISTORY_BYTES
     from tests.test_native_business_contracts import seed
@@ -1155,6 +1162,24 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
             loop, _single_business_upload(loop, 100, 'refund-current.csv'), 100, user=replacement,
             alias='refund_current', previous_alias='orders_3')
         assert owner['source_data_identities'].keys() == {'refund_current'}
+    if observe_oversized is not None:
+        import inspect
+        from data_agent.agent.publication import runtime
+
+        unrelated = '周报库存统计，计算 orders 的实际记录数。' + '保留盘点来源及实际口径。' * 450
+        run(loop, ReturnAuthor(unrelated, [('start_analysis', {'datasets': ['orders']}), COUNT],
+                               ('start_analysis', 'describe_dataset'), [], statistic='rows'),
+            requests, streaming=True)
+        oversized = state.accepted_answers[-1]['answer_id']
+        authorization_opens = set()
+        read_answer = runtime.read_answer
+
+        def observe_answer(session_id, ref):
+            if inspect.currentframe().f_back.f_globals.get('__name__') == 'data_agent.agent.execution_authorization':
+                authorization_opens.add(ref['answer_id'])
+            return read_answer(session_id, ref)
+
+        observe_oversized.setattr(runtime, 'read_answer', observe_answer)
     offset = len(requests)
     # The named source is necessary context, even when the independent C14 vote denies calculation.
     run(loop, ReturnAuthor(question, [('continue_analysis', {})], ('continue_analysis',), [],
@@ -1173,7 +1198,11 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
     assert sum(len(encode(row).encode()) for row in document['prior_business']) + sum(
         len(row['text'].encode()) for row in document.get('prior_requests', [])) <= AUXILIARY_HISTORY_BYTES
     receipts = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
-    assert len(receipts)==(6 if switch_attachment else 5)
+    assert len(receipts)==5 + int(switch_attachment) + int(observe_oversized is not None)
+    if observe_oversized is not None:
+        assert reference['answer_id'] in authorization_opens and oversized not in authorization_opens
+        assert not any(row.get('answer_ref', {}).get('answer_id') == oversized
+                       for key in ('prior_business', 'prior_requests') for row in document.get(key, ()))
     if distinct_sources:
         names = {f'orders_{i}' for i in range(1, 6)}
         if switch_attachment:

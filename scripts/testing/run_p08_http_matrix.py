@@ -84,6 +84,7 @@ def _upload(base: str, path: Path, digest: str) -> dict[str, Any]:
 
 def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
     started = time.monotonic()
+    started_at = time.time()
     observations = []
     last_projection_sha = None
     active_turn = None
@@ -112,9 +113,16 @@ def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
                 value = json.loads(line[5:])
                 if event in {"turn_start", "turn_end", "suspended", "error"}:
                     payloads.append((event, value))
-                if event in {"turn_start", "tool_call", "tool_result", "products_changed", "text_delta", "turn_end"}:
-                    observations.append({"event": event, "observed_ms": round((time.monotonic() - started) * 1000, 3),
-                        **({"tool_call_id": value.get("tool_call_id"), "tool": value.get("name"), "duration_ms": value.get("duration_ms")} if event in {"tool_call", "tool_result"} else {})})
+                observed_ms = round((time.monotonic() - started) * 1000, 3)
+                if event in {"turn_start", "llm_call_start", "tool_call", "tool_result", "products_changed",
+                             "text_delta", "suspended", "error", "turn_end"}:
+                    observation = {"event": event, "observed_ms": observed_ms}
+                    if event == "llm_call_start":
+                        observation.update(purpose=value.get("purpose"), round=value.get("round"))
+                    if event in {"tool_call", "tool_result"}:
+                        observation.update(tool_call_id=value.get("tool_call_id"), tool=value.get("name"),
+                                           duration_ms=value.get("duration_ms"))
+                    observations.append(observation)
                 if event == "turn_start":
                     active_turn = value.get("turn_id")
                 if event == "products_changed":
@@ -125,19 +133,29 @@ def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
                     # the first nonempty product may be an incidental statistic.
                     projected = _json("GET", base + f"/api/sessions/{session_id}/trust")
                     reply = projected.get("inflight_reply", {})
+                    visible_at = round((time.monotonic() - started) * 1000, 3)
                     if reply.get("turn_id") == active_turn and reply.get("content"):
-                        content_sha = "sha256:"+hashlib.sha256(reply["content"].encode("utf-8")).hexdigest()
+                        content = reply["content"].encode("utf-8")
+                        content_sha = "sha256:" + hashlib.sha256(content).hexdigest()
                         if content_sha != last_projection_sha:
+                            original = None
+                            if _HTTP_ORIGINALS_ROOT is not None:
+                                directory = _HTTP_ORIGINALS_ROOT / "http-originals"
+                                directory.mkdir(exist_ok=True)
+                                original = directory / (uuid.uuid4().hex + ".bin")
+                                original.write_bytes(content)
                             observation = {"event":"verified_result_visible", "kind":"verified_inflight",
-                                "observed_ms":round((time.monotonic()-started)*1000,3),
-                                "content_sha256":content_sha}
+                                "observed_ms":visible_at,
+                                "content_sha256":content_sha,
+                                **({"original": original.relative_to(_HTTP_ORIGINALS_ROOT).as_posix()}
+                                   if original is not None else {})}
                             observations.append(observation)
                             last_projection_sha = content_sha
                             print(json.dumps({"session_id":session_id, **observation}), flush=True)
                 if (event == "turn_end" and value.get("status") == "completed"
                         and value.get("turn_id") == active_turn and value.get("reply_content")):
                     observation = {"event":"verified_result_visible", "kind":"formal_reply",
-                        "observed_ms":round((time.monotonic()-started)*1000,3),
+                        "observed_ms":observed_ms,
                         "content_sha256":"sha256:"+hashlib.sha256(value["reply_content"].encode("utf-8")).hexdigest()}
                     observations.append(observation)
     terminals = [value for name, value in payloads if name == "turn_end"]
@@ -157,6 +175,8 @@ def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(f"SSE terminal status is invalid: {session_id}")
     return {
         "session_id": session_id, "events": names, "client_observations": observations,
+        "client_started_at": started_at,
+        "terminal_elapsed_ms": next(row["observed_ms"] for row in observations if row["event"] == "turn_end"),
         "terminal": terminals[0].get("status"), "run_state": durable,
         "turn_id":terminals[0]["turn_id"],"terminal_payload":terminals[0],
         "suspended": next((value for name, value in payloads if name == "suspended"), None),
@@ -624,7 +644,9 @@ def main() -> None:
             if score is not None:
                 observed[turn] = {**score, 'confirmation_id': confirmation_id}
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
-                    'action': 'turn_publication_assessment', **score})
+                    'action': 'turn_publication_assessment',
+                    'formal_delivery_ms': result.get('terminal_elapsed_ms') if score['status'] == 'passed' else None,
+                    **score})
                 if score['status'] != 'passed':
                     errors.append('turn ' + str(turn) + ': unfinished original business outcomes: ' + ','.join(score['unfinished']))
         def action_allowed(action):

@@ -236,6 +236,26 @@ def replacement_analysis_sources(loop, root):
     return current_analysis_sources(loop, bound)
 
 
+def require_current_formula_source(loop, dataset):
+    """Keep a formula card behind its requested source change."""
+    from .publication.turns import current_request_root
+
+    if not isinstance(dataset, str):
+        return
+    state = loop.context.analysis_state
+    root = current_request_root(state, loop.messages)
+    if not root or not any(upload_input_requested(root, ticket, 'reload_data', dataset)
+                           for ticket in root.get('request_upload_sources', {})):
+        return
+    if (any(r.get('request_root') and r.get('business_requirement_id') == r['id']
+            and r['id'] != root['id'] and r.get('lifecycle_status') == 'active'
+            and dataset in r.get('source_data_identities', {}) for r in state.answer_requirements)
+            and dataset not in replacement_analysis_sources(loop, root)):
+        raise ContractError('source_replacement_pending',
+            '本轮要求先换源。确认账面公式前请完成当前对象的实际换版。',
+            fault_scope='call', recoverability='correct_proposal')
+
+
 def local_action_allowed(loop, root, name, args, sources, *, replaced=None):
     """Check actual arguments against the original or user-confirmed delivery."""
     dataset = args.get('name') if isinstance(args, dict) else None

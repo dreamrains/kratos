@@ -209,8 +209,9 @@ def test_frame_rejects_wrong_owner_and_changes_before_acceptance(engine, fault):
     import pandas as pd
     loop, _ = engine
     loop._reset_turn_tracking()
-    loop.messages.append({'role': 'user', 'content': '计算amount总额', 'request_id': 'frame_original'})
-    loop._auto_save()
+    original = '计算amount总额'
+    loop._begin_turn_input(original)
+    loop._prepare_analysis_turn(original)
     frame = RequestFrame.capture(loop)
     loop._active_request_frame = frame
     if fault == 'session': loop.session_id = 'wrong'

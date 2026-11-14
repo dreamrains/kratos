@@ -574,24 +574,65 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
     assert restored.context.analysis_state.accepted_answers[0]==previous
 
 
-def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source(engine,tmp_path):
+@pytest.mark.parametrize('bad_replacement', [False, True])
+def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source(engine,tmp_path,bad_replacement):
+    import io
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
-    from data_agent.tools.data_io import _record_trust_workflow
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
     from data_agent.agent.publication.runtime import read_answer
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+    from tests.test_s5_main_turn import _events
+    from tests.test_unknown_first_answer_review import _sdk_transport
     loop,_=engine
-    for name,values in [('M04-hyp-v1',[10,20,20]),('M04-hyp-v2',[10,10,10])]:
-        frame=pd.DataFrame({'date':pd.date_range('2026-09-01',periods=3),'amount':values})
-        loop.context.workspace.add(name,frame)
-        _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset=name,
-            df=frame,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-    loop.context.workspace.save_meta(loop.session_id)
-    model=ScriptedClient(RunTrace(tmp_path));loop.client=loop.auxiliary_llm_client=model
+    fixtures = tmp_path / 'original-inputs'
+    fixtures.mkdir()
+    _write_fixtures(fixtures)
+    class MatrixAuthor(ScriptedClient):
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if '</accepted_answer_contract>\n' in system:
+                for message in reversed(messages):
+                    if message['role'] == 'user' and (key := self._s2_key(message['content'])):
+                        return self._s2_next(key, messages, system, tools)
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    model=MatrixAuthor(RunTrace(tmp_path))
+    app = create_app()
+    client = LLMClient(model_id='private/m04-local', max_tokens=4096, transport=_sdk_transport(model),
+                       request_policy=ONE_SHOT)
+    manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
+    app.config['agent_manager'] = manager
+    session_id = loop.session_id + '_m04'
     answers=[]
-    for prompt in model._s2_inputs()['M04']['prompts']:
-        events=list(loop.stream_turn(prompt))
-        (tmp_path/('m04-turn-'+str(len(answers)+1)+'-events.json')).write_text(json.dumps(events,ensure_ascii=False,indent=2),'utf-8')
-        assert not any(e['type'] in {'error','suspended'} for e in events),json.dumps([e for e in events if e['type'] in {'error','suspended'}],ensure_ascii=False)
-        answers.append(read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1]))
+    scenario = model._s2_inputs()['M04']
+    with app.test_client() as http:
+        for index, (prompt, filename) in enumerate(zip(scenario['prompts'], scenario['fixtures']), 1):
+            raw = (fixtures / filename).read_bytes()
+            if index == 2 and bad_replacement:
+                raw = b''
+                state = loop.context.analysis_state
+                previous_refs = deepcopy(state.accepted_answers)
+                previous_receipts = deepcopy(state.tool_receipts)
+                previous_sources = loop.context.workspace._publication_source_identities()
+            upload = http.post('/api/upload', data={'file': (io.BytesIO(raw), filename)},
+                               content_type='multipart/form-data')
+            response = upload if upload.status_code != 200 else http.post('/api/chat', json={
+                'session_id': session_id, 'message': prompt, 'uploads': [upload.get_json()]})
+            if index == 2 and bad_replacement:
+                assert response.status_code in {400, 422}, response.get_json()
+                assert state.accepted_answers == previous_refs and state.tool_receipts == previous_receipts
+                assert loop.context.workspace._publication_source_identities() == previous_sources
+                assert read_answer(session_id, previous_refs[-1]) == answers[0]
+                return
+            assert upload.status_code == 200, upload.get_json()
+            events = _events(response)
+            (tmp_path / f'm04-turn-{index}-events.json').write_text(json.dumps(events, ensure_ascii=False, indent=2), 'utf-8')
+            terminal, = [data for event, data in events if event == 'turn_end']
+            assert terminal['status'] == 'completed', events
+            loop = manager.get(session_id)
+            answers.append(read_answer(session_id, loop.context.analysis_state.accepted_answers[-1]))
     statuses=[[t for t in a['render_trace'] if t.get('kind')=='hypothesis'] for a in answers]
     old_id=statuses[0][0]['ref']
     assert [cs[0]['relation'] for cs in statuses]==['supported','refuted']

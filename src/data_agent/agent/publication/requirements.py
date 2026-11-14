@@ -2035,6 +2035,16 @@ def original_analysis_clauses(root, name):
              clause, upload['filename'] if upload else name, bool(upload) and len(intake) == 1)]
     if named or not upload:
         return named
+    # A version label in the original source operand may identify a verified
+    # attachment. The generated footer is only a locator for the file identity.
+    if len(intake) == 1 and '分析文件: ' + upload['filename'] in root['original_text'].splitlines():
+        from pathlib import PurePath
+        version = re.search(r'(?:^|[-_])(v[0-9]+)$', PurePath(upload['filename']).stem, re.IGNORECASE)
+        if version:
+            operand = re.compile(_REQUEST + r'基于\s*当前\s*' + _source_operand(version[1])
+                                 + r'\s*数据(?=\s|[^A-Za-z0-9_.-]|$)', re.IGNORECASE)
+            if clauses and operand.match(clauses[0]):
+                return clauses[:1]
     # The user's explicit attachment-set operand can bind the named input set.
     # An annotation supplies identity only. A general calculation request with
     # a ticket attached leaves its data source unbound.
@@ -2072,9 +2082,12 @@ def upload_input_requested(root, name, action, target=None):
         requested = (operand + r'(?:\s*请先)?\s*' + load + _source_operand(target)
                      + r'|' + change + r'\s*[，,]\s*' + load + _source_operand(target))
     else:
+        if len(uploads) == 1:
+            operand = r'(?:' + operand + r'|(?:本轮|新|当前)上传文件(?!\s*[\w.-]+\.[A-Za-z0-9]+))'
         requested = (r'(?:(?:把|将)\s*)?' + operand + r'\s*(?:替换|更新|回载|恢复到|载入|加载)|'
+                     + operand + r'\s*作为同一业务对象的(?:新数据版本|新版)\s*(?:载入|加载)|'
                      + change + r'|' + operand + r'\s*是[^，,。；;]*新版')
-    return bool(re.search(r'(?:^|[，,。；;！？!\n])\s*' + _REQUEST + r'(?:(?:把|将)\s*)?(?:' + requested + r')', original, re.IGNORECASE))
+    return bool(re.search(r'(?:^|[，,。；;！？!\n])\s*' + _REQUEST + r'(?:现在\s*)?(?:(?:把|将)\s*)?(?:' + requested + r')', original, re.IGNORECASE))
 
 
 def _continued_measurement(owner, span):
