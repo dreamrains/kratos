@@ -104,6 +104,25 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
                         upload_input_requested(root, ticket, 'load_data', dataset) for ticket in tickets))}
     if authorized_upload is not None:
         unauthorized.discard(authorized_upload)
+    if uploads and name in {'start_analysis', 'describe_dataset'}:
+        names = (set(arguments.get('datasets', ())) if name == 'start_analysis'
+                 else {arguments.get('name')})
+        if any(isinstance(dataset, str) and dataset in identities and
+               any(o.get('source_id') in origins for o in identities[dataset].get('source_origins', ()))
+               for dataset in names):
+            effective = _effective_requirement(loop, root)
+            required = effective.get('confirmed_necessary_scope', {}).get('results', [])
+            confirmed = effective.get('source_data_identities', {})
+            if name == 'start_analysis' and names == confirmed.keys() and required:
+                unauthorized.difference_update(n for n in names if confirmed[n] == identities.get(n))
+            elif name == 'describe_dataset' and (dataset := arguments.get('name')) in confirmed:
+                scopes = [r['scope'] for r in required if r['scope'].get('datasets') == [dataset]
+                          and r['scope'].get('quantity') in {'sum', 'rows'} and not r['scope'].get('parameters')]
+                if (confirmed[dataset] == identities.get(dataset) and not arguments.get('source_unit_columns')
+                        and _measurement_arguments(arguments, [dict(s, metrics=s.get('metrics', [])) for s in scopes])):
+                    unauthorized.discard(dataset)
+                elif scopes and dataset not in original:
+                    deny_action()
     if name == 'start_analysis' and (unauthorized.intersection(arguments.get('datasets', ()))
             or original and set(arguments.get('datasets', ())) != original.keys()):
         deny_action()

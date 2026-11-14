@@ -715,6 +715,87 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     assert not has_numeric_literal(answer["body"], '999')
 
 
+@pytest.mark.parametrize('wrong_metric', [False, True])
+def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engine, tmp_path, wrong_metric):
+    import io
+    from pathlib import Path
+    from scripts.testing.run_p08_http_matrix import _choice
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.llm.client import Response, ToolCall
+    from data_agent.session.history import load_session
+    from tests.test_shared_contract_normal_chains import _app, _events
+
+    matrix = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))
+    scenario = matrix['scenario_inputs']['M06']
+    original = scenario['prompts'][1]
+    frozen = scenario['confirmations']['2']
+    inputs = tmp_path / 'matrix'
+    inputs.mkdir()
+    _write_fixtures(inputs)
+    source = 'M01-sales'
+    registration = ('start_analysis', {'datasets': [source]})
+    total = ('describe_dataset', {'name': source, 'record_count': wrong_metric,
+                                 'sum_columns': ['amount']})
+    limit = '目前只有销售金额。渠道及代金券成本和净收益尚未计算，判断促销的增量效果仍缺反事实证据。'
+
+    class Author(_NativeProductModel):
+        proposed = False
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if '</accepted_answer_contract>\n' in system and not self.proposed:
+                self.proposed = True
+                source_ref = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])['request_source']['message_ref']
+                scope = {'datasets': [source], 'quantity': 'sum', 'metrics': ['amount']}
+                choices = [{'value': value, 'label': meaning, 'results': [{
+                    'source_ref': source_ref, 'meaning': '保留原销售总额及' + meaning, 'scope': scope,
+                }], 'explicit_limit_refs': [source_ref]} for value, meaning in (
+                    ('coupon_only', '仅扣除代金券成本'), (frozen['response'], '同时扣除代金券成本和渠道成本'))]
+                question = ('ask_user_question', {'necessary_scope': json.dumps({'choices': choices}, ensure_ascii=False)})
+                return Response(tool_calls=[ToolCall(f'original_cost_{i}', name, args)
+                                            for i, (name, args) in enumerate([question, registration, total])])
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    author = Author('', None, None, None, [], [registration, total], batch_actions=True,
+        authorization_permissions=('ask_user_question', 'start_analysis', 'describe_dataset'),
+        terminal_content=[{'purpose': 'limitation', 'text': limit}],
+        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}])
+    reviewer = _NativeProductModel('', None, None, None, [],
+        authorization_permissions=('ask_user_question', 'start_analysis', 'describe_dataset'))
+    app, manager = _app(author, reviewer)
+    sid = 'm06_original_cost_choice'
+    with app.test_client() as http:
+        upload = http.post('/api/upload', data={'file': (io.BytesIO((inputs / 'M01-sales.csv').read_bytes()),
+                                                        'M01-sales.csv')}, content_type='multipart/form-data')
+        first = _events(http.post('/api/chat', json={'session_id': sid, 'message': original,
+                                                     'uploads': [upload.get_json()]}))
+        card, = [data for name, data in first if name == 'suspended']
+        assert _choice(card, frozen) == frozen['response']
+        loop = manager.get(sid)
+        assert not loop.context.analysis_state.tool_receipts
+        resumed = _events(http.post('/api/chat/resume', json={'session_id': sid,
+            'confirmation_id': card['confirmation_id'], 'expected_version': card['version'],
+            'idempotency_key': 'm06_first_cost', 'user_response': frozen['response']}))
+        (tmp_path / 'm06-cost-events.json').write_text(json.dumps([first, resumed], ensure_ascii=False), 'utf-8')
+        assert [data['status'] for name, data in resumed if name == 'turn_end'] == ['completed'], resumed
+    message = next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'))
+    accepted = read_answer(sid, message['answer_ref'])
+    record = loop._confirmation_runtime().get(sid, card['confirmation_id'])
+    assert record.response == frozen['response'] and record.response_id == 'm06_first_cost'
+    claims = accepted['source_snapshot']['claims']
+    published = {row['ref'] for row in accepted['render_trace']
+                 if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
+    shown = [c for c in claims if c['id'] in published]
+    sales = [c for c in shown if c['value'] == 120 and c['unit'] is None and c['target'].get('metric') == 'amount']
+    assert bool(sales) is not wrong_metric
+    if wrong_metric:
+        assert not any(r['tool_name'] == 'describe_dataset' for r in loop.context.analysis_state.tool_receipts)
+        assert any(m.get('tool_issue', {}).get('code') == 'execution_not_authorized' for m in loop.messages)
+    assert len(reviewer.authorization_requests) == len(reviewer.audit_requests) == 1
+    assert not any(c['target'].get('statistic') == 'accounting_net' for c in shown)
+    assert '尚未计算' in accepted['body'] and '缺反事实证据' in accepted['body']
+
+
 @pytest.mark.parametrize("ambiguous,restart,explicit,wrong_ticket",[
     (False,False,False,False), (True,False,False,False), (True,True,False,False),
     (True,False,True,False), (False,False,True,True),
