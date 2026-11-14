@@ -582,6 +582,57 @@ def test_publication_review_does_not_open_over_budget_optional_knowledge(engine,
         {'reads':reads, 'request':review, 'formal_answer_id':answer['answer_id']}, ensure_ascii=False), 'utf8')
 
 
+def test_reply_candidates_and_workbench_open_only_selected_history(engine, tmp_path, monkeypatch):
+    from data_agent.agent import workbench_view
+    from data_agent.agent.publication import runtime
+    from data_agent.web.app import create_app
+    from tests.test_native_business_contracts import seed
+
+    loop, cfg = engine
+    seed(loop)
+    sdk = []
+    original = run(loop, ReturnAuthor(A, [('start_analysis', {'datasets':['orders']}), COUNT],
+        ('start_analysis', 'describe_dataset'), [], statistic='rows'), sdk, streaming=True)
+    first = loop.context.analysis_state.accepted_answers[-1]
+    # Reset actual open counters before an independent topic. The latest analysis
+    # remains discoverable on the main SDK even if it is never selected.
+    opened = []
+    read = runtime.read_answer
+
+    def observe(sid, ref):
+        opened.append(ref['answer_id'])
+        return read(sid, ref)
+
+    monkeypatch.setattr(runtime, 'read_answer', observe)
+    offset = len(sdk)
+    knowledge = run(loop, ReturnAuthor(B, [], 'none',
+        [{'purpose':'knowledge', 'text':'右偏分布的右尾较长。'}]), sdk, streaming=True)
+    view = json.loads(sdk[offset]['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+    candidate, = [row for row in view['reusable_answers'] if row['answer_id'] == first['answer_id']]
+    assert candidate['original_requests'] == [A]
+    assert candidate['content_sha256'] == first['content_sha256'] and 'requirement_outcomes' not in candidate
+    assert first['answer_id'] not in opened
+
+    monkeypatch.setattr(workbench_view, 'read_answer', observe)
+    opened.clear()
+    app = create_app()
+    url = f'/api/sessions/{loop.session_id}/trust'
+    with app.test_client() as http:
+        panel = http.get(url)
+        assert panel.status_code == 200
+        assert opened == [original['answer_id']] and knowledge['answer_id'] not in opened
+        workbench = panel.get_json()['workbench']
+        assert any(c['answer_id'] == original['answer_id'] for c in workbench['verified_conclusions'])
+        good = cfg.sessions_resolved / loop.session_id / first['path']
+        good.write_bytes(b'{}')
+        invalid = http.get(url).get_json()['workbench']
+        assert not any(c['answer_id'] == original['answer_id'] for c in invalid['verified_conclusions'])
+        assert any(c['id'] == original['answer_id'] and c['status'] == 'unassessed' for c in invalid['pending_findings'])
+    (tmp_path/'history-consumers.json').write_text(json.dumps(
+        {'main_sdk':sdk[offset], 'opens':opened, 'workbench':workbench, 'corrupt':invalid},
+        ensure_ascii=False), 'utf8')
+
+
 @pytest.mark.parametrize('question', [
     '丙那项，仍按原口径补 amount 合计。',
     '回到独立业务丙方案，仍按原口径补 amount 合计。',

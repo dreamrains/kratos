@@ -3151,7 +3151,9 @@ class AgentLoop:
     def _invoke_tool(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
                      _require_permission=_require_execution_permission, *, _admission_error=None):
         """The normal owner and kernel routes share one input cleanup scope."""
-        with self._input_preparation_transaction(frame, tc) as (retain, finish):
+        from data_agent.agent.execution_authorization import execution_originals
+
+        with execution_originals(), self._input_preparation_transaction(frame, tc) as (retain, finish):
             events = self._invoke_tool_prepared(tc, round_num, frame, _scope_guard,
                 _require_permission, on_input_preparation=retain, _admission_error=_admission_error)
             if not any(e['type'] in {'error','tool_issue','suspended'} for e in events):

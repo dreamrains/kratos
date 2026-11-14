@@ -605,9 +605,20 @@ class RequestFrame:
                     raise ContractError('stale_answer_baseline', '规范原答登记与本次冻结原件不一致。')
                 return original
 
-            exact = [row for row in answer_baselines(loop, answer_id=baseline['answer_id'], read=selected)
-                     if answer_summary(row) == baseline]
+            exact = answer_baselines(loop, answer_id=baseline['answer_id'], read=selected)
             if len(exact) != 1:
+                raise ContractError('stale_answer_baseline', '本次原答案身份摘要与完整原对象不一致。')
+            verified = answer_summary(exact[0])
+            if 'turn_id' not in baseline:
+                verified = {k:verified[k] for k in ('answer_id', 'session_id', 'content_sha256')}
+                for req in exact[0]['requirements']:
+                    if req.get('request_root') and req['id'] in baseline['source_requirement_ids']:
+                        candidate = dict(verified, source_requirement_ids=[req['id']],
+                                         original_requests=[req.get('source_request', req['text'])])
+                        if candidate == baseline and req['id'] in exact[0]['source_requirement_ids']:
+                            verified = candidate
+                            break
+            if verified != baseline:
                 raise ContractError('stale_answer_baseline', '本次原答案身份摘要与完整原对象不一致。')
             baseline = exact[0]
             if with_products:

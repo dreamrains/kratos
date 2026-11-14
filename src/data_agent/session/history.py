@@ -1071,6 +1071,11 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
             return copy.deepcopy(current.messages)
         _write_json_atomic(path,answer)
         reference={"answer_id":answer["answer_id"],"path":path.relative_to(sdir).as_posix(),"sha256":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest(),"snapshot_digest":answer["snapshot_digest"],"content_sha256":answer["content_sha256"]}
+        host = answer['source_snapshot']
+        if (host['mode'] == 'consultation'
+                and not any(host.get(key) for key in ('claims', 'artifacts', 'effects', 'hypotheses'))
+                and all(o['status'] in {'answered', 'withdrawn'} for o in answer['requirement_outcomes'])):
+            reference['workbench_scope'] = 'none'
         message=copy.deepcopy(assistant_msg)
         message.update(content=answer["body"],answer_id=answer["answer_id"],answer_ref=reference,answer_sha256=answer["content_sha256"])
         committed=copy.deepcopy(messages)+[message]

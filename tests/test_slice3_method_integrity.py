@@ -6481,7 +6481,10 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     trace=next(t for t in answer['render_trace'] if t['kind']=='hypothesis' and t['ref']==hid)
     assert trace['relation']=='contested' and trace['disposition']=='accepted' and trace['semantic_reviewed'] is True
     totals = {sums['report_A_amount']['id'], sums['report_B_amount']['id']}
-    assert set(trace['evidence_refs']) >= totals
+    assert set(trace['evidence_refs']) == totals
+    public_review, = auxiliary.requests
+    assert {row['value'] for row in public_review['claims']} == {120, 130}
+    assert len(public_review['claims']) == 2
     assert len({c['basis_refs'][0]['receipt_id'] for c in sums.values()})==2
     identities=[c['basis_refs'][0]['data_identities']['reconciliation'] for c in sums.values()]
     assert all(identity==hypotheses[0]['source_data_identity'] for identity in identities)
@@ -6489,9 +6492,6 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     delivered = {t['ref'] for t in answer['render_trace']
                  if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
     assert delivered == totals
-    for ref in set(trace['evidence_refs']) - totals:
-        assert all(p['receipt_id'] in {r['id'] for r in receipts}
-                   and p['data_identities']['reconciliation'] == identities[0] for p in actual[ref]['basis_refs'])
     assert not any(c.get('target',{}).get('statistic')=='hypothesis_status' for c in answer['source_snapshot']['claims'])
     assert '120' in answer['body'] and '130' in answer['body'] and '支持与反证冲突' in trace['rendered_text']
     assert interpretation in answer['body'] and '外部真实性' in answer['body']

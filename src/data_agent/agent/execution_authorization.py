@@ -5,6 +5,22 @@ The root is the only live owner. Referenced documents are immutable originals.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_decoded_originals = ContextVar('decoded_authorization_originals', default=None)
+
+
+@contextmanager
+def execution_originals():
+    """Share decoding during one dispatch while each admission verifies bytes."""
+    token = _decoded_originals.set({})
+    try:
+        yield
+    finally:
+        _decoded_originals.reset(token)
+
+
 def _create_execution_authorization_owner():
     from copy import deepcopy
     from dataclasses import asdict, dataclass, replace
@@ -766,7 +782,13 @@ def _create_execution_authorization_owner():
             raise ContractError('execution_authorization_original', '授权原件SHA不一致。')
         # Request originals are already bounded by the real request-capacity owner;
         # do not silently add a smaller context cap to this read-only copy.
-        return strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
+        decoded = _decoded_originals.get()
+        key = (path, reference['sha256'])
+        if decoded is None:
+            return strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
+        if key not in decoded:
+            decoded[key] = strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
+        return decoded[key]
 
 
     def _save_root(loop, root, record, *, key='execution_authorization'):

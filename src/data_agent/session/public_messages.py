@@ -189,12 +189,14 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
             current_reply = None
         elif item.get("role") == "assistant":
             # Read-only compatibility for old sessions; no migration writes.
-            anchor = json.dumps([session_id, index, messages[:index + 1]], sort_keys=True, ensure_ascii=False, default=str)
             stored_reply = item.get("reply_id")
             if item.get("answer_ref") and stored_reply:
                 current_reply = stored_reply
-            else:
-                current_reply = current_reply or (stored_reply if stored_reply not in accepted_replies else None) or "legacy_" + hashlib.sha256(anchor.encode()).hexdigest()
+            elif not current_reply:
+                current_reply = stored_reply if stored_reply not in accepted_replies else None
+                if not current_reply:
+                    anchor = json.dumps([session_id, index, messages[:index + 1]], sort_keys=True, ensure_ascii=False, default=str)
+                    current_reply = "legacy_" + hashlib.sha256(anchor.encode()).hexdigest()
             item["reply_id"] = current_reply
         if include_accepted_artifacts and item.get("role") == "assistant" and item.get("answer_ref"):
             item["accepted_artifacts"] = accepted_chart_artifacts(item, session_id)

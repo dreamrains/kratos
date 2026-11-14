@@ -82,7 +82,7 @@ def _missing_m03_measurement(row):
 
 
 def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
-                 review_budget=None, partial_m03=False):
+                 review_budget=None, partial_m03=False, chart_purpose='evidence'):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     _, cfg = engine
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
@@ -110,7 +110,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         actions += [('compare_periods', {'name': n, 'date_col': 'date', 'metrics': ['amount'],
             'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in names]
         actions += [('create_chart', {'data': n, 'chart_type': 'line', 'x_col': 'date', 'y_col': 'amount',
-                     'purpose': 'evidence', 'scale_mode': 'raw', 'title': n}) for n in names]
+                     'purpose': chart_purpose, 'scale_mode': 'raw', 'title': n}) for n in names]
         choose = lambda row: comparison(row) or row['kind'] == 'artifact'
         if partial_m03:
             choose = lambda row: row['kind'] == 'artifact' or (
@@ -139,16 +139,22 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
             if unavailable and system == INSTRUCTIONS:
                 self.wire.append(json.loads(messages[-1]['content']))
                 raise HardRequestTimeout('Controlled original single review unavailable.')
-            if partial_m03 and system == INSTRUCTIONS:
+            if (partial_m03 or chart_purpose == 'exploratory') and system == INSTRUCTIONS:
                 view = json.loads(messages[-1]['content'])
                 self.wire.append(view)
-                claims = {row['id']:row for row in view['claims']}
-                selected = [claims[p['source']] for p in view['products'].values() if p['kind'] == 'claim']
-                assert not any((c.get('dataset'), c['label']) in {
-                    ('M03-source-2', 'amount：前期'), ('M03-source-4', 'amount：相对变化')} for c in selected)
-                assert sum(p['kind'] == 'artifact' for p in view['products'].values()) == 6
+                chart_count = sum(p['kind'] == 'artifact' for p in view['products'].values())
+                if partial_m03:
+                    claims = {row['id']:row for row in view['claims']}
+                    selected = [claims[p['source']] for p in view['products'].values() if p['kind'] == 'claim']
+                    assert not any((c.get('dataset'), c['label']) in {
+                        ('M03-source-2', 'amount：前期'), ('M03-source-4', 'amount：相对变化')} for c in selected)
+                    assert chart_count == 6
+                    reason = '原第二来源前期值与第四来源相对变化尚未交付。'
+                else:
+                    assert chart_count == 0
+                    reason = '已算六来源的比较。六张探索图不能满足原问的正式图交付。'
                 decisions = {slot:{'disposition':'gap' if part['kind']=='request' else 'accept',
-                    'reason':'原第二来源前期值与第四来源相对变化尚未交付。'}
+                    'reason':reason}
                     for slot,part in view['parts'].items()}
                 return Response(text=json.dumps({'command':'submit_review','decisions':decisions}, ensure_ascii=False))
             if not omit_points or system != INSTRUCTIONS:
@@ -303,7 +309,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         assert not reviewer.wire and not any(r['purpose'] == 'publication_review' for r in sdk)
         assert any(i['code'] == 'request_context_capacity' for i in answer['issues']), answer['issues']
     assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (
-        not omit_points and not partial_m03 and not audit_unavailable)
+        not omit_points and not partial_m03 and chart_purpose != 'exploratory' and not audit_unavailable)
 
     cold = _cold_refresh_export(cfg, sid, saved, answer)
     required = {'M01':['700.0','770.0','560.0','595.0','2.2727'],
@@ -330,7 +336,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     return loop, saved, answer, main, reviewer
 
 
-@pytest.mark.parametrize('scenario', ['M01', 'M02', 'M03', 'M03-partial'])
+@pytest.mark.parametrize('scenario', ['M01', 'M02', 'M03', 'M03-partial', 'M03-exploratory'])
 def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_path, monkeypatch, scenario):
     from plotly.graph_objects import Figure
     def png_unavailable(*args, **kwargs):
@@ -363,8 +369,10 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         monkeypatch.setattr(deliveries, 'catalogue', watch(deliveries.catalogue))
         monkeypatch.setattr(native, '_native_products', watch(native._native_products))
     partial_m03 = scenario == 'M03-partial'
+    exploratory_m03 = scenario == 'M03-exploratory'
     loop, saved, answer, main, review = run_original(
-        engine, tmp_path, 'M03' if partial_m03 else scenario, partial_m03=partial_m03)
+        engine, tmp_path, 'M03' if partial_m03 or exploratory_m03 else scenario,
+        partial_m03=partial_m03, chart_purpose='exploratory' if exploratory_m03 else 'evidence')
     selected = set(published_refs(answer, 'claim'))
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in selected]
     assert all(answer['body'][t['start']:t['end']] == t['rendered_text'] for t in answer['render_trace']
@@ -408,7 +416,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         assert '未做留出验证、回测或外部验证' in answer['body']
     else:
         from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
-        assert len(answer['artifact_refs']) == 6
+        assert len(answer['artifact_refs']) == (0 if exploratory_m03 else 6)
         if partial_m03:
             assert any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
             assert {c['target']['dataset'] for c in claims} == {f'M03-source-{i}' for i in range(1, 7)}
@@ -431,6 +439,13 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         from data_agent.session.history import load_canonical_history, load_session
 
         state = loop.context.analysis_state
+        workspace = engine[1].sessions_resolved / loop.session_id
+        if exploratory_m03:
+            charts = [r for r in state.tool_receipts if r['tool_name'] == 'create_chart']
+            assert len(charts) == 6 and all(r['arguments']['purpose'] == 'exploratory' for r in charts)
+            files = {p.name:p.read_bytes() for p in (workspace/'charts').glob('*.html')}
+            assert len(files) == 6
+            assert any(o['status'] != 'answered' for o in answer['requirement_outcomes'])
         reference = deepcopy(state.accepted_answers[-1])
         prior = deepcopy(state.tool_receipts)
         sid = loop.session_id
@@ -458,6 +473,17 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         from data_agent.tools import eda
         monkeypatch.setattr(eda, '_period_comparison_result', forbid_repeat)
         class ColdFollow(ContinueMain):
+            def review_live(self, view):
+                response = super().review_live(view)
+                if exploratory_m03:
+                    assert not any(p['kind'] == 'artifact' for p in view['products'].values())
+                    doc = json.loads(response.text)
+                    for slot, part in view['parts'].items():
+                        if part['kind'] == 'request':
+                            doc['decisions'][slot] = {'disposition':'gap', 'reason':'原问的正式图仍未交付。'}
+                    response.text = json.dumps(doc, ensure_ascii=False)
+                return response
+
             def chat(self, messages, system='', **kwargs):
                 result = super().chat(messages, system=system, **kwargs)
                 for call in result.tool_calls:
@@ -496,8 +522,12 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         assert fresh.tool_receipts[:len(prior)] == prior
         assert [r['tool_name'] for r in fresh.tool_receipts[len(prior):]] == ['continue_analysis']
         assert read_answer(sid, reference) == answer
-        assert all(o['status'] == 'answered' for o in latest['requirement_outcomes']), latest['issues']
-        if partial_m03:
+        assert all(o['status'] == 'answered' for o in latest['requirement_outcomes']) is not exploratory_m03, latest['issues']
+        if exploratory_m03:
+            assert not latest['artifact_refs']
+            assert all(review_call['products'][ref]['kind'] != 'artifact' for ref in history['products'])
+            assert {p.name:p.read_bytes() for p in (workspace/'charts').glob('*.html')} == files
+        elif partial_m03:
             ids = set(published_refs(latest, 'claim'))
             additions = [c for c in latest['source_snapshot']['claims'] if c['id'] in ids - selected]
             assert {(c['target']['dataset'], c['label'], c['value']) for c in additions} == {
@@ -511,7 +541,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         # The completed continuation links back to the six original charts.
         # Verify the linked public owners and chart bytes without copying them.
         original_public, = [m for m in refreshed['messages'] if m.get('answer_ref') == reference]
-        public_charts = original_public['accepted_artifacts']
+        public_charts = original_public.get('accepted_artifacts', [])
         assert {a['id']: a['sha256'] for a in public_charts} == {a['id']: a['sha256'] for a in answer['artifact_refs']}
         assert all(hashlib.sha256((engine[1].sessions_resolved / sid / a['path']).read_bytes()).hexdigest()
                    == a['sha256'].removeprefix('sha256:') for a in answer['artifact_refs'])

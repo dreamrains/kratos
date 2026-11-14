@@ -123,15 +123,23 @@ def scoped_request(request):
     active = deepcopy(request)
     active['wire_protocol'] = PROTOCOL
     claims = {claim['id']: claim for claim in active['claims']}
-    fixed_products = {p['ref'] for p in active.get('answer_context', {}).get('selected_products', ())
-                      if p['kind'] == 'claim'}
+    context = active.get('answer_context', {})
+    fixed_products = {p['ref'] for p in context.get('selected_products', ()) if p['kind'] == 'claim'}
+    retained = fixed_products | {ref for node in context.get('nodes', ()) for ref in node.get('inline_claim_refs', ())}
+    retained.update(ref for row in context.get('historical_delivery', ()) for ref in row['products'].get('claim', ()))
+    sums = {ref: _describe_sum(claim) for ref, claim in claims.items()}
     for part in active['parts']:
-        part['review_claim_refs'] = [ref for ref in part['claim_refs'] if ref in claims]
+        refs = part['review_claim_refs'] = [ref for ref in part['claim_refs'] if ref in claims]
+        anchors = retained
         if part['kind'] == 'text':
             bound = mechanical_source_refs(active, part, [], part.get('host_bindings', []))
+            anchors = retained.union(bound['claims'])
             if bound['rules']:
                 part['review_rule_ids'] = bound['rules']
-        part['_model_claim_refs'] = _group_evidence(claims, part['review_claim_refs'], fixed_products)
+        declared = {sums[ref][0] for ref in refs if sums[ref][1]}
+        part['review_claim_refs'] = [ref for ref in refs if ref in anchors
+            or sums[ref][1] or sums[ref][0] not in declared]
+        part['_model_claim_refs'] = _group_evidence(claims, part['review_claim_refs'], anchors)
     by_id = {part['part_id']: part for part in active['parts']}
     active['_request_units'] = []
     for part in active['parts']:
@@ -143,6 +151,17 @@ def scoped_request(request):
             'root_sha256': digest(encode(part)),
             'members_sha256': digest(encode([by_id[ref] for ref in members]))})
     return active
+
+
+def _describe_sum(claim):
+    """Separate declared sums from extra fields of their own single-purpose receipt."""
+    target = claim.get('target', {})
+    args = target.get('parameters', {})
+    basis = claim.get('basis_refs', ())
+    if (target.get('tool') != 'describe_dataset' or len(basis) != 1
+            or not args.get('sum_columns') or args.get('record_count')):
+        return None, False
+    return basis[0]['receipt_id'], target.get('statistic') == 'sum' and target.get('metric') in args['sum_columns']
 
 
 def _group_evidence(claims, refs, fixed):

@@ -91,12 +91,14 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
     view = json.loads(frame.view_json)
     baseline = view['reusable_answers'][0]
     saved = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    assert 'body' not in baseline and 'published_products' not in baseline
+    assert set(baseline) == {'answer_id', 'session_id', 'content_sha256',
+                             'source_requirement_ids', 'original_requests'}
     complete = frame.answer_baseline(loop, 'answer_0')
-    for key in ('answer_id', 'turn_id', 'session_id', 'content_sha256', 'requirement_outcomes'):
+    for key in ('answer_id', 'session_id', 'content_sha256'):
         assert baseline[key] == complete[key] == saved[key]
-    assert complete['body'] == saved['body']
-    assert set(baseline['source_requirement_ids']) == set(complete['source_requirement_ids'])
+    for key in ('turn_id', 'requirement_outcomes', 'body'):
+        assert complete[key] == saved[key]
+    assert set(baseline['source_requirement_ids']) <= set(complete['source_requirement_ids'])
     if fault == 'source_changed':
         assert loop._active_request_frame is frame
         assert frame.answer_baseline(loop, 'answer_0', with_products=True)[0] == complete

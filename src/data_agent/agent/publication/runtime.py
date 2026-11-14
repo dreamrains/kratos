@@ -508,7 +508,7 @@ def _registered_reply(message, registered):
         return ref
 
 
-def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_ids=None, detailed_ids=None, expanded=None, settlement=None, reused=None):
+def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_ids=None, expanded=None, settlement=None, reused=None):
     """Verified canonical accepted objects offered as comparison, never facts."""
     history = history or load_canonical_history(loop.session_id)
     registered = {r['answer_id']: r for r in loop.context.analysis_state.accepted_answers}
@@ -541,9 +541,6 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_id
                         'turn_id': answer['turn_id'], 'content_sha256': answer['content_sha256'],
                         'source_requirement_ids': ids, 'requirement_outcomes': deepcopy(answer['requirement_outcomes']),
                         'data_identities': source['data_identities']}
-            if detailed_ids is not None and ref['answer_id'] not in detailed_ids:
-                result.append(dict(baseline, requirements=[r for r in source['requirements'] if r.get('request_root')]))
-                continue
             baseline['requirements'] = [{k: v for k, v in r.items() if k not in {'answer_baseline', 'business_answer_baselines'}}
                                         for r in source['requirements']]
             products = _product_maps(source['claims'], source['artifacts'], source.get('effects', []))
@@ -927,27 +924,31 @@ def _snapshot_receipt_ids(host):
             | {e['receipt_id'] for e in host.get('effects', [])})
 
 
-def _rewrite_candidates(messages, roots, request, registered, recent_requests):
-    """Open recent candidates and explicitly referenced originals."""
+def _rewrite_candidates(session_id, messages, roots, request, registered, recent_requests):
+    """Locate canonical replies without opening unselected accepted objects."""
     from data_agent.agent.request_language import HISTORICAL_DEMONSTRATIVE, QUOTED_HISTORY_NAME, literal_business_title
 
-    originals = {row['source_message_ref']: row['original_text'] for row in roots
+    originals = {row['source_message_ref']: row for row in roots
                  if row.get('lifecycle_status') == 'active' and row.get('request_root')}
     import re
     current = request.casefold()
     labels = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, request)
               for label in match if label}
-    latest_result, referenced = None, set()
+    latest_result, candidates = None, {}
     for source, message in messages:
         if source not in originals or not (ref := _registered_reply(message, registered)):
             continue
         aid = ref['answer_id']
-        if message.get('context_kind') != 'knowledge':
-            latest_result = aid
-        if source in recent_requests or aid in request:
-            referenced.add(aid)
+        root = originals[source]
+        original = root['original_text']
+        sha = ref.get('content_sha256')
+        if not sha or message.get('answer_sha256', sha) != sha:
             continue
-        original = originals[source]
+        if message.get('context_kind') != 'knowledge':
+            latest_result = (aid, root, sha)
+        if source in recent_requests or aid in request:
+            candidates[aid] = (root, sha)
+            continue
         title = literal_business_title(original)
         names = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, original)
                  for label in match if label}
@@ -955,10 +956,13 @@ def _rewrite_candidates(messages, roots, request, registered, recent_requests):
             re.escape(name) + r'\s*(?:' + HISTORICAL_DEMONSTRATIVE + r'|的(?:正式|旧|原)?答复)', current)
             for name in names)
         if title and title[1].strip().casefold() in current or named_reference:
-            referenced.add(aid)
+            candidates[aid] = (root, sha)
     if latest_result:
-        referenced.add(latest_result)
-    return referenced
+        aid, root, sha = latest_result
+        candidates[aid] = (root, sha)
+    return {aid:{'answer_id':aid, 'session_id':session_id, 'content_sha256':sha,
+                 'source_requirement_ids':[root['id']], 'original_requests':[root['original_text']]}
+            for aid, (root, sha) in candidates.items()}
 
 
 def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=False,
@@ -1156,12 +1160,12 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         return settlements[key]
 
     related = {answer['answer_id'] for answer in answers.values() if answer is not None}
-    offered_ids = (_rewrite_candidates(prior_messages, state.answer_requirements, root['original_text'], offered,
+    candidates = (_rewrite_candidates(loop.session_id, prior_messages, state.answer_requirements, root['original_text'], offered,
                                       recent_requests)
-                   if offer_rewrites and root else set())
+                  if offer_rewrites and root else {})
     reused = {rewrite_source[2]['answer_id']: rewrite_source[2]} if rewrite_source is not None else {}
     baselines = {b['answer_id']: b for b in answer_baselines(loop, history, read=read_relevant,
-        answer_ids=offered_ids | related, detailed_ids=related, expanded=expanded, settlement=settled, reused=reused)}
+        answer_ids=related, expanded=expanded, settlement=settled, reused=reused)}
     origins = None
     def get_origins():
         nonlocal origins
@@ -1367,7 +1371,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, formal_product_owners(admissions), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']))
-    return (snapshot, list(baselines.values())) if with_baselines else snapshot
+    return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
+                       if aid in baselines or aid in candidates]) if with_baselines else snapshot
 
 
 def publication_prompt(loop, *, base_prompt=""):
@@ -1419,7 +1424,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
         context["model_view_budget"] = {"soft_target_tokens": cfg.publication_soft_tokens,
                                         "expanded_past_soft_target": tokens > cfg.publication_soft_tokens}
     context.pop("snapshot_digest")
-    context['reusable_answers'] = [answer_summary(b) for b in baselines]
+    context['reusable_answers'] = [answer_summary(b) if 'requirements' in b else b for b in baselines]
     context['answer_slots'] = {'answer_'+str(i):b['answer_id'] for i,b in enumerate(baselines)}
     loop._publication_terminal_requirements = host['requirements']
     available = _product_maps(host['claims'], host['artifacts'], host['effects'])
@@ -1433,7 +1438,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
     loop._publication_request_source = source
     from .products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in offered_tools})
-    context['reusable_answer_policy'] = '旧答先提供准确身份、原问和完成状态。改写新增正文前用read_file显式view=accepted_answer、source_answer本次槽、scope及answer_details准确路径/SHA，完整读取公开来源视图；宿主核完整私有原件与证明，再在本轮answer_references提供原量值。部分页不授完整读取权，旧槽不能跨轮使用。content为空且仅重排宿主原产品时，仍由宿主完整核原件，不要求模型读取私有证明。默认raw仍可精确读原文件。未读值不可猜测，已完成义务无需重算。'
+    context['reusable_answer_policy'] = '旧答候选先提供准确身份与原问。改写新增正文前用read_file显式view=accepted_answer、source_answer本次槽、scope及answer_details准确路径/SHA，完整读取公开来源视图；宿主核完整私有原件与证明，再在本轮answer_references提供原量值。部分页不授完整读取权，旧槽不能跨轮使用。content为空且仅重排宿主原产品时，仍由宿主完整核原件，不要求模型读取私有证明。默认raw仍可精确读原文件。未读值不可猜测，已完成义务无需重算。'
     if carried:
         context['prior_deliveries'] = {
             rid: {'answer_id': row['answer_id'],

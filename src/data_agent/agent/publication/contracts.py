@@ -373,7 +373,9 @@ class HostSnapshot:
                 fields(inherited, {'answer_ref','reply_id','business_requirement_id','requirement_id',
                     'source_turn','source_snapshot_digest','requirement_identity_sha256','outcome','support','products'})
                 reference = inherited['answer_ref']
-                fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'})
+                fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'}, {'workbench_scope'})
+                if reference.get('workbench_scope', 'none') != 'none':
+                    raise ContractError('answer_baseline', '原答工作台范围无效。')
                 for key in reference:
                     text(reference[key], limit=512)
                 for key in ('reply_id','business_requirement_id','requirement_id','source_turn','source_snapshot_digest','requirement_identity_sha256'):

@@ -141,6 +141,8 @@ def build_workbench_view(state, *, current_request=None):
         return None
     accepted_answers = []
     for reference in reversed(state.accepted_answers):
+        if reference.get('workbench_scope') == 'none':
+            continue
         try:
             answer = read_answer(state.session_id, reference)
             accepted_answers.append(answer)

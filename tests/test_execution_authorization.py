@@ -305,6 +305,76 @@ def test_authorized_original_normal_count_still_runs_native_method_and_once_revi
     assert values==[12] and len(main.native.audit_requests)==1
 
 
+@pytest.mark.parametrize('tamper', [False, True])
+def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes(engine, tmp_path, monkeypatch, caplog, tamper):
+    from data_agent.agent.execution_authorization import _decoded_originals
+    from data_agent.tools.registry import registry
+    from io import BytesIO
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.web.app import create_app
+    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
+    from tests.support.m05_transport import M05Transport, _original_prompts
+
+    loop, cfg = engine
+    assets = tmp_path / 'original-inputs'
+    assets.mkdir()
+    _write_fixtures(assets)
+    filename = 'M01-sales.csv'
+    with create_app().test_client() as http:
+        ticket = http.post('/api/upload', data={'file': (BytesIO((assets / filename).read_bytes()), filename)})
+    assert ticket.status_code == 200
+    ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [ticket.get_json()]))
+    author = M05Transport()
+    loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=author, request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client = loop.client.for_purpose()
+    first, rewrite, *_ = _original_prompts()
+    run(loop, first, True)
+    original = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    execute = registry.execute
+    observed = []
+
+    def at_registry(name, args):
+        if name != 'read_file' or args.get('view') != 'accepted_answer':
+            return execute(name, args)
+        cache = _decoded_originals.get()
+        assert cache is not None
+        originals = {path: id(value) for (path, sha), value in cache.items()}
+        assert {path.name for path in originals} == {'request.json', 'response.json'}
+        path, = [p for p in originals if p.name == 'request.json']
+        assert path.is_relative_to(cfg.sessions_resolved / loop.session_id)
+        observed.append(originals)
+        if tamper:
+            raw = path.read_bytes()
+            path.write_bytes(raw + b' ')
+            try:
+                return execute(name, args)
+            finally:
+                path.write_bytes(raw)
+        output = execute(name, args)
+        assert {path: id(value) for (path, sha), value in cache.items()} == originals
+        return output
+
+    monkeypatch.setattr(registry, 'execute', at_registry)
+    _, events = run(loop, rewrite, True)
+    assert len(observed) == (1 if tamper else 2), [getattr(r, 'extra_data', {}) for r in caplog.records]
+    assert len(author.authorization_requests) == 1
+    assert _decoded_originals.get() is None
+    rows = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'read_file']
+    failures = [m['tool_issue']['code'] for m in loop.messages if m.get('tool_issue')]
+    failures += [e.get('code') for e in events if e['type'] == 'tool_issue']
+    if tamper:
+        assert rows == [] and 'execution_authorization_original' in failures
+    else:
+        assert len(rows) == len(observed) and not failures
+        source = accepted(loop)['source_snapshot']
+        assert {c['value'] for c in source['claims']} >= {12, 120}
+        assert any(r.get('answer_baseline', {}).get('answer_id') == original['answer_id']
+                   for r in source['requirements'])
+    assert original in loop.context.analysis_state.accepted_answers
+
+
 @pytest.mark.parametrize('route',['direct','sdk'])
 @pytest.mark.parametrize('streaming',[False,True])
 @pytest.mark.parametrize('mode,status',[('unknown','decided'),('wrong_channel','rejected'),('wrong_shape','rejected'),('raw_mismatch','rejected'),('duplicate_key','rejected'),('foreign_slot','rejected'),('duplicate_slot','rejected')])
