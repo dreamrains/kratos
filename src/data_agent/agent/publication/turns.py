@@ -463,20 +463,21 @@ def _original_request_rows(state, root):
     return rows
 
 
-def request_context_slots(state, history, request_id, root):
+def request_context_slots(state, history, request_id, root, *, verified_history=None):
     """Project both exact-reference namespaces from one canonical history."""
     prior = _prior_request_rows(state, request_id)
     original = _original_request_rows(state, root)
-    _verify_request_spans(state.session_id, history, [*prior, *original])
+    _verify_request_spans(state.session_id, history, [*prior, *original], verified_history=verified_history)
     return ({f'request_{i}': row for i, row in enumerate(prior)},
             {f'original_{i}': row for i, row in enumerate(original)})
 
 
-def _verify_request_spans(session_id, history, rows):
+def _verify_request_spans(session_id, history, rows, *, verified_history=None):
     if not rows:
         return
     from .requirements import canonical_request_sources
-    sources = canonical_request_sources(history, {row['source_message_ref'] for row in rows}, session_id)
+    sources = canonical_request_sources(history, {row['source_message_ref'] for row in rows},
+                                        session_id, verified_history=verified_history)
     for row in rows:
         if sources[row['source_message_ref']][row['source_start']:row['source_end']] != row.get('text', row.get('original_text')):
             raise ContractError('requirement_source', '旧原请求与规范历史不一致。')

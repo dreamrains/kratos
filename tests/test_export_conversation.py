@@ -100,22 +100,35 @@ def test_removed_report_route_has_no_compatibility_endpoint(tmp_path):
 
 def test_export_includes_publication_receipt_and_pending_findings(engine):
     """Exports carry the same accepted source and explicit evidence gap."""
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    from tests.test_trusted_publication_runtime import request,draft
-    from tests.test_trusted_publication_semantics import execute
-    loop,cfg=engine
-    request(loop,"当前 amount 合计",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
-    request(loop,"订单量因果影响",kind="gap")
-    rid,_=execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
+    from tests.test_n2_multiturn_context import ReturnAuthor, SUM, original_request_gap, run
+    from tests.test_native_business_contracts import seed
+
+    loop, cfg = engine
+    seed(loop)
+    sdk = []
+    measured = run(loop, ReturnAuthor("当前 amount 合计", [
+        ('start_analysis', {'datasets': ['orders']}), SUM,
+    ], ('start_analysis', 'describe_dataset'), [], statistic='sum'), sdk, streaming=True)
+    total, = [row for row in measured['source_snapshot']['claims']
+              if row['target'].get('statistic') == 'sum' and row['target'].get('metric') == 'amount']
+    assert total['value'] == 180 and "180" in measured['body']
+    rid = total['basis_refs'][0]['receipt_id']
+
+    class EvidenceGap(ReturnAuthor):
+        def review_live(self, view):
+            return original_request_gap(super().review_live(view), view, self.original,
+                                        "没有可核证据识别对订单量的因果影响。")
+
+    gap = run(loop, EvidenceGap("订单量因果影响", [], 'none',
+        [{'purpose': 'limitation', 'text': '当前证据不足，无法判定对订单量的因果影响。'}]),
+        sdk, streaming=True)
+    assert gap['requirement_outcomes'][0]['status'] != 'answered'
     for fmt in ("markdown","html"):
         result=json.loads(export_conversation(format=fmt))
         text=(cfg.sessions_resolved.parent/result["artifact_path"]).read_text(encoding="utf-8")
-        assert "接受答案来源" in text and loop._accepted_answer["answer_id"] in text
+        assert "接受答案来源" in text and all(row["answer_id"] in text for row in (measured, gap))
         assert rid in text and "原需求交付" in text
-        assert "evidence_insufficient" in text and "订单量因果影响" in text
+        assert gap['requirement_outcomes'][0]['status'] in text and "订单量因果影响" in text
         assert "180" in text and "证据不足" in text
 
 

@@ -486,11 +486,16 @@ def test_historical_card_public_projection_checks_original_and_binding(engine, b
     assert len(requests) == before
 
 
-def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(engine, tmp_path, monkeypatch):
+@pytest.mark.parametrize('archive_fault', [None, 'bytes', 'outside'], ids=['verified', 'original-bytes-changed', 'foreign-path'])
+def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(engine, tmp_path, monkeypatch,
+                                                                             archive_fault):
+    from types import SimpleNamespace
+    from data_agent.agent.compact import CompactState, compact_history
     from data_agent.agent.publication import runtime
+    from data_agent.session import history
     from tests.test_native_business_contracts import seed
 
-    loop, _ = engine
+    loop, cfg = engine
     seed(loop)
     requests = []
     run(loop, ReturnAuthor(A, [('start_analysis', {'datasets': ['orders']}), COUNT],
@@ -502,6 +507,12 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
         question = f'独立概念问答 {i}，什么是右偏分布？'
         run(loop, ReturnAuthor(question, [], 'none',
             [{'purpose': 'knowledge', 'text': '右偏分布的右尾较长。'}]), requests, streaming=True)
+    compacted = compact_history(loop.session_id,
+        SimpleNamespace(chat=lambda *args, **kwargs: Response(text='原分析及九个独立知识问题。')),
+        loop.messages, CompactState())
+    assert not any(m.get('request_id') == a_root['source_message_ref'] for m in compacted)
+    history.save_session(compacted, loop.session_id, merge_protect=False)
+    loop.messages = history.load_canonical_history(loop.session_id).messages
     unrelated = state.accepted_answers[1]['answer_id']
     opened = set()
     real_read = runtime.read_answer
@@ -511,10 +522,47 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
         return real_read(session_id, ref)
 
     monkeypatch.setattr(runtime, 'read_answer', observed_read)
+    archive_reads = []
+    original_prefix = history.read_canonical_prefix
+    original_prompt = runtime._publication_prompt
+    prompt_checks = []
+
+    def observed_prefix(sid, reference, marker, **kwargs):
+        archive_reads.append(reference['filename'])
+        return original_prefix(sid, reference, marker, **kwargs)
+
+    def observed_prompt(current, *args):
+        before = len(archive_reads)
+        result = original_prompt(current, *args)
+        prompt_checks.append(len(archive_reads) - before)
+        return result
+
+    monkeypatch.setattr(history, 'read_canonical_prefix', observed_prefix)
+    monkeypatch.setattr(runtime, '_publication_prompt', observed_prompt)
     offset = len(requests)
-    run(loop, ReturnAuthor(C, [('continue_analysis', {}), SUM],
-        ('continue_analysis', 'describe_dataset'), []), requests, streaming=True)
+    author = ReturnAuthor(C, [('continue_analysis', {}), SUM], ('continue_analysis', 'describe_dataset'), [])
+    if archive_fault:
+        marker, = [m['canonical_transcript'] for m in compacted if m.get('canonical_transcript')]
+        path = cfg.sessions_resolved / loop.session_id / 'transcripts' / marker['filename']
+        if archive_fault == 'outside':
+            (path.parent.parent / path.name).write_bytes(path.read_bytes())
+            marker['filename'] = '../' + path.name
+            history.save_session(compacted, loop.session_id, merge_protect=False)
+            loop.messages = history.load_canonical_history(loop.session_id).messages
+        else:
+            path.write_bytes(path.read_bytes() + b'\n')
+        before = deepcopy(state.tool_receipts)
+        loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+        events = list(loop.stream_turn(C))
+        assert any(e['type'] == 'error' and 'requirement_archive_digest' in e.get('message', '')
+                   for e in events), events
+        assert not requests[offset:] and state.tool_receipts == before
+        assert runtime.read_answer(loop.session_id, original)['body']
+        (tmp_path / 'archive-rejection.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
+        return
+    run(loop, author, requests, streaming=True)
     assert original['answer_id'] in opened and unrelated not in opened
+    assert archive_reads and prompt_checks and set(prompt_checks) == {0}
     new_requests = requests[offset:]
     authorization, = [r for r in new_requests if r['purpose'] == 'execution_authorization']
     document = json.loads(authorization['messages'][-1]['content'])
@@ -531,6 +579,9 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
                if slot['name'] == 'continue_analysis']
     assert target['task_id'] == a_root['id'] and set(target['source_data_identities']) == {'orders'}
     (tmp_path / 'c14-actual-sdk.json').write_text(json.dumps(new_requests, ensure_ascii=False), encoding='utf-8')
+    (tmp_path / 'archive-readback.json').write_text(json.dumps(
+        {'original':a_root['source_message_ref'], 'all_archive_reads':len(archive_reads),
+         'prompt_archive_reads':prompt_checks}, ensure_ascii=False), 'utf-8')
 
 
 def test_c14_prioritizes_named_business_under_shared_history_budget(engine, tmp_path, monkeypatch):

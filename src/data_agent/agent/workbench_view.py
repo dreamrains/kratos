@@ -147,6 +147,8 @@ def build_workbench_view(state, *, current_request=None):
             answer = read_answer(state.session_id, reference)
             accepted_answers.append(answer)
             host = answer["source_snapshot"]
+            claims = {claim['id']: claim for claim in host['claims']}
+            claim_order = {cid: index for index, cid in enumerate(claims)}
             accepted = {}
             for trace in accepted_render_rows(answer, {'claim'}, visible=True):
                 accepted.setdefault(trace['ref'], []).append(trace)
@@ -168,7 +170,8 @@ def build_workbench_view(state, *, current_request=None):
                 execution_issue = next((row['execution_scope'].get('reason', '')
                     for row in fresh_snapshot if row.get('execution_scope', {}).get('state') == 'unassessed'), '')
                 semantic_accepted = trace.get('disposition') == 'accepted' and trace.get('semantic_reviewed') is True
-                support = [c for c in host['claims'] if c['id'] in trace.get('evidence_refs', [])]
+                refs = claims.keys() & trace.get('evidence_refs', [])
+                support = [claims[cid] for cid in sorted(refs, key=claim_order.__getitem__)]
                 current = current and all(all(original_receipt_matches(p) for p in c['basis_refs']) for c in support)
                 metadata_unknown = any(unknown_metadata(c['basis_refs']) for c in support)
                 reviewed_current = current and fresh and semantic_accepted
@@ -184,10 +187,11 @@ def build_workbench_view(state, *, current_request=None):
                         'basis': trace.get('rendered_text', ''),
                         'gap': '缺少同会话实际元数据运行所有者；原关系仅作历史' if metadata_unknown else trace['rendered_text'] if reviewed_current else '来源/业务已变化' if not current else execution_issue or '测量快照变化或原关系未审核',
                         'relation': trace.get('relation'), 'answer_id': answer['answer_id'], 'next_step': ''})
-            for claim in host["claims"]:
-                if claim["id"] in seen or claim["id"] not in accepted:
+            for cid in sorted(accepted.keys() & claims.keys(), key=claim_order.__getitem__):
+                if cid in seen:
                     continue
-                seen.add(claim["id"])
+                claim = claims[cid]
+                seen.add(cid)
                 sources = _claim_current_identities(claim)
                 current = identities_current(sources)
                 current = current and all(original_receipt_matches(p) for p in claim["basis_refs"])
@@ -210,7 +214,7 @@ def build_workbench_view(state, *, current_request=None):
                     metadata_unknown = unknown_metadata(claim["basis_refs"])
                     pending.append({"id": claim["id"], "claim": claim["label"], "status": "unassessed" if metadata_unknown else "stale", "status_label": "元数据当前性未核实" if metadata_unknown else "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(claim), "gap": "缺少同会话实际元数据运行所有者；原目录仅作历史，不授当前结论" if metadata_unknown else "数据版本、授权范围、目录快照、原回执或原假设产物身份已变化/无法核实", "next_step": "在实际会话中核对当前元数据范围" if metadata_unknown else "在当前数据范围重新计算"})
                     continue
-                trace = current_product_trace(claim, accepted[claim['id']], original_requirements)
+                trace = current_product_trace(claim, accepted[cid], original_requirements)
                 if trace is None:
                     pending.append({'id':claim['id'],'claim':claim['label'],'status':'stale',
                         'status_label':'历史交付（已退出当前业务范围）','basis':'原已接受结果：'+_basis_text(claim),
@@ -226,10 +230,10 @@ def build_workbench_view(state, *, current_request=None):
                     continue
                 seen.add(rid)
                 if outcome["status"] not in {"answered", "withdrawn"}:
-                    req = next(r for r in host["requirements"] if r["id"] == rid)
+                    req = original_requirements[rid]
                     context_ids = set(req["claim_ids"] + req.get("context_claim_ids", []))
-                    scoped_sources = {n: i for c in host["claims"] if c["id"] in context_ids
-                                      for n, i in _claim_current_identities(c).items()}
+                    scoped_sources = {n: i for cid in sorted(context_ids & claims.keys(), key=claim_order.__getitem__)
+                                      for n, i in _claim_current_identities(claims[cid]).items()}
                     from data_agent.agent.publication.native import hypothesis_role_action_current
                     guidance = _reviewed_guidance(answer, req, set(accepted) & set(bases),
                         identities_current(scoped_sources or host["data_identities"]),

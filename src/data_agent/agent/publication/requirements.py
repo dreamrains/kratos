@@ -42,7 +42,7 @@ def _source(snapshot, ref):
     return canonical_request_sources(snapshot, {ref}, context.session_id if context else None)[ref]
 
 
-def canonical_request_sources(snapshot, refs, session_id):
+def canonical_request_sources(snapshot, refs, session_id, *, verified_history=None):
     """Verify the history once and resolve requested originals in one pass per segment."""
     messages = _history(snapshot)
     sources = {}
@@ -61,7 +61,8 @@ def canonical_request_sources(snapshot, refs, session_id):
     if missing and session_id is not None and any(m.get('canonical_transcript') for m in messages):
         from data_agent.session.public_messages import _expanded_public_history
         try:
-            expanded = _expanded_public_history(messages, session_id, strict=True)
+            expanded = (verified_history if verified_history is not None else
+                        _expanded_public_history(messages, session_id, strict=True))
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise ContractError('requirement_archive_digest', str(exc)) from exc
         collect(expanded, missing)
@@ -1021,12 +1022,12 @@ def resolve_confirmation(current_request, *, records=None):
             "response":record.response,"record_version":record.version}
 
 
-def business_task_binding(context, *, unfinished=False, data=None):
+def business_task_binding(context, *, unfinished=False, data=None, history=None, verified_history=None):
     """Fresh original task/versions for host-produced business choice cards."""
     from data_agent.session.history import load_canonical_history
     from .runtime import read_answer
     state=context.analysis_state
-    history=load_canonical_history(context.session_id)
+    history = history if history is not None else load_canonical_history(context.session_id)
     outcomes={}
     if unfinished:
         for reference in state.accepted_answers:
@@ -1045,7 +1046,8 @@ def business_task_binding(context, *, unfinished=False, data=None):
         roots=[r for r in roots if any(m.get('lifecycle_status')=='active'
             and m.get('business_requirement_id')==r['id']
             and data in target_datasets(m) for m in state.answer_requirements)]
-    originals = canonical_request_sources(history, {r['source_message_ref'] for r in roots}, context.session_id)
+    originals = canonical_request_sources(history, {r['source_message_ref'] for r in roots},
+                                          context.session_id, verified_history=verified_history)
     for root in roots:
         original=originals[root['source_message_ref']]
         if original[root['source_start']:root['source_end']]!=root['original_text']:

@@ -39,6 +39,7 @@ class _PublicationRead(NamedTuple):
     rewrite_products: dict | None
     native_checks: dict
     active_requirements: str
+    verified_history: list | None
 
 
 @contextmanager
@@ -1016,7 +1017,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     from data_agent.session.public_messages import _expanded_public_history
     from .answer_source import complete_reads, source_context
 
-    expanded = _expanded_public_history(list(history.messages), loop.session_id)
+    archive_errors = []
+    expanded = _expanded_public_history(history.messages, loop.session_id, errors=archive_errors)
     members = {r['source_message_ref'] for r in scoped.answer_requirements}
     complete = complete_reads(loop, last_request)
     read_paths = {(path, sha) for path, sha, _, _ in complete}
@@ -1370,7 +1372,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources, source_catalog, read_paths,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, formal_product_owners(admissions), selected_products, native_checks,
-        encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']))
+        encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
+        None if archive_errors else expanded)
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
                        if aid in baselines or aid in candidates]) if with_baselines else snapshot
 
@@ -1447,12 +1450,14 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
         context['reusable_answer_policy'] += ('prior_deliveries 是仍有效且已实际写入旧答的产品。'
             '原问可仍有未完成的表达或解释，按真实缺口继续；这些已交付产品无需搜索工具或再计算。')
     from .requirements import business_task_binding
-    context['business_tasks'] = business_task_binding(loop.context)
+    context['business_tasks'] = business_task_binding(loop.context, history=read.history,
+                                                      verified_history=read.verified_history)
     from .turns import request_context_slots
     # The current canonical request is independent of the persistent business.
     current_request = current_request_root(loop.context.analysis_state, loop.messages)
     context['request_slots'], context['original_request_slots'] = request_context_slots(
-        loop.context.analysis_state, read.history, source['request_id'], current_request)
+        loop.context.analysis_state, read.history, source['request_id'], current_request,
+        verified_history=read.verified_history)
     context['business_binding'] = deepcopy(current_request.get('business_request')) if current_request else None
     if current_request and current_request.get('business_continuation'):
         context['business_continuation'] = {key:deepcopy(value)

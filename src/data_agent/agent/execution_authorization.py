@@ -8,17 +8,17 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-_decoded_originals = ContextVar('decoded_authorization_originals', default=None)
+_dispatch_originals = ContextVar('dispatch_authorization_originals', default=None)
 
 
 @contextmanager
 def execution_originals():
-    """Share decoding during one dispatch while each admission verifies bytes."""
-    token = _decoded_originals.set({})
+    """Share immutable proof checks while each admission verifies live bindings and bytes."""
+    token = _dispatch_originals.set(({}, {}))
     try:
         yield
     finally:
-        _decoded_originals.reset(token)
+        _dispatch_originals.reset(token)
 
 
 def _create_execution_authorization_owner():
@@ -782,10 +782,11 @@ def _create_execution_authorization_owner():
             raise ContractError('execution_authorization_original', '授权原件SHA不一致。')
         # Request originals are already bounded by the real request-capacity owner;
         # do not silently add a smaller context cap to this read-only copy.
-        decoded = _decoded_originals.get()
-        key = (path, reference['sha256'])
-        if decoded is None:
+        dispatch = _dispatch_originals.get()
+        if dispatch is None:
             return strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
+        decoded = dispatch[0]
+        key = (path, reference['sha256'])
         if key not in decoded:
             decoded[key] = strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
         return decoded[key]
@@ -853,6 +854,12 @@ def _create_execution_authorization_owner():
             raise ContractError('execution_not_authorized', '历史按名许可仅供查阅。',
                                 fault_scope='call', recoverability='correct_proposal')
         original = _read_original(loop, record.get('request_ref'))
+        dispatch = _dispatch_originals.get()
+        verified = dispatch[1] if dispatch is not None else {}
+        previous = verified.get(id(original))
+        if previous is not None and previous[0] == record:
+            _read_original(loop, record['response_ref'])
+            return previous[1]
         request = original.get('input')
         catalog = original.get('tool_catalog_original')
         if (not isinstance(request, dict) or request.get('binding') != binding
@@ -902,13 +909,16 @@ def _create_execution_authorization_owner():
                 # or let a cold/resumed loop continue to a new main request.
                 raise ContractError('execution_authorization_unclosed',
                     '本请求的前置调用未取得可用闭合响应；停止本轮，保留原请求及失败原件。')
-        return {**record, 'request_original': original,
+        checked = {**record, 'request_original': original,
                 'prior_reference_incomplete': bool(request.get('prior_reference_incomplete')
                     or request.get('history_candidates_incomplete')),
                 'historical_bindings': original.get('historical_bindings', {}),
                 'history_business_id': decisions.get('history_business_id'),
                 'history_answer_id': decisions.get('history_answer_id'),
                 'offered_history_answers': _offered_answer_refs(request)}
+        if record['status'] == 'decided':
+            verified[id(original)] = (deepcopy(record), checked)
+        return checked
 
 
     @dataclass(frozen=True)

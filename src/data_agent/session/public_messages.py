@@ -60,7 +60,7 @@ def assign_reply_ids(messages: list[dict]) -> None:
 
 
 def _expanded_public_history(messages: list[dict], session_id: str, *, strict=False,
-                             archives: dict[str, bytes] | None = None) -> list[dict]:
+                             archives: dict[str, bytes] | None = None, errors=None) -> list[dict]:
     """Read the canonical prefix chain in order, validating each archive once."""
     from data_agent.session.history import read_canonical_prefix
 
@@ -93,9 +93,11 @@ def _expanded_public_history(messages: list[dict], session_id: str, *, strict=Fa
                 raise ValueError("Repeated canonical transcript identity")
             visited.add(name)
             archived = read_canonical_prefix(session_id, reference, message, archives=archives)
-        except (ValueError, OSError, KeyError, TypeError, UnicodeError):
+        except (ValueError, OSError, KeyError, TypeError, UnicodeError) as exc:
             if strict:
                 raise
+            if errors is not None:
+                errors.append(exc)
             expanded.append({"role": "assistant", "content": "历史归档不可核，原答案暂不可展示。"})
         else:
             stack.append((iter(enumerate(archived)), archived, inherited_from))

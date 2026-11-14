@@ -307,7 +307,7 @@ def test_authorized_original_normal_count_still_runs_native_method_and_once_revi
 
 @pytest.mark.parametrize('tamper', [False, True])
 def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes(engine, tmp_path, monkeypatch, caplog, tamper):
-    from data_agent.agent.execution_authorization import _decoded_originals
+    from data_agent.agent.execution_authorization import _dispatch_originals
     from data_agent.tools.registry import registry
     from io import BytesIO
     from data_agent.llm.client import LLMClient
@@ -338,9 +338,10 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
     def at_registry(name, args):
         if name != 'read_file' or args.get('view') != 'accepted_answer':
             return execute(name, args)
-        cache = _decoded_originals.get()
-        assert cache is not None
+        cache, verified = _dispatch_originals.get()
         originals = {path: id(value) for (path, sha), value in cache.items()}
+        proofs = {key: id(value[1]) for key, value in verified.items()}
+        assert set(proofs) == {value for path, value in originals.items() if path.name == 'request.json'}
         assert {path.name for path in originals} == {'request.json', 'response.json'}
         path, = [p for p in originals if p.name == 'request.json']
         assert path.is_relative_to(cfg.sessions_resolved / loop.session_id)
@@ -354,13 +355,14 @@ def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes
                 path.write_bytes(raw)
         output = execute(name, args)
         assert {path: id(value) for (path, sha), value in cache.items()} == originals
+        assert {key: id(value[1]) for key, value in verified.items()} == proofs
         return output
 
     monkeypatch.setattr(registry, 'execute', at_registry)
     _, events = run(loop, rewrite, True)
     assert len(observed) == (1 if tamper else 2), [getattr(r, 'extra_data', {}) for r in caplog.records]
     assert len(author.authorization_requests) == 1
-    assert _decoded_originals.get() is None
+    assert _dispatch_originals.get() is None
     rows = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'read_file']
     failures = [m['tool_issue']['code'] for m in loop.messages if m.get('tool_issue')]
     failures += [e.get('code') for e in events if e['type'] == 'tool_issue']
