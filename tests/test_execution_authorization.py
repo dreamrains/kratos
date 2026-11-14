@@ -474,13 +474,23 @@ def test_cancellation_while_authorization_inflight_has_no_late_authority(engine,
 
 @pytest.mark.parametrize('route',['direct','sdk'])
 def test_source_version_change_while_authorization_inflight_has_no_late_authority(engine,route):
-    loop,_=engine;author=PermissionClient(permitted='all');install(loop,author,route)
+    loop,_=engine
+    arguments = {'name':'orders','record_count':True}
+    author=PermissionClient(permitted='all', bad=('describe_dataset', arguments))
+    install(loop,author,route)
     original=loop.context.workspace.get('orders').copy(deep=True)
     author.after_authorization=lambda:loop.context.workspace.add('orders',original.iloc[:-1].copy())
-    run(loop,CONCEPT,False)
-    assert len(author.authorizations)==1 and author.main_views==[] and not loop.context.analysis_state.tool_receipts
+    _, events = run(loop,CONCEPT,True)
+    authorization, = author.authorizations
+    proposal, = authorization['proposed_actions'].values()
+    assert proposal['name'] == 'describe_dataset' and proposal['action']['arguments']['name'] == 'orders'
+    assert proposal['action']['arguments']['record_count'] is True
+    assert len(author.main_views) == 1 and not loop.context.analysis_state.tool_receipts
+    assert [e['code'] for e in events if e['type']=='error'] == ['stale_execution_authorization']
+    assert not loop.context.analysis_state.accepted_answers and not author.review.audit_requests
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert root['execution_authorization']['allowed_contracts']=={}
+    assert root['execution_authorization']['status'] == 'unavailable'
+    assert not root['execution_authorization'].get('allowed_contracts')
 
 
 @pytest.mark.parametrize('route',['direct','sdk'])
