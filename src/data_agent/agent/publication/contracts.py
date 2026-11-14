@@ -944,6 +944,10 @@ class HostSnapshot:
     def as_dict(self):
         return json.loads(self._encoded)
 
+    def with_history_revision(self, revision):
+        """Rebind only the journal revision after validating its exact extension."""
+        return HostSnapshot(encode(dict(self.as_dict(), history_revision=revision)))
+
     def with_requirements(self, requirements):
         """Re-freeze with replaced requirements; full freeze validation applies."""
         payload = self.as_dict()

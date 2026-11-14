@@ -149,17 +149,24 @@ def read_products(state, receipt):
 
 
 def _read_current_products(receipt, original):
-    from data_agent.config import get_config
-    from data_agent.session.workspace import persisted_receipt_identity_matches
     from .native import _native_products
 
-    current, actual_receipt, _, _ = original
-    state = current.analysis_state
+    context, actual_receipt, _, _ = original
     if actual_receipt != receipt:
         raise ContractError('product_receipt_identity', 'Current receipt owner changed.')
+    sealed = verify_product_seal(context, receipt)
+    return (sealed["claims"], sealed["gaps"]) if sealed else _native_products(*original)
+
+
+def verify_product_seal(context, receipt):
+    """Check the original seal and its live inputs without projecting products."""
+    from data_agent.config import get_config
+    from data_agent.session.workspace import persisted_receipt_identity_matches
+
     ref = receipt.get('product_ref')
     if not ref:
-        return _native_products(*original)
+        return None
+    state = context.analysis_state
     root = (get_config().sessions_resolved / state.session_id).resolve()
     if not (root / receipt['detail_ref']['path']).resolve().is_relative_to(root):
         raise ContractError('product_result_original', '原计算结果不属于当前会话。')
@@ -178,16 +185,16 @@ def _read_current_products(receipt, original):
         # An old seal no longer reuses verification. Rebuild from its original
         # receipt with today's verifier and source/permission fences; never run
         # a tool or trust the sealed payload's historical admission decision.
-        return _native_products(*original)
+        return None
     if not receipt.get("data_identities") or any(not persisted_receipt_identity_matches(state.session_id, n, identity)
                                                 for n, identity in receipt["data_identities"].items()):
         raise ContractError("product_source_stale", "原计算来源版本或权限已变化。")
-    if sealed.get('input_binding') != _input_binding(current, receipt):
+    if sealed.get('input_binding') != _input_binding(context, receipt):
         raise ContractError('product_input_binding', 'Original comparison metadata changed.')
     from .source_units import source_unit_binding
     if sealed['source_unit_binding'] != source_unit_binding(state, receipt):
         raise ContractError('product_unit_binding', '原单位声明或其业务归属已变化，不能复用旧产品。')
-    return deepcopy(sealed["claims"]), deepcopy(sealed["gaps"])
+    return sealed
 
 
 def current_results(state, *, current_request=None, accepted_answers=None):

@@ -273,14 +273,14 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
     parts = list(dict.fromkeys(issue['part_id'] for issue in issues))
     frozen = {key: getattr(frame, key) for key in
         ('session_id', 'turn_id', 'request_id', 'sources_json', 'goals_json',
-         'bindings_json', 'products_json', 'rules_json', 'method_json')}
+         'bindings_json', 'products_json', 'rules_json', 'method_json', 'plan_state_json')}
     token = digest(encode({'frame': frozen, 'arguments': raw}))
     loop._terminal_repair = {'token': token, 'parts': parts, 'arguments': deepcopy(raw),
         'channel': channel, 'frame': frozen,
         'raw_arguments': original if isinstance(original, str) else encode(raw),
         'issues': deepcopy(issues)}
     if prepared is not None:
-        loop._terminal_repair['prepared'] = prepared
+        loop._terminal_repair.update(prepared=prepared, runtime=loop._publication_runtime)
     exc = ContractError('terminal_parts_repair', '终稿存在可重提的局部部件。',
                         fault_scope='call', recoverability='correct_proposal')
     exc.feedback = {'repair_of': token, 'parts': [
@@ -1107,7 +1107,7 @@ def _stage_rewrite(loop, frame, arguments):
         pinned = json.loads(frame.products_json).get('baseline_views', {}).get(answer_id)
         if pinned:
             require_resolved_reference(loop, pinned['answer_ref'], arguments=arguments)
-        baseline, products = frame.answer_baseline(loop, arguments['source_answer'], with_products=True)
+        baseline = frame.answer_baseline(loop, arguments['source_answer'])
         # Preserve the existing no-new-prose mechanical product re-presentation.
         # Authored rewriting must read its own exact source/scope completely.
         if arguments['content'] and not any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
@@ -1145,7 +1145,7 @@ def _stage_rewrite(loop, frame, arguments):
         loop.context.turn_requirement_ids = new_ids
         loop.context.requirement_revision = state.requirement_revision
         loop._prompt_cache_dirty = True
-        return baseline, products
+        return baseline
 
 
 def prepare_terminal_draft(loop, response):
@@ -1231,7 +1231,7 @@ def _prepare_terminal_draft(loop, response):
     """
     import json
     from jsonschema import Draft7Validator
-    from .runtime import snapshot_for_turn
+    from .runtime import recheck_publication, snapshot_for_turn
     frame = response.request_frame
     frame.validate(loop)
     loop._publication_rule_context = json.loads(frame.rules_json)
@@ -1353,10 +1353,8 @@ def _prepare_terminal_draft(loop, response):
                 'path': ['content', index] + exc.path, 'part_id': f'content:{index}'})
     if channel == 'rewrite_answer':
         _request_part_repair(loop, frame, raw, channel, original, local_diagnostics)
-        baseline, rewrite_products = _stage_rewrite(loop, frame, raw)
+        baseline = _stage_rewrite(loop, frame, raw)
         selected = {(p['kind'],p['ref']) for p in baseline['published_products']}
-        for kind, rows in rewrite_products.items():
-            visible[kind].extend(rows)
     else:
         selections = list(raw.get('products', []))
         selections.extend(item['product'] for index,item in enumerate(raw['content'])
@@ -1371,18 +1369,34 @@ def _prepare_terminal_draft(loop, response):
     source_views = frozen_products.get('read_sources', ())
     if any(list(view.get('answer_slots', {}).values()).count(row['answer_id']) != 1 for row in source_views):
         raise ContractError('stale_answer_source', '来源已不属于本次准确原答目录。')
-    fresh_snapshot = snapshot_for_turn(loop, _save=not introduced, verify_read_sources=source_views)
+    read = getattr(loop, '_publication_runtime', None)
+    previous = json.loads(frame.bindings_json)
+    fresh_snapshot = None
+    if (not introduced and not source_views and read and read.history.sha256 == frame.history_digest
+            and read.snapshot.as_dict()['requirements'] == previous and any(req.get('request_root') for req in previous)):
+        try:
+            fresh_snapshot = recheck_publication(loop, read, read.history)
+        except (ValueError, OSError, KeyError, TypeError):
+            # The fresh failure path keeps the original per-product diagnostics.
+            pass
+    if fresh_snapshot is None:
+        fresh_snapshot = snapshot_for_turn(loop, _save=not introduced, verify_read_sources=source_views)
+    if introduced:
+        rewrite_products = loop._publication_runtime.rewrite_products
+        if rewrite_products is None:
+            raise ContractError('stale_answer_baseline', '本次改写没有可核的精确原产品。')
+        for kind, rows in rewrite_products.items():
+            visible[kind].extend(rows)
     snapshot = fresh_snapshot.as_dict()
     requirements = [r for r in snapshot['requirements'] if not r['withdrawn'] and not r.get('answer_constraint')]
-    previous = json.loads(frame.bindings_json)
     # Registration may introduce the first direct answer's goals. Otherwise a
     # product becoming stale/ambiguous during this request cannot be substituted.
     if not introduced and previous != snapshot['requirements']:
         raise ContractError('stale_terminal_products', '当前原需求的产品绑定与实际请求视图不一致。')
-    from .deliveries import formal_product_owners, product_admissions
-    available = {kind: {row['id']: row for row in snapshot[key]} for kind, key in
-                 (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
-    admissions = product_admissions(snapshot['requirements'], available)
+    from .deliveries import formal_product_owners
+    from .runtime import _product_maps
+    available = _product_maps(snapshot['claims'], snapshot['artifacts'], snapshot['effects'])
+    admissions = loop._publication_runtime.admissions
     selections = {key: {rid for rid, roles in admissions.get(key, {}).items()
                         if {'candidate', 'selected'} <= roles} for key in selected}
     if any(not owners for owners in selections.values()):
@@ -1390,7 +1404,7 @@ def _prepare_terminal_draft(loop, response):
     # Section membership is verified against this same admitted composition.
     selected_owners = {key: [rid for rid in owners if 'declared' in admissions[key][rid]]
                        for key, owners in selections.items()}
-    owners = formal_product_owners(requirements, available, selected=selected_owners, admissions=admissions)
+    owners = formal_product_owners(admissions, selected=selected_owners)
     verified = set()
     def require_product(kind, ref):
         if (kind, ref) in verified:
@@ -1402,7 +1416,7 @@ def _prepare_terminal_draft(loop, response):
         if ref not in available[kind] or expected != available[kind][ref]:
             from .runtime import _archive_product_failure
             exc = ContractError('stale_terminal_product', '产品原件、版本、范围或证明在请求期间变化。')
-            _archive_product_failure(loop, frame, loop._publication_runtime[1], encode(raw), exc, kind, ref,
+            _archive_product_failure(loop, frame, loop._publication_runtime.snapshot, encode(raw), exc, kind, ref,
                 expected, available[kind].get(ref), selection={'answer_id': baseline['answer_id'],
                     'manifest': frozen_products.get('baseline_views', {}).get(baseline['answer_id'])} if baseline else None,
                 stage='terminal_product')

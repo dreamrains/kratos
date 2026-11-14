@@ -43,6 +43,48 @@ class ContinueMain(_NativeProductModel):
         return super().chat(messages, system=system, **kwargs)
 
 
+def test_normal_terminal_rechecks_original_without_rebuilding_catalogue(engine, monkeypatch):
+    from data_agent.agent.publication import deliveries, runtime
+    from data_agent.agent.publication.runtime import read_answer
+
+    loop, _ = engine
+    seed(loop)
+    from tests.test_n2_multiturn_context import A, C, COUNT, SUM, ReturnAuthor, run
+    run(loop, ReturnAuthor(A, [('start_analysis', {'datasets': ['orders']}), COUNT],
+        ('start_analysis', 'describe_dataset'), [], statistic='rows'), [], streaming=True)
+    author = ReturnAuthor(C, [('continue_analysis', {}), SUM],
+                          ('continue_analysis', 'describe_dataset'), [], statistic='sum')
+    checked, repeated = [], []
+    read_receipt, snapshot, catalogue = runtime.load_receipt_result, runtime.snapshot_for_turn, deliveries.catalogue
+
+    def observe_receipt(*args, **kwargs):
+        if getattr(loop, '_terminal_origin_state', None) is not None:
+            checked.append(kwargs['receipt_id'])
+        return read_receipt(*args, **kwargs)
+
+    def observe_snapshot(*args, **kwargs):
+        if getattr(loop, '_terminal_origin_state', None) is not None:
+            repeated.append('snapshot')
+        return snapshot(*args, **kwargs)
+
+    def observe_catalogue(*args, **kwargs):
+        if getattr(loop, '_terminal_origin_state', None) is not None:
+            repeated.append('catalogue')
+        return catalogue(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, 'load_receipt_result', observe_receipt)
+    monkeypatch.setattr(runtime, 'snapshot_for_turn', observe_snapshot)
+    monkeypatch.setattr(deliveries, 'catalogue', observe_catalogue)
+    run(loop, author, [], streaming=True)
+    state = loop.context.analysis_state
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    receipts = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
+    sums = [r['id'] for r in receipts if r['arguments'].get('sum_columns') == ['amount']]
+    assert len(sums) == 1 and sums[0] in checked
+    assert not repeated
+    assert '180' in answer['body']
+
+
 @pytest.mark.parametrize('bind', [True, False])
 def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bind):
     from data_agent.agent.publication.runtime import read_answer

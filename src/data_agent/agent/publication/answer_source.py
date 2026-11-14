@@ -328,7 +328,7 @@ def source_context(loop, request_id, canonical_products, *, complete=None, read=
             raise ContractError('answer_source_changed', '来源视图与完整读取证明不一致。')
         if not answer_sources_current(loop, answer['source_snapshot']):
             continue  # The closed read is still historical; it offers no current operands.
-        _, expected = _baseline_expected_views(loop, refs[0])
+        _, expected = _baseline_expected_views(loop, refs[0], answer=answer)
         ids = {row['claim_id'] for row in catalog.values() if row.get('claim_id')}
         if any(cid not in expected['claim'] or canonical_products['claim'].get(cid) != expected['claim'][cid]
                for cid in ids):

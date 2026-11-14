@@ -252,8 +252,7 @@ class PublicationService:
                 # independent of the surrounding open prose's review outcome.
                 for ref in node.get('inline_claim_refs', ()):
                     selections.setdefault(('claim', ref), set()).update(inline_owners(ref, node['requirement_ids']))
-        product_owners = formal_product_owners(requirements.values(), available_products,
-                                               selected=selections, admissions=admissions, pinned=pinned)
+        product_owners = formal_product_owners(admissions, selected=selections, pinned=pinned)
         products_by_owner = {rid: [] for rid in active}
         for (_, ref), owners in product_owners.items():
             for rid in owners:

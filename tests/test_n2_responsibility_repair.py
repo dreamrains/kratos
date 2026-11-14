@@ -351,6 +351,7 @@ def test_unavailable_review_keeps_verified_facts_but_never_completes_natural_ori
 
 @pytest.mark.parametrize('fault', ['capacity', 'untyped', 'capacity_source_change'])
 def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engine, monkeypatch, fault):
+    from data_agent.agent.publication import runtime
     from data_agent.llm.request_policy import RequestCapacityError
     from tests.support.publication_runtime import published_refs
     loop, _ = engine
@@ -358,7 +359,16 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
     author, reviewer = RepairMain('fixed'), RemainingReview()
     loop.client, loop.auxiliary_llm_client = author, reviewer
     original = loop._prepare_provider_request
-    refusals = []
+    snapshot = runtime.snapshot_for_turn
+    refusals, rebuilt = [], []
+
+    def observe_snapshot(*args, **kwargs):
+        if refusals:
+            rebuilt.append(kwargs)
+        return snapshot(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, 'snapshot_for_turn', observe_snapshot)
+
     def prepare():
         if loop._terminal_repair is not None:
             refusals.append(fault)
@@ -375,6 +385,7 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
     assert refusals == [fault] and not author.repairs and not reviewer.wire
     answer = loop._accepted_answer
     if fault == 'capacity':
+        assert not rebuilt
         assert answer and answer['audit_status'] == 'unavailable'
         facts = {row['id']: row for row in answer['source_snapshot']['claims']}
         assert {facts[ref]['value'] for ref in published_refs(answer, 'claim')} == {12}

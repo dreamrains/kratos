@@ -201,7 +201,7 @@ def _kind(claim):
     return "measurement"
 
 
-def catalogue(claims, artifacts=(), effects=(), *, state=None):
+def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchanged=()):
     """Only callers that resolved native proofs may supply these objects."""
     from data_agent.agent.context import get_current_context
     ctx=get_current_context()
@@ -209,8 +209,12 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None):
     receipts={r["id"]:r for r in getattr(owner,"tool_receipts",[]) if r.get("id")}
     def producing_ids(ids):
         return sorted({d for rid in ids for d in receipts.get(rid,{}).get("required_delivery_ids",[])})
-    rows=[]
+    rows = []
+    reused = {row['id']: row for row in reuse if row['id'] in unchanged}
     for claim in claims:
+        if claim['id'] in reused:
+            rows.append(reused[claim['id']])
+            continue
         kind=_kind(claim)
         if kind is None: continue
         target=claim.get("target",{}); path=claim["basis_refs"][0]["result_path"]
@@ -254,11 +258,17 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None):
             "completion_gap":deepcopy(target.get("completion_gap")), "source_message_ref":target.get("source_message_ref"), "declared_delivery_ids":declared,
             "requires_execution_binding":any(p["tool_name"]=="run_python" for p in claim["basis_refs"])})
     for effect in effects:
+        if effect['id'] in reused:
+            rows.append(reused[effect['id']])
+            continue
         rows.append({"id":effect["id"],"kind":"operation","claim_ids":[],"artifact_ids":[],"effect_ids":[effect["id"]],
             "operation":{"action":effect["action"],"arguments":deepcopy(effect["arguments"])},
             "data_identities":deepcopy(effect["before"].get("source_data_identities",{})),"metrics":[],"quantity":None,"parameters":{},
             "hypothesis_ids":[],"receipt_ids":[effect["receipt_id"]],"completion_gap":deepcopy(effect.get("completion_gap")),"declared_delivery_ids":producing_ids([effect["receipt_id"]])})
     for artifact in artifacts:
+        if artifact['id'] in reused:
+            rows.append(reused[artifact['id']])
+            continue
         target=artifact.get("target",{})
         if not target.get("data_identities") or not target.get("receipt_id"): continue
         params=target.get("parameters",{})
@@ -366,15 +376,13 @@ def matches_withdrawn_scope(business, row, *, include_request_withdrawals=False,
                and (include_request_withdrawals or not change.get('source_request')))
 
 
-def formal_product_owners(requirements, available, *, selected=None, admissions=None, pinned=None):
+def formal_product_owners(admissions, *, selected=None, pinned=None):
     """Project products eligible for formal presentation under the current owners.
 
     A model can select an eligible optional product. The same projection, with
     no selections, determines what the host can publish independently.
     """
     selected = selected or {}
-    if admissions is None:
-        admissions = product_admissions(requirements, available)
     if pinned is not None:
         # Only newly compiled inline products can extend a prepared composition.
         owners = dict(pinned)
@@ -505,8 +513,10 @@ def record_chart_delivery_failure(context, binding, arguments, structured_data, 
 
 
 def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=(),
-                       state=None, _trust_read_proof=None, historical_bindings=True):
-    rows=catalogue(claims,artifacts,effects,state=state); result={}
+                       state=None, _trust_read_proof=None, historical_bindings=True, rows=None, kinds=None):
+    if rows is None:
+        rows = catalogue(claims, artifacts, effects, state=state)
+    result = {}
     trust_options = {"read_proof": _trust_read_proof} if _trust_read_proof is not None else {}
     from data_agent.agent.context import get_current_context
     ctx=get_current_context()
@@ -533,7 +543,8 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
         if req.get('confirmed_necessary_scope') and req.get('business_requirement_id'):
             scope_owned = current_receipts(req['business_requirement_id'])
         for delivery in req.get("necessary_deliveries",[]):
-            if delivery["kind"] in OPEN_KINDS: continue
+            if delivery["kind"] in OPEN_KINDS or kinds is not None and delivery['kind'] not in kinds:
+                continue
             delivery_scope_owned=scope_owned
             if (not req.get('confirmed_necessary_scope') and req.get('request_root')
                     and req.get('business_requirement_id') and delivery['kind']=='measurement'
