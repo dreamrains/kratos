@@ -57,16 +57,23 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     from pathlib import Path
     contract = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text(encoding='utf-8-sig'))
     prompts = contract['scenario_inputs']['M05']['prompts'][:2]
-    content = 'order_id,date,channel,amount\n' + ''.join(f'O{i:02},2026-09-{i:02},all,10\n' for i in range(1, 13))
+    from scripts.testing.run_p08_real_matrix import _write_fixtures
+    fixtures = tmp_path / 'original-inputs'
+    fixtures.mkdir()
+    _write_fixtures(fixtures)
+    content = (fixtures / 'M01-sales.csv').read_bytes()
     sid = 'm05_current'
     with app.test_client() as http:
-        ticket = http.post('/api/upload', data={'file': (io.BytesIO(content.encode()), 'M01-sales.csv')}, content_type='multipart/form-data').get_json()
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(content), 'M01-sales.csv')}, content_type='multipart/form-data').get_json()
         first = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompts[0], 'uploads': [ticket]}))
         ends = [v for e, v in first if e == 'turn_end']
         assert len(ends) == 1 and ends[0]['status'] == 'completed', first
         state1 = json.loads((cfg.sessions_resolved / sid / 'analysis_state.json').read_text('utf-8'))
         saved1 = load_session(sid)
-        answer1 = read_answer(sid, next(m['answer_ref'] for m in reversed(saved1['messages']) if m.get('answer_ref')))
+        original_ref = next(m['answer_ref'] for m in reversed(saved1['messages']) if m.get('answer_ref'))
+        original_path = cfg.sessions_resolved / sid / original_ref['path']
+        original_answer_bytes = original_path.read_bytes()
+        answer1 = read_answer(sid, original_ref)
         delivered = answer1['source_snapshot']['claims']
         assert any(c['value'] == 12 and c['target'].get('statistic') == 'rows' for c in delivered)
         assert any(c['value'] == 120 and c['target'].get('metric') == 'amount' and c['target'].get('statistic') == 'sum' for c in delivered)
@@ -80,7 +87,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         state2 = json.loads((cfg.sessions_resolved / sid / 'analysis_state.json').read_text('utf-8'))
         assert [r for r in state2['tool_receipts'] if r['tool_name'] == 'describe_dataset'] == [r for r in state1['tool_receipts'] if r['tool_name'] == 'describe_dataset']
         assert not any(r.get('source_binding', {}).get('status') == 'pending' for r in state2['answer_requirements'])
-        assert not any(e == 'tool_call' for e, _ in second)
+        assert all(v['name'] == 'read_file' for e, v in second if e == 'tool_call')
         saved2 = load_session(sid)
         answer2 = read_answer(sid, next(m['answer_ref'] for m in reversed(saved2['messages']) if m.get('answer_ref')))
         assert '业务判断' in answer2['body'] and answer2['body'] != answer1['body']
@@ -114,15 +121,29 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
             assert offered[key] == baseline[key]
         assert 'body' not in offered
         original_ref = next(m['answer_ref'] for m in saved1['messages'] if m.get('answer_ref'))
-        assert replay.main_views[-1]['answer_details']['answer_0'] == {
-            'path': original_ref['path'], 'expected_sha256': original_ref['sha256'].removeprefix('sha256:')}
+        detail = replay.main_views[-1]['answer_details']['answer_0']
+        assert detail['path'] == original_ref['path']
+        assert detail['expected_sha256'] == original_ref['sha256'].removeprefix('sha256:')
         assert '业务实体' in answer1['body'] and '原始数值求和' in answer1['body']
         assert '业务实体' in answer2['body'] and '原始数值求和' in answer2['body']
+        assert all(day in a['body'] for a in (answer1, answer2) for day in ('2026-09-01', '2026-09-12'))
         assert not presentation['claim_ids']  # Context never adds mandatory business facts.
         assert {p['purpose'] for p in answer2['render_trace'] if p.get('kind')=='text' and p.get('disposition')=='accepted'}=={'interpretation','limitation','conditional_action'}
         assert answer1['body'] == read_answer(sid, next(m['answer_ref'] for m in saved1['messages'] if m.get('answer_ref')))['body']
         fresh = http.get(f'/api/sessions/{sid}/trust').get_json()
         assert fresh['workbench']['verified_total'] >= 2
+        def assert_formal_replies():
+            refreshed = http.get(f'/api/sessions/{sid}').get_json()
+            replies = {m['answer_id']: m['content'] for m in refreshed['messages'] if m.get('answer_id')}
+            assert replies == {a['answer_id']: a['body'] for a in (answer1, answer2)}
+        assert_formal_replies()
+        cold = AgentManager(client_factory=lambda **_: pytest.fail('cold GET dispatched a model'),
+                            auxiliary_client_factory=lambda: pytest.fail('cold GET dispatched a model'))
+        warm_manager = app.config['agent_manager']
+        monkeypatch.setitem(app.config, 'agent_manager', cold)
+        assert cold.get(sid) is None
+        assert_formal_replies()
+        assert original_path.read_bytes() == original_answer_bytes
         from data_agent.agent.publication import native
         def forbidden_reexecution(**_):
             raise AssertionError('GET must not recompute a verified product')
@@ -134,13 +155,17 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         from scripts.testing.p08_scenario_audit import _export_content_matches
         import hashlib
         run_dir = cfg.sessions_resolved.parent
-        raw_export = (run_dir/exported['artifact_path']).read_bytes()
+        download = http.get('/api/files/' + exported['artifact_path'])
+        assert download.status_code == 200
+        raw_export = download.data
+        assert raw_export == (run_dir/exported['artifact_path']).read_bytes()
         export_rows = [{'session_id':sid,'turn':2,'terminal':'completed','terminal_payload':{'reply_id':ends2[0]['reply_id']}},
             {'session_id':sid,'turn':2,'action':'export_reply_markdown','reply_id':ends2[0]['reply_id'],
              'accepted_answer_ids':[answer2['answer_id']], 'response':exported,
              'download_sha256':'sha256:'+hashlib.sha256(raw_export).hexdigest()}]
         (run_dir/'http-matrix.jsonl').write_text('\n'.join(json.dumps(r) for r in export_rows),'utf-8')
         assert _export_content_matches(cfg.sessions_resolved/sid, ['export_reply_markdown'], [{'turn':2,'format':'markdown'}])[0]
+        monkeypatch.setitem(app.config, 'agent_manager', warm_manager)
         product_receipt = next(r for r in state2['tool_receipts'] if r.get('product_ref'))
         original_path = cfg.sessions_resolved / sid / product_receipt['detail_ref']['path']
         original_bytes = original_path.read_bytes()
@@ -149,20 +174,28 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
             original_path.write_bytes(original_bytes + b' ')
             invalid = http.get(f'/api/sessions/{sid}/trust').get_json()['workbench']
             assert not invalid['verified_conclusions']
-            assert any(g['status'] == 'unavailable' and not g['rendered_content'] for g in invalid['current_results'])
+            assert any(g['status'] == 'stale' and g['id'] in selected_ids
+                       for g in invalid['pending_findings'])
+            assert not any(g['status'] == 'ready' and g['receipt_id'] == product_receipt['id']
+                           for g in invalid['current_results'])
         finally:
             original_path.write_bytes(original_bytes)
     assert all(c['num_retries'] == 0 for c in replay.calls)
-    assert replay.calls[0]['role']=='authorization'
-    assert len([c for c in replay.calls if c['role']=='authorization'])==2
+    assert replay.calls[0]['role']=='main'
+    assert len([c for c in replay.calls if c['role']=='authorization'])==1
     assert 'describe_dataset' in next(c for c in replay.calls if c['role']=='main')['offered_tools']
-    assert [t for c in replay.calls if c['role']=='main' for t in c['tools']] == ['start_analysis'] + ['describe_dataset'] * (2 if proposal_fault else 1) + ['submit_answer', 'rewrite_answer']
-    assert len([c for c in replay.calls if c['role'] == 'main']) == (4 if proposal_fault else 3)
+    tools = [t for c in replay.calls if c['role']=='main' for t in c['tools']]
+    assert [t for t in tools if t != 'read_file'] == ['start_analysis'] + ['describe_dataset'] * (2 if proposal_fault else 1) + ['submit_answer', 'rewrite_answer']
+    assert 'read_file' in tools
     assert len([c for c in replay.calls if c['role'] == 'audit']) == 2
     assert [[p['text'] for p in r['parts'] if p['kind'] == 'request']
             for r in host_reviews] == [[prompts[0]], [prompts[1]]]
-    # The answered first root is carried by its exact baseline, rather than
-    # submitting its already completed duties for a second semantic verdict.
+    # The old root and its exact proof stay outside the new semantic vote.
+    inherited = result['inherited_answer']
+    assert inherited['answer_ref'] == original_ref
+    assert inherited['outcome']['status'] == 'answered'
+    assert [[p['text'] for p in r['parts'].values() if p['kind'] == 'request']
+            for r in replay.audit_requests] == [[prompts[0]], [prompts[1]]]
     assert any(r.get('source_request') == prompts[0] for r in host_reviews[-1]['requirements'])
     assert [[p['kind'] for p in r['parts'].values()].count('text') for r in replay.audit_requests] == [3, 3]
     assert list(replay.audit_requests[-1]['parts'].values())[-1]['kind']=='style'
@@ -198,6 +231,35 @@ def test_v2_is_read_only_and_model_sha_cannot_replace_host_frame():
     with pytest.raises(ContractError): parse_draft(json.dumps({'schema': 'answer_bindings.v2', 'snapshot_digest': 'current', 'sections': []}), 'current')
     with pytest.raises(ContractError): parse_draft(json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'snapshot_digest': 'current', 'sections': []}), 'current')
     assert parse_draft(json.dumps({'schema': CURRENT_ANSWER_SCHEMA, 'sections': []}), 'host-only')['sections'] == []
+
+
+def test_original_m05_does_not_bind_arbitrary_attachment_when_orders_are_ambiguous(engine, tmp_path):
+    from pathlib import Path
+    from tests.test_n2_multiturn_context import ReturnAuthor, fixed_client
+    from data_agent.web.app import create_app
+    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    import pandas as pd
+
+    loop, _ = engine
+    with create_app().test_client() as http:
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(b'order_id,amount\nO01,400\n'), 'M01-sales.csv')},
+                           content_type='multipart/form-data')
+        assert ticket.status_code == 200
+    ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [ticket.get_json()]))
+    loop.context.workspace.add('other_orders', pd.DataFrame({'order_id': ['O02'], 'amount': [999]}))
+    question = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text(
+        encoding='utf-8'))['scenario_inputs']['M05']['prompts'][0]
+    author = ReturnAuthor(question, [('start_analysis', {'datasets': ['M01-sales']}),
+        ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})],
+        ('start_analysis', 'describe_dataset'), [], select=None)
+    sdk = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
+    events = list(loop.stream_turn(question))
+    (tmp_path / 'ambiguous-order-source.json').write_text(json.dumps({'sdk': sdk, 'events': events}, ensure_ascii=False),
+                                                        encoding='utf-8')
+    assert any(e.get('issue', {}).get('code') == 'execution_not_authorized' for e in events)
+    assert not any(r['tool_name'] in {'start_analysis', 'describe_dataset'}
+                   for r in loop.context.analysis_state.tool_receipts)
 
 
 

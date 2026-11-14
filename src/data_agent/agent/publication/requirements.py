@@ -37,25 +37,37 @@ def _history(snapshot):
 
 
 def _source(snapshot, ref):
-    matches=[m["content"] for m in _history(snapshot) if isinstance(m,dict) and m.get("role")=="user"
-             and isinstance(m.get("content"),str) and m.get("request_id")==ref]
-    if len(matches)>1: raise ContractError("requirement_source", "原用户消息身份重复。")
-    if not matches:
-        # Follow only host byte-bound transcripts in canonical history, never an LLM summary.
-        from data_agent.agent.context import get_current_context
-        ctx=get_current_context()
-        if ctx is not None and any(m.get("canonical_transcript") for m in snapshot.messages):
-            from data_agent.session.public_messages import _expanded_public_history
-            try:
-                expanded = _expanded_public_history(snapshot.messages, ctx.session_id, strict=True)
-            except (ValueError, OSError, KeyError, TypeError) as exc:
-                raise ContractError("requirement_archive_digest", str(exc)) from exc
-            matches = [m["content"] for m in expanded if m.get("role") == "user"
-                       and m.get("request_id") == ref and not m.get("inherited_from")
-                       and isinstance(m.get("content"), str)]
-    if len(matches)!=1:
+    from data_agent.agent.context import get_current_context
+    context = get_current_context()
+    return canonical_request_sources(snapshot, {ref}, context.session_id if context else None)[ref]
+
+
+def canonical_request_sources(snapshot, refs, session_id):
+    """Verify the history once and resolve requested originals in one pass per segment."""
+    messages = _history(snapshot)
+    sources = {}
+
+    def collect(rows, wanted):
+        for message in rows:
+            ref = message.get('request_id')
+            if (ref in wanted and message.get('role') == 'user' and not message.get('inherited_from')
+                    and isinstance(message.get('content'), str)):
+                if ref in sources:
+                    raise ContractError('requirement_source', '原用户消息身份重复。')
+                sources[ref] = message['content']
+
+    collect(messages, refs)
+    missing = refs - sources.keys()
+    if missing and session_id is not None and any(m.get('canonical_transcript') for m in messages):
+        from data_agent.session.public_messages import _expanded_public_history
+        try:
+            expanded = _expanded_public_history(messages, session_id, strict=True)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise ContractError('requirement_archive_digest', str(exc)) from exc
+        collect(expanded, missing)
+    if sources.keys() != refs:
         raise ContractError("requirement_source", "需求没有唯一的真实用户消息来源。")
-    return matches[0]
+    return sources
 
 
 def presentation_applies(requirement, current_request_id):
@@ -1033,8 +1045,9 @@ def business_task_binding(context, *, unfinished=False, data=None):
         roots=[r for r in roots if any(m.get('lifecycle_status')=='active'
             and m.get('business_requirement_id')==r['id']
             and data in target_datasets(m) for m in state.answer_requirements)]
+    originals = canonical_request_sources(history, {r['source_message_ref'] for r in roots}, context.session_id)
     for root in roots:
-        original=_source(history,root['source_message_ref'])
+        original=originals[root['source_message_ref']]
         if original[root['source_start']:root['source_end']]!=root['original_text']:
             raise ContractError('business_origin','原业务任务的规范原文不可核。')
     return {'session_id':context.session_id,'unfinished':unfinished,**({'data':data} if data is not None else {}),'task_ids':sorted(r['id'] for r in roots),
@@ -1802,6 +1815,13 @@ def validate_scope_amendment_view(entries):
 _ATTACHMENT = r'本轮(?:独立)?附件|新附件|(?:本轮|新|当前)上传的|this attachment'
 _CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
 _REQUEST = r'(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:单独\s*)?'
+_ORDER_SUMMARY = re.compile(
+    _REQUEST + r'(?:先\s*)?基于当前订单\s*(?:给出|提供)\s*'
+    r'(?:一份\s*)?(?:证据受限的\s*)?(?:事实)?摘要[，,]\s*'
+    r'(?:明确\s*)?计算(?:并列出)?\s*订单记录数\s*(?:和|及|与|以及)\s*'
+    r'(?P<metric>[`“"]?[^\s`“”"，,。；;]+?[`”"]?\s*(?:的\s*)?(?:合计|总额|求和))'
+    r'[。！？!?]?'
+)
 _DAY_CLAUSE = (r'(?:请\s*)?(?:仅|只)(?:统计|计算)\s*(\d{4}-\d{2}-\d{2})'
                r'\s*(?:(?:当天|当日)\s*)?(?:的记录)?')
 _DAY_SCOPE = re.compile(_DAY_CLAUSE)
@@ -1857,9 +1877,27 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
     # still requires its own independently checked business and arguments.
     clauses_by_name = {name: original_analysis_clauses(root, name)
                        for name in dict.fromkeys([*datasets, *intake])}
+    workspace = loop.context.workspace
+    # A current business operand resolves only if the order object is unique
+    # in the current workspace and is the verified input of this request.
+    order_clause = _ORDER_SUMMARY.fullmatch(request_text.strip()) if len(intake) == 1 else None
+    order_source = None
+    if order_clause:
+        inventory = workspace._publication_source_identities()
+        uploaded_name, = intake
+        uploaded_identity = intake[uploaded_name]['identity']
+        raw_name = uploaded_name + '__raw'
+        candidates = [name for name, identity in inventory.items()
+                      if not (name == raw_name and identity['role'] == 'raw'
+                              and identity['version_id'] in uploaded_identity['parent_version_ids']
+                              and identity['source_origins'] == uploaded_identity['source_origins'])
+                      and 'order_id' in (workspace._native_input_schema(name) or {})]
+        if len(candidates) == 1 and candidates[0] in intake:
+            order_source = candidates[0]
+            clauses_by_name[order_source] = [request_text.strip()]
     named = [name for name, upload in intake.items() if any(_verify_proposed_measurement(clause, upload['filename'], False)
              for clause in clauses_by_name[name])]
-    original_operand = named[0] if len(named) == 1 else None
+    original_operand = order_source or (named[0] if len(named) == 1 else None)
     if original_operand and (original_operand not in datasets or proposals and
                              not any(p.get('dataset') == original_operand for p in proposals if isinstance(p, dict))):
         proposals = [{'dataset': original_operand, 'source_text': clause}
@@ -1868,7 +1906,6 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
     proposals = proposals or [{'dataset': name, 'source_text': clause}
                               for name in proposed_names for clause in clauses_by_name[name]]
     sources, bindings = {}, {}
-    workspace = loop.context.workspace
     for proposal in proposals:
         fields(proposal, {'dataset', 'source_text'}, {'scope'})
         name = text(proposal['dataset'], limit=128)
@@ -1892,7 +1929,10 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             continue
         if not workspace._receipt_identity_matches(name, identity):
             raise ContractError('business_obligation_version', '本轮附件版本已变化。', recoverability='correct_proposal')
-        measures = _verify_source_measurements(quote, filename, sole_upload)
+        if name == order_source and quoted_action == order_clause[0].rstrip('。！？!?'):
+            measures = [_literal_measurement('记录数'), _literal_measurement(order_clause['metric'])]
+        else:
+            measures = _verify_source_measurements(quote, filename, sole_upload)
         if not measures or not upload and all(not m['quantity'] and not m.get('restriction') for m in measures):
             sources[name] = identity
             bindings.setdefault(name, {'filename':filename, 'measurements':[]})

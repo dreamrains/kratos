@@ -2478,7 +2478,7 @@ def main() -> None:
     if args.model_replay == "m05-prefix":
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-        from tests.support.m05_transport import M05Transport, ExplicitAuthorizationTransport
+        from tests.support.m05_transport import M05Transport
         from data_agent.llm.client import LLMClient
         from data_agent.llm.request_policy import ONE_SHOT
         preview_observed = threading.Event()
@@ -2487,10 +2487,9 @@ def main() -> None:
             # Controlled local test barrier, excluded from performance claims.
             if not preview_observed.wait(120):
                 raise RuntimeError("Browser preview checkpoint was not released")
-        replay = M05Transport(before_final=before_final)
+        replay = M05Transport(before_final=before_final, trace=trace)
         client = LLMClient(model_id="private/m05-offline", max_tokens=4096,
-                           transport=ExplicitAuthorizationTransport(replay, permitted=lambda request:
-                               fixed_g3_permission(request,G3_M05_PREFIX_AUTHORIZATION_ORACLE,trace)), request_policy=ONE_SHOT)
+                           transport=replay, request_policy=ONE_SHOT)
         app.config["agent_manager"] = AgentManager(client_factory=lambda **_: client,
             auxiliary_client_factory=lambda: client.for_purpose())
         @app.post("/__p7__/preview-observed")
@@ -2523,7 +2522,10 @@ def main() -> None:
 
     @app.get("/__p7__/health")
     def p7_health():
-        return {"ok": True, "provider_enabled": False, "run_dir": str(run_dir)}
+        from data_agent.agent import loop
+        from data_agent.web import app as web_app
+        return {"ok": True, "provider_enabled": False, "run_dir": str(run_dir),
+                "source": {"agent_loop": loop.__file__, "web_app": web_app.__file__}}
 
     @app.get("/__p7__/trace")
     def p7_trace():

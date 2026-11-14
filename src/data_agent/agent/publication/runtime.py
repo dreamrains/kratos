@@ -617,30 +617,30 @@ def _inherit_completed_requirements(loop, get_origins, projected, *, request_id,
     continuations = {transition['owner_id'] for r in current
         for transition in (r.get('business_request', {}), r.get('business_continuation', {}))
         if transition.get('action') == 'continue_analysis' and transition.get('source_message_ref') == request_id}
-    # An explicitly selected rewrite may itself contain an inherited duty.
-    # Follow its exact original anchor, never wrap the latest continuation AA
-    # in another inherited proof or select a different historical object.
-    rewrite_anchors = {}
+    # Reuse the exact selected answer for a rewrite, following its original
+    # anchor when it already carries inherited proof.
+    rewrite_sources = {}
     for style in projected:
         if style.get('source_turn') != request_id or not style.get('answer_style'):
             continue
         baseline = style.get('answer_baseline', {})
         source_ids = set(style['answer_style']['source_requirement_ids'])
         for row in baseline.get('requirements', []):
-            anchor = row.get('inherited_answer')
-            if row['id'] in source_ids and anchor is not None:
-                if row['id'] in rewrite_anchors and rewrite_anchors[row['id']] != anchor:
+            if row['id'] in source_ids:
+                anchor = row.get('inherited_answer', {})
+                source = anchor.get('answer_ref', {}).get('answer_id', baseline['answer_id'])
+                if row['id'] in rewrite_sources and rewrite_sources[row['id']] != (source, anchor):
                     raise ContractError('inherited_answer', '改写选择的原完成对象冲突。')
-                rewrite_anchors[row['id']] = anchor
-    if not continuations and not rewrite_anchors:
+                rewrite_sources[row['id']] = (source, anchor)
+    if not continuations and not rewrite_sources:
         return
     origins = get_origins()
     canonical = {r['id']: r for r in state.answer_requirements}
     for requirement in projected:
         original = canonical[requirement['id']]
         business_id = original.get('business_requirement_id', original['id'])
-        selected_anchor = rewrite_anchors.get(requirement['id'])
-        if (business_id not in continuations and selected_anchor is None or requirement.get('source_turn') == request_id
+        selected_answer, selected_anchor = rewrite_sources.get(requirement['id'], (None, {}))
+        if (business_id not in continuations and selected_answer is None or requirement.get('source_turn') == request_id
                 or requirement['withdrawn']
                 or original.get('source_binding', {}).get('status') == 'pending'
                 or original.get('source_binding', {}).get('stale_source_dependencies')
@@ -653,7 +653,9 @@ def _inherit_completed_requirements(loop, get_origins, projected, *, request_id,
                 continue
             message, answer = origin.message, origin.answer
             reference = message['answer_ref']
-            if selected_anchor is not None and (reference != selected_anchor['answer_ref']
+            if selected_answer is not None and reference['answer_id'] != selected_answer:
+                continue
+            if selected_anchor and (reference != selected_anchor['answer_ref']
                     or message['reply_id'] != selected_anchor['reply_id']):
                 continue
             try:
@@ -920,12 +922,15 @@ def _snapshot_receipt_ids(host):
 
 
 def _rewrite_candidates(messages, roots, request, registered, recent_requests):
-    """Locate applicable full comparisons from canonical messages before opening any answer."""
-    from data_agent.agent.request_language import reference_terms
+    """Open recent candidates and explicitly referenced originals."""
+    from data_agent.agent.request_language import QUOTED_HISTORY_NAME, literal_business_title
 
     originals = {row['source_message_ref']: row['original_text'] for row in roots
                  if row.get('lifecycle_status') == 'active' and row.get('request_root')}
-    current = reference_terms(request)
+    import re
+    current = request.casefold()
+    labels = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, request)
+              for label in match if label}
     latest_result, referenced = None, set()
     for source, message in messages:
         ref = message.get('answer_ref')
@@ -935,7 +940,12 @@ def _rewrite_candidates(messages, roots, request, registered, recent_requests):
         aid = ref['answer_id']
         if message.get('context_kind') != 'knowledge':
             latest_result = aid
-        if source in recent_requests or aid in request or current.intersection(reference_terms(originals[source])):
+        original = originals[source]
+        title = literal_business_title(original)
+        names = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, original)
+                 for label in match if label} if labels else set()
+        if (source in recent_requests or aid in request
+                or title and title[1].strip().casefold() in current or labels & names):
             referenced.add(aid)
     if latest_result:
         referenced.add(latest_result)

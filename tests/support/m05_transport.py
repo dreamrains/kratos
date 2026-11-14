@@ -84,10 +84,11 @@ OPTIONAL_REJECTED_TEXT = (
 
 
 class M05Transport:
-    def __init__(self, before_final=None, fault=None):
+    def __init__(self, before_final=None, fault=None, trace=None):
         self.calls = []
         self.before_final = before_final
         self.fault = fault
+        self.trace = trace
         self.audit_requests = []
         self.main_views = []
         self.authorization_requests = []
@@ -106,7 +107,25 @@ class M05Transport:
             request=json.loads(messages[-1]['content'])
             from copy import deepcopy
             self.authorization_requests.append(deepcopy(request))
-            response=authorization_response(request,permitted=_m05_permission_oracle(request))
+            permitted = _m05_permission_oracle(request)
+            rewrite = request.get('proposed_rewrite')
+            reads = [item['action']['arguments'] for item in request['proposed_actions'].values()
+                     if item['name'] == 'read_file' and item['action']['arguments'].get('view') == 'accepted_answer']
+            selected = None
+            if (rewrite or reads) and not permitted:
+                from pathlib import Path
+                original = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text(
+                    'utf-8'))['scenario_inputs']['M05']['prompts'][0]
+                matches = {row['answer_ref']['answer_id']: row['answer_ref']['sha256']
+                           for key in ('prior_business', 'prior_requests') for row in request.get(key, ())
+                           if row.get('text') == original and row.get('answer_ref')}
+                if len(matches) == 1:
+                    answer_id, checksum = next(iter(matches.items()))
+                    if rewrite and rewrite['answer_ref']['answer_id'] == answer_id:
+                        selected = answer_id
+                    elif len(reads) == 1 and reads[0]['expected_sha256'].removeprefix('sha256:') == checksum.removeprefix('sha256:'):
+                        selected, permitted = answer_id, ('read_file',)
+            response=authorization_response(request,permitted=permitted,history_answer_id=selected)
             calls=[(c.id,c.name,c.arguments) for c in response.tool_calls]
             role='authorization'
         elif is_publication_review(system):
@@ -132,6 +151,10 @@ class M05Transport:
                         and all(parts[ref].get('text') in known or
                             self.fault == 'retained_optional' and parts[ref].get('text') == OPTIONAL_REJECTED_TEXT
                             for ref in part['segments']))
+                if part['kind'] == 'request':
+                    kept_text = {item.get('text') for item in parts.values() if item['kind'] == 'text'}
+                    keep = supported and kept_text >= {item['text'] for item in (
+                        BUSINESS_CONTENT if any(item['kind'] == 'style' for item in parts.values()) else FIRST_CONTENT)}
                 decisions[slot] = {'disposition': 'accept' if keep else 'gap',
                     'reason': '固定支持范围回放，仅验证原一次审核的接受与拒绝接线'}
             wire = {'command': 'submit_review', 'decisions': decisions}
@@ -166,7 +189,27 @@ class M05Transport:
                     from pathlib import Path
                     old = json.loads(Path('tests/fixtures/s5-refactor-diag12/answer-2.json').read_text('utf-8'))
                     content[0]['text'] = next(n['text'] for n in json.loads(old['submission_trace']['raw_arguments'])['content'] if '可直接作为对账与汇报口径' in n['text'])
-                calls = [('rewrite','rewrite_answer',{'source_answer':next(slot for slot,aid in context['answer_slots'].items() if aid==baseline['answer_id']),'audience':'business','scope':'turn','content':content})]
+                slot = next(slot for slot, aid in context['answer_slots'].items() if aid == baseline['answer_id'])
+                detail = context['answer_details'][slot]
+                page = None
+                for message in reversed(messages):
+                    if message['role'] == 'user':
+                        break
+                    if message['role'] == 'tool':
+                        try:
+                            result = json.JSONDecoder().raw_decode(message['content'])[0]
+                        except ValueError:
+                            continue
+                        if result.get('answer_id') == baseline['answer_id'] and result.get('schema_version') == 'accepted_answer_source_page.v1':
+                            page = result
+                            break
+                if page is None or page['next_offset'] is not None:
+                    offset = 0 if page is None else page['next_offset']
+                    calls = [('m05_read_' + str(offset), 'read_file', {
+                        'path': detail['path'], 'expected_sha256': detail['expected_sha256'],
+                        'source_answer': slot, 'view': 'accepted_answer', 'scope': 'turn', 'offset': offset})]
+                else:
+                    calls = [('rewrite','rewrite_answer',{'source_answer':slot,'audience':'business','scope':'turn','content':content})]
             elif not context['claims']:
                 uploads = context['current_uploads'].get('uploads',[])
                 dataset = uploads[0]['dataset'] if uploads else 'orders'
@@ -197,6 +240,11 @@ class M05Transport:
         self.calls.append({"role": role, "stream": bool(kwargs.get("stream")),
             "offered_tools": list(offered),
             "tools": [c[1] for c in calls], "num_retries": kwargs["num_retries"], "product_contracts": product_contracts})
+        if self.trace:
+            self.trace.append('m05_actual_sdk', purpose=role,
+                request={key: value for key, value in kwargs.items() if key not in {'api_key', 'api_base'}},
+                proposed=[{'id': cid, 'name': name, 'arguments': args} for cid, name, args in calls],
+                response_text=text, provider_calls=0)
         raw_calls = [NS(id=cid, function=NS(name=name, arguments=json.dumps(args, ensure_ascii=False))) for cid, name, args in calls]
         self.rewrite_arguments.extend(call.function.arguments for call in raw_calls
                                       if call.function.name == 'rewrite_answer')

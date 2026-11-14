@@ -432,32 +432,31 @@ def prior_request_context(session_id, history, request_id, *, strict=False, expa
     return list(reversed(context))
 
 
-def prior_request_slots(loop):
+def prior_request_slots(loop, *, selected=None):
     """Offer exact prior continuation messages, without semantic segmentation."""
     from data_agent.session.history import load_canonical_history
-    from .requirements import _source
     history=load_canonical_history(loop.session_id)
     current=current_request_message(loop.session_id, history.messages).get('request_id')
     roots={r['id']:r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')}
     rows=[]
-    for req in roots.values():
+    candidates = roots.values() if selected is None else [roots.get(selected)]
+    for req in candidates:
+        if req is None:
+            continue
         business=req.get('business_requirement_id')
         if (req.get('lifecycle_status')!='active' or not business or business==req['id']
                 or req.get('source_message_ref')==current or business not in roots
                 or roots[business].get('lifecycle_status')!='active' or req.get('source_answer_id')):
             continue
-        original=_source(history,req['source_message_ref'])
-        if original[req['source_start']:req['source_end']]!=req['original_text']:
-            raise ContractError('request_origin','原追问身份与规范原文不一致。')
         rows.append({'id':req['id'],'business_id':business,'source_message_ref':req['source_message_ref'],
             'source_start':req['source_start'],'source_end':req['source_end'],'text':req['original_text']})
-    return {'request_'+str(i):row for i,row in enumerate(rows)}
+    return _request_span_slots(loop, history, rows, 'request_', 'text')
 
 
 def original_request_slots(loop):
     """Exact old same-business text, without creating an inferred goal graph."""
     from data_agent.session.history import load_canonical_history
-    from .requirements import _source, selected_business_owners
+    from .requirements import selected_business_owners
     state=loop.context.analysis_state
     root=current_request_root(state,loop.messages)
     owners=selected_business_owners(state,[root['id']] if root else [])
@@ -469,14 +468,22 @@ def original_request_slots(loop):
         if (not req.get('request_root') or req.get('lifecycle_status')!='active'
                 or req.get('business_requirement_id')!=business or req['id']==root['id']
                 or req.get('source_answer_id')):continue
-        original=_source(history,req['source_message_ref'])
         a,b=req['source_start'],req['source_end']
-        if original[a:b]!=req['original_text']:
-            raise ContractError('scope_amendment_origin','旧原请求原文与规范历史不一致。')
         rows.append({'owner_requirement_id':req['id'],'business_requirement_id':business,
             'source_message_ref':req['source_message_ref'],'source_start':a,'source_end':b,
             'original_text':req['original_text']})
-    return {'original_'+str(i):row for i,row in enumerate(rows)}
+    return _request_span_slots(loop, history, rows, 'original_', 'original_text')
+
+
+def _request_span_slots(loop, history, rows, prefix, text_key):
+    if not rows:
+        return {}
+    from .requirements import canonical_request_sources
+    sources = canonical_request_sources(history, {row['source_message_ref'] for row in rows}, loop.session_id)
+    for row in rows:
+        if sources[row['source_message_ref']][row['source_start']:row['source_end']] != row[text_key]:
+            raise ContractError('requirement_source', '旧原请求与规范历史不一致。')
+    return {prefix+str(i):row for i,row in enumerate(rows)}
 
 
 @contextmanager
@@ -628,7 +635,7 @@ class RequestFrame:
         if row is None or row.get('business_id')!=business_id:
             raise ContractError('request_scope_ref','撤回须选择本次实际提供的同业务原追问。',
                 path=['scope','source_request'],fault_scope='call',recoverability='correct_proposal')
-        current=prior_request_slots(loop)
+        current=prior_request_slots(loop, selected=row['id'])
         if row not in current.values():
             raise ContractError('stale_request_scope','原追问已变化、撤回或不再属于当前业务。')
         return deepcopy(row)
