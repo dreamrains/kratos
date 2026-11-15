@@ -3439,14 +3439,26 @@ class AgentLoop:
                 yield {'type': 'finalized'}
             return
         from data_agent.agent.publication.turns import bind_start_obligations
+        denied_registrations = set()
         for call in calls:
-            if (call.name != 'start_analysis' or call.id in proposal_errors
-                    or registry.get(call.name).argument_errors(call.arguments)):
+            if call.name != 'start_analysis' or call.id in proposal_errors:
+                continue
+            invalid = registry.get(call.name).argument_errors(call.arguments)
+            if invalid:
+                datasets = call.arguments.get('datasets') if isinstance(call.arguments, dict) else None
+                if isinstance(datasets, list):
+                    denied_registrations.update(str(d) for d in datasets)
                 continue
             try:
                 bind_start_obligations(self, response.request_frame, call.arguments)
             except ContractError as exc:
                 proposal_errors[call.id] = exc
+                datasets = call.arguments.get('datasets') if isinstance(call.arguments, dict) else None
+                if isinstance(datasets, list):
+                    denied_registrations.update(str(d) for d in datasets)
+        # Same-batch dependent reads wait for a corrected, actually bound
+        # registration; the dispatch side re-admits on a later bound obligation.
+        self._registration_denied_datasets = frozenset(denied_registrations)
         from data_agent.agent.execution_authorization import pending_action_proposals, authorize_proposed_actions
         proposed = pending_action_proposals(self, [call for call in calls if call.id not in proposal_errors])
         if proposed:

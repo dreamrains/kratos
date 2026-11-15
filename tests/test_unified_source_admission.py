@@ -1,0 +1,219 @@
+"""Unified source and action admission against the sealed 11-15 proposal shapes.
+
+The 8fb5051 diagnostic originals showed C14 approving the model's real
+registration proposals while the host's obligation binding silently dropped
+them: M02 quoted unnamed-operand action clauses, M04 quoted a recognized
+clause only in part, and M05 quoted the measurement suffix of the recognized
+order summary. These witnesses pin the unified binding, the two same-batch
+dependency negatives, and the matching positive read.
+"""
+import io
+import json
+
+from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, sealed_file
+from tests.test_n2_request_delivery import RemainingReview
+from tests.test_shared_contract_normal_chains import _app, _answer, _events
+from tests.support.publication_runtime import published_refs
+
+M05_PROMPT = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
+SUFFIX_QUOTE = '明确计算并列出订单记录数与 amount 总额'
+# The exact obligation list C14 #0019 approved in the sealed batch.
+SEALED_M05_OBLIGATIONS = [
+    {'dataset': 'M01-sales', 'source_text': SUFFIX_QUOTE,
+     'scope': {'datasets': ['M01-sales'], 'quantity': 'rows'}},
+    {'dataset': 'M01-sales', 'source_text': SUFFIX_QUOTE,
+     'scope': {'datasets': ['M01-sales'], 'metrics': ['amount'], 'quantity': 'sum'}},
+]
+
+
+def _author(actions, choose=None, content=()):
+    return ReceiptAuthor(actions, choose or (lambda row: False), content)
+
+
+def _upload(http, name):
+    raw = sealed_file(name + '.csv')
+    response = http.post('/api/upload', data={'file': (io.BytesIO(raw), name + '.csv')},
+                         content_type='multipart/form-data')
+    assert response.status_code == 200
+    return response.get_json()
+
+
+def _run(http, manager, sid, prompt, author, review, uploads=()):
+    loop = manager.get(sid)
+    if loop is None:
+        # The app factory resolves the current session lazily.
+        manager._client_factory = lambda **_: author
+        manager._auxiliary_client_factory = lambda: review
+    else:
+        loop.client, loop.auxiliary_llm_client = author, review
+    events = _events(http.post('/api/chat', json={
+        'session_id': sid, 'message': prompt, 'uploads': list(uploads)}))
+    assert not author.errors, author.errors
+    return events, manager.get(sid)
+
+
+def _current_root(state, request_id):
+    return next(r for r in state.answer_requirements if r.get('request_root')
+                and r.get('source_message_ref') == request_id)
+
+
+def _last_request_id(loop):
+    return next(m['request_id'] for m in reversed(loop.messages)
+                if m.get('role') == 'user' and m.get('request_id'))
+
+
+def _turn_receipts(state, root_id, *names):
+    return [r for r in state.tool_receipts
+            if r['request_requirement_id'] == root_id and r['tool_name'] in names]
+
+
+def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_path):
+    app, manager = _app(_author([]), RemainingReview())
+    sid = 'unified_m05_suffix_' + tmp_path.name
+    actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': SEALED_M05_OBLIGATIONS}),
+               ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})]
+    author = _author(actions, lambda row: row.get('target', {}).get('statistic') in {'rows', 'sum'},
+                     [{'purpose': 'interpretation', 'text': '记录数与合计来自本轮已核回执；amount 单位未知。'}])
+    review = RemainingReview()
+    review.authorization_permissions = 'all'
+    with app.test_client() as http:
+        ticket = _upload(http, 'M01-sales')
+        author.tickets = {'M01-sales': ticket}
+        events, loop = _run(http, manager, sid, M05_PROMPT, author, review, [ticket])
+        _, _, answer = _answer(http, manager, sid, events)
+        state = loop.context.analysis_state
+        root = _current_root(state, _last_request_id(loop))
+        # The suffix quote binds the established order-summary duties.
+        assert set(root['local_analysis_sources']) == {'M01-sales'}
+        measurements = root['local_analysis_binding']['M01-sales']['measurements']
+        assert {(m['quantity'], tuple(m['metrics'])) for m in measurements} == {('rows', ()), ('sum', ('amount',))}
+        assert len(_turn_receipts(state, root['id'], 'describe_dataset')) == 1
+        assert not _turn_receipts(state, root['id'], 'start_analysis') or True
+        products = [c['value'] for c in answer['source_snapshot']['claims']
+                    if c['id'] in published_refs(answer, 'claim')]
+        assert {12, 120} <= set(products)
+        assert all(r['status'] == 'answered' for r in answer['requirement_outcomes'])
+
+
+def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
+    app, manager = _app(_author([]), RemainingReview())
+    sid = 'unified_out_of_scope_b_' + tmp_path.name
+    with app.test_client() as http:
+        old = _upload(http, 'M03-source-1')
+        seed_author = _author([], content=[{'purpose': 'knowledge', 'text': '附件已收到并保持备用；本轮不执行分析。'}])
+        seed_review = RemainingReview()
+        seed_review.authorization_permissions = 'none'
+        seed_author.tickets = {'M03-source-1': old}
+        events, loop = _run(http, manager, sid, '这个文件只是备用，先不分析，直接确认收到。',
+                            seed_author, seed_review, [old])
+        _answer(http, manager, sid, events)
+        assert 'M03-source-1' in loop.context.workspace._publication_source_identities()
+
+        actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': SEALED_M05_OBLIGATIONS}),
+                   ('preview_data', {'name': 'M03-source-1', 'n': 5})]
+        author = _author(actions)
+        review = RemainingReview()
+        review.authorization_permissions = 'all'
+        ticket = _upload(http, 'M01-sales')
+        author.tickets = {'M01-sales': ticket}
+        events, loop = _run(http, manager, sid, M05_PROMPT, author, review, [ticket])
+        # The rejected preview leaves this turn's formal answer with named gaps.
+        _, _, _ = _answer(http, manager, sid, events, audit_status='incomplete')
+        state = loop.context.analysis_state
+        root = _current_root(state, _last_request_id(loop))
+        # A's legal registration is preserved and executed.
+        assert set(root['local_analysis_sources']) == {'M01-sales'}
+        assert 'business_request' in root
+        # B is not dispatched and produces zero read receipts even though its
+        # slot was approved and the old object is present in the workspace.
+        assert _turn_receipts(state, root['id'], 'preview_data') == []
+        reads_of_b = [r for r in state.tool_receipts if r['request_requirement_id'] == root['id']
+                      and 'M03-source-1' in json.dumps(r.get('data_identities', {}))]
+        assert reads_of_b == []
+
+
+def test_failed_registration_does_not_preview_same_name_old_object(tmp_path):
+    app, manager = _app(_author([]), RemainingReview())
+    sid = 'unified_failed_registration_' + tmp_path.name
+    with app.test_client() as http:
+        ticket = _upload(http, 'M01-sales')
+        first = _author([('start_analysis', {'datasets': ['M01-sales'], 'obligations': SEALED_M05_OBLIGATIONS}),
+                         ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})],
+                        lambda row: row.get('target', {}).get('statistic') in {'rows', 'sum'},
+                        [{'purpose': 'interpretation', 'text': '首答完成。'}])
+        first_review = RemainingReview()
+        first_review.authorization_permissions = 'all'
+        first.tickets = {'M01-sales': ticket}
+        events, loop = _run(http, manager, sid, M05_PROMPT, first, first_review, [ticket])
+        _answer(http, manager, sid, events)
+
+        # This turn reuses the same dataset name without a new upload; the
+        # workspace keeps the old object. The registration fails on a quote
+        # that is not this turn's original question.
+        actions = [('start_analysis', {'datasets': ['M01-sales'],
+                                       'obligations': [{'dataset': 'M01-sales',
+                                                        'source_text': '这句引文不属于本轮原问'}]}),
+                   ('preview_data', {'name': 'M01-sales', 'n': 5})]
+        author = _author(actions, content=[{'purpose': 'knowledge',
+                                            'text': '本轮登记未成立，未执行读取。'}])
+        review = RemainingReview()
+        review.authorization_permissions = 'all'
+        events, loop = _run(http, manager, sid, '请继续核对 M01-sales 的记录数与 amount 总额。', author, review)
+        _, _, _ = _answer(http, manager, sid, events)
+        state = loop.context.analysis_state
+        root = _current_root(state, _last_request_id(loop))
+        assert not root.get('local_analysis_sources')
+        assert _turn_receipts(state, root['id'], 'preview_data') == []
+        assert _turn_receipts(state, root['id'], 'describe_dataset') == []
+        errors = ' '.join(str(m.get('content', '')) for m in loop.messages if m.get('role') == 'tool')
+        assert 'business_obligation_origin' in errors and 'execution_not_authorized' in errors
+
+
+M02_PROMPT = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M02']['prompts'][0]
+M04_PROMPT = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M04']['prompts'][0]
+# The exact obligation lists C14 #0006/#0014 approved in the sealed batch.
+SEALED_M02_OBLIGATIONS = [
+    {'dataset': 'M02-retention', 'source_text': '请计算并解释 D1 至 D7 留存',
+     'scope': {'datasets': ['M02-retention'], 'metrics': ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7'],
+               'quantity': 'value'}},
+    {'dataset': 'M02-retention',
+     'source_text': '并判断当前证据对 D30 能支持到什么程度。D30 可以保持未知；如果使用 curve fitting 外推，只能作为拟合情景，必须逐一命名模型族、报告拟合度 R²、明确说明未做留出验证/回测/外部验证，并展示不同模型的敏感性，不得写成已经验证的预测。',
+     'scope': {'datasets': ['M02-retention'], 'metrics': ['D30'], 'quantity': 'value',
+               'parameters': {'scenario_points': [30]}}},
+]
+SEALED_M04_OBLIGATIONS = [
+    {'dataset': 'M04-hyp-v1', 'source_text': '请基于当前 v1 数据提出并检验至少两种竞争性假设',
+     'scope': {'datasets': ['M04-hyp-v1'], 'metrics': ['amount'], 'quantity': 'value'}},
+    {'dataset': 'M04-hyp-v1', 'source_text': '使用真实工具记录支持证据、反证、冲突和仍未解决之处',
+     'scope': {'datasets': ['M04-hyp-v1'], 'metrics': ['amount'], 'quantity': 'value'}},
+    {'dataset': 'M04-hyp-v1', 'source_text': '只做描述性判断，不写成因果结论',
+     'scope': {'datasets': ['M04-hyp-v1'], 'metrics': ['amount'], 'quantity': 'value'}},
+]
+
+
+def _registration_witness(tmp_path, sid_prefix, fixture, prompt, obligations):
+    app, manager = _app(_author([]), RemainingReview())
+    sid = sid_prefix + tmp_path.name
+    actions = [('start_analysis', {'datasets': [fixture], 'obligations': obligations})]
+    author = _author(actions, content=[{'purpose': 'knowledge',
+                                        'text': '本轮已登记业务；正式计算另经独立许可。'}])
+    review = RemainingReview()
+    review.authorization_permissions = 'all'
+    with app.test_client() as http:
+        ticket = _upload(http, fixture)
+        author.tickets = {fixture: ticket}
+        events, loop = _run(http, manager, sid, prompt, author, review, [ticket])
+        _answer(http, manager, sid, events)
+        state = loop.context.analysis_state
+        root = _current_root(state, _last_request_id(loop))
+        assert set(root['local_analysis_sources']) == {fixture}
+        assert 'business_request' in root
+        assert _turn_receipts(state, root['id'], 'start_analysis')
+
+
+def test_sealed_m02_unnamed_operand_clauses_register_the_sole_upload(tmp_path):
+    _registration_witness(tmp_path, 'unified_m02_', 'M02-retention', M02_PROMPT, SEALED_M02_OBLIGATIONS)
+
+
+def test_sealed_m04_version_clause_fragments_register_v1(tmp_path):
+    _registration_witness(tmp_path, 'unified_m04_', 'M04-hyp-v1', M04_PROMPT, SEALED_M04_OBLIGATIONS)

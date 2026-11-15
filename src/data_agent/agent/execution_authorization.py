@@ -1281,40 +1281,21 @@ def _create_execution_authorization_owner():
         return expected
 
 
-    def _fit_upload_scope(root, actions):
-        # Link the actual proposed registration to its actual producer. The
-        # ticket pins identity; the independent vote supplies semantic scope.
-        uploads = root.get('request_upload_sources', {})
-        if len(uploads) != 1:
-            return None
-        dataset = next(iter(uploads))
-        if dataset in bound_analysis_sources(root):
-            return None
-        starts = [slot for slot, item in actions.items() if item['name'] == 'start_analysis'
-                  and item['action']['arguments']['datasets'] == [dataset]]
-        fits = [slot for slot, item in actions.items() if item['name'] == 'curve_fitting'
-                and item['action']['arguments']['name'] == dataset]
-        if len(starts) == len(fits) == 1:
-            return {'dataset': dataset, 'start_slot': starts[0], 'fit_slot': fits[0]}
-        return None
-
-
-    def _authorized_attachment(loop, root, name, slot, record, pair):
-        if slot != pair['start_slot' if name == 'start_analysis' else 'fit_slot']:
-            return None
-        original = record['request_original']
-        dataset = pair['dataset']
-        ticket = root['request_upload_sources'][dataset]
-        identity = ticket['identity']
-        if (not {pair['start_slot'], pair['fit_slot']} <= record['allowed_contracts'].keys()
-                or original['source_identities_original'].get(dataset) != identity
-                or not loop.context.workspace._receipt_identity_matches(dataset, identity)):
-            return None
-        if name == 'curve_fitting' and (root.get('business_request', {}).get('action') != 'start_analysis'
-                or root.get('business_requirement_id') != root['id']
-                or root.get('source_data_identities', {}).get(dataset) != identity):
-            return None
-        return dataset
+    def _request_input_identities(loop, root, record):
+        """Inputs an approved slot may actually read: bound obligations,
+        ticket-verified input requests, proposed business targets. A plain
+        upload ticket or a pre-existing same-name object is none of these."""
+        from .local_analysis_permission import authorized_request_inputs
+        from .publication.requirements import analysis_obligation_sources
+        bound = analysis_obligation_sources(root)
+        inputs = dict(bound)
+        inputs.update({name: identity for name, identity in authorized_request_inputs(loop, root).items()
+                       if name not in bound})
+        for proposal in record['request_original']['input']['proposed_actions'].values():
+            inputs.update({name: identity for name, identity
+                           in ((proposal.get('business_target') or {}).get('source_data_identities', {}) or {}).items()
+                           if name not in bound})
+        return inputs
 
 
     def require_tool_permission(loop, name, arguments=None):
@@ -1334,13 +1315,7 @@ def _create_execution_authorization_owner():
         if child_permission is False:
             deny_action()
         tool = registry.get(name)
-        pair = (_fit_upload_scope(root, record['request_original']['input']['proposed_actions'])
-                if record and tool is not None and isinstance(arguments, dict)
-                and name in {'start_analysis', 'curve_fitting'} else None)
-        granted_slot = _scoped_permitted(loop, root, tool, arguments, record) if pair else None
-        authorized_upload = _authorized_attachment(loop, root, name, granted_slot, record, pair) if pair else None
-        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child_permission,
-                                       authorized_upload=authorized_upload)
+        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child_permission)
         if name == 'read_file' and record and record['status'] == 'decided':
             from .publication.answer_source import inherited_source_read
             if inherited_source_read(loop, getattr(loop, '_active_request_frame', None), root, arguments):
@@ -1351,7 +1326,7 @@ def _create_execution_authorization_owner():
             return
         if record is not None:
             if tool is not None and isinstance(arguments, dict):
-                if granted_slot or (not pair and _scoped_permitted(loop, root, tool, arguments, record)):
+                if _scoped_permitted(loop, root, tool, arguments, record):
                     original = record['request_original']
                     if name == 'describe_dataset' and any(
                             arguments['name'] in (proposal.get('business_target') or {}).get('source_data_identities', {})
@@ -1372,8 +1347,44 @@ def _create_execution_authorization_owner():
                         before = json.loads(frame.admitted_sources(loop))
                     else:
                         before = _advance_input_sources(loop, root, record, current)
-                    dataset = arguments.get('name') if name == 'describe_dataset' else None
-                    if isinstance(dataset, str):
+                    inputs = _request_input_identities(loop, root, record)
+                    bound_now = analysis_obligation_sources(root)
+                    # A registration this response failed leaves its datasets
+                    # without a bound obligation; a later corrected, bound
+                    # registration re-admits them.
+                    denied = getattr(loop, '_registration_denied_datasets', frozenset()) - bound_now.keys()
+                    # Input operations own their write targets elsewhere; every
+                    # other tool's dataset arguments are read targets here.
+                    from .execution_scope import dataset_arguments_for_tool
+                    from .publication.native import INPUT_OPERATIONS
+                    read_targets = ([value for value in dataset_arguments_for_tool(registry, name, arguments)
+                                     if isinstance(value, str)]
+                                    if name not in INPUT_OPERATIONS else [])
+                    dataset = read_targets[0] if read_targets else None
+                    if isinstance(dataset, str) and dataset in denied:
+                        pass  # The dependent read waits for the corrected proposal.
+                    elif read_targets and inputs:
+                        # An approved slot reads only an input of this request
+                        # at its current verified version; a same-name object
+                        # from another turn is not that input.
+                        originals = original['source_identities_original']
+                        writes = {n for n, identity in before.items() if originals.get(n) != identity}
+                        expected = {target: inputs.get(target) or (before.get(target) if target in writes else None)
+                                    for target in read_targets}
+                        if all(identity and current.get(target) == identity
+                               for target, identity in expected.items()):
+                            return
+                        if any(target in inputs and current.get(target) != inputs[target]
+                               for target in read_targets):
+                            raise ContractError('stale_request_source',
+                                '本请求输入的当前来源版本已变化，不能按旧版本执行。',
+                                fault_scope='call', recoverability='correct_proposal')
+                        if all(target not in before and target not in current
+                               and not loop.context.workspace._publication_dataset_exists(target)
+                               for target in read_targets):
+                            raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
+                                                path=['name'], fault_scope='call', recoverability='correct_proposal')
+                    elif isinstance(dataset, str):
                         if dataset in before and current.get(dataset) == before[dataset]:
                             return
                         if (dataset not in before and dataset not in current
@@ -1382,6 +1393,11 @@ def _create_execution_authorization_owner():
                                                 path=['name'], fault_scope='call', recoverability='correct_proposal')
                     elif current == before:
                         return
+        if name == 'start_analysis' and isinstance(arguments, dict):
+            datasets = arguments.get('datasets')
+            if isinstance(datasets, list) and getattr(loop, '_registration_denied_datasets', None) is not None:
+                loop._registration_denied_datasets = frozenset(
+                    set(loop._registration_denied_datasets) | {str(d) for d in datasets})
         if record and record['status'] == 'decided' and isinstance(arguments, dict):
             try:
                 deny_action()
@@ -1580,7 +1596,7 @@ def _create_execution_authorization_owner():
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
          _canonical, _current_record, _read_original, _tool_contract, _same_tool_contract,
          canonical_action_arguments, _action, _scoped_permitted, _advance_input_sources,
-         _parse_decisions, _allowed, _fit_upload_scope, _authorized_attachment, _record_identity))
+         _parse_decisions, _allowed, _request_input_identities, _record_identity))
     return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments
 
 

@@ -72,7 +72,7 @@ def scoped_child_permission(loop, root, name, arguments):
     return _measurement_arguments(arguments, scoped_measurements(loop, root, proof['source_dataset'], proof['parameters']))
 
 
-def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None, authorized_upload=None):
+def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None):
     """Check the actual inputs even when C14 grants the tool slot."""
     if not isinstance(arguments, dict):
         return
@@ -99,11 +99,9 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
                 deny_action()
     unauthorized = {dataset for dataset, identity in identities.items()
                     if (tickets := {origins[o['source_id']] for o in identity.get('source_origins', ())
-                                    if o.get('source_id') in origins})
+                                    if o['source_id'] in origins})
                     and not (dataset in original or dataset in replacement or all(
                         upload_input_requested(root, ticket, 'load_data', dataset) for ticket in tickets))}
-    if authorized_upload is not None:
-        unauthorized.discard(authorized_upload)
     if uploads and name in {'start_analysis', 'describe_dataset'}:
         names = (set(arguments.get('datasets', ())) if name == 'start_analysis'
                  else {arguments.get('name')})
@@ -176,6 +174,25 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
             if actual and scoped_measurements(loop, root, dataset, actual['parameters']):
                 continue
         deny_action()
+
+
+def authorized_request_inputs(loop, root):
+    """Ticket-verified sources this request may read without a bound
+    obligation: explicit input operations and the committed replacement."""
+    uploads = root.get('request_upload_sources', {})
+    if not uploads:
+        return {}
+    replacement = replacement_analysis_sources(loop, root)
+    origins = {o['source_id']: dataset for dataset, ticket in uploads.items()
+               for o in ticket['identity'].get('source_origins', ()) if o.get('source_id')}
+    allowed = {}
+    for dataset, ticket in uploads.items():
+        names = {origins[o['source_id']] for o in ticket['identity'].get('source_origins', ())
+                 if o.get('source_id') in origins}
+        if dataset in replacement or names and all(upload_input_requested(root, name, 'load_data', dataset)
+                                                  for name in names):
+            allowed[dataset] = ticket['identity']
+    return allowed
 
 
 def current_analysis_sources(loop, bound):

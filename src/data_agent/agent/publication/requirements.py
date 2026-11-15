@@ -1864,6 +1864,54 @@ def _record_day(measure, day):
             pass
 
 
+_IMPLICIT_ACTION = re.compile(
+    _REQUEST + r'[^，,。；;\s不无仅只]{0,8}?(?:计算|统计|分析|读取|查看|' + _REPORT +
+    r'|对比|比较|汇总|解释|判断|给出|提出|拟合)')
+_IMPLICIT_SOURCE_MENTION = re.compile(r'来源|数据集|数据表|附件|文件')
+
+
+def implicit_operand_clauses(root, known_names=()):
+    """Positive action clauses of a sole-upload request that never names it.
+
+    The verified ticket supplies the object identity; the clause anchors the
+    duty's attribution and location. A clause that names any other source
+    object or a bare source reference still needs its own attribution, and
+    binding stays open-method: computation needs its own permission.
+    """
+    intake = root.get('request_upload_sources', {})
+    if len(intake) != 1:
+        return []
+    original = _without_upload_footer(root['original_text'], intake)
+    clauses = []
+    for match in _CLAUSES.finditer(original):
+        clause = match[0].strip()
+        if (not _IMPLICIT_ACTION.match(clause) or _IMPLICIT_SOURCE_MENTION.search(clause)
+                or any(re.search(_source_operand(name), clause) for name in known_names)
+                # A repeated sentence is not a unique duty anchor; the binding
+                # loop would rightly reject it as ambiguous.
+                or original.count(clause) != 1):
+            continue
+        clauses.append(clause)
+    return clauses
+
+
+def _clause_span(request_text, clause):
+    offset = request_text.find(clause)
+    return None if offset < 0 or request_text.find(clause, offset + 1) >= 0 else (offset, offset + len(clause))
+
+
+def _attributed_clause(clauses, request_text, quote, offset):
+    """The shortest recognized clause whose span carries this quote's start."""
+    best = None
+    for clause in clauses:
+        span = _clause_span(request_text, clause)
+        if span is None:
+            continue
+        if span[0] <= offset < span[1] and (best is None or len(clause) < len(best[0])):
+            best = (clause, span)
+    return best
+
+
 def bind_proposed_analysis_obligations(loop, root, arguments):
     """Check the actual start action against its proposed original source spans."""
     from .deliveries import validate_business_scope
@@ -1906,9 +1954,10 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
                              not any(p.get('dataset') == original_operand for p in proposals if isinstance(p, dict))):
         proposals = [{'dataset': original_operand, 'source_text': clause}
                      for clause in clauses_by_name[original_operand]]
+    implicit = implicit_operand_clauses(root, set(workspace.list_datasets()))
     proposed_names = dict.fromkeys([*datasets, *([original_operand] if original_operand else [])])
     proposals = proposals or [{'dataset': name, 'source_text': clause}
-                              for name in proposed_names for clause in clauses_by_name[name]]
+                              for name in proposed_names for clause in clauses_by_name[name] or implicit]
     sources, bindings = {}, {}
     for proposal in proposals:
         fields(proposal, {'dataset', 'source_text'}, {'scope'})
@@ -1925,44 +1974,57 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
         quoted_action = quote.strip().rstrip('。！？!?；;')
         filename = upload.get('filename', name)
         sole_upload = bool(upload) and len(intake) == 1
-        if not identity or not any(
-                clause.rstrip('。！？!?；;') == quoted_action or (
-                    _positive_source_clause(quoted_action, filename, sole_upload)
-                    and clause.removeprefix('另外').removeprefix('另').lstrip().startswith(quoted_action))
-                for clause in clauses_by_name[name]):
+        # A quote carried by a recognized clause binds that clause's duty even
+        # when it covers only part of it; the sole-upload action clauses anchor
+        # an operand the original never names. Quote length never drops an
+        # established duty, and no other dataset's clause can carry it.
+        anchor = _attributed_clause(clauses_by_name.get(name, ()), request_text, quote, offset)
+        if anchor is None and name in intake:
+            anchor = _attributed_clause(implicit, request_text, quote, offset)
+        if not identity or anchor is None:
             continue
         if not workspace._receipt_identity_matches(name, identity):
             raise ContractError('business_obligation_version', '本轮附件版本已变化。', recoverability='correct_proposal')
-        if name == order_source and quoted_action == order_clause[0].rstrip('。！？!?'):
+        anchor_clause, (anchor_offset, anchor_end) = anchor
+        if name == order_source and anchor_clause.rstrip('。！？!?；;') == order_clause[0].rstrip('。！？!?'):
             measures = [_literal_measurement('记录数'), _literal_measurement(order_clause['metric'])]
         else:
-            measures = _verify_source_measurements(quote, filename, sole_upload)
+            measures = _verify_source_measurements(anchor_clause, filename, sole_upload)
         if not measures or not upload and all(not m['quantity'] and not m.get('restriction') for m in measures):
             sources[name] = identity
             bindings.setdefault(name, {'filename':filename, 'measurements':[]})
             continue  # An open method still needs an actual C14 slot.
         for measure in measures:
-            measure_text = measure.pop('measurement_text', quote)
-            following = request_text[offset + len(quote):]
+            measure_text = measure.pop('measurement_text', anchor_clause)
+            following = request_text[anchor_end:]
             if not _restricted(measure) and following:
                 # A directly attached limiting clause still modifies this measure.
                 suffix = re.match(r'\s*(?:[。；;，,]\s*)?((?:(?:只|仅|继续剔除)[^。；;！？!\n]+|沿用[^，,。；;！？!\n]+口径))', following)
                 if suffix:
                     measure['restriction'] = suffix[1].strip()
                     _record_day(measure, _DAY_SCOPE.fullmatch(measure['restriction']))
-                    measure_text = quote + following[:suffix.end()]
-            measure.update(original_text=measure_text, source_start=offset)
+                    measure_text = anchor_clause + following[:suffix.end()]
+            measure.update(original_text=measure_text, source_start=anchor_offset)
             if measure['quantity']:
                 _bind_measurement_columns(measure, workspace._native_input_schema(name) or {})
-            if 'scope' in proposal:
-                scope = validate_business_scope(proposal['scope'], required=True, measurement=True)
-                scope.setdefault('metrics', [])
-                scope.setdefault('parameters', {})
-                if scope != request_measurement_scope(name, measure):
+        if 'scope' in proposal:
+            # A proposal's explicit scope selects its own share of the
+            # clause-derived duties; an unmatched scope stays unresolved.
+            scope = validate_business_scope(proposal['scope'], required=True, measurement=True)
+            scope.setdefault('metrics', [])
+            scope.setdefault('parameters', {})
+            selected = [measure for measure in measures if scope == request_measurement_scope(name, measure)]
+            if selected:
+                measures = selected
+            else:
+                for measure in measures:
                     measure['unresolved_operand'] = quote
                     measure.pop('parameters', None)
         sources[name] = identity
-        bindings.setdefault(name, {'filename':filename, 'measurements':[]})['measurements'].extend(measures)
+        bound = bindings.setdefault(name, {'filename':filename, 'measurements':[]})
+        for measure in measures:
+            if measure not in bound['measurements']:
+                bound['measurements'].append(measure)
     return sources, bindings
 
 

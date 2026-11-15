@@ -305,6 +305,24 @@ def _public_config(cfg: Any) -> dict[str, Any]:
     return json.loads(cfg.model_dump_json(exclude={"api_key"}))
 
 
+def _tokenizer_baseline(cfg: Any) -> dict[str, Any]:
+    """Seal the local counting basis: identity, file digest and method.
+
+    No asset is downloaded. A missing local GLM tokenizer keeps sealed runs on
+    the historical conservative UTF-8 estimate; Provider usage stays separate.
+    """
+    from data_agent.llm.request_policy import _local_encoder
+    path = getattr(cfg, "model_tokenizer", None)
+    _, method = _local_encoder(cfg.model_id, path)
+    file_digest = None
+    if path and not str(path).startswith("tiktoken:"):
+        candidate = Path(str(path))
+        file_digest = _sha256(candidate) if candidate.is_file() else "missing"
+    return {"model": cfg.model_id, "tokenizer": path, "tokenizer_file_sha256": file_digest,
+            "counting_method": method,
+            "note": "未配置本地分词器文件时保持历史 UTF-8 保守估算口径；新旧请求可用同一份固定分词器离线重算，Provider 实际用量分列。"}
+
+
 def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
              prior_run: Path | None = None, diagnostic_turns=None) -> dict[str, Any]:
     if prior_run is not None:
@@ -341,6 +359,7 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
             "source_snapshot": _diagnostic_source_snapshot(root, run_dir)} if diagnostic else {}),
         "source_inventory": _source_inventory(root),
         "agent_config": _public_config(cfg),
+        "tokenizer_baseline": _tokenizer_baseline(cfg),
         "runtime_environment": _runtime_environment(),
         "evidence_environment": evidence_isolation,
         "request_capture": "full non-secret request JSON and response/chunks; request/response SHA in the same authoritative ledger",

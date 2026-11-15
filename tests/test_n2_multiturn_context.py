@@ -926,6 +926,10 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         expected_votes = {'continue_analysis', 'describe_dataset'} if position == 'wrong-vote' else {'continue_analysis'}
         if position == 'reserve-upload':
             expected_votes = {'start_analysis'}
+        if position == 'mixed-with-reserve':
+            # The untrusted standby registration stays visible to the one SDK
+            # decision; the dispatch-side guards still own its rejection.
+            expected_votes = {'continue_analysis', 'start_analysis'}
         assert {doc['tool_catalog'][slot]['name'] for slot in response['arguments']['allowed_slots']} == expected_votes
         assert set(record['allowed_contracts']) == set(response['arguments']['allowed_slots'])
         assert set(root.get('local_analysis_sources', {})) == ({'independent'} if mixed else set())
@@ -949,7 +953,10 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
             assert issues['wrong_business'] == 'execution_reference_unresolved'
             assert issues['wrong_measurement'] == 'execution_not_authorized'
         if reserve:
-            assert issues['untrusted_0'] == ('business_obligations_changed' if mixed else 'execution_not_authorized')
+            # The unified admission rebuilds the standby registration's duties
+            # identically to the already-bound ones, so the duplicate is now
+            # rejected at dispatch with the same named nonpermission.
+            assert issues['untrusted_0'] == 'execution_not_authorized'
             assert all(issues[f'untrusted_{i}'] == 'execution_not_authorized'
                        for i in range(1, len(author.untrusted_measurements)))
         (tmp_path/'literal-reference-delivery.json').write_text(json.dumps({
@@ -1750,12 +1757,17 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
     c14, = [r for r in sdk if r['purpose'] == 'execution_authorization']
     doc = json.loads(c14['messages'][-1]['content'])
     assert 'attachment_analysis' not in doc
-    assert {action['name'] for action in doc['proposed_actions'].values()} == {'start_analysis', 'curve_fitting'}
+    # The unified admission settles a bindable registration on the local host
+    # path, so only the computation needs an independent slot. Unattributed
+    # questions still send both to the one SDK decision.
+    locally_registered = case in {'changed-arguments', 'changed-source', 'one-slot'}
+    assert {action['name'] for action in doc['proposed_actions'].values()} == (
+        {'curve_fitting'} if locally_registered else {'start_analysis', 'curve_fitting'})
     fit_action, = [action['action']['arguments'] for action in doc['proposed_actions'].values()
                    if action['name'] == 'curve_fitting']
     assert fit_action['name'] == ('orders' if case == 'other-source' else 'independent')
     assert all(r['tool_name'] != 'curve_fitting' for r in receipts)
-    assert bool(receipts) == (case in {'changed-arguments', 'changed-source'})
+    assert bool(receipts) == locally_registered
     if case == 'changed-source':
         assert any(e['type'] == 'tool_issue' and e['name'] == 'curve_fitting'
                    and e['issue']['code'] == 'stale_request_source'
