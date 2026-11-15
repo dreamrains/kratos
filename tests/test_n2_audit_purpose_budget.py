@@ -23,12 +23,49 @@ def test_actual_glm_request_parameters_are_purpose_scoped(engine,purpose,tmp_pat
         response=client.chat_once([{'role':'user','content':'本地参数捕获。'}],response_format={'type':'json_object'})
     assert len(calls)==1 and calls[0]['num_retries']==0
     assert response.reasoning_tokens==7 and response.request_purpose==purpose
+    assert 'reasoning_effort' not in calls[0]
     if purpose=='publication_review':
-        assert calls[0]['reasoning_effort']=='low' and calls[0]['extra_body']=={'thinking':{'type':'enabled'}}
+        assert calls[0]['extra_body']=={'thinking':{'type':'enabled'},'reasoning_effort':'low'}
     else:
-        assert 'reasoning_effort' not in calls[0] and 'extra_body' not in calls[0]
+        assert 'extra_body' not in calls[0]
     assert client.max_tokens==65536
     (tmp_path/'request.json').write_text(json.dumps(calls,ensure_ascii=False),'utf-8')
+
+
+def test_glm_audit_fields_reach_the_openai_compatible_http_body(engine):
+    import httpx
+    from litellm import completion
+    from openai import OpenAI
+
+    from data_agent.llm.client import LLMClient, bind_request_purpose
+    from data_agent.llm.request_policy import ONE_SHOT
+
+    base = 'https://open.bigmodel.cn/api/paas/v4'
+    sent = []
+
+    def respond(request):
+        sent.append((str(request.url), json.loads(request.content)))
+        return httpx.Response(200, json={
+            'id': 'local-audit', 'object': 'chat.completion', 'created': 1, 'model': 'glm-5.3',
+            'choices': [{'index': 0, 'finish_reason': 'stop',
+                         'message': {'role': 'assistant', 'content': '{}'}}],
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        sdk = OpenAI(api_key='offline', base_url=base, http_client=http, max_retries=0)
+        client = LLMClient(model_id='openai/glm-5.3', api_base=base, api_key='offline',
+                           max_tokens=65536, request_policy=ONE_SHOT,
+                           transport=lambda **kwargs: completion(**kwargs, client=sdk))
+        with bind_request_purpose('publication_review'):
+            response = client.chat_once([{'role': 'user', 'content': '核查公开答复。'}],
+                                        response_format={'type': 'json_object'}, max_tokens=16384)
+
+    assert response.text == '{}'
+    (url, body), = sent
+    assert url == base + '/chat/completions'
+    assert body['model'] == 'glm-5.3' and body['max_tokens'] == 16384
+    assert body['thinking'] == {'type': 'enabled'} and body['reasoning_effort'] == 'low'
+    assert body['response_format'] == {'type': 'json_object'}
 
 
 def test_long_legal_return_capacity_is_reserved_before_dispatch_without_raising_original_cap(engine,monkeypatch):
@@ -91,7 +128,7 @@ def test_host_numeric_issue_uses_original_B_before_narrow_actual_audit(engine,tm
     assert '9999' not in review.wire[0]['rendered_candidate']
     requests=[r for r in raw.payloads if r.get('response_format')=={'type':'json_object'}]
     assert len(requests)==1 and requests[0]['max_tokens']==16384 and requests[0]['timeout']<=600
-    assert requests[0]['reasoning_effort']=='low' and requests[0]['extra_body']=={'thinking':{'type':'enabled'}}
+    assert requests[0]['extra_body']=={'thinking':{'type':'enabled'},'reasoning_effort':'low'}
     metrics=loop._publication_review_metrics
     assert metrics['fix_scope']['fix_parts']==0 and metrics['reasoning_tokens'] is None
     assert metrics['independent_quality']=='unassessed' and metrics['false_rejections'] is None

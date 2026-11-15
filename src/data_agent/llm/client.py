@@ -384,8 +384,12 @@ class LLMClient:
             kwargs["temperature"] = self.temperature
         if (_request_purpose.get() == 'publication_review'
                 and self.model_id.rsplit('/',1)[-1].casefold() == 'glm-5.3'):
-            kwargs['reasoning_effort'] = self._budget_config.publication_review_reasoning_effort
-            kwargs['extra_body'] = {'thinking':{'type':'enabled'}}
+            # GLM accepts these fields even when LiteLLM's OpenAI adapter
+            # does not recognize reasoning_effort for this model.
+            kwargs['extra_body'] = {
+                'thinking': {'type': 'enabled'},
+                'reasoning_effort': self._budget_config.publication_review_reasoning_effort,
+            }
         if system:
             kwargs["messages"] = [{"role": "system", "content": system}] + list(messages)
         if tools:

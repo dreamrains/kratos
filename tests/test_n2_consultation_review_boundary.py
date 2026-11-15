@@ -156,11 +156,6 @@ def test_actual_sdk_consultation_and_review_share_original_budget_and_deadline(e
     def transport(**kw):
         purpose=_request_purpose.get();calls.append({'purpose':purpose,**{k:v for k,v in kw.items() if k not in {'api_key','api_base'}}})
         state=loop.context.turn_state;states.append(state)
-        if purpose == 'execution_authorization':
-            args = {'allowed_slots': [], 'reason': 'current_request'}
-            return NS(choices=[NS(message=NS(content='',tool_calls=[
-                NS(id='authorize',type='function',function=NS(name='submit_authorization',arguments=json.dumps(args)))
-            ]),finish_reason='tool_calls')],usage={})
         if purpose == 'main':
             state.budget.max_elapsed_seconds=123
             if expired:state.started_at-=124
@@ -174,14 +169,15 @@ def test_actual_sdk_consultation_and_review_share_original_budget_and_deadline(e
         return NS(choices=[NS(message=NS(content=text,tool_calls=[]),finish_reason='stop')],usage={})
     client=LLMClient(model_id='openai/glm-5.3',max_tokens=65536,timeout=900,transport=transport,request_policy=ONE_SHOT)
     body,_=turn(loop,'p值的范围是什么？',client,False)
-    assert len(calls)==(2 if expired else 3) and all(s is states[0] for s in states)
+    assert [call['purpose'] for call in calls] == (['main'] if expired else ['main', 'publication_review'])
+    assert all(s is states[0] for s in states)
     assert client.max_tokens==65536 and all(c['num_retries']==0 for c in calls)
     if expired:
         assert '0到1' not in body and all(r['status']!='answered' for r in loop._accepted_answer['requirement_outcomes'])
     else:
-        audit=calls[2]
+        audit=calls[1]
         assert '0到1' in body and audit['timeout']<=123
-        assert audit['reasoning_effort']=='low' and audit['extra_body']=={'thinking':{'type':'enabled'}}
+        assert audit['extra_body']=={'thinking':{'type':'enabled'},'reasoning_effort':'low'}
         assert audit['max_tokens']==16384
     (tmp_path/'actual-purpose-requests.json').write_text(json.dumps(calls,ensure_ascii=False,indent=2),encoding='utf-8')
 
