@@ -2434,22 +2434,36 @@ def hypothesis_role_action_current(state, answer, requirement, trace):
         return False
     from pathlib import Path
     from contextlib import nullcontext
+    from hashlib import sha256
     import json
     from data_agent.agent.analysis_state import AnalysisSessionState
     from data_agent.agent.context import AgentContext, get_current_context, use_agent_context
     from data_agent.session.history import load_canonical_history
     from data_agent.session.workspace import persisted_receipt_identity_matches
-    from .facts import resolve_artifact
+    from .facts import MAX_RESULT_BYTES
     from data_agent.config import get_config
     try:
+        identities = answer['source_snapshot']['data_identities']
+        active = {r['id']: r['source_data_identities'] for r in state.answer_requirements
+                  if r.get('request_root') and r.get('business_requirement_id') == r['id']
+                  and r.get('lifecycle_status') == 'active' and r.get('source_data_identities')}
+        checks = []
+        for owner, item in matched:
+            business = owner.get('business_context', {}).get('owner_id') or owner['id']
+            dataset = item['dataset']
+            identity = identities[dataset]
+            refs = [ref for ref in state.hypothesis_sets if ref.get('business_requirement_id') == business
+                    and ref.get('dataset') == dataset and ref.get('source_data_identity') == identity]
+            if not refs or active.get(business, {}).get(dataset) != identity:
+                return False
+            checks.append((business, item['hypothesis_id'], dataset, identity, refs))
         history = load_canonical_history(state.session_id)
         for owner,_ in matched:
             originals = [m for m in history.messages if m.get('role') == 'user'
                          and m.get('request_id') == owner['source_turn']]
             if len(originals) != 1 or originals[0]['content'] != owner.get('source_request'):
                 return False
-        identities = answer['source_snapshot']['data_identities']
-        needed = {item['dataset']:identities[item['dataset']] for _,item in matched}
+        needed = {dataset: identity for _, _, dataset, identity, _ in checks}
         if not needed or any(not persisted_receipt_identity_matches(state.session_id,name,identity)
                              for name,identity in needed.items()):
             return False
@@ -2491,30 +2505,30 @@ def hypothesis_role_action_current(state, answer, requirement, trace):
                 if not context.workspace._receipt_identity_matches(name,identity):
                     return False
             own = (get_config().sessions_resolved/state.session_id).resolve()
-            for owner,original in matched:
+            for business, hypothesis, dataset, identity, refs in checks:
                 found = []
-                for reference in state.hypothesis_sets:
+                for reference in refs:
                     try:
                         path = Path(reference['artifact_path']).resolve()
-                        if not path.is_relative_to(own):
+                        if not path.is_relative_to(own) or path.stat().st_size > MAX_RESULT_BYTES:
                             continue
-                        resolve_artifact(session_id=state.session_id,artifact_id=reference['id'],
-                            path=path.relative_to(own).as_posix(),kind='hypothesis_set',
-                            description='原待做检验候选',expected_sha256=reference['sha256'])
-                        import json
-                        payload = json.loads(path.read_text(encoding='utf-8'))
-                        if not payload.get('business_requirement_id'):
-                            from .runtime import _legacy_hypothesis_plan_owner
-                            if _legacy_hypothesis_plan_owner(context,payload) != owner['id']:
-                                continue
+                        raw = path.read_bytes()
+                        if len(raw) > MAX_RESULT_BYTES or 'sha256:' + sha256(raw).hexdigest() != reference['sha256']:
+                            continue
+                        payload = json.loads(raw)
+                        if (payload.get('id') != reference['id']
+                                or payload.get('dataset') != dataset
+                                or payload.get('business_requirement_id') != business
+                                or payload.get('source_data_identity') != identity):
+                            continue
                         found.extend(item for item in payload.get('hypotheses',[])
-                                     if item.get('id') == original['hypothesis_id']
+                                     if item.get('id') == hypothesis
                                      and item.get('dataset') == original['dataset'])
                     except (ValueError,OSError,KeyError,TypeError):
                         continue  # An unrelated original cannot authorize this action.
                 if len(found) != 1:
                     return False
-                source = _hypothesis_source_roles(context.analysis_state,original['dataset'])
+                source = _hypothesis_source_roles(context.analysis_state,dataset)
                 from data_agent.agent.hypotheses import hypothesis_distinguishing_step
                 if (not _hypothesis_action_roles_current(found[0],source)
                         or hypothesis_distinguishing_step(found[0]) != trace['rendered_text']):

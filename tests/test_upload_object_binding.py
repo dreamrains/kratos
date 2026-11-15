@@ -1019,6 +1019,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
 
 def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
     from data_agent.agent.execution_scope import resolve_workspace_scope
+    from data_agent.agent.publication.runtime import read_answer
     from data_agent.session.task_manager import task_manager
 
     loop, cfg = engine
@@ -1029,7 +1030,7 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
     _single_business_upload(loop, 900, 'independent.csv')
     model = _NativeProductModel('', None, None, None, [], [
         ('start_analysis', {'datasets': ['independent']}),
-        ('describe_dataset', {'name': 'independent', 'record_count': True, 'sum_columns': ['amount']})],
+        ('describe_dataset', {'name': 'independent', 'record_count': False, 'sum_columns': ['amount']})],
         expected_root_kind='result', terminal_content=[],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
         authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'))
@@ -1042,6 +1043,14 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
     original_b = path.read_bytes()
     scope = resolve_workspace_scope(task_manager, loop.session_id, loop.context.project_name or '')
     assert scope.phase == 'synthesis' and 'm06_promo' not in scope.allowed_datasets
+    assert scope.allowed_datasets == {'independent'}
+    receipt, = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'
+                and r.get('request_requirement_id') == b]
+    independent_answer = read_answer(loop.session_id, latest)
+    assert all(o['status'] == 'answered' for o in independent_answer['requirement_outcomes'])
+    assert any(c['value'] == 900 and c['scope']['dataset'] == 'independent'
+               and any(p['receipt_id'] == receipt['id'] for p in c['basis_refs'])
+               for c in independent_answer['source_snapshot']['claims'])
 
     _single_business_publish(loop, first, 100,
         user='回到原订单业务，把 version-one.csv 恢复到 m06_promo，再报告 amount 原合计。')

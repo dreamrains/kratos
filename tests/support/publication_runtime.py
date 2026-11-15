@@ -1029,7 +1029,7 @@ def _historical_selections(requirements):
 
 
 def _legacy_hypothesis_pending(loop, requirements, gaps, history):
-    """Project resolved legacy role limitations, never semantic relations."""
+    """Reconstruct the original test document so its saved contents remain testable."""
     if not gaps:
         return {}
     from data_agent.agent.context import get_current_context
@@ -1039,10 +1039,10 @@ def _legacy_hypothesis_pending(loop, requirements, gaps, history):
             or context.analysis_state is not state):
         return {}
     from data_agent.agent.publication.facts import MAX_RESULT_BYTES
-    from data_agent.agent.publication.runtime import _legacy_hypothesis_plan_owner
     from data_agent.config import get_config
     from pathlib import Path
-    selected = {row['id'] for row in requirements}
+    selected = {row['id'] for row in requirements if row.get('request_root')
+                and row.get('business_requirement_id') == row['id']}
     result = {}
     for gap in gaps:
         item, part = gap.get('public_context'), gap.get('semantic_part')
@@ -1060,16 +1060,20 @@ def _legacy_hypothesis_pending(loop, requirements, gaps, history):
             if not path.is_relative_to(own) or path.stat().st_size > MAX_RESULT_BYTES:
                 continue
             candidate = json.loads(path.read_text(encoding='utf-8'))
-            owner = _legacy_hypothesis_plan_owner(context,candidate,
-                requirement_ids=selected,history=history)
-            if (owner is None or part.get('candidate_plan_id') != candidate['plan_id']
+            plan = state.analysis_plan or {}
+            owners = {delivery['requirement_id'] for step in plan.get('method_plan', [])
+                      for delivery in step.get('required_deliveries', [])
+                      if delivery['kind'] == 'hypothesis' and candidate['dataset'] in delivery['scope']['datasets']
+                      and delivery['requirement_id'] in selected}
+            if (len(owners) != 1 or plan.get('id') != candidate['plan_id']
+                    or part.get('candidate_plan_id') != candidate['plan_id']
                     or gap.get('plan_id') != candidate['plan_id']
                     or part.get('source_artifact',{}).get('sha256') != refs[0].get('sha256')
                     or item.get('dataset') != candidate['dataset']
                     or part.get('hypothesis_id') != item.get('hypothesis_id')
                     or not any(row['id'] == item['hypothesis_id'] for row in candidate['hypotheses'])):
                 continue
-            pending = result.setdefault(owner,[])
+            pending = result.setdefault(next(iter(owners)),[])
             if item not in pending:
                 pending.append(deepcopy(item))
         except (ValueError,OSError,KeyError,TypeError):
@@ -1155,8 +1159,7 @@ def _compose_sections(service, raw):
                     [claims[ref] for ref in part.get('claim_refs', []) if ref in claims],
                     requirements=[requirements[rid] for rid in section['requirement_ids'] if rid in requirements],
                     rule_context=service.rule_context))
-                part.update(text=compiled['text'], host_bindings=compiled['host_bindings'],
-                            inline_claim_refs=compiled['selected_claim_refs'])
+                part.update(text=compiled['text'], host_bindings=compiled['host_bindings'])
             except ContractError as exc:
                 section['parts'][i] = {'kind': 'invalid', 'code': exc.code, 'reason': str(exc)}
     return _compose_fixture(service, draft, raw_digest)

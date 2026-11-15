@@ -6589,13 +6589,13 @@ def _qualify_h12_saved_role_action_currentness(loop, cfg, tmp_path, monkeypatch,
                 if reference.get('purpose') == 'conditional_action'}
 
     warm, cold = view_pair()
-    assert actions <= available(warm) and actions <= available(cold)
-    assert actions <= {item['text'] for item in observed if item['result'] is True}
+    assert not actions & available(warm) and not actions & available(cold)
+    assert actions <= {item['text'] for item in observed if item['result'] is False}
     assert all(p.read_bytes() == raw for p, raw in originals.items())
     expected_routes = {(trace['part_id'], rid) for trace in traces for rid in trace['requirement_ids']}
     assert expected_routes == {(item['part_id'], item['requirement_id']) for item in observed}
-    assert observed and all(item['result'] is True for item in observed)
-    evidence = [{'stage': 'current_positive', 'warm': warm, 'cold': cold, 'guard': deepcopy(observed)}]
+    assert observed and not any(item['result'] for item in observed)
+    evidence = [{'stage': 'legacy_plan_is_read_only', 'warm': warm, 'cold': cold, 'guard': deepcopy(observed)}]
     # Match the real /sessions/<id>/trust consumer: persisted state copy and
     # its existing same-session scoped owner, with no replacement context.
     from data_agent.agent.analysis_state import load_analysis_state
@@ -6605,9 +6605,9 @@ def _qualify_h12_saved_role_action_currentness(loop, cfg, tmp_path, monkeypatch,
         before_scope = outer.workspace_scope
         observed.clear()
         loaded_view = build_workbench_view(loaded)
-        assert actions <= available(loaded_view)
+        assert not actions & available(loaded_view)
         assert expected_routes == {(item['part_id'], item['requirement_id']) for item in observed}
-        assert observed and all(item['result'] is True for item in observed)
+        assert observed and not any(item['result'] for item in observed)
         assert get_current_context() is outer and outer.workspace_scope == before_scope
         assert outer.workspace._publication_data_identity('sales') == original_identity
         evidence.append({'stage': 'persisted_copy_same_owner', 'warm': loaded_view, 'guard': deepcopy(observed)})

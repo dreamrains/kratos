@@ -7,8 +7,9 @@ from copy import deepcopy
 from .audit import review_parts, source_gap_products, AUDIT_REQUEST_SCHEMA
 from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, text_unit_spans
 from .deliveries import chart_publication_gap
-from .answer_references import selected_inline_claim_refs
+from .answer_references import selected_inline_claim_refs, slice_host_bindings
 from .renderer import Renderer
+from .review_contract import literal_evidence, quantity_atoms, quantity_binding_context, unmeasured_knowledge_candidate
 
 
 def supported_open_goals(requirements, goal_ids, purpose, *, pure_consultation=False):
@@ -75,7 +76,6 @@ class PublicationService:
         effects = {e["id"]:e for e in host.get("effects",[])}
         available_products = {'claim': claims, 'artifact': artifacts, 'effect': effects}
         # Actual empirical context, independent of needs_analysis/input routing.
-        from .review_contract import quantity_binding_context
         numeric_context=quantity_binding_context(host,requirements=list(active.values()),
             rule_context=self.rule_context)
         inline_admissions = {}
@@ -123,9 +123,7 @@ class PublicationService:
                                 'sha256':digest(part['text']),'source':deepcopy(span),
                                 'substring_sha256':digest(part['text'][span['start']:span['end']])})
                         if 'host_bindings' in part:
-                            from .answer_references import slice_host_bindings
                             child['host_bindings'] = slice_host_bindings(part['text'], part['host_bindings'], span['start'], span['end'])
-                            child['inline_claim_refs'] = selected_inline_claim_refs(child['host_bindings'])
                         parts.append(child)
                 else:parts.append(part)
             section['parts']=parts
@@ -166,46 +164,26 @@ class PublicationService:
                         error = ("unbound_text_claim","开放片段引用不属于该目标的当前同范围解释证据。")
                     else:
                         node["requirement_ids"] = supported_rids
-                        if 'host_bindings' in part:
-                            from .answer_references import validate_host_bindings
-                            try:
-                                validated = validate_host_bindings({'claims':list(claims.values()),
-                                    'requirements':list(active.values()), 'rule_context':self.rule_context}, node)
-                                selected_inline = selected_inline_claim_refs(validated)
-                                if part.get('inline_claim_refs', []) != selected_inline:
-                                    raise ContractError('inline_selection', '行内结果选择与实际宿主绑定不同。')
-                                if not set(selected_inline) <= admit_inline(supported_rids).keys():
-                                    raise ContractError('unbound_deliverable_ref', '行内结果越出本问展示范围。')
-                            except ContractError as exc:
-                                error = (exc.code, str(exc))
-                        if error is None:
-                            # Result quantities are mechanically bound before
-                            # review. Isolated knowledge is only a proposal for
-                            # that same mandatory review, never a proven exemption.
-                            from .review_contract import quantity_atoms,unmeasured_knowledge_candidate
-                            try:
-                                # This input-scope check grants no acceptance.
-                                # Current typed review below must judge knowledge/data
-                                # obligations; unavailable review withholds this prose.
-                                pending = quantity_atoms(numeric_context,node)
-                                if pending and not unmeasured_knowledge_candidate(numeric_context,node):
-                                    raise ContractError('unbound_text_quantity', '开放文字含未绑定数量，未进入语义审核。')
-                            except ContractError as exc:
-                                error = (exc.code, str(exc))
-                            else:
-                                open_parts.append(node)
+                        try:
+                            evidence = literal_evidence(numeric_context, node)
+                            inline = selected_inline_claim_refs(evidence[0])
+                            eligible = admit_inline(supported_rids) if inline else {}
+                            if not set(inline) <= eligible.keys():
+                                raise ContractError('unbound_deliverable_ref', '行内结果越出本问展示范围。')
+                            if (quantity_atoms(numeric_context, node, evidence=evidence)
+                                    and not unmeasured_knowledge_candidate(numeric_context, node)):
+                                raise ContractError('unbound_text_quantity', '开放文字含未绑定数量，未进入语义审核。')
+                        except ContractError as exc:
+                            error = (exc.code, str(exc))
+                        else:
+                            for ref in inline:
+                                key = ('claim', ref)
+                                owners = set(eligible[ref]).union(product_owners.get(key, ()))
+                                product_owners[key] = [rid for rid in admissions[key] if rid in owners]
+                            open_parts.append(node)
                 if error:
                     issues.append({"code":error[0],"reason":error[1],"part_id":pid,"requirement_ids":rids})
                     node["error"] = error[1]
-                elif node['kind'] == 'text':
-                    for ref in node.get('inline_claim_refs', ()):
-                        key = ('claim', ref)
-                        owners = product_owners.get(key, ())
-                        extra = admit_inline(supported_rids)[ref]
-                        selected = [rid for rid, roles in admissions[key].items()
-                                    if rid in owners or rid in extra and 'selected' in roles]
-                        if selected:
-                            product_owners[key] = selected
                 nodes.append(node)
         # Partial/revoked whole-answer prose has no independent current vote.
         # It enters the same once-review as new prose, with its exact original

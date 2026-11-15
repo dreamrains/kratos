@@ -1510,8 +1510,7 @@ def _prepare_terminal_draft(loop, response):
         target = preceding if item.get('position') == 'before_products' else following
         target.append({'requirement_ids': ids, 'parts': [{'kind': 'text',
             'purpose': item['purpose'], 'text': rendered_text, 'claim_refs': refs,
-            **({'host_bindings':deepcopy(compiled['host_bindings']),
-                'inline_claim_refs':list(compiled['selected_claim_refs'])} if compiled else {}),
+            **({'host_bindings':deepcopy(compiled['host_bindings'])} if compiled else {}),
             **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]})
     sections = preceding + sections + following
     if sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'])>256:

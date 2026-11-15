@@ -2004,7 +2004,7 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             clauses_by_name[order_source] = [request_text.strip()]
         else:
             return {}, {}  # An ambiguous current order operand cannot become a sole-upload default.
-    named = [name for name, upload in intake.items() if any(_verify_proposed_measurement(clause, upload['filename'], False)
+    named = [name for name, upload in intake.items() if any(_verify_proposed_measurement(clause, upload['filename'], False, dataset=name)
              for clause in clauses_by_name[name])]
     original_operand = order_source or (named[0] if len(named) == 1 else None)
     if original_operand and (original_operand not in datasets or proposals and
@@ -2045,7 +2045,7 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
         if name == order_source and anchor_clause.rstrip('。！？!?；;') == order_clause[0].rstrip('。！？!?'):
             measures = [_literal_measurement('记录数'), _literal_measurement(order_clause['metric'])]
         else:
-            measures = _verify_source_measurements(anchor_clause, filename, sole_upload)
+            measures = _verify_source_measurements(anchor_clause, filename, sole_upload, dataset=name)
         if not measures or not upload and all(not m['quantity'] and not m.get('restriction') for m in measures):
             sources[name] = identity
             bindings.setdefault(name, {'filename':filename, 'measurements':[]})
@@ -2134,14 +2134,17 @@ def original_analysis_clauses(root, name):
     original = _without_upload_footer(root['original_text'], intake)
     from ..request_language import literal_business_title
 
+    def matches(clause):
+        return (_positive_source_clause(clause, name, False)
+                or upload and _positive_source_clause(clause, upload['filename'], len(intake) == 1))
+
     title = literal_business_title(original)
     if title and original[title.end():].lstrip().startswith(('，', ',')):
         remainder = original[title.end():].lstrip(' ，,')
-        original = remainder if _positive_source_clause(
-            remainder, upload['filename'] if upload else name, bool(upload) and len(intake) == 1) else original
+        if matches(remainder):
+            original = remainder
     clauses = [match[0].strip() for match in _CLAUSES.finditer(original) if match[0].strip()]
-    named = [clause for clause in clauses if _positive_source_clause(
-             clause, upload['filename'] if upload else name, bool(upload) and len(intake) == 1)]
+    named = [clause for clause in clauses if matches(clause)]
     if named or not upload:
         return named
     # A version label in the original source operand may identify a verified
@@ -2195,7 +2198,8 @@ def upload_input_requested(root, name, action, target=None):
                      + r'|' + change + r'\s*[，,]\s*' + load + _source_operand(target))
     else:
         if len(uploads) == 1:
-            operand = r'(?:' + operand + r'|(?:本轮|新|当前)上传文件(?!\s*[\w.-]+\.[A-Za-z0-9]+))'
+            operand = (r'(?:' + operand + r'|(?:本轮|新|当前)上传文件(?!\s*[\w.-]+\.[A-Za-z0-9]+)'
+                       r'|本轮第(?:[1-9]\d*|[一二三四五六七八九十百]+)版附件(?=\s*是同一业务(?:数据)?的新版))')
         requested = (r'(?:(?:把|将)\s*)?' + operand + r'\s*(?:替换|更新|回载|恢复到|载入|加载)|'
                      + operand + r'\s*作为同一业务对象的(?:新数据版本|新版)\s*(?:载入|加载)|'
                      + change + r'|' + operand + r'\s*是[^，,。；;]*新版')
@@ -2228,15 +2232,16 @@ def uncovered_request_measurements(root):
     return _uncovered_measurement_spans(root, measures) if measures else []
 
 
-def _verify_proposed_measurement(quote, filename, sole_upload):
-    measures = _verify_source_measurements(quote, filename, sole_upload)
+def _verify_proposed_measurement(quote, filename, sole_upload, *, dataset=None):
+    measures = _verify_source_measurements(quote, filename, sole_upload, dataset=dataset)
     return measures[0] if measures else None
 
 
-def _verify_source_measurements(quote, filename, sole_upload):
+def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
     # Only verify a bounded calculation on the object chosen by the action.
     # The quote cannot select an upload or manufacture another business.
-    name = _source_operand(filename)
+    name = '|'.join(_source_operand(name) for name in dict.fromkeys((filename, dataset or filename)))
+    name = '(?:' + name + ')'
     source = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + name
     if sole_upload:
         source = '(?:' + source + '|' + _ATTACHMENT + ')'
