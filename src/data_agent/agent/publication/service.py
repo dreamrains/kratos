@@ -715,7 +715,8 @@ class PublicationService:
                         reasons.extend(open_reasons[rid] or ([issues[0]["reason"]] if issues else ["草案未提供对应片段。 "]))
                     status = "partial" if fulfilled else gap["status"] if gap else "not_computed" if missing_claims else "failed"
                     reason = " ".join(dict.fromkeys(reasons))
-                    displayed = dict(req, reviewed_missing_spans=reviewed_missing_spans[rid])
+                    displayed = dict(req, reviewed_missing_spans=reviewed_missing_spans[rid],
+                                     undelivered_claims=[claims[ref] for ref in sorted(missing_claims)])
                     public_gaps.append((displayed,status,missing_purposes | unreviewed_purposes[rid],
                                         coverage_gaps[rid],reason))
             outcomes.append({"requirement_id":rid,"source_turn":req["source_turn"],"status":status,"reason":reason})

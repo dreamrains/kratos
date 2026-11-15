@@ -110,12 +110,21 @@ def test_failed_annotation_keeps_error_budget_and_corrected_arguments_can_recove
     assert not hasattr(state,"pending_fallback_resolution")
 
 
-def test_sandbox_timeout_leaves_no_running_child():
+@pytest.mark.parametrize('interrupt', [False, True])
+def test_sandbox_timeout_leaves_no_running_child(interrupt):
     import multiprocessing
+    import time
+    from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.sandbox import _execute_isolated
     before = {child.pid for child in multiprocessing.active_children()}
-    with pytest.raises(TimeoutError):
-        _execute_isolated("sum(range(10000000000))", 0.1, {})
+    started = time.monotonic()
+    if interrupt:
+        with pytest.raises(ContractError) as cancelled:
+            _execute_isolated('sum(range(10000000000))', 30, {}, lambda: time.monotonic() - started >= 0.1)
+        assert cancelled.value.code == 'cancelled' and time.monotonic() - started < 10
+    else:
+        with pytest.raises(TimeoutError):
+            _execute_isolated('sum(range(10000000000))', 0.1, {})
     assert {child.pid for child in multiprocessing.active_children()} == before
 
 

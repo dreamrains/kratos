@@ -317,6 +317,10 @@ def product_admissions(requirements, available):
             declared_set = set(declared)
             formal = declared_set.union(prior)
             required = set(req.get(key, [])).union(req.get('direct_product_refs', ()), prior)
+            if kind in {'claim', 'artifact'} and req.get('request_root') and display is not None:
+                direct = set(req.get('direct_product_refs', ())).union(prior)
+            else:
+                direct = required
             for ref in dict.fromkeys([*declared, *prior, *sorted(required - formal)]):
                 if ref not in products:
                     continue
@@ -341,7 +345,7 @@ def product_admissions(requirements, available):
                 if selectable:
                     roles.add('selected')
                     if offered and not inherits and ref in required:
-                        roles.add('default')
+                        roles.add('default' if ref in direct else 'recoverable')
     return admissions
 
 
@@ -369,7 +373,7 @@ def matches_withdrawn_scope(business, row, *, include_request_withdrawals=False,
                and (include_request_withdrawals or not change.get('source_request')))
 
 
-def formal_product_owners(admissions, *, selected=None, pinned=None):
+def formal_product_owners(admissions, *, selected=None, pinned=None, recover=False):
     """Project products eligible for formal presentation under the current owners.
 
     A model can select an eligible optional product. The same projection, with
@@ -388,7 +392,8 @@ def formal_product_owners(admissions, *, selected=None, pinned=None):
         return owners
     return {key: eligible for key, owners in admissions.items()
             if (eligible := [rid for rid, roles in owners.items()
-                             if 'default' in roles or ('selected' in roles and rid in selected.get(key, ()))])}
+                             if 'default' in roles or (recover and 'recoverable' in roles)
+                             or ('selected' in roles and rid in selected.get(key, ()))])}
 
 
 def subject_row(delivery, row, expected):
@@ -726,3 +731,28 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
         'excluded_claims':incompatible - compatible, 'pending_deliveries':missing, 'uncovered_request_spans':uncovered,
         'gap': {'status': 'evidence_insufficient' if any(d['status'] == 'evidence_insufficient' for d in missing)
                 else 'not_computed', 'reason':reason} if reason else None}
+
+
+def project_comparison_charts(root, artifacts, receipts):
+    from .requirements import comparison_chart_duties, analysis_obligation_sources
+
+    duties = comparison_chart_duties(root)
+    sources = analysis_obligation_sources(root)
+    qualified = {}
+    for artifact in artifacts:
+        target = artifact.get('target', {})
+        name = target.get('dataset')
+        if (name not in duties or target.get('receipt_id') not in receipts
+                or target.get('tool') != 'create_chart' or chart_publication_gap(artifact)
+                or target.get('data_identities') != {name: sources[name]}):
+            continue
+        qualified.setdefault(name, artifact['id'])
+    missing = [comparison_chart_gap(root['id'], name, 'not_computed') for name in duties if name not in qualified]
+    return qualified.values(), missing
+
+
+def comparison_chart_gap(requirement_id, dataset, status):
+    from .contracts import digest
+
+    return {'id': requirement_id + '-chart-' + digest(dataset)[7:19], 'kind': 'chart', 'datasets': [dataset],
+            'metrics': [], 'quantity': None, 'status': status, 'hypothesis_ids': []}

@@ -36,13 +36,15 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
     elif context:
         labels={"source_version_changed":"来源版本已变化：","dataset_missing":"当前会话缺少数据集：","source_replacement_pending":"新版来源尚未成功加载核验：","execution_failed":"本次执行未完成，诊断保留在审核记录：","source_trust_unavailable":"存在来源尚不能核验的产物："}
         details.append(labels[context["code"]]+", ".join(_cell(n) for n in context["datasets"]))
-        if context["code"] == "dataset_missing" and requirement.get("text"):
-            from .requirements import explicit_single_next_step
-            if explicit_single_next_step({"original_text": requirement["text"]}):
-                # The original itself demanded one concrete next action; the
-                # host renders exactly that single upload step.
-                details.append("下一步：请上传 " + ", ".join(_cell(n) for n in context["datasets"]) + "。")
+        if context.get('next_step') == 'upload_dataset':
+            details.append('下一步：请上传 ' + _cell(context['datasets'][0]))
     details.extend(verified_limit_text(item) for item in requirement.get("verified_limits",[]))
+    for claim in requirement.get('undelivered_claims', ()):
+        target = claim.get('target', {})
+        scope = target.get('business_product', {})
+        quantity = quantities.get(scope.get('quantity'))
+        label = ' / '.join([*scope.get('metrics', []), quantity]) if quantity else claim['label']
+        details.append('尚未展示的已核结果：' + _cell(label))
     details.extend("尚未交付的原问片段「"+_cell(span)+"」"
                    for span in dict.fromkeys(requirement.get('reviewed_missing_spans', [])) if len(span) <= 512)
     for d in requirement.get("pending_deliveries",[]):

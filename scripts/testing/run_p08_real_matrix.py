@@ -23,6 +23,7 @@ from typing import Any
 
 
 DEFAULT_CALL_CAP = 800
+DEFAULT_SCENARIO_CALL_CAP = 20
 P08_OUTPUT_MAX_TOKENS = 65_536
 MATRIX_IDS = ["M01", "M02", "M03", "M04", "M05", "M06"]
 MATRIX_SCHEMA_VERSION = "p08.real_matrix.v3"
@@ -31,6 +32,57 @@ HTTP_DRIVER_PATH = Path("scripts/testing/run_p08_http_matrix.py")
 PROVIDER_FAILURE_POLICY = {"version": "closed_transport_v2", "continue_closed_transport_failure": True,
                            "continue_proven_closed_stream_failure": True,
                            "consecutive_same_error_stop": 2, "unknown_inflight_stop": True}
+
+
+def diagnostic_call_caps(selection, caps, total):
+    if selection is None:
+        if caps is not None:
+            raise SystemExit('scenario call caps require an explicit diagnostic selection')
+        return {}
+    if not isinstance(selection, dict) or not selection or not set(selection) <= set(MATRIX_IDS):
+        raise SystemExit('invalid diagnostic scenario selection')
+    names = [name for name in MATRIX_IDS if name in selection]
+    if caps is None:
+        caps = dict.fromkeys(names, DEFAULT_SCENARIO_CALL_CAP)
+    if (not isinstance(caps, dict) or set(caps) != set(names)
+            or any(type(cap) is not int or not 0 < cap <= DEFAULT_CALL_CAP for cap in caps.values())):
+        raise SystemExit('each selected diagnostic scenario needs its positive frozen physical call cap')
+    if type(total) is not int or not 0 < total <= sum(caps.values()):
+        limit = (f'{DEFAULT_SCENARIO_CALL_CAP} physical calls per selected scenario'
+                 if set(caps.values()) == {DEFAULT_SCENARIO_CALL_CAP} else
+                 f'{sum(caps.values())} physical calls across selected scenarios')
+        raise SystemExit(f'diagnostic cap cannot exceed {limit}')
+    return {name: caps[name] for name in names}
+
+
+def scenario_ledger(events, caps):
+    """Reconcile only partition events against the original freeze."""
+    counts, sessions, reached = {}, {}, set()
+    names = list(caps)
+    active = None
+    for row in events:
+        event = row.get('event')
+        name = row.get('scenario')
+        if event == 'scenario_started':
+            if (len(counts) >= len(names) or name != names[len(counts)]
+                    or row.get('cap') != caps[name] or type(row.get('cap')) is not int):
+                raise RuntimeError('invalid frozen scenario budget identity')
+            active = name
+            counts[name] = 0
+        elif event == 'started' and (caps or name is not None):
+            session = row.get('session_id')
+            if (not active or name != active or not session or sessions.get(session, name) != name
+                    or row.get('scenario_call_number') != counts[name] + 1 or counts[name] >= caps[name]):
+                raise RuntimeError('Provider call has no sequential frozen scenario owner')
+            counts[name] += 1
+            sessions[session] = name
+        elif event == 'scenario_cap_reached':
+            if (not active or name != active or sessions.get(row.get('session_id')) != name
+                    or row.get('cap') != caps[name] or row.get('physical_calls') != caps[name]
+                    or counts[name] != caps[name]):
+                raise RuntimeError('scenario cap stop has no exact physical-call proof')
+            reached.add(name)
+    return counts, sorted(reached)
 
 
 def _semantic_review_mode() -> str:
@@ -324,14 +376,13 @@ def _tokenizer_baseline(cfg: Any) -> dict[str, Any]:
 
 
 def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
-             prior_run: Path | None = None, diagnostic_turns=None) -> dict[str, Any]:
+             prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None) -> dict[str, Any]:
     if prior_run is not None:
         raise SystemExit("Current acceptance requires the complete M01-M06 matrix; historical supplements are read-only")
     if not 0 < call_cap <= DEFAULT_CALL_CAP:
         raise SystemExit("Current acceptance call cap must be between 1 and 800")
     diagnostic = diagnostic_turns is not None
-    if diagnostic and call_cap > 20 * len(diagnostic_turns):
-        raise SystemExit("diagnostic cap cannot exceed 20 physical calls per selected scenario")
+    scenario_caps = diagnostic_call_caps(diagnostic_turns, scenario_caps, call_cap)
     if not diagnostic: _require_clean_source(root)
     tmp_root = (root / "tmp").resolve()
     if not run_dir.is_relative_to(tmp_root) or run_dir.exists():
@@ -372,7 +423,7 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
         "provider_endpoint": cfg.api_base,
         "max_tokens_per_call": cfg.max_tokens,
         "call_cap": call_cap,
-        **({"scenario_call_caps": {name:20 for name in MATRIX_IDS if name in diagnostic_turns}} if diagnostic else {}),
+        **({"scenario_call_caps": scenario_caps} if diagnostic else {}),
         "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
         "supplement_of": supplement,
         "fixtures": {path.name: _sha256(path) for path in sorted(fixtures.glob("*.csv"))},
@@ -397,13 +448,12 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
 
 
 def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
-                           prior_run: Path | None = None, diagnostic_turns=None) -> dict[str, Any]:
+                           prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None) -> dict[str, Any]:
     """Revalidate one preflight before serving it; never regenerate its inputs."""
     if prior_run is not None or not 0 < call_cap <= DEFAULT_CALL_CAP:
         raise SystemExit("Current acceptance requires a full matrix and a call cap no greater than 800")
     diagnostic = diagnostic_turns is not None
-    if diagnostic and call_cap > 20 * len(diagnostic_turns):
-        raise SystemExit("diagnostic cap cannot exceed 20 physical calls per selected scenario")
+    scenario_caps = diagnostic_call_caps(diagnostic_turns, scenario_caps, call_cap)
     if not diagnostic: _require_clean_source(root)
     freeze_path = run_dir / "freeze.json"
     if not freeze_path.is_file():
@@ -425,7 +475,7 @@ def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
         "provider_failure_policy": PROVIDER_FAILURE_POLICY,
         "semantic_review_mode": _semantic_review_mode(),
         "call_cap": call_cap,
-        **({"scenario_call_caps": {name:20 for name in MATRIX_IDS if name in diagnostic_turns}} if diagnostic else {}),
+        **({"scenario_call_caps": scenario_caps} if diagnostic else {}),
         "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
         "supplement_of": _supplement_identity(root, prior_run),
         **_frozen_matrix_contract(root, port, diagnostic_turns),
@@ -524,9 +574,7 @@ class ProviderLedger:
                  allow_closed_stream_failures: bool = False, scenario_caps: dict[str,int] | None = None) -> None:
         self.path, self.cap, self.count = path, cap, 0
         self.model, self.endpoint = model, endpoint
-        self.scenario_caps = dict(scenario_caps or {})
-        if any(name not in MATRIX_IDS or type(value) is not int or value != 20 for name,value in self.scenario_caps.items()):
-            raise ValueError('diagnostic scenarios require frozen 20-call caps')
+        self.scenario_caps = diagnostic_call_caps(scenario_caps, scenario_caps, cap) if scenario_caps else {}
         self._active_scenario = None
         self._scenario_counts = {name:0 for name in self.scenario_caps}
         self._scenario_sessions = {}
@@ -718,6 +766,7 @@ class _LedgerStream:
         self._lock = threading.Lock()
         self._settled = False
         self._source_closed = False
+        self._finish_seen = False
         self.chunks = []
         self.first_chunk_at = None
 
@@ -746,10 +795,18 @@ class _LedgerStream:
             chunk = next(self.iterator)
             if self.first_chunk_at is None:
                 self.first_chunk_at = time.time()
-            self.chunks.append(chunk.model_dump() if hasattr(chunk, "model_dump") else chunk)
+            payload = chunk.model_dump() if hasattr(chunk, 'model_dump') else chunk
+            self.chunks.append(payload)
+            if isinstance(payload, dict) and any(choice.get('finish_reason')
+                    for choice in payload.get('choices', ()) if isinstance(choice, dict)):
+                self._finish_seen = True
             return chunk
         except StopIteration:
-            self._settle("stream_exhausted")
+            if self._finish_seen:
+                self._settle('stream_exhausted')
+            else:
+                self._settle('stream_failed', error_type='IncompleteProviderStream', reader_unwound=True,
+                             session_id=self.ledger._session_owners.get(self.call_number))
             raise
         except BaseException as exc:
             # Allow only typed SDK metadata; exception text/headers can contain
@@ -778,13 +835,24 @@ class _LedgerStream:
             raise
 
     def close(self) -> bool:
-        if self._source_closed: return True
-        try:
-            self._settle("stream_closed")
-        finally:
+        if not self._source_closed:
             from data_agent.llm.request_policy import close_stream
-            closed = close_stream(self.source)
-        return closed
+            self._source_closed = close_stream(self.source)
+        self._settle('stream_closed', stream_closed=self._source_closed)
+        return self._source_closed
+
+    def abort_local_contract(self, error_type: str, *, reader_unwound: bool) -> None:
+        from data_agent.llm.request_policy import close_stream
+
+        metadata = {}
+        try:
+            self._source_closed = close_stream(self.source)
+        except Exception as exc:
+            metadata['close_error_type'] = type(exc).__name__
+        self._settle('stream_failed', error_origin='local_contract', error_type=error_type,
+                     reader_unwound=reader_unwound, stream_closed=self._source_closed,
+                     transport_closed=reader_unwound and self._source_closed,
+                     session_id=self.ledger._session_owners.get(self.call_number), **metadata)
 
 
 def main() -> None:
@@ -795,7 +863,9 @@ def main() -> None:
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--authorized", action="store_true")
     parser.add_argument("--diagnostic-turns", type=json.loads,
-                        help='original scenario prefixes, e.g. {"M01":2}; 20 calls per scenario, snapshot identity, never S5 acceptance')
+                        help='original scenario prefixes, e.g. {"M01":2}; snapshot identity, never S5 acceptance')
+    parser.add_argument('--scenario-call-caps', type=json.loads,
+                        help='explicit physical call caps for exactly the diagnostic scenario selection')
     parser.add_argument("--supplement-of", type=Path,
                         help="prior complete matrix stopped at the Provider cap; run M06 only")
     args = parser.parse_args()
@@ -804,12 +874,14 @@ def main() -> None:
     root = Path(__file__).resolve().parents[2]
     run_dir = args.run_dir.resolve()
     if args.preflight:
-        manifest = _prepare(root, run_dir, args.call_cap, args.port, args.supplement_of, args.diagnostic_turns)
+        manifest = _prepare(root, run_dir, args.call_cap, args.port, args.supplement_of,
+                            args.diagnostic_turns, args.scenario_call_caps)
         print(_stdout_manifest("passed", manifest))
         return
     if not args.authorized:
         raise SystemExit("real Provider serving requires --authorized")
-    manifest = _load_frozen_preflight(root, run_dir, args.call_cap, args.port, args.supplement_of, args.diagnostic_turns)
+    manifest = _load_frozen_preflight(root, run_dir, args.call_cap, args.port, args.supplement_of,
+                                      args.diagnostic_turns, args.scenario_call_caps)
     print(_stdout_manifest("revalidated", manifest))
 
     import data_agent.llm.client as client_module

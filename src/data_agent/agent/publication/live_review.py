@@ -13,7 +13,9 @@ from .contracts import ContractError, encode, fields, METHOD_SCOPE_GUIDANCE
 PROTOCOL = 'open_content_review.verdict.v2'
 INSTRUCTIONS = (
     '审核新增开放正文及完整原问；已核事实由宿主证明，不复算或重新选源。'
-    '只返回一次JSON：{"command":"submit_review","decisions":{"实际槽":{"disposition":"accept","reason":"依据与完整性说明"}}}。'
+    '按 response_contract 返回一个 JSON 对象。逐字使用 decision_slots 中的全部键，每个键恰有一个裁决。'
+    '每槽的 parts[key].return_contract 给出可用 disposition 及其必要和可选字段，禁止任何其他键。'
+    '原问、uncovered_request_spans、证据和候选正文只供核对，禁止回传请求字段。'
     'text段可accept/fix/gap；fix用fixed_text和本段{{b0}}等原数量标记，不新增裸数字或其它段标记。'
     'fix只纠正当前段已定位的错误关系、证据强度或遗漏的必要前提，保留原有正确分析、顺序和语气；'
     '可删除错误或收紧边界，必要时可补明同段条件；不扩题、不统一全篇文风、不用固定模板重写多段。'
@@ -304,7 +306,10 @@ def review_view(request):
         part['sources'] = [slots[ref] for ref in part['sources'] if ref in slots]
     labels = request.get('claim_source_labels', {})
     claims = [_lean_claim(claim, slots[claim['id']], labels.get(claim['id'])) for claim in selected]
-    result = {'protocol': PROTOCOL, 'parts': parts, 'claims': claims}
+    from .audit import AUDIT_CHANNEL, RETURN_FIELDS
+    result = {'protocol': PROTOCOL, 'parts': parts, 'claims': claims,
+              'response_contract': {'command': AUDIT_CHANNEL, 'keys': sorted(RETURN_FIELDS),
+                                    'decision_slots': list(parts)}}
     context = request.get('answer_context', {})
     history = context.get('historical_delivery', [])
     historical_refs = {ref for row in history for refs in row['products'].values() for ref in refs}

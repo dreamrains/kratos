@@ -20,6 +20,13 @@ from typing import Any
 
 import requests
 
+try:
+    from scripts.testing.run_p08_real_matrix import scenario_ledger
+except ModuleNotFoundError as exc:
+    if exc.name != 'scripts':
+        raise
+    from run_p08_real_matrix import scenario_ledger
+
 _STREAM_READ_TIMEOUT_SECONDS = 190
 _HTTP_ORIGINALS_ROOT: Path | None = None
 
@@ -453,7 +460,7 @@ def _current_failure_owners(ledger, new_failures, session_id):
         raise RuntimeError("Closed stream failure belongs to another session")
 
 
-def _ledger_state(base: str, cap: int, run_dir: Path | None = None) -> dict[str, Any]:
+def _ledger_state(base: str, cap: int, run_dir: Path | None = None, *, scenario_caps=None) -> dict[str, Any]:
     response = requests.get(base + "/p08-ledger", timeout=30)
     response.raise_for_status()
     events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
@@ -472,31 +479,14 @@ def _ledger_state(base: str, cap: int, run_dir: Path | None = None) -> dict[str,
             item.get("reason") == "host_deadline_exceeded" and item.get("call_numbers")
             and set(item["call_numbers"]).issubset(resolved_deadlines))]
     denied = [item for item in events if item.get("event") == "denied"]
-    scenario_limits = {}
-    reached = []
-    for row in events:
-        if row.get('event')=='scenario_started':
-            name=row['scenario']
-            if name in scenario_limits or row.get('cap')!=20:
-                raise RuntimeError('invalid scenario budget identity')
-            scenario_limits[name]=[]
-        elif row.get('event')=='started' and scenario_limits:
-            name=row.get('scenario')
-            if name not in scenario_limits or row.get('scenario_call_number')!=len(scenario_limits[name])+1:
-                raise RuntimeError('Provider call has no sequential frozen scenario owner')
-            scenario_limits[name].append(row['call_number'])
-            if len(scenario_limits[name])>20:raise RuntimeError('scenario physical budget exceeded')
-        elif row.get('event')=='scenario_cap_reached':
-            if row.get('scenario') not in scenario_limits or len(scenario_limits[row['scenario']])!=20 or row.get('physical_calls')!=20:
-                raise RuntimeError('scenario cap stop has no exact physical-call proof')
-            reached.append(row['scenario'])
+    scenario_counts, reached = scenario_ledger(events, scenario_caps or {})
     if (len(started) > cap or started != list(range(1, len(started) + 1))
             or sorted(dispatched) != sorted(settled + list(stream_owners)) or sorted(settled + closed) != started
             or sorted(failed) != sorted(closed) or denied or interrupted):
         raise RuntimeError("Provider ledger has a missing, failed, denied or excess call")
     return {"started": len(started), "dispatched": len(dispatched),
             "completed": len(settled), "failed": len(failed), "denied": len(denied),
-            **({"scenario_cap_reached":sorted(set(reached)),"scenario_counts":{s:len(v) for s,v in scenario_limits.items()}} if scenario_limits else {}),
+            **({'scenario_cap_reached': reached, 'scenario_counts': scenario_counts} if scenario_counts else {}),
             **({"closed_failure_calls": closed} if closed else {}),
             **({"closed_stream_sessions": stream_owners} if stream_owners else {})}
 
@@ -518,10 +508,13 @@ def _preflight(root: Path, run_dir: Path, base: str) -> dict[str, Any]:
     launcher = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launcher)
     diagnostic = freeze.get("batch_kind") == "diagnostic"
-    if diagnostic and freeze.get('scenario_call_caps') != {s:20 for s in freeze.get('execution_scope', [])}:
-        raise RuntimeError('diagnostic scenario physical budgets differ from freeze')
     if diagnostic:
-        if freeze.get("call_cap", 0) > 20 * len(freeze.get("execution_scope", [])) or freeze.get("diagnostic_identity") != launcher._diagnostic_identity(root):
+        caps = freeze.get('scenario_call_caps')
+        try:
+            expected_caps = launcher.diagnostic_call_caps(freeze.get('diagnostic_selection'), caps, freeze.get('call_cap'))
+        except SystemExit as exc:
+            raise RuntimeError('invalid frozen diagnostic physical budgets') from exc
+        if caps != expected_caps or freeze.get('diagnostic_identity') != launcher._diagnostic_identity(root):
             raise RuntimeError("diagnostic candidate/budget changed")
         snapshot = freeze.get("source_snapshot", {})
         archive = (root / snapshot.get("path", "")).resolve()
@@ -559,7 +552,7 @@ def _visual_checkpoint(base: str, freeze: dict, evidence: Path, scenario: str, s
     if protocol.get("control_route") != "combined_http_api_browser":return
     if protocol.get("visual_checkpoint") != "closed_ledger_stdin_v2":
         raise RuntimeError("combined route lacks frozen visual checkpoint protocol")
-    ledger=_ledger_state(base,freeze["call_cap"],evidence.parent)
+    ledger = _ledger_state(base, freeze['call_cap'], evidence.parent, scenario_caps=freeze.get('scenario_call_caps'))
     _record(evidence,{"scenario":scenario,"session_id":session_id,"checkpoint":checkpoint,"action":"visual_checkpoint_ready","provider_calls":ledger})
     print(json.dumps({"visual_checkpoint":scenario,"session_id":session_id,"checkpoint":checkpoint,"url":f"{base}/?session_id={session_id}"}),flush=True)
     # Same process and ledger; no replay, restart or Provider dispatch occurs here.
@@ -611,7 +604,7 @@ def main() -> None:
     seen_closed_failures: set[int] = set()
 
     def reconcile_turn(scenario_id, session_id, turn):
-        ledger = _ledger_state(base, freeze["call_cap"], run_dir)
+        ledger = _ledger_state(base, freeze['call_cap'], run_dir, scenario_caps=freeze.get('scenario_call_caps'))
         if scenario_id in ledger.get('scenario_cap_reached', []):
             raise ScenarioFailure('scenario_call_limit','本场景已达到冻结的20次物理调用上限；不续调。')
         failures = set(ledger.get("closed_failure_calls", []))
@@ -781,7 +774,7 @@ def main() -> None:
         if session_id:
             seen_sessions.add(session_id)
         try:
-            ledger = _ledger_state(base, freeze["call_cap"], run_dir)
+            ledger = _ledger_state(base, freeze['call_cap'], run_dir, scenario_caps=freeze.get('scenario_call_caps'))
             _current_failure_owners(ledger, set(ledger.get("closed_failure_calls", [])) - seen_closed_failures, session_id)
             seen_closed_failures.update(ledger.get("closed_failure_calls", []))
         except Exception as exc:

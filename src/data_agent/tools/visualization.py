@@ -303,6 +303,57 @@ def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, 
     return {'receipt_ids': sorted(producer_ids), 'product_sha256': digest(encode(claim))}, claim
 
 
+def comparison_chart_input(context, root, arguments):
+    """Resolve the exact current comparison and its two result points without reading the input table."""
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.requirements import comparison_chart_duties
+
+    name = arguments.get('data')
+    dates = comparison_chart_duties(root).get(name)
+    if (not dates or arguments.get('purpose') != 'evidence'
+            or arguments.get('scale_mode') not in (None, '', 'raw')
+            or arguments.get('chart_type') not in {'bar', 'line'}
+            or any(arguments.get(field) for field in ('data_json', 'aggregation', 'color_col', 'label_columns'))):
+        return None
+    x, y = arguments.get('x_col'), arguments.get('y_col')
+    identity = root['source_data_identities'].get(name) if root.get('source_data_identities') else None
+    state = context.analysis_state
+    candidates = [r for r in state.tool_receipts if r.get('request_requirement_id') == root['id']
+        and r['tool_name'] == 'compare_periods' and not r.get('exploration_only')
+        and identity and r.get('data_identities') == {name: identity}
+        and r['arguments'].get('date_col') == x and y and y in (r['arguments'].get('metrics') or ())]
+    if len(candidates) != 1:
+        return None
+    receipt, = candidates
+    rid = receipt['id']
+    try:
+        with use_agent_context(context):
+            _, _, result, binding = load_receipt_result(session_id=state.session_id, receipt_id=rid)
+            if arguments.get('result_ref') and arguments['result_ref'] != binding['result_ref']:
+                return None
+            metric = result['metrics'][y]
+            periods = ('period_a', 'period_b')
+            if (metric['aggregation']['operator'] != 'sum' or
+                    [result[key]['range'] for key in periods] != [[day, day] for day in dates] or
+                    any(metric['observation'][key]['source_rows'] != 1 or
+                        metric['observation'][key]['effective_rows'] != 1 for key in periods)):
+                return None
+            claims, _ = read_products(state, receipt)
+            table, = [c for c in claims if c['basis_refs'][0]['result_path'] == ['metrics']
+                      and c['target']['business_product']['kind'] == 'table']
+            evidence_ids = _parsed_evidence_ids(arguments.get('evidence_ids', '')) or [table['id']]
+            evidence = {ref: _chart_product_proof(state, {rid: receipt}, ref, [rid], name, identity,
+                binding, producer_products={rid: claims})[0] for ref in evidence_ids}
+            values = pd.to_numeric([metric['exact_aggregates'][key] for key in periods])
+            if not np.isfinite(values).all():
+                return None
+            return pd.DataFrame({x: pd.to_datetime(list(dates)), y: values}), evidence, binding, receipt
+    except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
+        return None
+
+
 def _host_comparison_chart_evidence(dataset, x_col, y_col, frame_data):
     """Bind an unambiguous current two-point comparison, never infer evidence.
 
@@ -918,6 +969,17 @@ def _admit_chart_input(frame, arguments, data_name):
 def chart_input_fields(context, arguments):
     arguments = chart_input_arguments(context, arguments)
     name = arguments.get('data', '')
+    current = next((r for r in context.analysis_state.answer_requirements
+                    if r['id'] == next(iter(context.turn_requirement_ids), None)), {})
+    if current:
+        from data_agent.agent.publication.requirements import comparison_chart_duties
+        if name in comparison_chart_duties(current) and arguments.get('purpose') == 'evidence':
+            from data_agent.agent.publication.contracts import ContractError
+            selected = comparison_chart_input(context, current, arguments)
+            if not selected:
+                raise ContractError('chart_evidence_binding_mismatch', '当前比较原件不能证明本图。',
+                                    fault_scope='call', recoverability='correct_proposal')
+            return registry.get('compare_periods').input_fields(context, selected[3]['arguments'])
     if arguments.get('result_ref'):
         from data_agent.tools.result_reference import load_chart_result_reference
         from data_agent.agent.publication.facts import load_receipt_result
@@ -1043,7 +1105,26 @@ def create_chart(
     df = None
     data_name = data
     result_binding = None
-    if result_ref:
+    host_evidence = {}
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.requirements import comparison_chart_duties
+    from data_agent.agent.publication.turns import current_request_root, current_turn_owner
+
+    try:
+        loop, _ = current_turn_owner()
+    except ContractError:
+        root = None
+    else:
+        root = current_request_root(loop.context.analysis_state, loop.messages)
+    if root and data in comparison_chart_duties(root) and purpose == 'evidence':
+        selected = comparison_chart_input(get_current_context(), root, locals())
+        if not selected:
+            raise ContractError('chart_evidence_binding_mismatch', '当前比较原件不能证明本图。',
+                                fault_scope='call', recoverability='correct_proposal')
+        df, host_evidence, result_binding, _ = selected
+        scale_mode = 'raw'
+    elif result_ref:
         from data_agent.tools.result_reference import load_chart_result_reference
         try:
             result_payload, result_binding, data_name = load_chart_result_reference(result_ref, dataset=data)
@@ -1128,11 +1209,11 @@ def create_chart(
                 metadata["data_identity"] = {}
             if result_binding is not None:
                 metadata["result_binding"] = result_binding
-            host_evidence = {}
             if (normalized_purpose == 'evidence' and not metadata['evidence_ids']
                     and result_binding is None and not aggregation
                     and scale_mode == 'raw' and chart_type in {'bar','line'}):
                 host_evidence = _host_comparison_chart_evidence(data_name,x_col,y_col,df)
+            if host_evidence:
                 metadata['evidence_ids'] = list(host_evidence)
             if normalized_purpose in {"evidence", "insight"} and not metadata["evidence_ids"]:
                 # This branch precedes every chart write. Only a registered,

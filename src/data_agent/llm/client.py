@@ -92,6 +92,8 @@ class _DuplicateKeyStreamGuard:
         while i < n:
             ch = buffer[i]
             if self._string:
+                if self._key_position and (self._escape or ch != '"'):
+                    self._token.append(ch)
                 if self._escape:
                     self._escape = False
                 elif ch == "\\":
@@ -99,14 +101,16 @@ class _DuplicateKeyStreamGuard:
                 elif ch == '"':
                     self._string = False
                     if self._key_position:
-                        key = "".join(self._token)
+                        try:
+                            key = json.loads('"' + ''.join(self._token) + '"')
+                        except json.JSONDecodeError:
+                            key = None  # The terminal parser retains syntax diagnostics.
                         self._token, self._key_position = [], False
                         frame = self._stack[-1]
                         if key in frame["keys"]:
                             raise ValueError(key)
-                        frame["keys"].add(key)
-                elif self._key_position:
-                    self._token.append(ch)
+                        if key is not None:
+                            frame["keys"].add(key)
             elif ch == '"':
                 self._string = True
                 frame = self._stack[-1] if self._stack else None
@@ -401,43 +405,61 @@ class LLMClient:
         """Pump a provider iterator behind the same host-owned wall-clock boundary."""
 
         events: queue.Queue = queue.Queue()
+        consumed = threading.Event()
+        stopped = threading.Event()
 
         def pump():
             try:
                 for chunk in stream:
+                    if stopped.is_set():
+                        break
+                    consumed.clear()
                     events.put(("item", chunk))
+                    consumed.wait()
+                    if stopped.is_set():
+                        break
             except BaseException as exc:
                 events.put(("error", exc))
             finally:
                 events.put(("done", None))
 
         stream_context = contextvars.copy_context()
-        threading.Thread(
+        worker = threading.Thread(
             target=lambda: stream_context.run(pump),
             name="llm-stream-deadline",
             daemon=True,
-        ).start()
+        )
+        worker.start()
         deadline = time.monotonic() + float(self.timeout)
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                close_stream(stream)
-                raise HardRequestTimeout(
-                    f"Provider stream exceeded host wall-clock deadline of {self.timeout:g}s"
-                )
-            try:
-                kind, value = events.get(timeout=remaining)
-            except queue.Empty as exc:
-                close_stream(stream)
-                raise HardRequestTimeout(
-                    f"Provider stream exceeded host wall-clock deadline of {self.timeout:g}s"
-                ) from exc
-            if kind == "item":
-                yield value
-            elif kind == "error":
-                raise value
-            else:
-                return
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                try:
+                    if remaining <= 0:
+                        raise queue.Empty
+                    kind, value = events.get(timeout=remaining)
+                except queue.Empty as exc:
+                    raise HardRequestTimeout(
+                        f"Provider stream exceeded host wall-clock deadline of {self.timeout:g}s"
+                    ) from exc
+                if kind == "item":
+                    yield value
+                    consumed.set()
+                elif kind == "error":
+                    raise value
+                else:
+                    return
+        except DuplicateToolArgumentKey as exc:
+            stopped.set()
+            consumed.set()
+            worker.join(timeout=min(1.0, float(self.timeout)))
+            reject = getattr(stream, 'abort_local_contract', None)
+            if callable(reject):
+                reject(type(exc).__name__, reader_unwound=not worker.is_alive())
+            raise
+        finally:
+            stopped.set()
+            consumed.set()
 
     def _base_kwargs(self, messages, tools=None, system=None):
         # Persistence/UI identity is local metadata, not a Provider field.
@@ -545,10 +567,11 @@ class LLMClient:
         stream = self._request(kwargs)
         with self._stream_lock:
             self._active_stream = stream
+        reader = self._iter_stream_with_deadline(stream)
         try:
             if self._cancelled.is_set():
                 return
-            for chunk in self._iter_stream_with_deadline(stream):
+            for chunk in reader:
                 if self._cancelled.is_set():
                     return
                 usage = getattr(chunk, "usage", None)
@@ -589,8 +612,14 @@ class LLMClient:
                                     guard.feed(entry["arguments"])
                                 except ValueError as exc:
                                     raise DuplicateToolArgumentKey(entry["name"] or "", str(exc)) from None
+        except DuplicateToolArgumentKey as exc:
+            if callable(throw := getattr(reader, 'throw', None)):
+                throw(exc)
+            raise
         finally:
             try:
+                if reader is not stream:
+                    close_stream(reader)
                 close_stream(stream)
             finally:
                 with self._stream_lock:

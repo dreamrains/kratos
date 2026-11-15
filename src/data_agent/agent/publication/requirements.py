@@ -1282,7 +1282,8 @@ def project_current_uses(state, bindings, delivery_projection):
 
 def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=(),catalogue_projection=None,
                       request_id=None):
-    from .deliveries import matches_withdrawn_scope, project_deliveries, project_original_measurements, OPEN_KINDS
+    from .deliveries import (matches_withdrawn_scope, project_comparison_charts, project_deliveries,
+                             project_original_measurements, OPEN_KINDS)
     if catalogue_projection is None:
         catalogue_projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,
                                                product_gaps=product_gaps,state=state)
@@ -1337,6 +1338,12 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 binding.update({key: original_duties[key] for key in ('pending_deliveries', 'uncovered_request_spans')})
                 if original_duties['gap']:
                     binding['gap'] = original_duties['gap']
+            if req['source_message_ref'] == request_id:
+                chart_refs, chart_gaps = project_comparison_charts(req, artifacts, owned)
+                binding['artifact_ids'].extend(ref for ref in chart_refs if ref not in binding['artifact_ids'])
+                if chart_gaps:
+                    binding.setdefault('pending_deliveries', []).extend(chart_gaps)
+                    binding.setdefault('gap', {'status': 'not_computed', 'reason': '原问要求的正式比较图未全部取得。'})
             # Same-owner verified products may be selected for the body even
             # when a producer declared a larger compound output. Neither step
             # deliveries nor the original necessary denominator filters these
@@ -1351,7 +1358,9 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             display, direct = presentation_products(req, catalogue_rows, owner_receipts, business=original,
                                                     receipt_owners=receipt_owners)
             binding['display_product_refs'] = [ref for ref in display if ref in visible]
-            binding['direct_product_refs'] = [ref for ref in direct if ref in visible]
+            binding['direct_product_refs'] = list(dict.fromkeys(ref for ref in
+                [*direct, *(ref for p in explicit for key in ('claim_ids', 'artifact_ids') for ref in p[key])]
+                if ref in visible))
             if unavailable and not (binding['context_claim_ids'] or binding['product_artifact_ids']):
                 # A real attempted original product failed its current source
                 # proof. Reuse the request-owned selector, never infer a need
@@ -1870,18 +1879,52 @@ _IMPLICIT_ACTION = re.compile(
 _IMPLICIT_SOURCE_MENTION = re.compile(r'来源|数据集|数据表|附件|文件')
 
 
-_SINGLE_NEXT_STEP = re.compile(r'一个(?:具体)?下[一]?步|只给[^。；;\n]*下一步|下一步动作')
-_CHART_REQUESTED = re.compile(r'图表|绘制|绘图|画图|chart|plot', re.IGNORECASE)
+def missing_source_recovery(root, sources):
+    """Attribute the missing-object contingency to the named source in this request."""
+    if len(sources) != 1:
+        return None
+    name, = sources
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    named = re.match(_REQUEST + r'(?:分析|统计|检查)\s*(?:名为|叫做)\s*'
+                    + _source_operand(name) + r'\s*(?:的)?(?:数据集|数据表)', original, re.I)
+    if named is None:
+        return None
+    contingency = re.match(r'\s*[，,；;。]\s*(?:如果|若)(?:该数据集)?不存在(?=[，,；;。])', original[named.end():])
+    if contingency is None:
+        return {'datasets': [name]}
+    instructions = original[named.end() + contingency.end():]
+    direct = re.search(r'(?:^|[，,；;。])\s*(?:并\s*)?(?:请\s*)?(?:只|仅)给(?:出)?\s*一个(?:具体)?下一步(?:动作)?(?=[，,；;。]|$)', instructions)
+    forbidden = re.search(r'(?:^|[，,；;。])\s*(?:请\s*)?(?:不要|无需|不用)(?:给出?|提供|建议)\s*(?:任何)?下一步', instructions)
+    return {'datasets': [name], **({'next_step': 'upload_dataset'} if direct and not forbidden else {})}
 
 
-def explicit_single_next_step(root):
-    """The original explicitly demands exactly one concrete next action."""
-    return bool(root is not None and _SINGLE_NEXT_STEP.search(root.get('original_text', '')))
+def comparison_charts_forbidden(root):
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    return bool(re.search(r'(?:^|[，,。；;\n])\s*(?:请\s*)?(?:不要|无需|不用)\s*'
+                          r'(?:绘图|画图|制图|(?:展示|绘制|生成|提供)(?:任何)?图表)(?=[，,。；;\n]|$)', original))
 
 
-def original_chart_requested(root):
-    """The original explicitly asks the session to show charts."""
-    return bool(root is not None and _CHART_REQUESTED.search(root.get('original_text', '')))
+def comparison_chart_duties(root):
+    """Resolve the requested per-source charts to the registered upload set and two dates."""
+    intake = root.get('request_upload_sources', {})
+    sources = analysis_obligation_sources(root)
+    if not sources or sources.keys() != intake.keys() or comparison_charts_forbidden(root):
+        return {}
+    original = _without_upload_footer(root['original_text'], intake)
+    count = len(intake)
+    counts = [str(count)]
+    if count < 10:
+        counts.append('零一二三四五六七八九'[count])
+    if count == 2:
+        counts.append('两')
+    per_source = r'(?:' + '|'.join(counts) + r')个来源各自(?:的)?'
+    if not re.search(r'(?:^|[。；;\n])\s*' + _REQUEST + r'(?:同时\s*)?(?:展示|绘制|提供)\s*'
+                     + per_source + r'图表(?:[，,。；;\n]|$)', original):
+        return {}
+    dates = r'\d{4}-\d{2}-\d{2}'
+    compare = re.match(_REQUEST + r'分别(?:比较|对比)\s*当前(?:' + '|'.join(counts) +
+                       rf')个来源\s*在\s*({dates})\s*(?:与|和)\s*({dates})\s*的', original)
+    return dict.fromkeys(sources, compare.groups()) if compare and compare[1] != compare[2] else {}
 
 
 def implicit_operand_clauses(root, known_names=()):
@@ -1928,8 +1971,6 @@ def _attributed_clause(clauses, request_text, quote, offset):
 
 def bind_proposed_analysis_obligations(loop, root, arguments):
     """Check the actual start action against its proposed original source spans."""
-    from .deliveries import validate_business_scope
-
     intake = root.get('request_upload_sources', {})
     datasets = arguments['datasets']
     proposals = arguments.get('obligations')
@@ -1961,6 +2002,8 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
         if len(candidates) == 1 and candidates[0] in intake:
             order_source = candidates[0]
             clauses_by_name[order_source] = [request_text.strip()]
+        else:
+            return {}, {}  # An ambiguous current order operand cannot become a sole-upload default.
     named = [name for name, upload in intake.items() if any(_verify_proposed_measurement(clause, upload['filename'], False)
              for clause in clauses_by_name[name])]
     original_operand = order_source or (named[0] if len(named) == 1 else None)
@@ -1985,7 +2028,6 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             raise ContractError('business_obligation_origin', '上传附注不能充当原问义务。', recoverability='correct_proposal')
         upload = intake.get(name, {})
         identity = upload.get('identity') or workspace._publication_data_identity(name)
-        quoted_action = quote.strip().rstrip('。！？!?；;')
         filename = upload.get('filename', name)
         sole_upload = bool(upload) and len(intake) == 1
         # A quote carried by a recognized clause binds that clause's duty even
@@ -2021,19 +2063,6 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             measure.update(original_text=measure_text, source_start=anchor_offset)
             if measure['quantity']:
                 _bind_measurement_columns(measure, workspace._native_input_schema(name) or {})
-        if 'scope' in proposal:
-            # A proposal's explicit scope selects its own share of the
-            # clause-derived duties; an unmatched scope stays unresolved.
-            scope = validate_business_scope(proposal['scope'], required=True, measurement=True)
-            scope.setdefault('metrics', [])
-            scope.setdefault('parameters', {})
-            selected = [measure for measure in measures if scope == request_measurement_scope(name, measure)]
-            if selected:
-                measures = selected
-            else:
-                for measure in measures:
-                    measure['unresolved_operand'] = quote
-                    measure.pop('parameters', None)
         sources[name] = identity
         bound = bindings.setdefault(name, {'filename':filename, 'measurements':[]})
         for measure in measures:

@@ -1439,7 +1439,7 @@ class AgentLoop:
         from data_agent.agent.execution_authorization import discoverable_tool_names
         return discoverable_tool_names(self)
 
-    def _project_tool_definitions(self, names):
+    def _project_tool_definitions(self, names, *, detail_names=()):
         """One Registry/phase view shared by detail discovery and actual SDK."""
         from data_agent.agent.publication.turns import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
@@ -1460,7 +1460,9 @@ class AgentLoop:
                 names = names - {'continue_analysis', 'withdraw_current_analysis'}
         tools = [registry.get(name).to_llm_schema() for name in registry.tool_names if name in names]
         from data_agent.agent.local_analysis_permission import project_analysis_tools
-        if root is not None and not pending_scope:
+        turn = self.context.turn_state
+        expanded = set(detail_names).union(turn.detailed_tools if turn is not None else ())
+        if root is not None and not pending_scope and 'ask_user_question' not in expanded:
             ask = next((t for t in tools if t['name'] == 'ask_user_question'), None)
             if ask is not None:
                 ask['parameters']['properties']['necessary_scope'] = {
@@ -3375,6 +3377,9 @@ class AgentLoop:
                             turn_state.discovered_tools = list(dict.fromkeys([
                                 *turn_state.discovered_tools, *(tool['name'] for tool in data.get('tools', [])),
                             ]))
+                            turn_state.detailed_tools = list(dict.fromkeys([
+                                *turn_state.detailed_tools, *(tool['name'] for tool in data.get('details', [])),
+                            ]))
             message = {"role": "tool", "tool_call_id": tc.id, "name": tc.name, "content": content}
             public_result = result.to_web()
             if denial_proof:
@@ -3388,6 +3393,14 @@ class AgentLoop:
                     "path": data.get('path', []),
                     "requirement_ids": binding.get("requirement_ids") or list(self.context.turn_requirement_ids),
                     "sources": binding.get("input_data_identities", {}), "tool_name": tc.name}
+                if (tc.name == 'start_analysis' and data.get('code') == 'business_source_missing'
+                        and data.get('phase') == 'execution' and data.get('path') == ['datasets']):
+                    from data_agent.agent.publication.requirements import missing_source_recovery
+                    absent = [name for name in args['datasets']
+                              if not self.context.workspace._publication_dataset_exists(name)]
+                    recovery = missing_source_recovery(request, absent)
+                    if recovery:
+                        message['tool_issue']['source_gap'] = dict(recovery, request_id=frame.request_id)
             elif receipt:
                 # Resolve only known proposal errors on the very same obligation
                 # and source identity. Original failed messages remain untouched.
@@ -3709,6 +3722,8 @@ class AgentLoop:
                     self._prompt_cache_dirty = True
                     from data_agent.agent.publication.turns import terminal_submission_record
                     self.messages.append({"role": "system", "context_kind": "terminal_feedback",
+                        "feedback_request_id": getattr(getattr(response, 'request_frame', None), 'request_id', None),
+                        "feedback_turn_id": self._publication_turn_id,
                         "terminal_submission": terminal_submission_record(response),
                         "content": json.dumps({
                         "error_type": exc.code, "code": exc.code, "phase": "terminal",
@@ -3926,13 +3941,12 @@ class AgentLoop:
                 "Dropped orphan tool messages from provider copy",
                 extra={"extra_data": {"dropped": dropped[:10], "session_id": self.session_id}},
             )
-        # A terminal-repair instruction belongs to its own request only. Once
-        # a later user message exists, it exits the active request input; the
-        # journal original stays readable for audits.
-        last_user = max((i for i, m in enumerate(provider_copy)
-                         if m.get('role') == 'user' and m.get('request_id')), default=-1)
-        provider_copy = [m for i, m in enumerate(provider_copy)
-                         if i >= last_user or m.get('context_kind') != 'terminal_feedback']
+        last = provider_copy[-1] if provider_copy else {}
+        active_feedback = (last if getattr(self, '_turn_finalization_recovery_used', False)
+            and last.get('feedback_request_id') == message_request_id(current)
+            and last.get('feedback_turn_id') == self._publication_turn_id else None)
+        provider_copy = [m for m in provider_copy
+                         if m.get('context_kind') != 'terminal_feedback' or m is active_feedback]
         violations = validate_tool_message_sequence(provider_copy)
         if violations:
             logger.warning(

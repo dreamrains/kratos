@@ -10,6 +10,8 @@ dependency negatives, and the matching positive read.
 import io
 import json
 
+import pytest
+
 from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, sealed_file
 from tests.test_n2_request_delivery import RemainingReview
 from tests.test_shared_contract_normal_chains import _app, _answer, _events
@@ -67,13 +69,17 @@ def _turn_receipts(state, root_id, *names):
             if r['request_requirement_id'] == root_id and r['tool_name'] in names]
 
 
-def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_path):
+@pytest.mark.parametrize('omission', [None, 'execution', 'answer'])
+def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_path, omission):
     app, manager = _app(_author([]), RemainingReview())
     sid = 'unified_m05_suffix_' + tmp_path.name
-    actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': SEALED_M05_OBLIGATIONS}),
-               ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})]
-    author = _author(actions, lambda row: row.get('target', {}).get('statistic') in {'rows', 'sum'},
-                     [{'purpose': 'interpretation', 'text': '记录数与合计来自本轮已核回执；amount 单位未知。'}])
+    obligations = SEALED_M05_OBLIGATIONS[:1] if omission == 'execution' else SEALED_M05_OBLIGATIONS
+    columns = [] if omission == 'execution' else ['amount']
+    actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': obligations}),
+               ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': columns})]
+    selected = {'rows'} if omission else {'rows', 'sum'}
+    author = _author(actions, lambda row: row.get('target', {}).get('statistic') in selected,
+                     [{'purpose': 'limitation', 'text': '本轮只覆盖当前快照；amount 单位未知。'}])
     review = RemainingReview()
     review.authorization_permissions = 'all'
     with app.test_client() as http:
@@ -87,12 +93,20 @@ def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_
         assert set(root['local_analysis_sources']) == {'M01-sales'}
         measurements = root['local_analysis_binding']['M01-sales']['measurements']
         assert {(m['quantity'], tuple(m['metrics'])) for m in measurements} == {('rows', ()), ('sum', ('amount',))}
-        assert len(_turn_receipts(state, root['id'], 'describe_dataset')) == 1
-        assert not _turn_receipts(state, root['id'], 'start_analysis') or True
+        receipt, = _turn_receipts(state, root['id'], 'describe_dataset')
+        assert receipt['arguments']['sum_columns'] == columns
+        assert _turn_receipts(state, root['id'], 'start_analysis')
         products = [c['value'] for c in answer['source_snapshot']['claims']
                     if c['id'] in published_refs(answer, 'claim')]
-        assert {12, 120} <= set(products)
-        assert all(r['status'] == 'answered' for r in answer['requirement_outcomes'])
+        outcome, = answer['requirement_outcomes']
+        assert len(review.wire) == 1
+        if omission:
+            assert set(products) == {12}
+            assert outcome['status'] == 'partial'
+            assert 'amount' in answer['body'] and '合计' in answer['body']
+        else:
+            assert set(products) == {12, 120}
+            assert outcome['status'] == 'answered'
 
 
 def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):

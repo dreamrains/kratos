@@ -4,23 +4,35 @@ from types import SimpleNamespace
 import pytest
 
 
-def test_each_scenario_has_twenty_physical_calls_without_borrowing_or_retry(tmp_path, monkeypatch):
+@pytest.mark.parametrize('caps', [{'M01': 20, 'M02': 20}, {'M01': 8, 'M02': 3}])
+def test_each_scenario_stops_at_its_frozen_physical_budget(tmp_path, monkeypatch, caps):
+    import json
     from data_agent.agent import context
     from scripts.testing.run_p08_real_matrix import ProviderLedger
+    from scripts.testing import run_p08_http_matrix as driver
     owner = SimpleNamespace(session_id='first')
     monkeypatch.setattr(context,'get_current_context',lambda:owner)
-    ledger = ProviderLedger(tmp_path/'provider-calls.jsonl',40,scenario_caps={'M01':20,'M02':20})
+    total = sum(caps.values())
+    ledger = ProviderLedger(tmp_path/'provider-calls.jsonl',total,scenario_caps=caps)
     physical = []
     call = ledger.wrap(lambda **kwargs: physical.append(1) or {'value':'original'})
     ledger.begin_scenario('M01')
-    for _ in range(20):call()
+    for _ in range(caps['M01']):call()
     with pytest.raises(RuntimeError,match='scenario physical call cap'):call()
-    assert len(physical)==ledger.count==20 and not ledger._pending and not ledger._provider_fault
+    assert len(physical)==ledger.count==caps['M01'] and not ledger._pending and not ledger._provider_fault
     owner.session_id='second'
     ledger.begin_scenario('M02')
-    for _ in range(20):call()
+    for _ in range(caps['M02']):call()
     with pytest.raises(RuntimeError,match='scenario physical call cap'):call()
-    assert len(physical)==ledger.count==40 and ledger._scenario_counts=={'M01':20,'M02':20}
+    assert len(physical)==ledger.count==total and ledger._scenario_counts==caps
+    wire = ledger.path.read_text('utf-8')
+    monkeypatch.setattr(driver.requests, 'get', lambda *_, **__: SimpleNamespace(
+        text=wire, raise_for_status=lambda: None))
+    assert driver._ledger_state('http://offline', total, tmp_path, scenario_caps=caps) == {
+        'started': total, 'dispatched': total, 'completed': total, 'failed': 0, 'denied': 0,
+        'scenario_cap_reached': ['M01', 'M02'], 'scenario_counts': caps}
+    denied = [row for line in wire.splitlines() if (row := json.loads(line))['event'] == 'scenario_cap_reached']
+    assert [row['physical_calls'] for row in denied] == list(caps.values())
     with pytest.raises(RuntimeError,match='next frozen scenario'):ledger.begin_scenario('M01')
 
 

@@ -76,6 +76,7 @@ class TurnExecutionState:
     tool_errors: list[dict[str, Any]] = field(default_factory=list)
     tool_receipt_ids: list[str] = field(default_factory=list)
     discovered_tools: list[str] = field(default_factory=list)
+    detailed_tools: list[str] = field(default_factory=list)
     _call_order: list = field(default_factory=list)
 
     def checkpoint(self) -> dict:
@@ -96,11 +97,15 @@ class TurnExecutionState:
             raise ValueError('invalid_execution_checkpoint')
         data=deepcopy(value['state'])
         expected={f.name for f in fields(cls)}-{'started_at'}
-        if not isinstance(data,dict) or set(data)-{'discovered_tools'}!=expected-{'discovered_tools'}:
+        optional = {'discovered_tools', 'detailed_tools'}
+        if not isinstance(data,dict) or set(data)-optional != expected-optional:
             raise ValueError('invalid_execution_checkpoint_state')
-        discovered = data.setdefault('discovered_tools', [])
-        if (not isinstance(discovered, list) or any(not isinstance(name, str) or not name for name in discovered)
-                or len(discovered) != len(set(discovered))):
+        for field_name in optional:
+            discovered = data.setdefault(field_name, [])
+            if (not isinstance(discovered, list) or any(not isinstance(name, str) or not name for name in discovered)
+                    or len(discovered) != len(set(discovered))):
+                raise ValueError('invalid_execution_checkpoint_discovery')
+        if not set(data['detailed_tools']) <= set(data['discovered_tools']):
             raise ValueError('invalid_execution_checkpoint_discovery')
         # The confirmation store binds these original bytes. Reject corrupted
         # types rather than silently resetting allowances or error history.

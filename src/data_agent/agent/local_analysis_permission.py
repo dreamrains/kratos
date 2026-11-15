@@ -204,8 +204,12 @@ def current_analysis_sources(loop, bound):
 
 def current_request_local_permission(loop, root, name, arguments, sources):
     """The same named local rule for collecting proposals and dispatching them."""
-    if not root.get('request_upload_sources') and name == 'tool_search':
-        return True
+    if name == 'tool_search':
+        from data_agent.tools.registry import registry
+
+        keyword = arguments.get('keyword') if isinstance(arguments, dict) else None
+        if not root.get('request_upload_sources') or isinstance(keyword, str) and keyword.strip() in registry.tool_names:
+            return True  # Exact Registry metadata cannot read data or consume C14.
     replaced = replacement_analysis_sources(loop, root) if name in {
         'ask_user_question', 'tool_search', 'compare_periods'} else {}
     return (bool(replaced) and (name == 'tool_search' or name == 'ask_user_question'

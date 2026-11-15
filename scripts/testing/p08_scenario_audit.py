@@ -19,6 +19,13 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    from scripts.testing.run_p08_real_matrix import scenario_ledger
+except ModuleNotFoundError as exc:
+    if exc.name != 'scripts':
+        raise
+    from run_p08_real_matrix import scenario_ledger
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -721,7 +728,8 @@ def audit_run_dir(run_dir: Path) -> dict:
     max_duration = 0.0
     pairs: dict[int, dict] = {}
     malformed_ledger=False
-    begun_scenarios=[]
+    entries = []
+    scenario_counts, capped_scenarios = {}, []
     if ledger_path.exists():
         for line in ledger_path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
@@ -731,17 +739,8 @@ def audit_run_dir(run_dir: Path) -> dict:
                 entry = json.loads(line)
             except ValueError:
                 malformed_ledger=True;continue
-            if entry.get("event") == "scenario_started":
-                caps=frozen.get("scenario_call_caps", {})
-                remaining=[name for name in frozen.get("execution_scope", []) if name not in begun_scenarios]
-                name=entry.get("scenario")
-                if (set(entry)!={"at","event","scenario","cap"} or not remaining
-                        or name!=remaining[0] or name not in caps
-                        or type(entry.get("cap")) is not int or entry["cap"]!=caps[name]
-                        or type(entry.get("at")) not in (int,float)):
-                    malformed_ledger=True
-                else:
-                    begun_scenarios.append(name)
+            entries.append(entry)
+            if entry.get('event') in {'scenario_started', 'scenario_cap_reached'}:
                 continue
             number=entry.get("call_number")
             if type(number) is not int or number<=0:
@@ -756,12 +755,17 @@ def audit_run_dir(run_dir: Path) -> dict:
                 dispatched += 1
             elif entry.get("event") == "failed":
                 failed += 1
+        try:
+            scenario_counts, capped_scenarios = scenario_ledger(entries, frozen.get('scenario_call_caps', {}))
+        except RuntimeError:
+            malformed_ledger = True
         for events in pairs.values():
             settled=[events[e] for e in ("completed","stream_exhausted") if e in events]
             if "started" in events:
                 end=settled[0] if len(settled)==1 else events.get("dispatched",events["started"])
                 max_duration=max(max_duration,end-events["started"])
-    ledger_ok = (not malformed_ledger and started>0 and started==dispatched and failed==0
+    ledger_ok = (not malformed_ledger and 0 < started <= frozen.get('call_cap', started)
+        and started==dispatched and failed==0
         and sorted(pairs)==list(range(1,started+1)) and all(
             "started" in e and "dispatched" in e and sum(k in e for k in ("completed","stream_exhausted"))==1
             and not set(e)&{"failed","stream_failed","stream_closed","gate_fault","denied"}
@@ -769,7 +773,7 @@ def audit_run_dir(run_dir: Path) -> dict:
             for e in pairs.values()))
     run_checks.append(_check(
         ledger_ok, o["id"],
-        f"started={started} dispatched={dispatched} failed={failed}",
+        f"started={started} dispatched={dispatched} failed={failed} scenario_counts={scenario_counts} capped={capped_scenarios}",
         o["blocking"], o["dim"], o["principle"],
     ))
 

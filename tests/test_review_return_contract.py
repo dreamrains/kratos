@@ -101,13 +101,73 @@ def test_legal_review_contract_reaches_a_formal_answer(engine):
     assert '12' in visible_text(answer['body'])
 
 
+@pytest.mark.parametrize('case, status', [('legal', 'reviewed'), ('renamed-slots', 'incomplete'),
+    ('top-level-17', 'unavailable'), ('top-level-22', 'unavailable'), ('missing-slot', 'incomplete'),
+    ('top-level-31', 'unavailable'), ('top-level-35', 'unavailable')])
+def test_review_contract_is_sent_and_enforced_at_the_sdk(engine, tmp_path, case, status):
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from tests.support.m05_transport import M05Transport
+    from tests.support.publication_runtime import is_publication_review, published_refs
+    from tests.test_shared_contract_normal_chains import _answer, _events
+    from tests.test_unified_source_admission import _upload, M05_PROMPT
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+
+    replay = M05Transport()
+    seen = []
+
+    def transport(**kwargs):
+        response = replay(**kwargs)
+        if is_publication_review(kwargs['messages'][0]['content']):
+            view = json.loads(kwargs['messages'][-1]['content'])
+            contract = view['response_contract']
+            assert contract['keys'] == ['command', 'decisions']
+            assert set(contract['decision_slots']) == view['parts'].keys()
+            assert all(part['return_contract'] for part in view['parts'].values())
+            assert 'uncovered_request_spans' not in contract['keys']
+            assert kwargs['response_format'] == {'type': 'json_object'}
+            if case != 'legal':
+                sealed = _six_sealed_documents()
+                if sealed:
+                    document = sealed[case]
+                elif case == 'missing-slot':
+                    document = json.loads(response.choices[0].message.content)
+                    document['decisions'].pop(contract['decision_slots'][-1])
+                else:
+                    document = RENAME_SLOTS if case == 'renamed-slots' else TOP_LEVEL_INPUT
+                response.choices[0].message.content = json.dumps(document, ensure_ascii=False)
+            seen.append(view)
+        return response
+
+    client = LLMClient(model_id='private/m05-audit-contract', max_tokens=4096, transport=transport,
+                       request_policy=ONE_SHOT)
+    app = create_app()
+    manager = app.config['agent_manager'] = AgentManager(client_factory=lambda **_: client,
+                                                        auxiliary_client_factory=client.for_purpose)
+    sid = 'audit_m05_' + case
+    with app.test_client() as http:
+        ticket = _upload(http, 'M01-sales')
+        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': M05_PROMPT, 'uploads': [ticket]}))
+        _, _, answer = _answer(http, manager, sid, events, audit_status=status)
+    assert len(seen) == 1
+    assert {claim['value'] for claim in answer['source_snapshot']['claims']
+            if claim['id'] in published_refs(answer, 'claim')} == {12, 120}
+    outcome, = answer['requirement_outcomes']
+    assert outcome['status'] == ('answered' if case == 'legal' else 'partial')
+    (tmp_path / 'audit-request.json').write_text(json.dumps(seen[0], ensure_ascii=False), encoding='utf-8')
+
+
 def test_repair_instruction_exits_later_requests_but_keeps_this_round(engine, monkeypatch):
     from data_agent.agent.loop import AgentLoop
     loop, _ = engine
     feedback = {'role': 'system', 'context_kind': 'terminal_feedback',
                 'content': json.dumps({'error_type': 'terminal_parts_repair',
                                        'repair': {'instruction': '只替换具名坏部件。'}}, ensure_ascii=False)}
-    same_round = dict(feedback, content=feedback['content'] + ' same-round')
+    loop._turn_finalization_recovery_used = True
+    loop._publication_turn_id = 'turn_current'
+    same_round = dict(feedback, content=feedback['content'] + ' same-round',
+                      feedback_request_id='msg_later_request', feedback_turn_id='turn_current')
     loop.messages.append(feedback)
     loop.messages.append({'role': 'user', 'request_id': 'msg_later_request',
                           'content': '下一个独立请求。'})
@@ -130,6 +190,8 @@ def test_repair_instruction_exits_later_requests_but_keeps_this_round(engine, mo
     # The journal original remains readable in the loop history.
     assert any(m.get('context_kind') == 'terminal_feedback' and 'same-round' not in m.get('content', '')
                for m in loop.messages)
+    loop.messages.append({'role': 'assistant', 'content': '已经修复。'})
+    assert '只替换具名坏部件。' not in json.dumps(loop._provider_messages(), ensure_ascii=False)
 
 
 def _chunk(text=None, arguments=None, index=0, finish=None, call_id=None, name=None):
@@ -161,32 +223,55 @@ def test_duplicate_key_stream_guard_boundaries():
     guard = _DuplicateKeyStreamGuard()
     guard.feed('{"a": {"products": [1]}, "b": {"products": [2]}}')
 
+    guard = _DuplicateKeyStreamGuard()
+    guard.feed(r'{"ab": 1, "a\nb": 2}')
+    guard = _DuplicateKeyStreamGuard()
+    prefix = r'{"a": 1, "\u00'
+    guard.feed(prefix)
+    with pytest.raises(ValueError, match='^a$'):
+        guard.feed(prefix + '61": 2}')
 
-def test_stream_aborts_early_on_repeated_products_key():
+
+@pytest.mark.parametrize('transport_closes', [True, False])
+def test_stream_aborts_early_on_repeated_products_key(tmp_path, monkeypatch, transport_closes):
     from data_agent.llm.client import LLMClient, DuplicateToolArgumentKey, StreamComplete
+    from data_agent.agent import context
+    from scripts.testing.run_p08_real_matrix import ProviderLedger
+    from scripts.testing.run_p08_http_matrix import _closed_stream_proofs
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(context, 'get_current_context', lambda: SimpleNamespace(session_id='local-replay'))
     pieces = ['{"answer": "a", "products": [1, 2]', ', "products": [3]']
     # Mirror the sealed runaway shape: after the duplicate completes, a full
     # 8,909-repeat stream would still be pending; the guard must stop first.
     pending = [', "products": [%d]' % i for i in range(3, 8909)]
 
+    received = []
+
     class FakeStream:
         def __iter__(self):
-            yield _chunk(arguments=pieces[0], call_id='call_1', name='submit_answer')
-            yield _chunk(arguments=pieces[1])
-            for piece in pending:
-                yield _chunk(arguments=piece)
-            yield _chunk(finish='stop')
+            for index, piece in enumerate([*pieces, *pending]):
+                received.append(piece)
+                chunk = _chunk(arguments=piece, call_id='call_1' if index == 0 else None,
+                               name='submit_answer' if index == 0 else None)
+                chunk.model_dump = lambda part=piece: {'choices': [{'delta': {'arguments': part}}]}
+                yield chunk
 
+        def close(self):
+            return transport_closes
+
+    ledger = ProviderLedger(tmp_path / 'provider-calls.jsonl', 1, allow_closed_stream_failures=True)
+    completion = ledger.wrap(lambda **_: FakeStream())
     client = LLMClient.__new__(LLMClient)
+    client.timeout = 3
     client._stream_lock = __import__('threading').Lock()
     client._cancelled = __import__('threading').Event()
     client._active_stream = None
     client._received_delta = False
     client._silent_truncation = lambda response: False
-    client._request = lambda kwargs: FakeStream()
+    client._request = lambda kwargs: completion(stream=True)
     client._admit_request = lambda kwargs: None
     client._observe_response = lambda response: response
-    client._iter_stream_with_deadline = lambda stream: stream
     client.request_policy = __import__('types').SimpleNamespace(max_attempts=1)
     seen = []
     with pytest.raises(DuplicateToolArgumentKey) as raised:
@@ -195,6 +280,15 @@ def test_stream_aborts_early_on_repeated_products_key():
     assert raised.value.key == 'products' and raised.value.tool_name == 'submit_answer'
     # No complete terminal was ever surfaced from the aborted stream.
     assert not any(isinstance(event, StreamComplete) for event in seen)
+    assert received == pieces
+    events = [json.loads(line) for line in ledger.path.read_text('utf-8').splitlines()]
+    assert [row['event'] for row in events] == ['started', 'dispatched', 'stream_failed']
+    closed = events[-1]
+    assert closed['error_origin'] == 'local_contract' and closed['reader_unwound']
+    assert closed['response_complete'] is False and closed['received_chunks'] == 2
+    assert closed['transport_closed'] is transport_closes
+    assert _closed_stream_proofs(events, tmp_path) == ({1: 'local-replay'} if transport_closes else {})
+    assert ledger._provider_fault is not transport_closes
 
 
 def test_first_question_tools_carry_on_demand_contracts(engine):

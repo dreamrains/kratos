@@ -13,6 +13,7 @@ MAX_AUDIT_BYTES = 64_000  # Response parser bound; request capacity is enforced 
 # display summary is not an additional validity condition on a legal verdict.
 MAX_REASON_CHARS = MAX_AUDIT_BYTES
 AUDIT_CHANNEL = 'submit_review'
+RETURN_FIELDS = frozenset({'command', 'decisions'})
 AGGREGATE_KINDS = frozenset({'request', 'style', 'constraint'})
 def source_gap_products(requirement):
     """Closed intent bounds missing-proof references, without creating needs."""
@@ -161,7 +162,7 @@ def admit_review(request, response, *, expected_frame=None):
     from .live_review import PROTOCOL
     if request.get('wire_protocol') != PROTOCOL:
         raise ContractError('audit_request_version', '正式审核仅接收当前段裁决请求。')
-    return _bind_review_return(request, response, expected_frame, {'command', 'decisions'})
+    return _bind_review_return(request, response, expected_frame, RETURN_FIELDS)
 
 
 def _bind_review_return(request, response, frame, envelope_fields):
@@ -202,7 +203,7 @@ def review_parts(request, auditor):
         if response.request_digest != digest(encode(request)):
             raise ContractError('audit_identity', '审核快照或草案身份不一致。')
         document = strict_loads(response.arguments, max_bytes=MAX_AUDIT_BYTES)
-        fields(document, {'command', 'decisions'})
+        fields(document, RETURN_FIELDS)
         if document['command'] != AUDIT_CHANNEL:
             raise ContractError('audit_identity', '返回的命令不是本次审核。')
         request, decisions = prepare_decisions(request, document)

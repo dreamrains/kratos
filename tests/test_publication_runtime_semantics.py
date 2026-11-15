@@ -751,7 +751,8 @@ def _promotion_cost_author(frozen, *, wrong_metric=False):
 
 
 @pytest.mark.parametrize('wrong_metric', [False, True])
-def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engine, tmp_path, wrong_metric):
+@pytest.mark.parametrize('exact_discovery', [False, True])
+def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engine, tmp_path, wrong_metric, exact_discovery):
     import io
     from pathlib import Path
     from scripts.testing.run_p08_http_matrix import _choice
@@ -768,6 +769,35 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
     inputs.mkdir()
     _write_fixtures(inputs)
     author, reviewer = _promotion_cost_author(frozen, wrong_metric=wrong_metric)
+    expanded_contracts = []
+    if exact_discovery:
+        from types import SimpleNamespace as NS
+        from data_agent.llm.client import LLMClient
+        from data_agent.llm.request_policy import ONE_SHOT
+        from tests.test_unknown_first_answer_review import _sdk_transport
+
+        delegate = _sdk_transport(author)
+        requested = False
+
+        def transport(**kwargs):
+            nonlocal requested
+            tools = {t['function']['name']: t['function']['parameters'] for t in kwargs.get('tools', ())}
+            if 'tool_search' in tools and 'ask_user_question' in tools:
+                scope = tools['ask_user_question']['properties']['necessary_scope']
+                if not requested:
+                    assert scope['type'] == 'string'
+                    requested = True
+                    call = NS(index=0, id='discover_confirmation', function=NS(name='tool_search',
+                        arguments=json.dumps({'keyword': 'ask_user_question'})))
+                    assert kwargs['stream']
+                    return iter([NS(choices=[NS(delta=NS(content=None, tool_calls=[call]), finish_reason='tool_calls')])])
+                if not expanded_contracts:
+                    assert 'anyOf' in scope
+                    expanded_contracts.append(scope)
+            return delegate(**kwargs)
+
+        author = LLMClient(model_id='private/confirmation-discovery', max_tokens=65536,
+                           transport=transport, request_policy=ONE_SHOT)
     app, manager = _app(author, reviewer)
     sid = 'm06_original_cost_choice'
     with app.test_client() as http:
@@ -776,9 +806,10 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
         first = _events(http.post('/api/chat', json={'session_id': sid, 'message': original,
                                                      'uploads': [upload.get_json()]}))
         card, = [data for name, data in first if name == 'suspended']
+        assert bool(expanded_contracts) is exact_discovery
         assert _choice(card, frozen) == frozen['response']
         loop = manager.get(sid)
-        assert not loop.context.analysis_state.tool_receipts
+        assert all(r['tool_name'] == 'tool_search' for r in loop.context.analysis_state.tool_receipts)
         resumed = _events(http.post('/api/chat/resume', json={'session_id': sid,
             'confirmation_id': card['confirmation_id'], 'expected_version': card['version'],
             'idempotency_key': 'm06_first_cost', 'user_response': frozen['response']}))

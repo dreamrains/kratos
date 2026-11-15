@@ -283,6 +283,14 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         loop, saved, answer = _answer(http, manager, sid, events,
                                       audit_status='unavailable' if audit_unavailable else 'reviewed')
     if scenario == 'M02':
+        audit_calls = [row for row in sdk if row['purpose'] == 'publication_review']
+        if audit_calls:
+            sdk_audit, = audit_calls
+            observed = loop._publication_review_metrics
+            reviewer.measurements.append({'request_bytes': len(json.dumps(sdk_audit['messages'],
+                ensure_ascii=False).encode('utf-8')), 'provider_usage': None, 'actual_provider_calls': 0,
+                'author_invocations': 1, 'response_bytes': observed.get('response_bytes'),
+                'local_author_elapsed_seconds': observed['sdk_wall_seconds']})
         authorization, = [row for row in sdk if row['purpose'] == 'execution_authorization']
         wire = json.loads(authorization['messages'][-1]['content'])
         assert wire['current_request']['text'] == prompt
@@ -290,7 +298,12 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         uploaded, = wire['current_uploads']['uploads']
         assert uploaded['upload_id'] == tickets[dataset]['upload_id']
         assert uploaded['sha256'].removeprefix('sha256:') == hashlib.sha256(sealed_file(dataset+'.csv')).hexdigest()
-        assert [item['name'] for item in wire['proposed_actions'].values()] == ['start_analysis', 'curve_fitting']
+        proposal, = wire['proposed_actions'].values()
+        assert proposal['name'] == 'curve_fitting'
+        assert all(proposal['action']['arguments'][key] == value for key, value in actions[1][1].items())
+        registration, = [row for row in loop.context.analysis_state.tool_receipts
+                         if row['tool_name'] == 'start_analysis']
+        assert registration['arguments'] == actions[0][1]
         fit, = [row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'curve_fitting']
         assert fit['arguments'] == actions[1][1]
         assert fit['data_identities'] == answer['source_snapshot']['data_identities']
@@ -780,6 +793,15 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
             (tmp_path/'retention-failure.txt').write_text(traceback.format_exc(),encoding='utf-8')
             raise
     monkeypatch.setattr(runtime,'_retain_unchanged_deliveries',observed_retention)
+    narrow = runtime._without_invalid_artifacts
+    def observed_narrowing(*args, **kwargs):
+        try:
+            return narrow(*args, **kwargs)
+        except Exception:
+            import traceback
+            (tmp_path/'narrowing-failure.txt').write_text(traceback.format_exc(), encoding='utf-8')
+            raise
+    monkeypatch.setattr(runtime, '_without_invalid_artifacts', observed_narrowing)
     changed=[]
     active = False
     collect = runtime.collect_products

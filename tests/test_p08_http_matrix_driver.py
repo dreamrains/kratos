@@ -252,7 +252,7 @@ def test_multiple_frozen_confirmations_keep_distinct_resume_identities(tmp_path,
     monkeypatch.setattr(driver,"_snapshot",lambda *args:{})
     monkeypatch.setattr(driver,"_check_turn_publication",lambda *args:None)
     monkeypatch.setattr(driver,"_json",lambda *args,**kw:{"messages":[],"run_state":{"status":"completed"}})
-    monkeypatch.setattr(driver,"_ledger_state",lambda *args:{"started":0})
+    monkeypatch.setattr(driver,"_ledger_state",lambda *args, **kwargs:{"started":0})
     monkeypatch.setattr(sys,"argv",["driver","--base-url","http://127.0.0.1:1","--run-dir",str(tmp_path)])
     driver.main()
     keys=[body["idempotency_key"] for route,body in bodies if route.endswith("resume")]
@@ -276,7 +276,7 @@ def test_accounting_stop_marks_remaining_cases_without_sending_them(tmp_path, mo
     monkeypatch.setattr(driver,"_snapshot",lambda *args:{})
     monkeypatch.setattr(driver,"_check_turn_publication",lambda *args:None)
     monkeypatch.setattr(driver,"_json",lambda *args:{"messages":[]})
-    def failed(*args): raise RuntimeError("Provider ledger failed")
+    def failed(*args, **kwargs): raise RuntimeError("Provider ledger failed")
     monkeypatch.setattr(driver,"_ledger_state",failed)
     monkeypatch.setattr(sys,"argv",["driver","--base-url","http://127.0.0.1:1","--run-dir",str(tmp_path)])
     with pytest.raises(RuntimeError,match="Provider ledger failed"): driver.main()
@@ -323,7 +323,7 @@ def test_owned_scenario_failure_continues_but_uncertain_batch_stops(tmp_path, mo
         return {"session":{"messages":[{"reply_id":sid+"reply","answer_id":"a"}]},"accepted_answers":{"a":{"body":sid+"body","requirement_outcomes":[{'requirement_id':'r','status':'failed' if failure=='host_failure' and sid=='s1' else 'answered'}],"source_snapshot":{"requirements":[{"id":"r","withdrawn":False,"gap":{"status":"failed"} if failure=="host_failure" and sid=="s1" else None}]}}}}
     monkeypatch.setattr(driver,"_snapshot",snap)
     monkeypatch.setattr(driver,"_json",lambda *args,**kw:{"messages":[]})
-    monkeypatch.setattr(driver,"_ledger_state",lambda *args:{"started":0,"completed":0})
+    monkeypatch.setattr(driver,"_ledger_state",lambda *args, **kwargs:{"started":0,"completed":0})
     monkeypatch.setattr(sys,"argv",["driver","--base-url","http://local","--run-dir",str(tmp_path)])
     local=failure in {"projection","tool","host_failure","confirmation"}
     if local:driver.main()
@@ -346,7 +346,7 @@ def test_visual_checkpoint_binds_readonly_receipt_and_keeps_same_closed_ledger(t
     receipt=tmp_path/"visual.json"
     receipt.write_text(json.dumps({'scenario':'M01','session_id':'s1','checkpoint':'scenario_end','status':'unassessed','reason':'readonly browser bridge unavailable'}))
     freeze={"call_cap":5,"operator_protocol":{"control_route":"combined_http_api_browser","visual_checkpoint":"closed_ledger_stdin_v2"}}
-    monkeypatch.setattr(driver,"_ledger_state",lambda *args:{"started":2,"completed":2})
+    monkeypatch.setattr(driver,"_ledger_state",lambda *args, **kwargs:{"started":2,"completed":2})
     monkeypatch.setattr("builtins.input",lambda:json.dumps({"scenario":"M01","session_id":"s1","checkpoint":"scenario_end","visual_status":"unassessed",
         "evidence_path":"visual.json","evidence_sha256":driver._sha(receipt)}))
     driver._visual_checkpoint("http://local",freeze,tmp_path/"http-matrix.jsonl","M01","s1")
@@ -436,7 +436,7 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
                 value["messages"].append(copy.deepcopy(next(m for m in value["messages"] if m.get("answer_id"))))
         return value
     monkeypatch.setattr(driver,"_json",projection)
-    monkeypatch.setattr(driver,"_ledger_state",lambda *args:{"started":0,"completed":0})
+    monkeypatch.setattr(driver,"_ledger_state",lambda *args, **kwargs:{"started":0,"completed":0})
     monkeypatch.setattr(sys,"argv",["driver","--base-url","http://local","--run-dir",str(run)])
     driver.main()
     rows=[json.loads(line) for line in (run/"http-matrix.jsonl").read_text("utf-8").splitlines()]

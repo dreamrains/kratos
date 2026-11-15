@@ -8,6 +8,8 @@ witnesses drive the same round structure through the normal HTTP entry.
 import io
 import json
 
+import pytest
+
 from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, sealed_file
 from tests.test_n2_request_delivery import RemainingReview
 from tests.test_shared_contract_normal_chains import _app, _answer, _events
@@ -40,7 +42,7 @@ def _last_request_id(loop):
 class _M03Author(ReceiptAuthor):
     """Sealed round structure: register and compare first, charts after."""
 
-    def __init__(self, sources, *, raw_scale=True):
+    def __init__(self, sources, *, raw_scale=True, render_charts=True):
         comparisons = [('compare_periods', {
             'name': n, 'date_col': 'date', 'metrics': ['amount'],
             'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in sources]
@@ -48,16 +50,13 @@ class _M03Author(ReceiptAuthor):
                          lambda row: row.get('target', {}).get('tool') in {'compare_periods', 'create_chart'}
                          and (row.get('kind') != 'claim' or row.get('target', {}).get('statistic') in {'sum', 'rows', 'difference'}),
                          [{'purpose': 'limitation', 'text': '各来源单位未声明；相邻两日比较不证明因果。'}])
-        # The sealed proposal omitted scale_mode; the two-point proof names
-        # the missing raw-scale requirement for a legal correction.
+        # The sealed proposal omitted scale_mode.
         chart = {'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'date',
                  'y_col': 'amount', 'title': sources[0] + ' 两日金额对比'}
         if raw_scale:
             chart['scale_mode'] = 'raw'
-            self.charts = [('create_chart', dict(chart, data=n, title=n + ' 两日金额对比'))
-                           for n in sources]
-        else:
-            self.charts = [('create_chart', chart)]
+        self.charts = [('create_chart', dict(chart, data=n, title=n + ' 两日金额对比'))
+                       for n in sources] if render_charts else []
         self.chart_round = False
 
     def chat(self, messages, system='', tools=None, **kwargs):
@@ -77,10 +76,12 @@ class _M03Author(ReceiptAuthor):
         return super().chat(messages, system=system, tools=tools, **kwargs)
 
 
-def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path):
+@pytest.mark.parametrize('chart_mode', ['explicit_raw', 'omitted_scale', 'missing'])
+def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, chart_mode):
     app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
     sid = 'm03_bounded_charts_' + tmp_path.name
-    author = _M03Author(M03_SOURCES)
+    author = _M03Author(M03_SOURCES, raw_scale=chart_mode == 'explicit_raw',
+                        render_charts=chart_mode != 'missing')
     review = RemainingReview()
     review.authorization_permissions = 'all'
     with app.test_client() as http:
@@ -107,10 +108,17 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path):
         # Each chart carries the host evidence binding to its producing receipt.
         charts = [r for r in state.tool_receipts if r['tool_name'] == 'create_chart'
                   and r['request_requirement_id'] == root['id']]
-        assert len(charts) == 6
         artifacts = [c for c in answer['source_snapshot']['artifacts']
                      if c['id'] in published_refs(answer, 'artifact')]
-        assert len(artifacts) == 6
+        outcome, = answer['requirement_outcomes']
+        if chart_mode == 'missing':
+            assert not charts and not artifacts
+            assert outcome['status'] == 'partial'
+            gaps = answer['source_snapshot']['requirements'][0]['pending_deliveries']
+            assert {d['datasets'][0] for d in gaps if d['kind'] == 'chart'} == set(M03_SOURCES)
+        else:
+            assert len(charts) == len(artifacts) == 6
+            assert outcome['status'] == 'answered'
 
 
 def test_m03_chart_license_rejects_wrong_metric_or_drifted_source(tmp_path):
@@ -147,7 +155,8 @@ def test_m03_chart_license_rejects_wrong_metric_or_drifted_source(tmp_path):
         assert charts == []
 
 
-def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path):
+@pytest.mark.parametrize('new_manager', [False, True])
+def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, new_manager):
     app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
     sid = 'm06_missing_next_' + tmp_path.name
     # The exact proposal shape C14 #0039 approved in the sealed batch.
@@ -179,3 +188,21 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path):
         assert body.count('下一步') == 1, body
         outcomes = [o['status'] for o in answer['requirement_outcomes'] if o['requirement_id'] == root['id']]
         assert outcomes and outcomes[0] != 'answered', outcomes
+    question = '团队复盘会上讨论容易跑题，请只给一个具体下一步动作。'
+    consultation = ReceiptAuthor([], lambda _: False, [{'purpose': 'knowledge',
+        'text': '会前发一份议程，请每位参与者带来一条观察。'}])
+    if new_manager:
+        app, manager = _app(consultation, review)
+    else:
+        loop.client = consultation
+    with app.test_client() as http:
+        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': question}))
+        fresh, _, reply = _answer(http, manager, sid, events)
+        current = _current_root(fresh.context.analysis_state, _last_request_id(fresh))
+        assert not _turn_data_actions(fresh, current)
+        assert '会前发一份议程' in reply['body'] and 'missing_orders' not in reply['body']
+        assert [o['status'] for o in reply['requirement_outcomes']] == ['answered']
+
+
+def _turn_data_actions(loop, root):
+    return [r for r in loop.context.analysis_state.tool_receipts if r['request_requirement_id'] == root['id']]

@@ -6462,7 +6462,9 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     assert len(auxiliary.front.requests)==1 and len(auxiliary.requests)==1
     authorization, = [r for r in sdk if r['purpose'] == 'execution_authorization']
     offered = json.loads(authorization['messages'][-1]['content'])['proposed_actions']
-    assert [p['name'] for p in offered.values()] == [action[0] for action in actions]
+    assert [p['name'] for p in offered.values()] == [action[0] for action in actions[1:]]
+    registration, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
+    assert registration['arguments'] == actions[0][1]
     sums={c['target']['metric']:c for c in answer['source_snapshot']['claims']
         if c.get('target',{}).get('dataset')=='reconciliation' and c['target'].get('statistic')=='sum'}
     assert sums['report_A_amount']['value']==120 and sums['report_B_amount']['value']==130

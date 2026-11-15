@@ -14,7 +14,7 @@ from data_agent.session.history import CanonicalHistorySnapshot, load_canonical_
 from .contracts import ContractError, HostSnapshot, PreparedDraft, accepted_render_rows, continuation_requirement_identity, encode, digest, SCHEMA, READABLE_SCHEMAS, strict_loads
 from .facts import load_receipt_result, resolve_artifact
 from .native import resolve_hypothesis_claims
-from .requirements import (bind_requirements, explicit_single_next_step, project_requirements,
+from .requirements import (bind_requirements, project_requirements,
                            presentation_applies, target_datasets)
 from .service import PublicationService
 
@@ -1123,6 +1123,11 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         qualified=qualified_deliveries)
     bindings = bind_requirements(scoped, claims, artifacts, effects=effects, source_answers=source_answers,
         product_gaps=gaps, catalogue_projection=(rows, delivery_projection), request_id=last_request)
+    failure = {}
+    if root:
+        failure = next((gap for message in reversed(expanded)
+                        if (gap := (issue := message.get('tool_issue', {})).get('source_gap'))
+                        and gap['request_id'] == last_request and root['id'] in issue['requirement_ids']), {})
     source_status = {}
     for req in scoped.answer_requirements:
         if req.get("lifecycle_status") != "active":
@@ -1131,28 +1136,9 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         changed = [name for name, identity in req.get("source_data_identities", {}).items()
                    if not loop.context.workspace._receipt_identity_matches(name, identity)]
         missing = [name for name in targets if not loop.context.workspace._publication_dataset_exists(name)]
-        # A registration the original itself wants one concrete next action
-        # for, refused on a workspace-confirmed never-existing object, keeps
-        # its named targets missing at delivery time. Only this turn's actual
-        # refused calls and the current inventory decide this; nothing else.
-        if not missing and explicit_single_next_step(req):
-            calls = {}
-            for message in loop.messages:
-                if message.get('role') != 'assistant':
-                    continue
-                for call in (message.get('tool_calls') or []):
-                    function = call.get('function', call)
-                    arguments = function.get('arguments')
-                    if isinstance(arguments, str):
-                        try:
-                            arguments = json.loads(arguments)
-                        except ValueError:
-                            arguments = None
-                    calls[call.get('id')] = arguments if isinstance(arguments, dict) else {}
-            missing = sorted({name for message in loop.messages
-                if message.get('role') == 'tool' and (message.get('tool_issue') or {}).get('code') == 'business_source_missing'
-                for name in calls.get(message.get('tool_call_id'), {}).get('datasets', [])
-                if isinstance(name, str) and not loop.context.workspace._publication_dataset_exists(name)})
+        if failure and not missing and req['id'] == root['id']:
+            missing = [name for name in failure.get('datasets', ())
+                       if not loop.context.workspace._publication_dataset_exists(name)]
         source_status[req['id']] = (targets, changed, missing)
         if (req.get("lifecycle_status") == "active"
                 and req["id"] in current and req["semantic_kind"] == "presentation" and req.get("presentation_role") != "constraint" and not req.get("source_answer_id") and not req.get('context_sources')):
@@ -1168,7 +1154,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                 + ', '.join(changed) + '；保留其他同版独立交付，变化来源须显式换版。'}
         elif missing:
             binding['gap'] = {'status':'evidence_insufficient', 'reason':'当前会话没有数据集：'
-                + ', '.join(missing) + '。下一步：请上传对应文件。'}
+                + ', '.join(missing) + '。'}
     if rewrite:
         owned = {cid for value in bindings.values() for key in ('claim_ids', 'context_claim_ids')
                  for cid in value.get(key, ())}
@@ -1266,7 +1252,10 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         if (req.get("gap") or {}).get("status")=="failed":req["gap_context"]={"code":"execution_failed","datasets":targets}
         elif original.get("source_binding",{}).get("status")=="pending":req["gap_context"]={"code":"source_replacement_pending","datasets":targets}
         elif changed:req["gap_context"]={"code":"source_version_changed","datasets":changed}
-        elif missing:req["gap_context"]={"code":"dataset_missing","datasets":missing}
+        elif missing:
+            req['gap_context'] = {'code': 'dataset_missing', 'datasets': missing}
+            if failure and req['id'] == root['id'] and missing == failure.get('datasets') and failure.get('next_step'):
+                req['gap_context']['next_step'] = failure['next_step']
         req["verified_limits"]=(deepcopy(lookups) if original.get('request_root')
                                 and original.get('source_message_ref') == last_request else [])
         business = original.get('business_requirement_id', original['id'])
@@ -1394,7 +1383,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         _review_context(root, offered, prior_requests, read_relevant, prior_messages, read_sources), prior_messages,
         (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources, source_catalog, read_paths,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
-        admissions, formal_product_owners(admissions), selected_products, native_checks,
+        admissions, formal_product_owners(admissions, recover=True), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
         None if archive_errors else expanded)
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
@@ -1490,11 +1479,11 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
                       for b in context['reusable_answers']}
     # Presentation choices are offered by the same immutable request frame.
     # They are not answer targets, requirements, or another product store.
-    admissions, default_products = read.admissions, read.default_owners
+    admissions = read.admissions
     from .presentation_scope import mechanical_settlements
     from .turns import answer_owner
     owner = answer_owner(host['requirements'], source['request_id'])
-    selected = {ref for (_, ref), owners in default_products.items() if owner['id'] in owners}
+    selected = {ref for (_, ref), owners in admissions.items() if 'default' in owners.get(owner['id'], ())}
     settled, pending = mechanical_settlements(owner, host['claims'], selected,
                                              artifacts=host['artifacts'], effects=host['effects'])
     if settled:
@@ -1525,7 +1514,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
                 metadata['target'] = public_claim_target(metadata['target'])
             context['product_slots']['product_'+str(len(context['product_slots']))] = {
                 'kind':kind, 'ref':ref,
-                'included_by_default': (kind, ref) in default_products,
+                'included_by_default': any('default' in roles for roles in admissions[kind, ref].values()),
                 **metadata}
             members = complete_groups.get(ref) if kind == 'claim' else None
             if members and set(members) <= eligible['claim']:
@@ -2120,13 +2109,21 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         answer.get('submission_trace', {}), retain_from=answer)
 
 
-def _without_invalid_artifacts(read, host, invalid):
+def _without_invalid_artifacts(read, host, invalid, root):
     """Withdraw only damaged artifacts from an issued, independently checked snapshot."""
+    from .deliveries import comparison_chart_gap
+    from .requirements import comparison_chart_duties
+
+    chart_duties = comparison_chart_duties(root) if root else {}
+    chart_sources = {a['id']: a['target']['dataset'] for a in host['artifacts']
+                     if a.get('target', {}).get('dataset') in chart_duties}
+    original_charts = invalid & chart_sources.keys()
+    root_id = root['id'] if root else None
     affected = {need for need, item in read.projection.items()
                 if invalid.intersection(item['artifact_ids'])}
     # Required and historical delivery need their own gap and source checks.
     if affected or any(
-            invalid.intersection(req['artifact_ids'])
+            invalid.intersection(req['artifact_ids']) - (original_charts if req['id'] == root_id else set())
             or invalid.intersection(req.get('prior_delivery', {}).get('products', {}).get('artifact', ()))
             or any(p['ref'] in invalid for p in req.get('inherited_answer', {}).get('products', ()))
             or any(p['ref'] in invalid for p in req.get('answer_baseline', {}).get('published_products', ()))
@@ -2134,7 +2131,13 @@ def _without_invalid_artifacts(read, host, invalid):
         return None
     host['artifacts'] = [a for a in host['artifacts'] if a['id'] not in invalid]
     for req in host['requirements']:
-        for key in ('product_artifact_ids', 'direct_product_refs', 'display_product_refs'):
+        lost = original_charts.intersection(req['artifact_ids'])
+        if lost:
+            req['pending_deliveries'].extend(comparison_chart_gap(req['id'], name, 'evidence_insufficient')
+                for name in sorted({chart_sources[ref] for ref in lost}))
+            if not req['gap']:
+                req['gap'] = {'status': 'evidence_insufficient', 'reason': '原比较图在提交前失去原件证明。'}
+        for key in ('artifact_ids', 'product_artifact_ids', 'direct_product_refs', 'display_product_refs'):
             if key in req:
                 req[key] = [ref for ref in req[key] if ref not in invalid]
     removed_receipts = _snapshot_receipt_ids(read.snapshot.as_dict()) - _snapshot_receipt_ids(host)
@@ -2400,7 +2403,9 @@ def _commit(loop,assistant_msg,final_text, *, refresh=None):
                     diagnostic={'stage': 'commit'})
             except (ValueError, OSError, KeyError, TypeError):
                 pass
-            narrowed = _without_invalid_artifacts(read, host, set(exc.invalid))
+            from .turns import current_request_root
+            root = current_request_root(loop.context.analysis_state, current.messages)
+            narrowed = _without_invalid_artifacts(read, host, set(exc.invalid), root)
         except (ValueError, OSError, KeyError, TypeError):
             narrowed = None
         if narrowed is not read:

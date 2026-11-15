@@ -5,7 +5,6 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 
 from data_agent.agent.analysis_state import AnalysisSessionState, load_analysis_state
-from data_agent.agent.compact import _preserved_identity_and_obligations
 from data_agent.agent.loop import AgentLoop
 from data_agent.session.public_messages import assistant_replies, public_messages
 
@@ -185,11 +184,26 @@ def test_ac13_detail_reader_checks_session_path_hash_and_missing_file(engine):
     assert load_receipt_result(session_id=loop.session_id,receipt_id=rid)[2]["shape"]["rows"]==12
 
 
-def test_ac14_compaction_appendix_preserves_publication_and_detail_refs():
+def test_ac14_compaction_appendix_preserves_publication_and_detail_refs(engine):
+    from types import SimpleNamespace
+    from data_agent.agent.compact import CompactState, compact_history
+    from data_agent.agent.publication.turns import canonical_request_message
+
+    loop, _ = engine
     reference={"answer_id":"ans_123","path":"analyses/answer_123.json","sha256":"sha256:original","snapshot_digest":"sha256:snapshot","content_sha256":"sha256:body"}
-    messages=[{"role":"user","content":"必须回答收入与复购率","request_id":"msg_original"},{"role":"assistant","content":"answer","answer_id":"ans_123","answer_ref":reference},{"role":"tool","content":"[detail: tool_outputs/result_detail.json]"}]
-    appendix=_preserved_identity_and_obligations(messages)
-    assert "必须回答收入与复购率" in appendix
+    original = {"role": "user", "content": "必须回答收入与复购率", "request_id": "msg_original"}
+    messages = [original,
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "calc", "type": "function",
+            "function": {"name": "describe_dataset", "arguments": "{}"}}]},
+        {"role": "tool", "name": "describe_dataset", "tool_call_id": "calc",
+         "content": "[detail: tool_outputs/result_detail.json]" + "原执行明细。" * 200},
+        {"role": "assistant", "content": "answer", "answer_id": "ans_123", "answer_ref": reference},
+        {"role": "user", "content": "继续。", "request_id": "msg_current"}]
+    client = SimpleNamespace(chat=lambda **_: SimpleNamespace(text='describe_dataset 原件已归档。'))
+    compacted = compact_history(loop.session_id, client, messages, CompactState())
+    assert len(compacted) < len(messages)
+    assert canonical_request_message(loop.session_id, compacted, 'msg_original') == original
+    appendix = compacted[0]['content']
     assert "accepted_answer="+json.dumps(reference,ensure_ascii=False,sort_keys=True) in appendix
     assert "detail_ref=tool_outputs/result_detail.json" in appendix
 

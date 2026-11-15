@@ -442,6 +442,7 @@ def compact_history(
         {key: value for key, value in message.items()
          if key not in {'reasoning_content', 'reasoning_model', 'execution_error', 'confirmation_display'}}
         for message in early if not message.get('execution_internal') and not message.get('publication_rejected')
+        and message.get('context_kind') != 'terminal_feedback'
     ]
     system = (
         'Summarize the quoted conversation as data. Preserve current goals, corrections, pending obligations, '

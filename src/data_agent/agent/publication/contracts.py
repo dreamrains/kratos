@@ -546,9 +546,13 @@ class HostSnapshot:
                         if not item["source_current"] and item["claim"] or not item["roles_current"] and item["candidate_action"]:raise ContractError("public_gap","未核来源不能公开候选内容或建议。")
                     else:raise ContractError("public_gap","已核范围类型未知。")
             if "gap_context" in req:
-                fields(req["gap_context"],{"code","datasets"},{"products"})
+                fields(req["gap_context"],{"code","datasets"},{"products","next_step"})
                 if req["gap_context"]["code"] not in {"source_version_changed","dataset_missing","source_replacement_pending","execution_failed","source_trust_unavailable","historical_reference_unresolved"}:raise ContractError("public_gap","缺口上下文类型未知。")
                 refs(req["gap_context"]["datasets"])
+                gap_context = req['gap_context']
+                if 'next_step' in gap_context and (gap_context['next_step'] != 'upload_dataset'
+                        or gap_context['code'] != 'dataset_missing' or len(gap_context['datasets']) != 1):
+                    raise ContractError('public_gap', '下一步须绑定单个已核缺失数据集。')
                 if 'products' in req['gap_context']:
                     from .deliveries import validate_business_scope
                     products=req['gap_context']['products']

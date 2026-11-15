@@ -1040,7 +1040,7 @@ def tool_search(keyword: str) -> str:
     # An exact stable identity is a detail request, not another keyword game.
     if keyword.strip() in visible:
         name = keyword.strip()
-        definitions = (loop._project_tool_definitions({name}) if loop is not None
+        definitions = (loop._project_tool_definitions({name}, detail_names={name}) if loop is not None
                        else [registry.get(name).to_llm_schema()])
         result['details'] = definitions
         result['boundary'] = '当前阶段可提议合同；实际来源、参数、许可和预算仍须执行前核验。'

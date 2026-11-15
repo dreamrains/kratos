@@ -49,15 +49,17 @@ def test_provider_ledger_distinguishes_stream_return_from_exhaustion(tmp_path):
     launcher = _launcher_module()
     ledger = launcher.ProviderLedger(tmp_path / "provider-calls.jsonl", 2)
     called = []
+    chunks = [{'choices': [{'delta': {'content': 'delta'}, 'finish_reason': None}]},
+              {'choices': [{'delta': {}, 'finish_reason': 'stop'}]}]
 
     def completion(**kwargs):
         called.append(kwargs["model"])
-        return iter(["delta", "terminal"])
+        return iter(chunks)
 
     stream = ledger.wrap(completion)(model="frozen-model", stream=True)
     events = [json.loads(line)["event"] for line in ledger.path.read_text().splitlines()]
     assert events == ["started", "dispatched"]
-    assert list(stream) == ["delta", "terminal"]
+    assert list(stream) == chunks
     stream.close()
     started, dispatched, exhausted = [json.loads(line) for line in ledger.path.read_text().splitlines()]
     assert [row["event"] for row in (started, dispatched, exhausted)] == [

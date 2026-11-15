@@ -15,6 +15,7 @@ from fractions import Fraction
 from hashlib import sha256
 from contextlib import redirect_stdout
 import multiprocessing
+from time import monotonic
 
 import numpy as np
 import pandas as pd
@@ -160,16 +161,22 @@ def _sandbox_worker(connection, code, timeout, datasets):
         connection.close()
 
 
-def _execute_isolated(code, timeout, datasets):
+def _execute_isolated(code, timeout, datasets, stop_requested=None):
     context = multiprocessing.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(target=_sandbox_worker, args=(sender, code, timeout, datasets), daemon=True)
     try:
         process.start()
         sender.close()
-        if not receiver.poll(timeout):
-            raise TimeoutError(f"sandbox exceeded {timeout}s")
-        return receiver.recv()
+        deadline = monotonic() + timeout
+        while True:
+            if stop_requested is not None and stop_requested():
+                raise ContractError('cancelled', '本轮已停止。')
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"sandbox exceeded {timeout}s")
+            if receiver.poll(remaining if stop_requested is None else min(0.1, remaining)):
+                return receiver.recv()
     finally:
         if process.pid is not None:
             if process.is_alive():
@@ -318,7 +325,17 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
                 # Preserve the scoped denial code, without sending its frame
                 # to the child or blocking an unrelated permitted read.
                 datasets[name] = PermissionError(str(exc))
-        stdout, result, result_data, result_data_status, dataset_reads = _execute_isolated(code, timeout, datasets)
+        from data_agent.agent.publication.turns import current_turn_owner
+
+        execution = (code, timeout, datasets)
+        try:
+            loop, _ = current_turn_owner()
+        except ContractError as exc:
+            if exc.code != 'request_frame':
+                raise
+        else:
+            execution += (loop._interrupt_event.is_set,)
+        stdout, result, result_data, result_data_status, dataset_reads = _execute_isolated(*execution)
         # Correctable output errors require the same post-execution source
         # freshness fence as a successful return, before any repair decision.
         if any(name in identities and workspace.get_data_identity(name) != identities[name]
@@ -357,6 +374,8 @@ def run_python(code: str, inputs: list[str], outputs: list[dict], timeout: int =
             "timeout_seconds": timeout,
             "local_execution_stopped": True,
         }, ensure_ascii=False)
+    except ContractError as exc:
+        return json.dumps(dict(exc.as_tool_error(), local_execution_stopped=True), ensure_ascii=False)
     except Exception as e:
         return json.dumps({"error": f"执行失败: {e}"}, ensure_ascii=False)
 
