@@ -55,6 +55,78 @@ class AuxiliaryRequestError(RuntimeError):
     """A managed auxiliary request failed; stop its owning user turn."""
 
 
+class DuplicateToolArgumentKey(ValueError):
+    """A structured-argument stream repeated a key inside one JSON object.
+
+    Raised at the incremental delta boundary where the duplicate completes,
+    so a runaway repetition terminates early with the received originals
+    preserved in the owning stream state.
+    """
+
+    def __init__(self, name, key):
+        super().__init__(f"重复键 {key} 出现在同一 JSON 对象的参数流中。")
+        self.tool_name = name
+        self.key = key
+
+
+class _DuplicateKeyStreamGuard:
+    """Incremental duplicate-key detection for one accumulating JSON object.
+
+    Only key-position strings of object frames are tracked: a same-name text
+    inside a string value never matches, and different objects may legally
+    reuse one key name. Tokens crossing delta boundaries are buffered.
+    """
+
+    __slots__ = ("_pos", "_stack", "_string", "_escape", "_token", "_key_position")
+
+    def __init__(self):
+        self._pos = 0
+        self._stack = []  # dict frames: {'keys': set, 'expect_value': bool}; arrays: 'array'
+        self._string = False
+        self._escape = False
+        self._token = []
+        self._key_position = False
+
+    def feed(self, buffer):
+        i, n = self._pos, len(buffer)
+        while i < n:
+            ch = buffer[i]
+            if self._string:
+                if self._escape:
+                    self._escape = False
+                elif ch == "\\":
+                    self._escape = True
+                elif ch == '"':
+                    self._string = False
+                    if self._key_position:
+                        key = "".join(self._token)
+                        self._token, self._key_position = [], False
+                        frame = self._stack[-1]
+                        if key in frame["keys"]:
+                            raise ValueError(key)
+                        frame["keys"].add(key)
+                elif self._key_position:
+                    self._token.append(ch)
+            elif ch == '"':
+                self._string = True
+                frame = self._stack[-1] if self._stack else None
+                self._key_position = isinstance(frame, dict) and not frame["expect_value"]
+            elif ch == "{":
+                self._stack.append({"keys": set(), "expect_value": False})
+            elif ch == "[":
+                self._stack.append("array")
+            elif ch in "}]":
+                if self._stack:
+                    self._stack.pop()
+                self._key_position = False
+            elif ch == ":" and self._stack and isinstance(self._stack[-1], dict):
+                self._stack[-1]["expect_value"] = True
+            elif ch == "," and self._stack and isinstance(self._stack[-1], dict):
+                self._stack[-1]["expect_value"] = False
+            i += 1
+        self._pos = n
+
+
 class ToolCall:
     __slots__ = ("id", "name", "arguments", "raw_arguments")
 
@@ -467,6 +539,7 @@ class LLMClient:
         finish_reason = None
         counters = _usage_fields(None)
         tc_accum = {}
+        guards = {}
         self._received_delta = False
         self._admit_request(kwargs)
         stream = self._request(kwargs)
@@ -507,6 +580,15 @@ class LLMClient:
                                 entry["name"] = item.function.name
                             if item.function.arguments:
                                 entry["arguments"] += item.function.arguments
+                                # Reject a repeated key inside one JSON object
+                                # at the delta boundary where it completes; the
+                                # strict terminal contract already forbids it,
+                                # so the stream stops before a runaway repeats.
+                                guard = guards.setdefault(index, _DuplicateKeyStreamGuard())
+                                try:
+                                    guard.feed(entry["arguments"])
+                                except ValueError as exc:
+                                    raise DuplicateToolArgumentKey(entry["name"] or "", str(exc)) from None
         finally:
             try:
                 close_stream(stream)

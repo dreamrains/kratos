@@ -1443,8 +1443,30 @@ class AgentLoop:
         """One Registry/phase view shared by detail discovery and actual SDK."""
         from data_agent.agent.publication.turns import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
+        # A fresh request with no registered business and no measurement
+        # awaiting scope confirmation carries neither the continuation
+        # contract nor the full necessary-scope card: both expand on demand
+        # from the same Registry source when their context actually exists.
+        if root is not None:
+            from data_agent.agent.publication.requirements import _restricted
+            binding = root.get('local_analysis_binding', {})
+            pending_scope = any(_restricted(m) or 'unresolved_operand' in m
+                                for measures in binding.values()
+                                for m in measures.get('measurements', ()))
+            has_business = any(r.get('business_requirement_id')
+                               for r in self.context.analysis_state.answer_requirements
+                               if r.get('lifecycle_status') == 'active')
+            if not has_business:
+                names = names - {'continue_analysis', 'withdraw_current_analysis'}
         tools = [registry.get(name).to_llm_schema() for name in registry.tool_names if name in names]
         from data_agent.agent.local_analysis_permission import project_analysis_tools
+        if root is not None and not pending_scope:
+            ask = next((t for t in tools if t['name'] == 'ask_user_question'), None)
+            if ask is not None:
+                ask['parameters']['properties']['necessary_scope'] = {
+                    'type': 'string',
+                    'description': ('本请求当前没有待确认的必要范围。确需范围确认提议时，宿主会在存在待确认测量时'
+                                    '提供完整合同；本字段此刻不接受范围提议。')}
         if root and root.get('request_upload_sources'):
             project_analysis_tools(self, tools, {name: upload['identity']
                 for name, upload in root['request_upload_sources'].items()})
@@ -3904,6 +3926,13 @@ class AgentLoop:
                 "Dropped orphan tool messages from provider copy",
                 extra={"extra_data": {"dropped": dropped[:10], "session_id": self.session_id}},
             )
+        # A terminal-repair instruction belongs to its own request only. Once
+        # a later user message exists, it exits the active request input; the
+        # journal original stays readable for audits.
+        last_user = max((i for i, m in enumerate(provider_copy)
+                         if m.get('role') == 'user' and m.get('request_id')), default=-1)
+        provider_copy = [m for i, m in enumerate(provider_copy)
+                         if i >= last_user or m.get('context_kind') != 'terminal_feedback']
         violations = validate_tool_message_sequence(provider_copy)
         if violations:
             logger.warning(
