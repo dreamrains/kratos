@@ -1870,6 +1870,20 @@ _IMPLICIT_ACTION = re.compile(
 _IMPLICIT_SOURCE_MENTION = re.compile(r'来源|数据集|数据表|附件|文件')
 
 
+_SINGLE_NEXT_STEP = re.compile(r'一个(?:具体)?下[一]?步|只给[^。；;\n]*下一步|下一步动作')
+_CHART_REQUESTED = re.compile(r'图表|绘制|绘图|画图|chart|plot', re.IGNORECASE)
+
+
+def explicit_single_next_step(root):
+    """The original explicitly demands exactly one concrete next action."""
+    return bool(root is not None and _SINGLE_NEXT_STEP.search(root.get('original_text', '')))
+
+
+def original_chart_requested(root):
+    """The original explicitly asks the session to show charts."""
+    return bool(root is not None and _CHART_REQUESTED.search(root.get('original_text', '')))
+
+
 def implicit_operand_clauses(root, known_names=()):
     """Positive action clauses of a sole-upload request that never names it.
 

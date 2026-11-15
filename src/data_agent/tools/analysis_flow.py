@@ -179,6 +179,17 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None) -
         raise ContractError('business_already_bound','本原请求已登记业务关系，不能再次新建。')
     identities={n:loop.context.workspace._publication_data_identity(n) for n in datasets}
     if not identities or any(not v for v in identities.values()):
+        # When the original itself demands one concrete next action and every
+        # unresolvable name never existed in this workspace, the model stays
+        # correctable instead of stopped; the gap renderer derives the single
+        # next step from this actual refusal at delivery time.
+        from data_agent.agent.publication.requirements import explicit_single_next_step
+        absent = sorted({n for n, v in identities.items() if not v})
+        if (explicit_single_next_step(root) and absent
+                and all(not loop.context.workspace._publication_dataset_exists(n) for n in absent)):
+            raise ContractError('business_source_missing',
+                '新业务须绑定明确、真实加载的当前来源。命名对象不存在：'
+                + ', '.join(absent) + '。', recoverability='correct_proposal')
         raise ContractError('business_source_missing','新业务须绑定明确、真实加载的当前来源。')
     def mutate(current):
         current['business_scope']={'datasets':sorted(identities)}

@@ -1,0 +1,181 @@
+"""Bounded local chart license and the M06 host-rendered single next step.
+
+The 8fb5051 originals pinned the two delivery gaps: M03's charts surfaced
+after the comparisons consumed the original single C14, and M06's confirmed
+missing object stopped the turn without any user-visible step. These
+witnesses drive the same round structure through the normal HTTP entry.
+"""
+import io
+import json
+
+from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, sealed_file
+from tests.test_n2_request_delivery import RemainingReview
+from tests.test_shared_contract_normal_chains import _app, _answer, _events
+from tests.support.publication_runtime import published_refs
+
+MATRIX_DATA = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']
+M03_PROMPT = MATRIX_DATA['M03']['prompts'][0]
+M06_PROMPT = MATRIX_DATA['M06']['prompts'][0]
+M03_SOURCES = ['M03-source-1', 'M03-source-2', 'M03-source-3', 'M03-source-4', 'M03-source-5', 'M03-source-6']
+
+
+def _upload(http, name):
+    raw = sealed_file(name + '.csv')
+    response = http.post('/api/upload', data={'file': (io.BytesIO(raw), name + '.csv')},
+                         content_type='multipart/form-data')
+    assert response.status_code == 200
+    return response.get_json()
+
+
+def _current_root(state, request_id):
+    return next(r for r in state.answer_requirements if r.get('request_root')
+                and r.get('source_message_ref') == request_id)
+
+
+def _last_request_id(loop):
+    return next(m['request_id'] for m in reversed(loop.messages)
+                if m.get('role') == 'user' and m.get('request_id'))
+
+
+class _M03Author(ReceiptAuthor):
+    """Sealed round structure: register and compare first, charts after."""
+
+    def __init__(self, sources, *, raw_scale=True):
+        comparisons = [('compare_periods', {
+            'name': n, 'date_col': 'date', 'metrics': ['amount'],
+            'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in sources]
+        super().__init__([('start_analysis', {'datasets': sources})] + comparisons,
+                         lambda row: row.get('target', {}).get('tool') in {'compare_periods', 'create_chart'}
+                         and (row.get('kind') != 'claim' or row.get('target', {}).get('statistic') in {'sum', 'rows', 'difference'}),
+                         [{'purpose': 'limitation', 'text': '各来源单位未声明；相邻两日比较不证明因果。'}])
+        # The sealed proposal omitted scale_mode; the two-point proof names
+        # the missing raw-scale requirement for a legal correction.
+        chart = {'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'date',
+                 'y_col': 'amount', 'title': sources[0] + ' 两日金额对比'}
+        if raw_scale:
+            chart['scale_mode'] = 'raw'
+            self.charts = [('create_chart', dict(chart, data=n, title=n + ' 两日金额对比'))
+                           for n in sources]
+        else:
+            self.charts = [('create_chart', chart)]
+        self.chart_round = False
+
+    def chat(self, messages, system='', tools=None, **kwargs):
+        from data_agent.llm.client import Response, ToolCall
+        offered = {(tool.get('function', tool))['name'] for tool in tools} if tools else set()
+        # Discovery first, as in the sealed run; charts only after the
+        # executed comparisons.
+        if ('</accepted_answer_contract>\n' in system and self.charts and not self.actions
+                and not self.chart_round):
+            if 'create_chart' not in offered:
+                return Response(tool_calls=[ToolCall('find_charts', 'tool_search',
+                                                     {'keyword': 'create_chart 图表'})])
+            self.chart_round = True
+            batch, self.charts = self.charts, []
+            return Response(tool_calls=[ToolCall(f'chart_{i}', name, args)
+                                        for i, (name, args) in enumerate(batch)])
+        return super().chat(messages, system=system, tools=tools, **kwargs)
+
+
+def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path):
+    app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
+    sid = 'm03_bounded_charts_' + tmp_path.name
+    author = _M03Author(M03_SOURCES)
+    review = RemainingReview()
+    review.authorization_permissions = 'all'
+    with app.test_client() as http:
+        tickets = {name: _upload(http, name) for name in M03_SOURCES}
+        author.tickets = dict(tickets)
+        loop = manager.get(sid)
+        if loop is None:
+            manager._client_factory = lambda **_: author
+            manager._auxiliary_client_factory = lambda: review
+        else:
+            loop.client, loop.auxiliary_llm_client = author, review
+        events = _events(http.post('/api/chat', json={
+            'session_id': sid, 'message': M03_PROMPT, 'uploads': list(tickets.values())}))
+        assert not author.errors, author.errors
+        _, _, answer = _answer(http, manager, sid, events)
+        state = manager.get(sid).context.analysis_state
+        root = _current_root(state, _last_request_id(manager.get(sid)))
+        # The six verified comparisons stay bound and delivered.
+        compares = [r for r in state.tool_receipts if r['tool_name'] == 'compare_periods'
+                    and r['request_requirement_id'] == root['id']]
+        assert len(compares) == 6
+        # Exactly one authorization SDK round: the charts never reopen C14.
+        assert len(review.authorization_requests) == 1, review.authorization_requests
+        # Each chart carries the host evidence binding to its producing receipt.
+        charts = [r for r in state.tool_receipts if r['tool_name'] == 'create_chart'
+                  and r['request_requirement_id'] == root['id']]
+        assert len(charts) == 6
+        artifacts = [c for c in answer['source_snapshot']['artifacts']
+                     if c['id'] in published_refs(answer, 'artifact')]
+        assert len(artifacts) == 6
+
+
+def test_m03_chart_license_rejects_wrong_metric_or_drifted_source(tmp_path):
+    app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
+    sid = 'm03_chart_negative_' + tmp_path.name
+
+    class _WrongMetric(_M03Author):
+        def __init__(self, sources):
+            super().__init__(sources)
+            self.charts = [('create_chart', {
+                'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'date',
+                'y_col': 'unknown_metric', 'scale_mode': 'raw', 'title': 'wrong metric'})]
+
+    author = _WrongMetric(M03_SOURCES)
+    review = RemainingReview()
+    review.authorization_permissions = 'all'
+    with app.test_client() as http:
+        tickets = {name: _upload(http, name) for name in M03_SOURCES}
+        author.tickets = dict(tickets)
+        manager._client_factory = lambda **_: author
+        manager._auxiliary_client_factory = lambda: review
+        events = _events(http.post('/api/chat', json={
+            'session_id': sid, 'message': M03_PROMPT, 'uploads': list(tickets.values())}))
+        assert not author.errors, author.errors
+        loop = manager.get(sid)
+        state = loop.context.analysis_state
+        root = _current_root(state, _last_request_id(loop))
+        compares = [r for r in state.tool_receipts if r['tool_name'] == 'compare_periods'
+                    and r['request_requirement_id'] == root['id']]
+        assert len(compares) == 6
+        # The named-gap delivery keeps the verified comparisons and no chart.
+        charts = [r for r in state.tool_receipts if r['tool_name'] == 'create_chart'
+                  and r['request_requirement_id'] == root['id']]
+        assert charts == []
+
+
+def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path):
+    app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
+    sid = 'm06_missing_next_' + tmp_path.name
+    # The exact proposal shape C14 #0039 approved in the sealed batch.
+    obligations = [{'dataset': 'missing_orders',
+                    'source_text': '请分析名为 missing_orders 的数据集',
+                    'scope': {'datasets': ['missing_orders'], 'quantity': 'rows'}}]
+    actions = [('start_analysis', {'datasets': ['missing_orders'], 'obligations': obligations}),
+               ('describe_dataset', {'name': 'missing_orders', 'record_count': True,
+                                     'sum_columns': []})]
+    author = ReceiptAuthor(actions, lambda row: False,
+                           [{'purpose': 'knowledge', 'text': '尚未取得该数据集；原分析未完成。'}])
+    review = RemainingReview()
+    review.authorization_permissions = 'all'
+    with app.test_client() as http:
+        manager._client_factory = lambda **_: author
+        manager._auxiliary_client_factory = lambda: review
+        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': M06_PROMPT}))
+        assert not author.errors, author.errors
+        _, _, answer = _answer(http, manager, sid, events)
+        loop = manager.get(sid)
+        state = loop.context.analysis_state
+        root = _current_root(state, _last_request_id(loop))
+        # Zero data-computation receipts; nothing was fabricated.
+        compute = [r for r in state.tool_receipts if r['request_requirement_id'] == root['id']
+                   and r['tool_name'] not in {'start_analysis'}]
+        assert compute == []
+        body = answer['body']
+        assert 'missing' in body and '上传' in body
+        assert body.count('下一步') == 1, body
+        outcomes = [o['status'] for o in answer['requirement_outcomes'] if o['requirement_id'] == root['id']]
+        assert outcomes and outcomes[0] != 'answered', outcomes

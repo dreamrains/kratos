@@ -1298,6 +1298,44 @@ def _create_execution_authorization_owner():
         return inputs
 
 
+    def _bounded_chart_license(loop, root, tool, arguments, record):
+        """One host-verified evidence chart per this request's approved
+        comparison; the original request keeps its single C14."""
+        if (tool is None or tool.name != 'create_chart' or not isinstance(arguments, dict)
+                or arguments.get('purpose') != 'evidence' or arguments.get('evidence_ids')
+                or arguments.get('result_ref') or arguments.get('data_json')
+                or arguments.get('aggregation') or arguments.get('scale_mode') != 'raw'
+                or arguments.get('chart_type') not in {'bar', 'line'}):
+            return False
+        from .publication.requirements import original_chart_requested
+        if not original_chart_requested(root):
+            return False
+        dataset = arguments.get('data')
+        if not isinstance(dataset, str) or not dataset:
+            return False
+        if record is None or record.get('status') != 'decided':
+            return False
+        original = record['request_original']
+        if not any(slot in record['allowed_contracts']
+                   and item['name'] == 'compare_periods'
+                   and item['action']['arguments'].get('name') == dataset
+                   for slot, item in original['input']['proposed_actions'].items()):
+            return False
+        receipts = [r for r in loop.context.analysis_state.tool_receipts
+                    if r.get('request_requirement_id') == root['id']
+                    and r.get('tool_name') == 'compare_periods'
+                    and r.get('arguments', {}).get('name') == dataset]
+        if not receipts:
+            return False
+        args = receipts[-1]['arguments']
+        metrics = [metric for metric in (args.get('metrics') or []) if isinstance(metric, str)]
+        if (args.get('date_col') != arguments.get('x_col')
+                or arguments.get('y_col') not in metrics):
+            return False
+        identity = loop.context.workspace._publication_data_identity(dataset)
+        return bool(identity and loop.context.workspace._receipt_identity_matches(dataset, identity))
+
+
     def require_tool_permission(loop, name, arguments=None):
         from data_agent.tools.registry import registry
         from .local_analysis_permission import (check_scoped_analysis_proposal, check_unit_proposal,
@@ -1323,6 +1361,9 @@ def _create_execution_authorization_owner():
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         if child_permission or current_request_local_permission(loop, root, name, arguments, bound):
             check_unit_proposal(loop, name, arguments)
+            return
+        if name == 'create_chart' and isinstance(arguments, dict) and _bounded_chart_license(
+                loop, root, tool, canonical_action_arguments(loop, name, arguments), record):
             return
         if record is not None:
             if tool is not None and isinstance(arguments, dict):

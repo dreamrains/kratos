@@ -14,7 +14,8 @@ from data_agent.session.history import CanonicalHistorySnapshot, load_canonical_
 from .contracts import ContractError, HostSnapshot, PreparedDraft, accepted_render_rows, continuation_requirement_identity, encode, digest, SCHEMA, READABLE_SCHEMAS, strict_loads
 from .facts import load_receipt_result, resolve_artifact
 from .native import resolve_hypothesis_claims
-from .requirements import bind_requirements, project_requirements, target_datasets, presentation_applies
+from .requirements import (bind_requirements, explicit_single_next_step, project_requirements,
+                           presentation_applies, target_datasets)
 from .service import PublicationService
 
 
@@ -1130,6 +1131,28 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         changed = [name for name, identity in req.get("source_data_identities", {}).items()
                    if not loop.context.workspace._receipt_identity_matches(name, identity)]
         missing = [name for name in targets if not loop.context.workspace._publication_dataset_exists(name)]
+        # A registration the original itself wants one concrete next action
+        # for, refused on a workspace-confirmed never-existing object, keeps
+        # its named targets missing at delivery time. Only this turn's actual
+        # refused calls and the current inventory decide this; nothing else.
+        if not missing and explicit_single_next_step(req):
+            calls = {}
+            for message in loop.messages:
+                if message.get('role') != 'assistant':
+                    continue
+                for call in (message.get('tool_calls') or []):
+                    function = call.get('function', call)
+                    arguments = function.get('arguments')
+                    if isinstance(arguments, str):
+                        try:
+                            arguments = json.loads(arguments)
+                        except ValueError:
+                            arguments = None
+                    calls[call.get('id')] = arguments if isinstance(arguments, dict) else {}
+            missing = sorted({name for message in loop.messages
+                if message.get('role') == 'tool' and (message.get('tool_issue') or {}).get('code') == 'business_source_missing'
+                for name in calls.get(message.get('tool_call_id'), {}).get('datasets', [])
+                if isinstance(name, str) and not loop.context.workspace._publication_dataset_exists(name)})
         source_status[req['id']] = (targets, changed, missing)
         if (req.get("lifecycle_status") == "active"
                 and req["id"] in current and req["semantic_kind"] == "presentation" and req.get("presentation_role") != "constraint" and not req.get("source_answer_id") and not req.get('context_sources')):
