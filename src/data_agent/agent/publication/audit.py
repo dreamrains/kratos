@@ -102,15 +102,11 @@ def require_obligation_checks(request, part, decision, parts, decisions):
         if any(ref in parts and (parts[ref]['kind'] not in {'text', 'hypothesis'}
                 or decisions[ref]['disposition'] != 'accept') for ref in support):
             raise ContractError('audit_obligation_support', '原义务引用了被拒或未核内容。')
-        inline_products = set()
-        if request.get('schema') == AUDIT_REQUEST_SCHEMA:
-            from .answer_references import validate_host_bindings, selected_inline_claim_refs
-            for ref in support:
-                if ref in parts and parts[ref]['kind'] == 'text' and decisions[ref]['disposition'] == 'accept':
-                    retained = dict(parts[ref], host_bindings=decisions[ref].get('host_bindings', []))
-                    inline_products.update(selected_inline_claim_refs(validate_host_bindings(request, retained)))
-            if not inline_products.issubset(set(review_evidence_refs(request, part))):
-                raise ContractError('audit_obligation_support', '正文引用的完整产品不属于该原义务允许范围。')
+        from .answer_references import selected_inline_claim_refs
+        inline_products = {cid for ref in support if ref in parts and parts[ref]['kind'] == 'text'
+                           for cid in selected_inline_claim_refs(decisions[ref].get('host_bindings', []))}
+        if not inline_products.issubset(set(review_evidence_refs(request, part))):
+            raise ContractError('audit_obligation_support', '正文引用的完整产品不属于该原义务允许范围。')
         if check['kind'] == 'operation':
             effects = [e for e in request.get('answer_context', {}).get('effects', []) if e['id'] in support]
             if check['outcome'] != 'satisfied' or not effects or any(e.get('completion_gap') for e in effects):
@@ -256,7 +252,7 @@ def review_parts(request, auditor):
 
 
 def _admit_segment(request, part, row):
-    from .review_contract import literal_evidence
+    from .review_contract import literal_evidence, quantity_atoms, unmeasured_knowledge_candidate
 
     decision = {'disposition': row['disposition'], 'reason': text(row['reason'], limit=MAX_REASON_CHARS),
                 'evidence_refs': row['evidence_refs']}
@@ -265,8 +261,11 @@ def _admit_segment(request, part, row):
     if part['kind'] == 'text':
         corrected = request.get('_review_corrections', {}).get(part['part_id'])
         retained = corrected if corrected is not None else part
-        bindings, roles = literal_evidence(request, retained)
-        _text_trace(request, retained, decision, bindings, roles, [])
+        evidence = literal_evidence(request, retained)
+        if (corrected is None and decision['disposition'] == 'accept' and not decision.get('coverage_excluded')
+                and quantity_atoms(request, part, evidence=evidence) and not unmeasured_knowledge_candidate(request, part)):
+            raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
+        _text_trace(request, retained, decision, *evidence)
         if corrected is not None:
             decision['correction'] = {'text': corrected['text'], 'original_sha256': digest(part['text']),
                 'source': deepcopy(part.get('text_origin') or {'part_id': part['part_id'], 'start': 0, 'end': len(part['text'])})}
@@ -277,17 +276,11 @@ def _admit_segment(request, part, row):
     return decision
 
 
-def _text_trace(request, part, decision, bindings, roles, proofs, quantities=()):
-    from .answer_references import validate_host_bindings
+def _text_trace(request, part, decision, bindings, roles):
     from .review_sources import mechanical_source_refs
 
-    proofs.extend(dict(deepcopy(b), status='host_bound') for b in bindings)
+    proofs = [dict(deepcopy(b), status='host_bound') for b in bindings]
     proofs.extend(dict(deepcopy(r), status='literal_bound', authority=r['proof']['authority']) for r in roles)
-    proofs.extend(quantities)
-    if quantities:
-        bindings.extend(deepcopy(p['binding']) for p in quantities if p['role'] != 'rule')
-        bindings.sort(key=lambda b: b['source']['start'])
-        bindings = validate_host_bindings(request, dict(part, host_bindings=bindings))
     evidence = decision['evidence_refs']
     mechanical = mechanical_source_refs(request, part, proofs, bindings) if decision['disposition'] == 'accept' else {
         'claims': [], 'requirements': [], 'rules': []}

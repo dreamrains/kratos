@@ -281,23 +281,6 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchang
     return rows
 
 
-def declared_product_refs(requirements, nodes=(), *, requirement_ids=None):
-    """The one derivation of the published-claim set under the current owners.
-
-    Both free-literal binding (request scope) and correction admission
-    (part scope) consume this projection; no second derivation site exists.
-    """
-    result = {ref for req in requirements
-              if not req.get('inherited_answer')
-              and (requirement_ids is None or req['id'] in requirement_ids)
-              for key in ('claim_ids', 'direct_product_refs') for ref in req.get(key, [])}
-    result.update(node['ref'] for node in nodes
-                  if node.get('kind') == 'claim' and 'error' not in node
-                  and (requirement_ids is None
-                       or set(node.get('requirement_ids', ())).intersection(requirement_ids)))
-    return result
-
-
 def product_admissions(requirements, available):
     """Project offered, explicitly selectable and default products together."""
     from .contracts import claim_is_result_product

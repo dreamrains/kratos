@@ -77,11 +77,11 @@ def part_numeric_atoms(request, part):
     return numeric_atoms(part['text'], opaque_spans=[r['source'] for r in roles])
 
 
-def quantity_atoms(request, part):
-    """All prose can select quantities; mandatory coverage is still curve-only."""
-    bindings, roles = literal_evidence(request, part)
+def quantity_atoms(request, part, *, evidence=None):
+    """Return quantities outside the current segment's validated literal spans."""
+    bindings, roles = literal_evidence(request, part) if evidence is None else evidence
     spans = [row['source'] for row in bindings + roles]
-    return [atom for atom in part_numeric_atoms(request, part) if not any(
+    return [atom for atom in numeric_atoms(part['text'], opaque_spans=[r['source'] for r in roles]) if not any(
         span['start'] <= atom['source']['start'] and atom['source']['end'] <= span['end']
         for span in spans)]
 
@@ -113,8 +113,7 @@ def unmeasured_knowledge_candidate(request, part):
 
 def compile_correction(request, part, runs, *, retained=None, knowledge_review=False):
     """A correction may use verified references without choosing new products."""
-    from .answer_references import (compile_runs, part_reference_catalog, selected_inline_claim_refs,
-                                    validate_host_bindings)
+    from .answer_references import compile_runs, part_reference_catalog, selected_inline_claim_refs
     if not isinstance(runs, list) or any(isinstance(run, dict) and 'expression' in run for run in runs):
         raise ContractError('audit_correction', '审核纠偏只可引用现有产品，不发起新计算。')
     compiled = compile_runs(runs, part_reference_catalog(request, part), retained=retained)
@@ -122,7 +121,6 @@ def compile_correction(request, part, runs, *, retained=None, knowledge_review=F
         raise ContractError('audit_correction', '纠偏须给出实际变化的非空正文。')
     corrected = {**part, 'text': compiled['text'], 'host_bindings': compiled['host_bindings']}
     corrected.pop('text_origin', None)
-    validate_host_bindings(request, corrected)
     unbound = quantity_atoms(request, corrected)
     if unbound:
         from collections import Counter
@@ -133,10 +131,8 @@ def compile_correction(request, part, runs, *, retained=None, knowledge_review=F
             raise ContractError('audit_correction_quantity', '纠偏中的实际数量须用当前已核引用；知识修订不得新增无据数字。')
     original = set(selected_inline_claim_refs(part.get('host_bindings', [])))
     corrected_products = set(selected_inline_claim_refs(corrected['host_bindings']))
-    from .deliveries import declared_product_refs
-    published = declared_product_refs(request['requirements'],
-                                      request.get('answer_context', {}).get('nodes', ()),
-                                      requirement_ids=set(part['requirement_ids']))
+    published = {row['ref'] for row in request.get('answer_context', {}).get('selected_products', ())
+                 if row['kind'] == 'claim' and set(part['requirement_ids']).intersection(row.get('requirement_ids', ()))}
     if not original <= corrected_products <= original | published:
         raise ContractError('audit_correction_products', '审核纠偏不得移除或新增终稿选择的产品。')
     return corrected

@@ -515,11 +515,9 @@ def _create_execution_authorization_owner():
         return packed
 
 
-    def _prior_business(loop, expanded, root, remaining, sources):
+    def _prior_business(loop, messages, root, remaining, sources, registered, read_prior):
         """Offer verified old business candidates independently of conversational recency."""
-        from data_agent.session.history import request_message_owners
-        from .publication.runtime import read_answer
-
+        from .publication.runtime import _registered_reply
         selected = root.get('business_requirement_id')
         if selected == root['id']:
             selected = None
@@ -532,17 +530,15 @@ def _create_execution_authorization_owner():
         by_request = {r['source_message_ref']: r for r in members
                       if r.get('business_requirement_id') in owners}
         originals, answer_refs = {}, {}
-        registered = {ref['answer_id']: ref for ref in state.accepted_answers}
-        for request_id, message in request_message_owners(expanded):
+        for request_id, message in messages:
             if request_id not in by_request or message.get('inherited_from'):
                 continue
             if message.get('request_id') == request_id:
                 if request_id in originals or by_request[request_id]['original_text'] != message.get('content'):
                     raise ContractError('execution_authorization_origin', '授权上下文原请求与规范历史不一致。')
                 originals[request_id] = message['content']
-            ref = message.get('answer_ref')
-            if ref and registered.get(ref['answer_id']) == ref:
-                answer_refs[request_id] = (ref, message.get('content'))
+            if _registered_reply(message, registered):
+                answer_refs[request_id] = message
 
         if selected and set(originals) != set(by_request):
             raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
@@ -568,33 +564,28 @@ def _create_execution_authorization_owner():
             row = {'request_id': request_id, 'text': originals[request_id],
                    'business_id': item['business_requirement_id'],
                    'necessary_scope': deepcopy(item.get('necessary_scope'))}
-            prior_answer = answer_refs.get(request_id)
-            if prior_answer:
-                ref, body = prior_answer
+            message = answer_refs.get(request_id)
+            if message and (answer := read_prior(request_id, message)) is not None:
                 try:
-                    answer = read_answer(loop.session_id, ref)
                     snapshot = answer['source_snapshot']
-                    if answer['body'] == body and any(
-                            req.get('request_root') and req['source_turn'] == request_id
+                    row['answer_ref'] = {'answer_id': answer['answer_id'], 'content_sha256': answer['content_sha256'],
+                                         'sha256': message['answer_ref']['sha256']}
+                    identities = snapshot['data_identities']
+                    if identities:
+                        row['source_identities'] = _source_view(identities)
+                    if request_id in changes and any(
+                            req.get('request_root') and req['id'] == item['id'] and req['source_turn'] == request_id
+                            and req.get('business_request') == item.get('business_request')
                             for req in snapshot['requirements']):
-                        row['answer_ref'] = {'answer_id': answer['answer_id'],
-                                             'content_sha256': answer['content_sha256'], 'sha256': ref['sha256']}
-                        identities = snapshot['data_identities']
-                        if identities:
-                            row['source_identities'] = _source_view(identities)
-                        if request_id in changes and any(
-                                req.get('request_root') and req['id'] == item['id'] and req['source_turn'] == request_id
-                                and req.get('business_request') == item.get('business_request')
-                                for req in snapshot['requirements']):
-                            proved = {effect['object']['identity'].get('change_sha256')
-                                      for effect in snapshot['effects']
-                                      if effect.get('action') == 'replace_current_analysis_source'
-                                      and effect['details']['source_message_ref'] == request_id
-                                      and effect['object']['identity'].get('business_requirement_id') == row['business_id']}
-                            effective = {name: change['new_identity'] for name, change in changes[request_id].items()
-                                         if digest(encode(change)) in proved and identities.get(name) == change['new_identity']}
-                            if effective:
-                                row['effective_source_identities'] = _source_view(effective)
+                        proved = {effect['object']['identity'].get('change_sha256')
+                                  for effect in snapshot['effects']
+                                  if effect.get('action') == 'replace_current_analysis_source'
+                                  and effect['details']['source_message_ref'] == request_id
+                                  and effect['object']['identity'].get('business_requirement_id') == row['business_id']}
+                        effective = {name: change['new_identity'] for name, change in changes[request_id].items()
+                                     if digest(encode(change)) in proved and identities.get(name) == change['new_identity']}
+                        if effective:
+                            row['effective_source_identities'] = _source_view(effective)
                 except (ValueError, OSError, KeyError, TypeError):
                     pass  # An unavailable answer grants no historical basis.
             return row
@@ -652,29 +643,6 @@ def _create_execution_authorization_owner():
         return {row['answer_ref']['answer_id']:row['answer_ref']
                 for key in ('prior_business','prior_requests') for row in request.get(key, ())
                 if 'answer_ref' in row}
-
-
-    def _attach_prior_answer_refs(loop, expanded, rows):
-        if not rows:
-            return
-        from data_agent.session.history import request_message_owners
-        from .publication.runtime import read_answer
-
-        by_request = {row['request_id']:row for row in rows}
-        registered = {ref['answer_id']:ref for ref in loop.context.analysis_state.accepted_answers}
-        for request_id, message in request_message_owners(expanded):
-            ref = message.get('answer_ref')
-            if (request_id not in by_request or not ref or message.get('inherited_from')
-                    or registered.get(ref['answer_id']) != ref):
-                continue
-            try:
-                answer = read_answer(loop.session_id, ref)
-            except (ValueError, OSError, KeyError, TypeError):
-                continue
-            if answer['body'] == message.get('content') and any(
-                    req.get('request_root') and req['source_turn']==request_id
-                    for req in answer['source_snapshot']['requirements']):
-                by_request[request_id]['answer_ref'] = {k:ref[k] for k in ('answer_id','sha256')}
 
 
     def tool_definition(request):
@@ -1072,12 +1040,46 @@ def _create_execution_authorization_owner():
         return None
 
     def _history_projection(loop, history, root, sources):
+        from data_agent.session.history import request_message_owners
         from data_agent.session.public_messages import _expanded_public_history
-        from .publication.turns import AUXILIARY_HISTORY_BYTES
+        from .publication.runtime import _registered_reply, read_answer
+        from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
 
         try:
             expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
-            return expanded, _prior_business(loop, expanded, root, AUXILIARY_HISTORY_BYTES - 2, sources)
+            messages = list(request_message_owners(expanded))
+            registered = {ref['answer_id']: ref for ref in loop.context.analysis_state.accepted_answers}
+            answers = {}
+
+            def read_prior(request_id, message):
+                ref = _registered_reply(message, registered)
+                if not ref:
+                    return None
+                aid = ref['answer_id']
+                if aid not in answers:
+                    try:
+                        answers[aid] = read_answer(loop.session_id, ref)
+                    except (ValueError, OSError, KeyError, TypeError):
+                        answers[aid] = None
+                answer = answers[aid]
+                if answer and answer['body'] == message.get('content') and any(
+                        req.get('request_root') and req['source_turn'] == request_id
+                        for req in answer['source_snapshot']['requirements']):
+                    return answer
+                return None
+
+            business, remaining, exclude, bindings, incomplete = _prior_business(
+                loop, messages, root, AUXILIARY_HISTORY_BYTES - 2, sources, registered, read_prior)
+            prior = prior_request_context(loop.session_id, history, root['source_message_ref'],
+                                          expanded=expanded, remaining=remaining, exclude=exclude)
+            by_request = {row['request_id']: row for row in prior}
+            for request_id, message in messages:
+                if request_id in by_request and read_prior(request_id, message):
+                    ref = message['answer_ref']
+                    by_request[request_id]['answer_ref'] = {key: ref[key] for key in ('answer_id', 'sha256')}
+            while prior and len(encode(prior).encode('utf-8')) > remaining + 2:
+                prior.pop(0)
+            return business, prior, bindings, incomplete
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise ContractError('execution_authorization_origin',
                                 '同会话压缩归档不可核，未派发独立许可。') from exc
@@ -1108,21 +1110,10 @@ def _create_execution_authorization_owner():
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
             'current_uploads': current_request_uploads(loop, binding['request_id']),
             'tool_catalog': _catalog_view(catalog, schema)}
-        from .publication.turns import prior_request_context
-        try:
-            expanded, projection = _history_projection(loop, history, root, sources)
-            business, remaining, exclude, historical_bindings, incomplete = projection
-            request['prior_business'] = business
-            if incomplete:
-                request['history_candidates_incomplete'] = True
-            prior_context = prior_request_context(loop.session_id, history, binding['request_id'],
-                expanded=expanded, remaining=remaining, exclude=exclude)
-            _attach_prior_answer_refs(loop, expanded, prior_context)
-            while prior_context and len(encode(prior_context).encode('utf-8')) > remaining + 2:
-                prior_context.pop(0)
-        except (ValueError, OSError, KeyError, TypeError) as exc:
-            raise ContractError('execution_authorization_origin',
-                                '同会话压缩归档不可核，未派发独立许可。') from exc
+        business, prior_context, historical_bindings, incomplete = _history_projection(loop, history, root, sources)
+        request['prior_business'] = business
+        if incomplete:
+            request['history_candidates_incomplete'] = True
         if prior_context:
             request['prior_requests'] = prior_context
         offered_answers = _offered_answer_refs(request)

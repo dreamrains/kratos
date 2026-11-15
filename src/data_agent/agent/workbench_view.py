@@ -4,6 +4,12 @@ from data_agent.agent.publication.contracts import accepted_render_rows
 from data_agent.agent.publication.renderer import claim_text, STATUS_LABELS
 
 
+_METADATA_BINDINGS = {
+    'list_data': 'catalog_binding', 'read_file': 'file_binding', 'list_files': 'file_binding',
+    'list_skills': 'skills_binding', 'list_mcp_servers': 'mcp_binding',
+}
+
+
 def _basis_text(claim):
     """Project the original accepted result without exposing its JSON payload."""
     value = claim["value"]
@@ -48,8 +54,9 @@ def build_workbench_view(state, *, current_request=None):
     from data_agent.agent.publication.facts import artifact_identity_matches
     from data_agent.agent.context import get_current_context
     ctx=get_current_context()
+    warm = ctx is not None and ctx.session_id == state.session_id
     receipts, original_bytes, filter_scopes = {}, {}, {}
-    metadata_current, metadata_unassessed = {}, set()
+    metadata_unassessed = set()
     for receipt in state.tool_receipts:
         receipts.setdefault(receipt.get("id"), []).append(receipt)
     def original_receipt_matches(proof):
@@ -62,53 +69,35 @@ def build_workbench_view(state, *, current_request=None):
                 or receipt.get("data_identities") != proof.get("data_identities")):
             return False
         rid = receipt["id"]
-        if rid not in original_bytes:
-            detail = receipt.get("detail_ref") or {}
-            # Reuse the bounded, own-session original-byte authority. This
-            # checks integrity only; no raw data read or new analysis grant.
-            original_bytes[rid] = artifact_identity_matches(state.session_id,
-                {"session_id": state.session_id, "path": detail.get("path", ""),
-                 "sha256": detail.get("sha256", "")})
-        if not original_bytes[rid]:
+        binding = _METADATA_BINDINGS.get(receipt['tool_name'])
+        keys = set(_METADATA_BINDINGS.values())
+        if any(proof.get(key) != receipt.get(key) or key != binding and receipt.get(key) is not None for key in keys):
             return False
-        # Metadata freshness belongs to the existing selected-receipt replay.
-        binding_keys = ("catalog_binding", "file_binding", "skills_binding", "mcp_binding")
-        metadata = (receipt.get("tool_name") in {"list_data", "read_file", "list_files", "list_skills", "list_mcp_servers"}
-                    or any(receipt.get(key) is not None for key in binding_keys))
-        if metadata:
-            if any(proof.get(key) != receipt.get(key) for key in binding_keys):
-                return False
-            if rid not in metadata_current:
-                if ctx is None or ctx.session_id != state.session_id:
-                    if receipt.get("tool_name") in {"read_file", "list_files", "list_data"}:
-                        try:
-                            # Existing cold-reader owner restores actual file
-                            # or complete persisted namespace, never fake empty.
-                            from data_agent.agent.publication.products import read_products
-                            products, _ = read_products(state, receipt)
-                            metadata_current[rid] = any(proof == p for c in products for p in c["basis_refs"])
-                        except (ValueError, OSError, KeyError, TypeError) as exc:
-                            if getattr(exc, 'code', '') == 'product_currentness_unknown':
-                                metadata_unassessed.add(rid)
-                            metadata_current[rid] = False
+        if rid not in original_bytes:
+            if binding is None:
+                detail = receipt.get('detail_ref') or {}
+                original_bytes[rid] = artifact_identity_matches(state.session_id,
+                    {'session_id': state.session_id, 'path': detail.get('path', ''), 'sha256': detail.get('sha256', '')})
+            else:
+                try:
+                    if warm:
+                        from data_agent.agent.publication.facts import load_receipt_result
+                        _, actual, _, _ = load_receipt_result(session_id=state.session_id, receipt_id=rid)
+                        original_bytes[rid] = actual == receipt
                     else:
+                        from data_agent.agent.publication.products import read_products
+                        products, _ = read_products(state, receipt)
+                        original_bytes[rid] = [p for c in products for p in c['basis_refs']]
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    if getattr(exc, 'code', '') == 'product_currentness_unknown':
                         metadata_unassessed.add(rid)
-                        metadata_current[rid] = False
-                else:
-                    try:
-                        from data_agent.tools.result_reference import load_result_reference
-                        _, actual = load_result_reference(receipt["detail_ref"]["path"], expected_receipt_id=rid)
-                        metadata_current[rid] = (actual["result_sha256"] == proof["result_sha256"]
-                            and actual["data_identities"] == proof["data_identities"]
-                            and all(actual.get(key) == proof.get(key) for key in binding_keys))
-                    except (ValueError, OSError, KeyError, TypeError):
-                        metadata_current[rid] = False
-            return metadata_current[rid]
-        return True
+                    original_bytes[rid] = False
+        checked = original_bytes[rid]
+        return checked if isinstance(checked, bool) else proof in checked
     def unknown_metadata(proofs):
         return any(p.get("receipt_id") in metadata_unassessed for p in proofs)
     def identities_current(identities):
-        return all(workspace._receipt_identity_matches(n, i) if ctx is not None and ctx.session_id == state.session_id
+        return all(workspace._receipt_identity_matches(n, i) if warm
                    else persisted_receipt_identity_matches(state.session_id, n, i) for n, i in identities.items())
     from data_agent.agent.publication.deliveries import catalogue, matches_withdrawn_scope
     from data_agent.agent.publication.requirements import business_receipt_current

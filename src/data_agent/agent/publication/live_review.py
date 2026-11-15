@@ -125,8 +125,8 @@ def scoped_request(request):
     active = deepcopy(request)
     active['wire_protocol'] = PROTOCOL
     claims = {claim['id']: claim for claim in active['claims']}
-    context = active.get('answer_context', {})
-    fixed_products = {p['ref'] for p in context.get('selected_products', ()) if p['kind'] == 'claim'}
+    context = active.setdefault('answer_context', {})
+    fixed_products = {p['ref'] for p in context.setdefault('selected_products', []) if p['kind'] == 'claim'}
     retained = fixed_products | {ref for node in context.get('nodes', ()) for ref in node.get('inline_claim_refs', ())}
     retained.update(ref for row in context.get('historical_delivery', ()) for ref in row['products'].get('claim', ()))
     sums = {ref: _describe_sum(claim) for ref, claim in claims.items()}
@@ -313,12 +313,9 @@ def review_view(request):
     context = request.get('answer_context', {})
     history = context.get('historical_delivery', [])
     historical_refs = {ref for row in history for refs in row['products'].values() for ref in refs}
-    actual = {ref for unit in request.get('_request_units', ())
-              for ref in next(p for p in request['parts'] if p['part_id'] == unit['part_id']).get('support_refs', ())
-              if ref not in by_id}
-    selected_refs = {p['ref'] for p in context['selected_products']} if 'selected_products' in context else actual
+    selected_refs = {p['ref'] for p in context.get('selected_products', ())}
     current_refs = selected_refs - historical_refs
-    actual.update(selected_refs | historical_refs)
+    actual = selected_refs | historical_refs
     products = {ref: {'kind': 'claim', 'source': slots[ref]} for ref in actual if ref in slots}
     for kind, key in (('artifact', 'artifacts'), ('effect', 'effects')):
         for product in request.get('answer_context', {}).get(key, ()):
@@ -386,7 +383,7 @@ def prepare_decisions(request, document):
     """Translate segment verdicts into host-bound assembly decisions."""
     from .audit import decision_slots, MAX_REASON_CHARS
     from .contracts import text
-    from .review_contract import quantity_atoms, unmeasured_knowledge_candidate
+    from .review_contract import quantity_atoms
 
     request, decisions = deepcopy(request), deepcopy(document['decisions'])
     if not isinstance(decisions, dict):
@@ -423,9 +420,6 @@ def prepare_decisions(request, document):
                     else:
                         corrections[part_id] = _rewrite(request, part, replacement)
                     row.update(disposition='accept', coverage_excluded=True)
-            elif (part['kind'] == 'text' and quantity_atoms(request, part)
-                    and not unmeasured_knowledge_candidate(request,part)):
-                raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
             owned = set(part.get('review_claim_refs', part['claim_refs']))
             if part['kind'] != 'hypothesis':
                 owned.update(part['requirement_ids'])
@@ -450,9 +444,6 @@ def settle_reviewed_duties(request, verdicts, parts):
     slots = {part['part_id']: slot for slot, part in decision_slots(request).items()}
     expected = request.get('_expected_dispositions', {})
     actual = {p['ref'] for p in request.get('answer_context', {}).get('selected_products', ())}
-    if 'selected_products' not in request.get('answer_context', {}):
-        actual = {ref for unit in request.get('_request_units', ())
-                  for ref in original[unit['part_id']].get('support_refs', ()) if ref not in original}
     actual.update(ref for row in request.get('answer_context', {}).get('historical_delivery', ())
                   for refs in row['products'].values() for ref in refs)
     products = {claim['id'] for claim in request['claims'] if claim['id'] in actual and claim.get('value') is not None

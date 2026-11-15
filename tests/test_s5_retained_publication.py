@@ -112,7 +112,8 @@ def test_actual_audit_sdk_limits_support_to_this_body_and_retains_quality_reason
         def transport(**kw):
             assert kw['response_format']=={'type':'json_object'} and 'tools' not in kw
             view=json.loads(kw['messages'][-1]['content'])
-            assert 'response_contract' not in view and view['parts']['part_0']['text']==content['text']
+            assert view['response_contract']['decision_slots'] == ['part_0', 'part_1']
+            assert view['parts']['part_0']['text']==content['text']
             wrong=deepcopy(wire);wrong['decisions']['part_0']['evidence_refs']={'other_session_part':True}
             refused,status=review_parts(request,lambda actual:bind(actual,wrong))
             assert status!='reviewed' and refused[content['part_id']]['issue']['code']=='invalid_fields'
@@ -126,11 +127,12 @@ def test_actual_audit_sdk_limits_support_to_this_body_and_retains_quality_reason
         assert status=='reviewed'
         assert decisions[content['part_id']]['disposition']=='accept'
         accepted_units.append(content['part_id'])
-        assert decisions[coverage['part_id']]['evidence_refs'] == accepted_units
+        assert set(decisions[coverage['part_id']]['evidence_refs']) == {'r1', 'total', *accepted_units}
         return bound
     answer=PublicationService(host,auditor=reviewer).publish(draft(host,[text_part('当前总额的解释。',refs=['total'])])).as_dict()
     assert len(captured)==1 and outcomes(answer)['r1']['status']=='answered'
-    assert accepted_units and next(t for t in answer['render_trace'] if t['kind']=='request')['evidence_refs'] == accepted_units
+    assert accepted_units and set(next(t for t in answer['render_trace'] if t['kind']=='request')['evidence_refs']) == {
+        'r1', 'total', *accepted_units}
     assert [t['part_id'] for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted'] == accepted_units
     assert next(t for t in answer['render_trace'] if t['kind']=='text')['reason']=='措辞可改进，重要边界保持。'
 

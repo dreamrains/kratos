@@ -619,8 +619,6 @@ class AgentLoop:
         self.context.analysis_state = load_analysis_state(self.session_id, active_project)
         from data_agent.session.history import load_session
         stored=load_session(self.session_id) or {}
-        from data_agent.agent.publication.runtime import is_read_only_session
-        self._legacy_readonly = is_read_only_session(stored)
         self._forked_from = str(stored.get("forked_from") or "")
         self.messages: list[dict] = []
         self.token_threshold = cfg.token_threshold

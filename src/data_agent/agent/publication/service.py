@@ -427,7 +427,8 @@ class PublicationService:
                                    and any(aid in req.get('product_artifact_ids',[]) + req.get('artifact_ids',[]) for req in active.values())],
                                               "effects":[e for eid,e in effects.items() if ('effect',eid) in product_owners
                                                   or eid in historical_refs['effect']],
-                                              "selected_products":[{'kind':kind,'ref':ref} for kind,ref in product_owners],
+                                              "selected_products":[{'kind':kind,'ref':ref,'requirement_ids':owners}
+                                                                   for (kind, ref), owners in product_owners.items()],
                                               "historical_delivery":historical_deliveries,
                                               "composition_claims":[c for cid,c in claims.items() if any(cid in r.get('context_claim_ids',r['claim_ids']) or cid in r['claim_ids'] for r in active.values())],
                                               "nodes":[n for n in nodes if 'error' not in n and selected_nodes.get(n['part_id'], True)]}}
@@ -468,11 +469,8 @@ class PublicationService:
                 part['text'] = correction['text']
                 part.pop('text_origin', None)
             if 'host_bindings' in decision:
-                from .answer_references import validate_host_bindings
                 part['host_bindings'] = deepcopy(decision['host_bindings'])
-                validated = validate_host_bindings({'claims': list(claims.values()),
-                    'requirements': list(active.values()), 'rule_context': self.rule_context}, part)
-                part['inline_claim_refs'] = inline_products(validated, part['requirement_ids'])
+                part['inline_claim_refs'] = inline_products(part['host_bindings'], part['requirement_ids'])
         render_context_ids = {cid for r in active.values() for cid in r["claim_ids"] + r.get("context_claim_ids", [])}
         render_context = [c for cid, c in claims.items() if cid in render_context_ids]
         renderer = Renderer()

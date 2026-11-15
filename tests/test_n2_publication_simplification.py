@@ -687,25 +687,61 @@ def test_current_phase_offers_no_raw_contract_but_retains_explicit_resume(engine
                                           else {'response_projection':{}})
 
 
-def test_saved_unconfirmed_description_has_no_candidate_or_default_authority(engine):
-    from tests.test_s5_typed_terminal import _computed
-    from data_agent.agent.publication.runtime import snapshot_for_turn
+def _observe_original_m05_terminal(monkeypatch, observe):
+    from data_agent.agent.publication import turns
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from tests.support.m05_transport import M05Transport
+    from tests.test_shared_contract_normal_chains import _app, _events, _answer
+
+    original_terminal = turns.prepare_terminal_draft
+    visited = []
+
+    def terminal(loop, response):
+        snapshot = loop._publication_runtime.snapshot.as_dict()
+        assert {(c['target'].get('statistic'), c['value']) for c in snapshot['claims']
+                if c['target'].get('statistic') in {'rows', 'sum'}} == {('rows', 12), ('sum', 120)}
+        observe(loop, response, snapshot, original_terminal)
+        visited.append(response.request_frame.request_id)
+        return original_terminal(loop, response)
+
+    monkeypatch.setattr(turns, 'prepare_terminal_draft', terminal)
+    transport = M05Transport()
+    client = LLMClient(model_id='private/m05-offline', max_tokens=4096,
+                       transport=transport, request_policy=ONE_SHOT)
+    app, manager = _app(client, client.for_purpose())
+    scenario = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M05']
+    name, = scenario['fixtures']
+    sid = 'original_terminal_regression'
+    with app.test_client() as http:
+        uploaded = http.post('/api/upload', data={'file': (io.BytesIO(sealed_file(name)), name)})
+        assert uploaded.status_code == 200
+        events = _events(http.post('/api/chat', json={'session_id': sid,
+            'message': scenario['prompts'][0], 'uploads': [uploaded.get_json()]}))
+        _answer(http, manager, sid, events)
+    assert len(visited) == 1
+    assert [call['tools'] for call in transport.calls if call['role'] == 'main'] == [
+        ['start_analysis', 'describe_dataset'], ['submit_answer']]
+
+
+def test_saved_unconfirmed_description_has_no_candidate_or_default_authority(engine, monkeypatch):
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.presentation_scope import presentation_products
-    loop, _ = engine
-    _computed(loop)
-    snapshot = snapshot_for_turn(loop).as_dict()
-    root, = [r for r in snapshot['requirements'] if r.get('request_root')]
-    rows = catalogue(snapshot['claims'],snapshot['artifacts'],state=loop.context.analysis_state)
-    receipts = loop.context.analysis_state.tool_receipts
-    before = presentation_products(root,rows,receipts)
-    old = deepcopy(root)
-    old['response_projection'] = {'proposal':{'source_ref':'historical','results':[{
-        'kind':'table','scope':{'datasets':['foreign'],'quantity':'ratio',
-                              'parameters':{'period_a':'wrong-window'}}}]}}
-    after = presentation_products(old,rows,receipts)
-    assert before == after and before[0] and not before[1]
-    assert {c['id'] for c in snapshot['claims'] if c['target'].get('statistic') in {'rows','sum'}} <= set(after[0])
+
+    def observe(loop, response, snapshot, prepare):
+        root, = [r for r in snapshot['requirements'] if r.get('request_root')]
+        state = loop.context.analysis_state
+        rows = catalogue(snapshot['claims'], snapshot['artifacts'], state=state)
+        before = presentation_products(root, rows, state.tool_receipts)
+        old = deepcopy(root)
+        old['response_projection'] = {'proposal':{'source_ref':'historical','results':[{
+            'kind':'table','scope':{'datasets':['foreign'],'quantity':'ratio',
+                                  'parameters':{'period_a':'wrong-window'}}}]}}
+        after = presentation_products(old, rows, state.tool_receipts)
+        assert before == after and before[0] and not before[1]
+        assert {c['id'] for c in snapshot['claims'] if c['target'].get('statistic') in {'rows','sum'}} <= set(after[0])
+
+    _observe_original_m05_terminal(monkeypatch, observe)
 
 
 def test_only_difference_and_negated_total_do_not_select_other_eligible_products(engine):
@@ -841,9 +877,8 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
     assert '提交前部分产物失效' in answer['body']
 
 
-def test_original_1109_illegal_repair_stays_rejected_without_mapping_foreign_identity(engine):
-    from tests.test_s5_typed_terminal import _computed,_submission
-    from data_agent.agent.publication.turns import prepare_terminal_draft
+def test_original_1109_illegal_repair_stays_rejected_without_mapping_foreign_identity(engine, monkeypatch):
+    from tests.test_s5_typed_terminal import _submission
     from data_agent.agent.publication.contracts import ContractError
     raw=(SEALED/'M01-part-repair-actual.json').read_bytes()
     frozen=hashlib.sha256(raw).hexdigest()
@@ -851,13 +886,15 @@ def test_original_1109_illegal_repair_stays_rejected_without_mapping_foreign_ide
     assert frozen==original['sha256'] and len(raw)==original['bytes']
     proposals=json.loads(raw)
     assert proposals and 'repair_of' in proposals[0]
-    loop,_=engine
-    frame=_computed(loop)
-    before=deepcopy(loop.context.analysis_state.__dict__)
-    with pytest.raises(ContractError) as error:
-        prepare_terminal_draft(loop,_submission(frame,deepcopy(proposals[0])))
-    assert error.value.code=='typed_terminal_schema'
-    assert loop.context.analysis_state.__dict__==before
+
+    def observe(loop, response, snapshot, prepare):
+        before = deepcopy(loop.context.analysis_state.__dict__)
+        with pytest.raises(ContractError) as error:
+            prepare(loop, _submission(response.request_frame, deepcopy(proposals[0])))
+        assert error.value.code == 'typed_terminal_schema'
+        assert loop.context.analysis_state.__dict__ == before
+
+    _observe_original_m05_terminal(monkeypatch, observe)
     assert hashlib.sha256((SEALED/'M01-part-repair-actual.json').read_bytes()).hexdigest()==frozen
 
 

@@ -143,7 +143,8 @@ def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(f
         part['host_bindings'] = deepcopy(compiled['host_bindings'])
     q = scoped_request(q)
     view = review_view(q)
-    assert not {'reference_catalog', 'quantity_binding_examples', 'response_contract'} & view.keys()
+    assert not {'reference_catalog', 'quantity_binding_examples'} & view.keys()
+    assert view['response_contract']['decision_slots'] == ['part_0']
     assert not {'quantities', 'professional_quantities'} & view['parts']['part_0'].keys()
     row = {'disposition': 'accept'}
     if fault == 'prior_array':
