@@ -1058,6 +1058,7 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
         if answer["schema"]!=SCHEMA or answer["session_id"]!=session_id or digest(answer["body"])!=answer["content_sha256"]:
             raise ValueError("Invalid accepted answer identity")
         old_refs=copy.deepcopy(state.accepted_answers)
+        old_scopes = state.workbench_answers
         old_files={name:(sdir/name).read_bytes() if (sdir/name).exists() else None for name in ("conversation.json","conversation.jsonl","meta.json","analysis_state.json","artifacts.json")}
         path=sdir/"analyses"/("answer_"+answer["answer_id"][-24:]+".json")
         if path.exists():
@@ -1081,12 +1082,17 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
         committed=copy.deepcopy(messages)+[message]
         try:
             state.accepted_answers=[r for r in old_refs if r["answer_id"]!=reference["answer_id"]]+[reference]
+            if 'workbench_scope' not in reference:
+                from data_agent.agent.workbench_view import workbench_answer_scope
+                owners = {row['id']: row.get('request_requirement_id') for row in state.tool_receipts}
+                state.workbench_answers = {**old_scopes, reference['sha256']: workbench_answer_scope(answer, owners)}
             state.save()
             register_artifact(session_id,"sessions/"+session_id+"/"+path.relative_to(sdir).as_posix(),"accepted_answer","当前接受答案与事实引用")
             save_session(committed,session_id,extra_meta=metadata,merge_protect=False,
                 expected_history_revision=current.revision,expected_history_sha256=current.sha256)
         except Exception:
             state.accepted_answers=old_refs
+            state.workbench_answers=old_scopes
             # Same existing lock holds: no other history mutation can be discarded.
             for name,raw in old_files.items():
                 target=sdir/name

@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
-from .contracts import ContractError, accepted_render_rows, digest, encode
+from .contracts import ContractError, digest, encode
 
 CONTRACT = "receipt_products.v2"
 SEALABLE_TOOLS = frozenset({"describe_dataset", "compare_periods"})
@@ -262,7 +262,7 @@ def verify_product_seal(context, receipt):
     return sealed
 
 
-def current_results(state, *, accepted_answers, current_request=None):
+def current_results(state, *, accepted_claims, completed_receipts, current_request=None):
     if state is None:
         return []
     from data_agent.agent.context import get_current_context
@@ -298,17 +298,6 @@ def current_results(state, *, accepted_answers, current_request=None):
             except (ValueError, OSError, KeyError, TypeError):
                 direct.clear()
                 fresh_receipts.clear()
-    accepted_claims = set()
-    completed_receipts = set()
-    receipt_owners = {r['id']:r.get('request_requirement_id') for r in state.tool_receipts}
-    for answer in accepted_answers:
-        accepted_claims.update(t['ref'] for t in accepted_render_rows(answer, {'claim'}))
-        answered = {o['requirement_id'] for o in answer['requirement_outcomes'] if o['status']=='answered'}
-        completed_roots = {req['id'] for req in answer['source_snapshot']['requirements']
-                           if req.get('request_root') and req['id'] in answered}
-        completed_receipts.update(proof['receipt_id']
-            for claim in answer['source_snapshot']['claims'] for proof in claim['basis_refs']
-            if receipt_owners.get(proof['receipt_id']) in completed_roots)
     active = {r['id'] for r in state.answer_requirements if r.get('lifecycle_status') == 'active'}
     from .requirements import business_receipt_current
     from .native import RESULT_FIELDS

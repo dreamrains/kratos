@@ -513,6 +513,18 @@ def test_repeated_historical_ticket_delivers_from_the_latest_reload_occurrence(e
     assert latest_archive != json.loads((folder / receipts[first_change['reload_receipt_id']]['detail_ref']['path'])
                                         .read_bytes())['archived_dataset']
     assert verified_route_archive(loop.context, 'm06_promo', old, new) == latest_archive
+    root, = [r for r in state.answer_requirements if r.get('request_root')
+             and r.get('source_message_ref') == last['source_message_ref']]
+    authorization = root['execution_authorization']
+    try:
+        for version in ('v1', 'v2'):
+            root['execution_authorization'] = dict(authorization,
+                schema='request_execution_authorization.' + version,
+                allowed_contracts={'reload_data': 'sha256:by-name', 'replace_current_analysis_source': 'sha256:by-name'})
+            assert verified_route_archive(loop.context, 'm06_promo', old, new) is None
+            assert [read_answer(loop.session_id, ref) for ref, _ in refs] == [answer for _, answer in refs]
+    finally:
+        root['execution_authorization'] = authorization
     # Damage or remove just the newest business proof. An older reload into the
     # same exact identity must never be chosen as the current occurrence.
     try:

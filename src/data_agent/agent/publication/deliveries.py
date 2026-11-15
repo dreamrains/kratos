@@ -356,23 +356,13 @@ def matches_withdrawn_scope(business, row, *, include_request_withdrawals=False,
                and (include_request_withdrawals or not change.get('source_request')))
 
 
-def formal_product_owners(admissions, *, selected=None, pinned=None, recover=False):
+def formal_product_owners(admissions, *, selected=None, recover=False):
     """Project products eligible for formal presentation under the current owners.
 
     A model can select an eligible optional product. The same projection, with
     no selections, determines what the host can publish independently.
     """
     selected = selected or {}
-    if pinned is not None:
-        # Only newly compiled inline products can extend a prepared composition.
-        owners = dict(pinned)
-        for key, additional in selected.items():
-            current = pinned.get(key, ())
-            eligible = [rid for rid, roles in admissions.get(key, {}).items()
-                        if rid in current or rid in additional and 'selected' in roles]
-            if eligible:
-                owners[key] = eligible
-        return owners
     return {key: eligible for key, owners in admissions.items()
             if (eligible := [rid for rid, roles in owners.items()
                              if 'default' in roles or (recover and 'recoverable' in roles)

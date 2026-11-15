@@ -82,7 +82,8 @@ def test_scoped_action_matches_executable_defaults_and_rejects_changed_argument(
 def test_prior_business_after_compaction_rejects_unverified_original_before_authorization(engine, fault):
     from types import SimpleNamespace
     from data_agent.agent.compact import compact_history, CompactState
-    from data_agent.session.history import save_session, load_canonical_history
+    from data_agent.session.history import read_canonical_prefix, save_session, load_canonical_history
+    from tests.test_n2_multiturn_context import fixed_client
     from tests.support.publication_runtime import NativeRewriteModel
 
     loop, cfg = engine
@@ -91,15 +92,20 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
     source = cfg.workspace_resolved / 'inbox' / 'authorization-original.csv'
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(b'amount\n' + b'10\n' * 12)
-    author = _NativeProductModel('', dataset, 'describe_dataset',
-        {'name': dataset, 'record_count': True}, [],
-        [('load_data', {'source': str(source), 'name': dataset})],
-        authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'describe_dataset'))
+    actions = [
+        ('load_data', {'source': str(source), 'name': dataset}),
+        ('start_analysis', {'datasets': [dataset]}),
+        ('describe_dataset', {'name': dataset, 'record_count': True}),
+    ]
+    author = _NativeProductModel('', dataset, None, None, [], actions,
+        batch_actions=True, authorization_permissions=tuple(name for name, _ in actions))
+    author.coalesce_tools = set(author.authorization_permissions)
     loop.client = loop.auxiliary_llm_client = author
     events = list(loop.stream_turn(content))
     assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
     state = loop.context.analysis_state
-    assert any(c['value'] == 12 for c in accepted(loop)['source_snapshot']['claims']
+    answer = accepted(loop)
+    assert any(c['value'] == 12 for c in answer['source_snapshot']['claims']
                if c['target'].get('statistic') == 'rows')
     owner = next(r for r in state.answer_requirements if r.get('request_root'))
     original_ref = owner['source_message_ref']
@@ -111,7 +117,9 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
         SimpleNamespace(chat=lambda *a, **kw: SimpleNamespace(text='摘要不能代替原请求或授予执行权。')),
         loop.messages, CompactState())
     assert not any(m.get('request_id') == original_ref for m in compacted)
-    transcript = next(m['canonical_transcript'] for m in compacted if m.get('canonical_transcript'))
+    marker = next(m for m in compacted if m.get('canonical_transcript'))
+    transcript = marker['canonical_transcript']
+    assert any(m.get('content') == content for m in read_canonical_prefix(loop.session_id, transcript, marker))
     original = cfg.sessions_resolved / loop.session_id / 'transcripts' / transcript['filename']
     raw = original.read_bytes()
     assert content in raw.decode('utf-8')
@@ -123,14 +131,17 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
         outside = original.parent.parent / original.name
         outside.write_bytes(raw)
         transcript['filename'] = '../' + transcript['filename']
+    reason = 'digest mismatch' if fault == 'byte_sha' else 'scope is invalid'
+    with pytest.raises(ValueError, match=reason):
+        read_canonical_prefix(loop.session_id, transcript, marker)
     save_session(compacted, loop.session_id, extra_meta={'publication_schema': CURRENT_ANSWER_SCHEMA}, merge_protect=False)
     loop.messages = load_canonical_history(loop.session_id).messages
     before = deepcopy(state.tool_receipts)
-    rewrite = NativeRewriteModel('analyst')
-    loop.client = loop.auxiliary_llm_client = rewrite
+    requests = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(NativeRewriteModel('analyst'), requests)
     events = list(loop.stream_turn('只调整刚才答案的表达，不重新计算。'))
-    assert any(e['type'] == 'error' and 'execution_authorization_origin' in e.get('message', '') for e in events), events
-    assert not rewrite.authorization_requests
+    assert any(e['type'] == 'error' and 'requirement_archive_digest' in e.get('message', '') for e in events), events
+    assert not requests
     assert state.tool_receipts == before
     # The rejected original is retained for diagnosis rather than repaired.
     assert original.read_bytes() == (raw + b'\n' if fault == 'byte_sha' else raw)

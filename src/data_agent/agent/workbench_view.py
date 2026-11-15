@@ -46,6 +46,24 @@ def _reviewed_guidance(answer, requirement, current_claim_ids, sources_current, 
     return result
 
 
+def workbench_answer_scope(answer, receipt_owners):
+    """The saved answer's membership, used only to avoid opening redundant originals."""
+    claims = list(accepted_render_rows(answer, {'claim'}))
+    outcomes = {row['requirement_id']: row['status'] for row in answer['requirement_outcomes']}
+    host = answer['source_snapshot']
+    completed = {req['id'] for req in host['requirements']
+                 if req.get('request_root') and outcomes.get(req['id']) == 'answered'}
+    return {
+        'visible': [row['ref'] for row in claims if row.get('rendered_text')]
+                   + [row['ref'] for row in answer['render_trace'] if row.get('kind') == 'hypothesis'],
+        'claims': [row['ref'] for row in claims],
+        'pending': [rid for rid, status in outcomes.items() if status not in {'answered', 'withdrawn'}],
+        'closed': [rid for rid, status in outcomes.items() if status in {'answered', 'withdrawn'}],
+        'receipts': sorted({proof['receipt_id'] for claim in host['claims'] for proof in claim['basis_refs']
+                            if receipt_owners.get(proof['receipt_id']) in completed}),
+    }
+
+
 def build_workbench_view(state, *, current_request=None):
     conclusions, pending, seen, bases = [], [], set(), {}
     if state is None:
@@ -128,13 +146,38 @@ def build_workbench_view(state, *, current_request=None):
                                         for row in catalogue([claim], state=state))):
                         return trace
         return None
-    accepted_answers = []
-    for reference in reversed(state.accepted_answers):
-        if reference.get('workbench_scope') == 'none':
+    receipt_owners = {rid: rows[-1].get('request_requirement_id') for rid, rows in receipts.items()}
+    history = [ref for ref in state.accepted_answers if ref.get('workbench_scope') != 'none']
+    scopes, historical = [], {}
+    for reference in history:
+        sha = reference.get('sha256')
+        scope = state.workbench_answers.get(sha)
+        keys = ('visible', 'claims', 'pending', 'closed', 'receipts')
+        if not isinstance(scope, dict) or not all(isinstance(scope.get(k), list)
+                and all(isinstance(value, str) for value in scope[k]) for k in keys):
+            # Old answers have no membership saved by the commit. Read exactly
+            # those originals without writing to the legacy session.
+            try:
+                historical[sha] = read_answer(state.session_id, reference)
+                scope = workbench_answer_scope(historical[sha], receipt_owners)
+            except (ValueError, OSError, KeyError, TypeError):
+                historical[sha], scope = None, None
+        scopes.append(scope)
+    relevant_gaps = {rid for scope in scopes if scope for rid in scope['pending']}
+    accepted_claims, completed_receipts = set(), set()
+    for reference, scope in reversed(list(zip(history, scopes))):
+        if scope and (set(scope['visible'] + scope['pending']) <= seen
+                and relevant_gaps.intersection(scope['closed']) <= seen
+                and set(scope['claims']) <= accepted_claims and set(scope['receipts']) <= completed_receipts):
             continue
         try:
-            answer = read_answer(state.session_id, reference)
-            accepted_answers.append(answer)
+            sha = reference.get('sha256')
+            answer = historical[sha] if sha in historical else read_answer(state.session_id, reference)
+            if answer is None:
+                raise ValueError('Current or historical answer original is unavailable')
+            verified_scope = workbench_answer_scope(answer, receipt_owners)
+            accepted_claims.update(verified_scope['claims'])
+            completed_receipts.update(verified_scope['receipts'])
             host = answer["source_snapshot"]
             claims = {claim['id']: claim for claim in host['claims']}
             claim_order = {cid: index for index, cid in enumerate(claims)}
@@ -266,5 +309,6 @@ def build_workbench_view(state, *, current_request=None):
         except (OSError, ValueError, KeyError, TypeError):
             continue
     from data_agent.agent.publication.products import current_results
-    return {"current_results": current_results(state, current_request=current_request, accepted_answers=accepted_answers),
+    return {"current_results": current_results(state, current_request=current_request,
+                accepted_claims=accepted_claims, completed_receipts=completed_receipts),
             "verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending}

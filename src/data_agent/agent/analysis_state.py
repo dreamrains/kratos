@@ -138,6 +138,7 @@ class AnalysisSessionState:
     route_proposals: list[dict[str, Any]] = field(default_factory=list)
     verification_reports: list[dict[str, Any]] = field(default_factory=list)
     accepted_answers: list[dict[str, Any]] = field(default_factory=list)
+    workbench_answers: dict[str, Any] = field(default_factory=dict)
     answer_requirements: list[dict[str, Any]] = field(default_factory=list)
     active_business_requirement_id: str = ""
     requirement_revision: int = 0
@@ -175,6 +176,7 @@ class AnalysisSessionState:
             route_proposals=list(data.get("route_proposals") or []),
             verification_reports=list(data.get("verification_reports") or []),
             accepted_answers=_dict_list_or_empty(data.get("accepted_answers")),
+            workbench_answers=data["workbench_answers"] if isinstance(data.get("workbench_answers"), dict) else {},
             answer_requirements=_dict_list_or_empty(data.get("answer_requirements")),
             active_business_requirement_id=str(data.get("active_business_requirement_id") or ""),
             requirement_revision=int(data.get("requirement_revision") or 0),
@@ -210,6 +212,7 @@ class AnalysisSessionState:
             "route_proposals": self.route_proposals,
             "verification_reports": self.verification_reports,
             "accepted_answers": self.accepted_answers,
+            "workbench_answers": self.workbench_answers,
             "answer_requirements": self.answer_requirements,
             "active_business_requirement_id": self.active_business_requirement_id,
             "requirement_revision": self.requirement_revision,

@@ -6,7 +6,8 @@ application owns receipt resolution, the one turn instance and durable commit.
 from copy import deepcopy
 from .audit import review_parts, source_gap_products, AUDIT_REQUEST_SCHEMA
 from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, text_unit_spans
-from .deliveries import chart_publication_gap, formal_product_owners
+from .deliveries import chart_publication_gap
+from .answer_references import selected_inline_claim_refs
 from .renderer import Renderer
 
 
@@ -77,23 +78,25 @@ class PublicationService:
         from .review_contract import quantity_binding_context
         numeric_context=quantity_binding_context(host,requirements=list(active.values()),
             rule_context=self.rule_context)
-        def inline_owners(cid, owners):
+        inline_admissions = {}
+
+        def admit_inline(owners):
+            key = tuple(owners)
+            if key in inline_admissions:
+                return inline_admissions[key]
             allowed = set(owners)
             for rid in owners:
-                req = active.get(rid, {})
+                req = active[rid]
                 if req.get('answer_style') and req.get('answer_baseline'):
-                    # A style citation of an already required business product
-                    # keeps that original owner. It does not select a new
-                    # optional product or grant the presentation a result.
                     allowed.update(source for source in req['answer_style']['source_requirement_ids']
-                        if source in active and not active[source]['withdrawn'])
-            return [rid for rid, roles in admissions.get(('claim', cid), {}).items()
+                        if source in active)
+            inline_admissions[key] = {cid: eligible for (kind, cid), by_owner in admissions.items()
+                if kind == 'claim' and (eligible := [rid for rid, roles in by_owner.items()
                     if rid in allowed and 'inline' in roles
-                    and (rid in owners or cid in active[rid]['claim_ids'])]
+                    and (rid in owners or cid in active[rid]['claim_ids'])])}
+            return inline_admissions[key]
 
-        def inline_products(bindings, owners):
-            from .answer_references import selected_inline_claim_refs
-            return [cid for cid in selected_inline_claim_refs(bindings) if inline_owners(cid, owners)]
+        product_owners = dict(pinned)
         pure_consultation = (host["mode"] == "consultation" and not host["uses_result_context"]
                              and not claims and not artifacts and not effects and not host.get('hypotheses'))
         issues, nodes, open_parts = [], [], []
@@ -120,7 +123,7 @@ class PublicationService:
                                 'sha256':digest(part['text']),'source':deepcopy(span),
                                 'substring_sha256':digest(part['text'][span['start']:span['end']])})
                         if 'host_bindings' in part:
-                            from .answer_references import slice_host_bindings, selected_inline_claim_refs
+                            from .answer_references import slice_host_bindings
                             child['host_bindings'] = slice_host_bindings(part['text'], part['host_bindings'], span['start'], span['end'])
                             child['inline_claim_refs'] = selected_inline_claim_refs(child['host_bindings'])
                         parts.append(child)
@@ -164,15 +167,14 @@ class PublicationService:
                     else:
                         node["requirement_ids"] = supported_rids
                         if 'host_bindings' in part:
-                            from .answer_references import validate_host_bindings, selected_inline_claim_refs
+                            from .answer_references import validate_host_bindings
                             try:
                                 validated = validate_host_bindings({'claims':list(claims.values()),
                                     'requirements':list(active.values()), 'rule_context':self.rule_context}, node)
                                 selected_inline = selected_inline_claim_refs(validated)
                                 if part.get('inline_claim_refs', []) != selected_inline:
                                     raise ContractError('inline_selection', '行内结果选择与实际宿主绑定不同。')
-                                node['inline_claim_refs'] = inline_products(validated, supported_rids)
-                                if set(selected_inline) - set(node['inline_claim_refs']):
+                                if not set(selected_inline) <= admit_inline(supported_rids).keys():
                                     raise ContractError('unbound_deliverable_ref', '行内结果越出本问展示范围。')
                             except ContractError as exc:
                                 error = (exc.code, str(exc))
@@ -195,6 +197,15 @@ class PublicationService:
                 if error:
                     issues.append({"code":error[0],"reason":error[1],"part_id":pid,"requirement_ids":rids})
                     node["error"] = error[1]
+                elif node['kind'] == 'text':
+                    for ref in node.get('inline_claim_refs', ()):
+                        key = ('claim', ref)
+                        owners = product_owners.get(key, ())
+                        extra = admit_inline(supported_rids)[ref]
+                        selected = [rid for rid, roles in admissions[key].items()
+                                    if rid in owners or rid in extra and 'selected' in roles]
+                        if selected:
+                            product_owners[key] = selected
                 nodes.append(node)
         # Partial/revoked whole-answer prose has no independent current vote.
         # It enters the same once-review as new prose, with its exact original
@@ -217,14 +228,15 @@ class PublicationService:
                 open_parts.append(node)
         if len(open_parts) > 256:
             raise ContractError('parts_size', '当前开放文字与旧适用文字仍须遵守原256节点上限。')
-        selections = {}
-        for node in nodes:
-            if node['kind'] != 'text' or 'error' in node:
-                continue
-            # A complete inline result may extend the pinned composition.
-            for ref in node.get('inline_claim_refs', ()):
-                selections.setdefault(('claim', ref), set()).update(inline_owners(ref, node['requirement_ids']))
-        product_owners = formal_product_owners(admissions, selected=selections, pinned=pinned)
+        # A correction can cite an independently selected claim. Its inline
+        # trace keeps only the owners already admitted for this part and claim.
+        part_inline_owners = {}
+        for node in open_parts:
+            original_inline = set(selected_inline_claim_refs(node.get('host_bindings', ())))
+            part_inline_owners[node['part_id']] = {
+                cid: owners if cid in original_inline else
+                    [rid for rid in owners if rid in product_owners.get(('claim', cid), ())]
+                for cid, owners in admit_inline(node['requirement_ids']).items()}
         products_by_owner = {rid: [] for rid in active}
         for (_, ref), owners in product_owners.items():
             for rid in owners:
@@ -470,7 +482,6 @@ class PublicationService:
                 part.pop('text_origin', None)
             if 'host_bindings' in decision:
                 part['host_bindings'] = deepcopy(decision['host_bindings'])
-                part['inline_claim_refs'] = inline_products(part['host_bindings'], part['requirement_ids'])
         render_context_ids = {cid for r in active.values() for cid in r["claim_ids"] + r.get("context_claim_ids", [])}
         render_context = [c for cid, c in claims.items() if cid in render_context_ids]
         renderer = Renderer()
@@ -543,7 +554,6 @@ class PublicationService:
                 decision = decisions[pid]
                 if decision["disposition"] == "accept":
                     value = node["text"]
-                    published['claim'].update(node.get('inline_claim_refs', []))
                     reason = decision['reason']
                     for rid in rids:
                         # Gap guidance explains a missing delivery; it does not
@@ -567,19 +577,24 @@ class PublicationService:
                          disposition=disposition,reason=reason, text_origin=origin, **text_identity)
             if kind=='text':
                 renderer.trace[-1]['host_bindings']=deepcopy(node.get('host_bindings', []))
-                renderer.trace[-1]['inline_claim_refs']=list(node.get('inline_claim_refs', []))
                 parent_trace=renderer.trace[-1]
+                inline_refs = {}
                 if 'prior_answer_id' in node:
                     parent_trace.update(prior_answer_id=node['prior_answer_id'], prior_part_id=node['prior_part_id'])
                 for binding in node.get('host_bindings', []) if disposition=='accepted' else []:
-                    selected_inline=inline_products([binding],rids)
-                    if not selected_inline or parent_trace['start'] is None:continue
+                    if parent_trace['start'] is None:continue
                     span=binding['source']
-                    for cid in selected_inline:
+                    for cid in selected_inline_claim_refs([binding]):
+                        owners = part_inline_owners[pid].get(cid)
+                        if not owners:
+                            continue
+                        inline_refs[cid] = None
                         renderer.trace.append({'part_id':pid+':inline:'+str(span['start']),
-                            'kind':'claim','ref':cid,'requirement_ids':inline_owners(cid, rids),'disposition':'accepted','reason':'',
+                            'kind':'claim','ref':cid,'requirement_ids':owners,'disposition':'accepted','reason':'',
                             'start':parent_trace['start']+span['start'],'end':parent_trace['start']+span['end'],
                             'rendered_text':binding['literal'],'inline':True,'host_binding':deepcopy(binding)})
+                parent_trace['inline_claim_refs'] = list(inline_refs)
+                published['claim'].update(inline_refs)
                 if origin is not None:
                     parent_trace['text_origin'] = {key: value for key, value in origin.items() if key != 'text'}
                 reviewed = decisions.get(pid, {})

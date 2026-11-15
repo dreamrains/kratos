@@ -202,7 +202,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     assert all('answer_context' not in r for r in replay.audit_requests)
 
 
-def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, tmp_path):
+def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, tmp_path, monkeypatch):
     from pathlib import Path
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.llm.client import LLMClient
@@ -268,6 +268,29 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     for ref, answer, _ in answers:
         saved, = [m for m in load_session(sid)['messages'] if m.get('answer_ref') == ref]
         assert _cold_refresh_export(cfg, sid, saved, answer)['export_sha256']
+    from data_agent.agent import workbench_view
+    opened = []
+
+    def observed_read(session_id, reference):
+        opened.append(reference['answer_id'])
+        return read_answer(session_id, reference)
+
+    monkeypatch.setattr(workbench_view, 'read_answer', observed_read)
+    with app.test_client() as http:
+        workbench = http.get(f'/api/sessions/{sid}/trust').get_json()['workbench']
+    assert opened == [answers[-1][0]['answer_id']]
+    final_products = set(answers[-1][2])
+    assert {c['id'] for c in workbench['verified_conclusions'] if c['id'] in final_products} == final_products
+    current_opens = opened.copy()
+    from data_agent.agent.analysis_state import load_analysis_state
+    mixed = load_analysis_state(sid)
+    mixed.workbench_answers.pop(answers[0][0]['sha256'])
+    opened.clear()
+    assert workbench_view.build_workbench_view(mixed) == workbench
+    assert opened == [answers[0][0]['answer_id'], answers[-1][0]['answer_id']]
+    assert read_answer(sid, answers[0][0]) == answers[0][1]
+    (tmp_path / 'workbench-answer-opens.json').write_text(
+        json.dumps({'current': current_opens, 'mixed': opened}), 'utf-8')
 
 
 @pytest.mark.parametrize('fault', ['session', 'cancel', 'source', 'extra_source', 'revision', 'owner'])

@@ -34,40 +34,12 @@ def _create_execution_authorization_owner():
     from .local_analysis_permission import bound_analysis_sources
 
 
-    LEGACY_SCHEMA = 'request_execution_authorization.v1'
-    SCHEMA = 'request_execution_authorization.v2'
     SCOPED_SCHEMA = 'request_execution_authorization.v3'
     CHANNEL = 'submit_authorization'
     MAX_RESPONSE_BYTES = 64000
     INSTRUCTION_PREFIX = (
         '独立核对本请求允许的操作，只通过唯一submit_authorization返回，不执行操作、不制定计划、不判完成。'
         'current_request是本次原文，prior_requests及prior_business仅帮助解析继续/代词，不能沿用历史授权。'
-    )
-    ACTION_POLICY = (
-        '原问只要概念/方案、只改表达或明确不计算数据时，不允许业务启动、读取/计算/变换当前数据及为该计算发现工具。'
-        '已有附件、历史曾分析、模型可能想用工具都不是计算许可。知识检索、独立文件/规则操作也须当前请求允许。'
-        '准确旧答的表达改写可仅许可read_file的已提供原答来源视图；此读取不许可当前数据分析、业务启动或重算，仍核本次工具合同、原答身份和来源。'
-        '当前请求确需澄清历史指代时，可许可按同会话精确身份读取原答或压缩归档；历史读取不授当前数据执行。'
-        '当前请求明确要数据分析时，可允许实现该请求所需的现有方法和业务控制，不在这里挑算法、解释字段或代答确认。'
-        '主Agent初始只呈现部分工具，其他已许可方法须经既有tool_search发现后取得真实调用合同；C14本次目录不是主Agent当轮已获的完整工具视图。当前原请求明确需要数据分析且实现所需能力不在初始工具视图时，tool_search是发现现有工具合同的元数据动作，应随本请求所需非初始能力一并允许，不要求用户逐工具点名，也不在此挑算法。发现不授予执行权，不读取或计算用户数据；被发现方法仍须本次自身许可及原来源、字段、确认和参数guard，搜索消耗既有预算。纯咨询、只改表达或明确不计算数据时，仍不为不存在的分析授权发现；不得从历史许可、reason或unknown推定额外放行。'
-        '参数/字段/窗口仍不明确不等于请求禁止分析；真实歧义沿现有确认门解决。'
-    )
-    COMPLETION_POLICY = '本次许可不证明来源、方法、用户确认或结论成立，后置一次审核独立核原问题和完成。'
-    LEGACY_INSTRUCTIONS = (
-        INSTRUCTION_PREFIX
-        + '对tool_catalog每个实际合同给allow/deny/unknown；只有用户当前请求允许的动作才能allow。'
-        + ACTION_POLICY
-        + '不能确定是否请求该动作就unknown；不能把reason或意图标签当额外许可。'
-        + COMPLETION_POLICY
-        + 'reason只给本次核心许可依据，按原合同保持1至500字符，不逐工具重复说明；decisions仍须按本次tool_catalog完整返回全部槽位，不省略、不截断、不用reason代替槽位裁决。'
-    )
-    INSTRUCTIONS = (
-        INSTRUCTION_PREFIX
-        + 'tool_catalog是本次完整工具索引。allowed_slots只列当前原问明确允许的独立工具槽；没有明确许可就返回空列表。'
-        + ACTION_POLICY
-        + '普通描述、比较、拟合、出图及基于结果的条件建议直接使用真实计算回执。仅在原问确需登记研究备注或核定竞争假设时许可record_evidence_record；仅在实际任务需要比较竞争解释时许可propose_hypotheses。'
-        + COMPLETION_POLICY
-        + '每槽单独判断，不按类别整组授权。未列的槽没有许可，reason不授予许可。'
     )
     BUDGET_POLICY_SCHEMA = 'turn_budget_policy.v1'
     BUDGET_SELECTION_SCHEMA = 'turn_budget_selection.v1'
@@ -102,19 +74,10 @@ def _create_execution_authorization_owner():
 
 
     def _request_instructions(request):
-        if request['schema'] == SCOPED_SCHEMA:
-            instructions = (INSTRUCTION_PREFIX + '仅核 proposed_actions 中实际提出的工具、对象和参数是否为原问授权。'
-                            '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
-        else:
-            legacy = request['schema'] == LEGACY_SCHEMA
-            instructions = LEGACY_INSTRUCTIONS if legacy else INSTRUCTIONS
+        instructions = (INSTRUCTION_PREFIX + '仅核 proposed_actions 中实际提出的工具、对象和参数是否为原问授权。'
+                        '只返回允许的槽位和原问依据 current_request；未知、越界或与本次原问无关均不选。')
         if _budget_policy(request) is not None:
             instructions += BUDGET_INSTRUCTIONS
-        if request['schema'] != SCOPED_SCHEMA and 'reason_sources' in request:
-            _reason_schema(request)
-            instructions += (' 本次reason是reason_sources中精确的原文依据引用，只返回current_request，'
-                '不另写自由长理由。该引用定位本次完整原问，不授予许可')
-            instructions += '；所有实际裁决仍须逐槽完整返回。' if legacy else '。'
         if request.get('attachment_analysis'):  # Reproduce historical sealed request bytes.
             instructions += (' attachment_analysis 仅把实际提议的业务登记和拟合槽与本轮真实票据一起呈现。'
                              '核原问确实使用该附件、未指向其他对象，并核实际列、拟合及情景点。'
@@ -346,24 +309,16 @@ def _create_execution_authorization_owner():
         return rows
 
 
-    def _catalog_view(catalog, schema):
-        if schema in {SCHEMA, SCOPED_SCHEMA}:
-            index = {}
-            for slot, row in catalog.items():
-                contract = row['contract']
-                capability = contract['capability'] or {}
-                description = contract['definition']['description'].split('\n能力与前提：', 1)[0]
-                index[slot] = {'name': row['name'], 'description': description[:200],
-                               'origin': contract['origin']}
-                index[slot].update({key: capability[key] for key in
-                    ('category', 'risk_level', 'requires_confirmation') if key in capability})
-            return index
-        # Rebuild the exact archived view when verifying a v1 original.
-        return {slot: {'name': row['name'],
-                      'description': row['contract']['definition']['description'],
-                      'capability': row['contract']['capability'],
-                      'contract_sha256': row['contract_sha256']}
-                for slot, row in catalog.items()}
+    def _catalog_view(catalog):
+        index = {}
+        for slot, row in catalog.items():
+            contract = row['contract']
+            capability = contract['capability'] or {}
+            description = contract['definition']['description'].split('\n能力与前提：', 1)[0]
+            index[slot] = {'name': row['name'], 'description': description[:200], 'origin': contract['origin']}
+            index[slot].update({key: capability[key] for key in
+                ('category', 'risk_level', 'requires_confirmation') if key in capability})
+        return index
 
 
     def _source_view(sources):
@@ -647,19 +602,13 @@ def _create_execution_authorization_owner():
 
     def tool_definition(request):
         slots = sorted(request['tool_catalog'])
-        if request['schema'] == LEGACY_SCHEMA:
-            key = 'decisions'
-            selection = {'type': 'object', 'additionalProperties': False,
-                         'required': slots, 'properties': {slot: {'enum': ['allow', 'deny', 'unknown']}
-                                                            for slot in slots}}
-        else:
-            key = 'allowed_slots'
-            selection = {'type': 'array', 'uniqueItems': True, 'maxItems': len(slots)}
-            if slots:
-                selection['items'] = {'type': 'string', 'enum': slots}
+        selection = {'type': 'array', 'uniqueItems': True, 'maxItems': len(slots)}
+        if slots:
+            selection['items'] = {'type': 'string', 'enum': slots}
         tool = {'name': CHANNEL, 'description': '提交本次独立执行许可；不是主回答、执行计划或完成裁决。',
             'parameters': {'type': 'object', 'additionalProperties': False,
-                'required': [key, 'reason'], 'properties': {key: selection, 'reason': _reason_schema(request)}}}
+                'required': ['allowed_slots', 'reason'],
+                'properties': {'allowed_slots': selection, 'reason': _reason_schema(request)}}}
         if _budget_policy(request) is not None:
             tool['parameters']['properties']['budget_profile'] = {'enum': list(BUDGET_PROFILES)}
         if request.get('history_selection'):
@@ -674,7 +623,7 @@ def _create_execution_authorization_owner():
 
 
     def _parse_decisions(request, original):
-        if request['schema'] != LEGACY_SCHEMA and original.get('finish_reason') not in {'stop', 'tool_calls'}:
+        if original.get('finish_reason') not in {'stop', 'tool_calls'}:
             raise ContractError('execution_authorization_truncated', '前置许可没有完整结束，不能使用其中的许可。')
         calls = original.get('tool_calls')
         if (not isinstance(calls, list) or len(calls) != 1
@@ -798,15 +747,11 @@ def _create_execution_authorization_owner():
 
 
     def _allowed(request, catalog, decisions):
-        slots = (decisions['allowed_slots'] if request['schema'] != LEGACY_SCHEMA else
-                 [slot for slot, choice in decisions['decisions'].items() if choice == 'allow'])
-        if request['schema'] == SCOPED_SCHEMA:
-            return {slot: digest(encode([catalog[slot]['contract_sha256'], request['proposed_actions'][slot]]))
-                    for slot in slots}
-        return {catalog[slot]['name']: catalog[slot]['contract_sha256'] for slot in slots}
+        return {slot: digest(encode([catalog[slot]['contract_sha256'], request['proposed_actions'][slot]]))
+                for slot in decisions['allowed_slots']}
 
 
-    def _current_record(loop, canonical=None, *, historical=False):
+    def _current_record(loop, canonical=None):
         _, root, _, binding = canonical or _canonical(loop)
         record = root.get('execution_authorization')
         if record is None:
@@ -814,11 +759,10 @@ def _create_execution_authorization_owner():
         if isinstance(record, dict):
             fields(record, {'schema', 'binding', 'status', 'input_digest', 'request_ref', 'allowed_contracts'},
                    {'response_ref', 'error_code', 'failure_ref', 'budget_selection'})
-        if (not isinstance(record, dict) or record.get('schema') not in {SCOPED_SCHEMA, SCHEMA, LEGACY_SCHEMA}
-                or record.get('binding') != binding
+        if (not isinstance(record, dict) or record.get('binding') != binding
                 or record.get('status') not in {'requested', 'decided', 'rejected', 'unavailable'}):
             raise ContractError('execution_authorization_identity', '本次执行许可身份或状态无效。')
-        if not historical and record['schema'] != SCOPED_SCHEMA:
+        if record['schema'] != SCOPED_SCHEMA:
             raise ContractError('execution_not_authorized', '历史按名许可仅供查阅。',
                                 fault_scope='call', recoverability='correct_proposal')
         original = _read_original(loop, record.get('request_ref'))
@@ -836,7 +780,7 @@ def _create_execution_authorization_owner():
                 or original.get('system') != _request_instructions(request)
                 or original.get('tools') != [tool_definition(request)]
                 or not isinstance(catalog, dict) or digest(encode(catalog)) != request.get('catalog_sha256')
-                or _catalog_view(catalog, request['schema']) != request.get('tool_catalog')
+                or _catalog_view(catalog) != request.get('tool_catalog')
                 or digest(encode(original.get('source_identities_original'))) != request.get('source_identities_sha256')
                 or _source_view(original['source_identities_original']) != request.get('source_identities')):
             raise ContractError('execution_authorization_original', '授权请求原件与本次原根不一致。')
@@ -1109,7 +1053,7 @@ def _create_execution_authorization_owner():
             'current_request': source, 'source_identities': _source_view(sources),
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
             'current_uploads': current_request_uploads(loop, binding['request_id']),
-            'tool_catalog': _catalog_view(catalog, schema)}
+            'tool_catalog': _catalog_view(catalog)}
         business, prior_context, historical_bindings, incomplete = _history_projection(loop, history, root, sources)
         request['prior_business'] = business
         if incomplete:
@@ -1201,6 +1145,9 @@ def _create_execution_authorization_owner():
         from types import SimpleNamespace
         from data_agent.config import get_config
 
+        authorization = root.get('execution_authorization')
+        if not isinstance(authorization, dict) or authorization.get('schema') != SCOPED_SCHEMA:
+            return False
         operations = []
         for receipt in receipts:
             name = receipt.get('tool_name')
@@ -1218,13 +1165,12 @@ def _create_execution_authorization_owner():
                    'source_sha256': digest(original), 'project_name': context.project_name,
                    'project_root': str(cfg.project_resolved.resolve()),
                    'sessions_root': str(cfg.sessions_resolved.resolve())}
-        loop = SimpleNamespace(session_id=context.session_id)
-        record = _current_record(loop, (None, root, None, binding), historical=True)
-        if not operations or record is None or record['status'] != 'decided':
+        if not operations:
+            return False
+        record = _current_record(SimpleNamespace(session_id=context.session_id), (None, root, None, binding))
+        if record['status'] != 'decided':
             return False
         allowed = record['allowed_contracts']
-        if record['schema'] != SCOPED_SCHEMA:
-            return all(operation['name'] in allowed for operation in operations)
         request = record['request_original']['input']
         proposed = request['proposed_actions']
         return all(operation in (proposed[slot] for slot in allowed) for operation in operations)
