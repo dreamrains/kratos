@@ -362,6 +362,26 @@ def test_long_complete_analysis_then_short_followup_is_actually_compacted(tmp_pa
     assert meta["split_index"] == 27 and meta["recent_message_count"] == 2
 
 
+@pytest.mark.parametrize('followup', ['好的，继续。', '请接着处理。'])
+def test_unanswered_followup_after_a_summary_still_enters_the_canonical_archive(tmp_path, monkeypatch, followup):
+    from data_agent.session.public_messages import _expanded_public_history
+
+    _use_session_root(monkeypatch, tmp_path)
+    client = MagicMock()
+    client.chat.return_value = SimpleNamespace(text='read_data 已执行，六个来源仍分别保留。' + ' 原范围仍有效。' * 12)
+    state = CompactState()
+    prior = _m03_single_turn_shape()
+    unanswered = {'role': 'user', 'content': followup, 'request_id': 'request_followup'}
+    current = {'role': 'user', 'content': '将窗口改为四月。', 'request_id': 'request_current'}
+    first = compact_history('followup', client, [*prior, unanswered], state)
+    assert first[0]['canonical_transcript'] and first[1:] == [unanswered]
+    client.chat.return_value = SimpleNamespace(text='保留原分析，继续要求尚未回答。')
+
+    second = compact_history('followup', client, [*first, current], state)
+    assert second[1:] == [current]
+    assert _expanded_public_history(second, 'followup', strict=True) == [*prior, unanswered, current]
+
+
 @pytest.mark.parametrize("changed_field", ["reply_id", "tool_preview"])
 def test_repeated_compaction_preserves_each_original_turn_once(tmp_path, monkeypatch, changed_field):
     """Retained messages may change without becoming another original turn."""

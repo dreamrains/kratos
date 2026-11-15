@@ -416,11 +416,10 @@ def compact_history(
     early, recent = messages[:split_idx], messages[split_idx:]
     if validate_tool_message_sequence(early) or validate_tool_message_sequence(recent):
         return messages
-    if not focus and early[0].get('canonical_transcript') and len(early) <= 2:
+    if not focus and len(early) == 1 and early[0].get('canonical_transcript'):
         from data_agent.session.history import read_canonical_prefix
         read_canonical_prefix(session_id, early[0]['canonical_transcript'], early[0])
-        if len(early) == 1 or early[1].get('content') == '好的，继续。':
-            return messages
+        return messages
 
     transcript_meta = dict(history_identity or {})
     transcript_meta.update(message_count=len(messages), split_index=split_idx,

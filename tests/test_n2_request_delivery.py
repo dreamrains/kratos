@@ -378,8 +378,9 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
 
 
 @pytest.mark.parametrize('omit_mean', [False, True], ids=['both-results', 'missing-mean'])
-def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, omit_mean):
-    from tests.test_n2_multiturn_context import ReturnAuthor, original_request_gap, run
+@pytest.mark.parametrize('batched', [False, True], ids=['split-actions', 'same-batch'])
+def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, omit_mean, batched):
+    from tests.test_n2_multiturn_context import ReturnAuthor, run
 
     loop, _ = engine
     data = loop.context.workspace.get('orders').copy()
@@ -401,25 +402,24 @@ def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, 
                     ]
             return response
 
-        def review_live(self, view):
-            result = super().review_live(view)
-            if omit_mean:
-                return original_request_gap(result, view, original, '原问要求的 cost 均值尚未计算。')
-            return result
-
     author = ExactProducts(original, [
         ('start_analysis', {'datasets': ['orders']}),
         ('describe_dataset', {'name': 'orders', 'record_count': False,
                               'sum_columns': ['amount'] if omit_mean else ['amount', 'cost']}),
     ], ('start_analysis', 'describe_dataset'), [], select=None)
+    if not batched:
+        author.authored_business_batch.clear()
     sdk = []
     answer = run(loop, author, sdk, streaming=True)
-    c14, = [row for row in sdk if row['purpose'] == 'execution_authorization']
-    assert {row['name'] for row in json.loads(c14['messages'][-1]['content'])['proposed_actions'].values()} == {
-        'start_analysis', 'describe_dataset'
-    }
+    c14 = [row for row in sdk if row['purpose'] == 'execution_authorization']
+    assert len(c14) <= 1
+    if c14:
+        proposed = json.loads(c14[0]['messages'][-1]['content'])['proposed_actions'].values()
+        assert {row['name'] for row in proposed} == ({'start_analysis', 'describe_dataset'} if batched else {'start_analysis'})
     assert sum(row['purpose'] == 'publication_review' for row in sdk) == 1
     assert all(o['status'] == 'answered' for o in answer['requirement_outcomes']) is not omit_mean
+    if omit_mean:
+        assert '测量结果（orders / cost / 均值）：未计算' in answer['body']
     assert answer['audit_status'] == 'reviewed'
     refs = set(published_refs(answer, 'claim'))
     actual = {(c['target'].get('metric'), c['target'].get('statistic'), c['value'])

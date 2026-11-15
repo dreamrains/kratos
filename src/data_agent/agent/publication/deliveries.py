@@ -708,7 +708,8 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
             labels.append(bindings[name]['filename'])
         else:
             metric = '测量描述待核' if 'unresolved_operand' in measure else (
-                '记录数' if measure['quantity'] == 'rows' else '、'.join(measure['metrics']) + ' 合计')
+                '记录数' if measure['quantity'] == 'rows' else
+                '、'.join(measure['metrics']) + (' 均值' if measure['quantity'] == 'mean' else ' 合计'))
             labels.append(bindings[name]['filename'] + ' 的 ' + metric + (f'（仅 {day}）' if day else ''))
         missing.append({'id': root['id']+'-local-'+str(index), 'kind':'measurement', 'datasets':[name],
             'metrics':measure['metrics'] if measure else [], 'quantity':measure['quantity'] if measure else None,

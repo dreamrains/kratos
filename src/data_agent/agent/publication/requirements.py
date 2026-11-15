@@ -1817,6 +1817,7 @@ def validate_scope_amendment_view(entries):
 _ATTACHMENT = r'本轮(?:独立)?附件|新附件|(?:本轮|新|当前)上传的|this attachment'
 _CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
 _REQUEST = r'(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:单独\s*)?'
+_REPORT = r'(?:[仅只]\s*)?报告'
 _ORDER_SUMMARY = re.compile(
     _REQUEST + r'(?:先\s*)?基于当前订单\s*(?:给出|提供)\s*'
     r'(?:一份\s*)?(?:证据受限的\s*)?(?:事实)?摘要[，,]\s*'
@@ -1837,12 +1838,13 @@ _SCOPE_CLAUSE = re.compile(r'(?:^|[，,。；;\n])\s*(?P<scope>(?:请\s*)?'
 def _literal_measurement(text):
     match = re.fullmatch(r'(?:(?:记录数|行数|row count|record count)|'
                          r'[`“"]?([^\s`“”"，,。；;]+?)[`”"]?(?:\s+列|(?<=[`”"])列)?'
-                         r'\s*(?:的\s*)?(?:合计|总额|求和))'
+                         r'\s*(?:的\s*)?(?:合计|总额|求和|(?P<mean>均值|平均值)))'
                          r'(?P<scope>[\s\S]*)', text, re.IGNORECASE)
     if not match:
         return None
     metric = match[1]
-    measure = {'quantity':'sum' if metric else 'rows', 'metrics':[metric] if metric else []}
+    quantity = 'mean' if match['mean'] else 'sum' if metric else 'rows'
+    measure = {'quantity':quantity, 'metrics':[metric] if metric else []}
     if not match['scope'].strip():
         return measure
     # Recognition of a metric and proof of its scope are separate. A suffix
@@ -2016,7 +2018,7 @@ def _positive_source_clause(clause, name, attachment):
     named = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + subject
     if attachment:
         named = r'(?:' + named + r'|(?:' + _ATTACHMENT + r')(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+))'
-    return bool(re.match(_REQUEST + r'(?:计算|统计|分析|读取|查看|报告|对比|比较|汇总|calculate|compute|analyze)\s*'
+    return bool(re.match(_REQUEST + rf'(?:计算|统计|分析|读取|查看|{_REPORT}|对比|比较|汇总|calculate|compute|analyze)\s*'
                          r'(?:(?:现有|当前|已加载的)\s*)?' + named, clause.strip(), re.IGNORECASE))
 
 
@@ -2133,7 +2135,7 @@ def _verify_source_measurements(quote, filename, sole_upload):
     source = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + name
     if sole_upload:
         source = '(?:' + source + '|' + _ATTACHMENT + ')'
-    prefix = re.match(r'\s*' + _REQUEST + r'(?:计算|统计|报告|给出|calculate|compute)\s*(?:(?:现有|当前|已加载的)\s*)?'
+    prefix = re.match(r'\s*' + _REQUEST + rf'(?:计算|统计|{_REPORT}|给出|calculate|compute)\s*(?:(?:现有|当前|已加载的)\s*)?'
                       + source + r'\s*', quote, re.IGNORECASE)
     if not prefix:
         return []

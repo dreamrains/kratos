@@ -354,10 +354,11 @@ def local_registration_allowed(root, name, arguments, sources):
 
 
 def _measurement_arguments(args, measures):
-    sums = {metric for measure in measures if measure['quantity']=='sum' for metric in measure['metrics']}
+    # describe_dataset computes both sum and mean for each explicitly selected column.
+    columns = {metric for measure in measures if measure['quantity'] in {'sum', 'mean'} for metric in measure['metrics']}
     requested = args.get('sum_columns') or []
     count = args.get('record_count') is True
-    return (isinstance(requested, list) and all(isinstance(metric, str) and metric in sums for metric in requested)
+    return (isinstance(requested, list) and all(isinstance(metric, str) and metric in columns for metric in requested)
             and (not count or any(m['quantity']=='rows' for m in measures)) and bool(count or requested))
 
 
