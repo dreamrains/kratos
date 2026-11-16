@@ -1363,7 +1363,10 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                                                     receipt_owners=receipt_owners)
             binding['display_product_refs'] = [ref for ref in display if ref in visible]
             binding['direct_product_refs'] = list(dict.fromkeys(ref for ref in
-                [*direct, *(ref for p in explicit for key in ('claim_ids', 'artifact_ids') for ref in p[key])]
+                [*direct, *(ref for p in explicit if not p['gap'] and not p['has_alternatives']
+                             for key in ('claim_ids', 'artifact_ids') for ref in p[key]),
+                 *(original_duties['claim_ids'] if original_duties else ()),
+                 *(chart_refs if req['source_message_ref'] == request_id else ())]
                 if ref in visible))
             if unavailable and not (binding['context_claim_ids'] or binding['product_artifact_ids']):
                 # A real attempted original product failed its current source
@@ -1745,13 +1748,6 @@ _ATTACHMENT = r'本轮(?:独立)?附件|新附件|(?:本轮|新|当前)上传的
 _CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
 _REQUEST = r'(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:单独\s*)?'
 _REPORT = r'(?:[仅只]\s*)?报告'
-_ORDER_SUMMARY = re.compile(
-    _REQUEST + r'(?:先\s*)?基于当前订单\s*(?:给出|提供)\s*'
-    r'(?:一份\s*)?(?:证据受限的\s*)?(?:事实)?摘要[，,]\s*'
-    r'(?:明确\s*)?计算(?:并列出)?\s*订单记录数\s*(?:和|及|与|以及)\s*'
-    r'(?P<metric>[`“"]?[^\s`“”"，,。；;]+?[`”"]?\s*(?:的\s*)?(?:合计|总额|求和))'
-    r'[。！？!?]?'
-)
 _DAY_CLAUSE = (r'(?:请\s*)?(?:仅|只)(?:统计|计算)\s*(\d{4}-\d{2}-\d{2})'
                r'\s*(?:(?:当天|当日)\s*)?(?:的记录)?')
 _DAY_SCOPE = re.compile(_DAY_CLAUSE)
@@ -1794,7 +1790,7 @@ def _record_day(measure, day):
 
 
 _IMPLICIT_ACTION = re.compile(
-    _REQUEST + r'[^，,。；;\s不无仅只]{0,8}?(?:计算|统计|分析|读取|查看|' + _REPORT +
+    _REQUEST + r'[^，,。；;\s不无仅只]{0,8}?(?:计算|统计|分析|评估|读取|查看|' + _REPORT +
     r'|对比|比较|汇总|解释|判断|给出|提出|拟合)')
 _IMPLICIT_SOURCE_MENTION = re.compile(r'来源|数据集|数据表|附件|文件')
 
@@ -1905,11 +1901,14 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
     clauses_by_name = {name: original_analysis_clauses(root, name, request_text=request_text)
                        for name in dict.fromkeys([*datasets, *intake])}
     workspace = loop.context.workspace
-    # A current business operand resolves only if the order object is unique
-    # in the current workspace and is the verified input of this request.
-    order_clause = _ORDER_SUMMARY.fullmatch(request_text.strip()) if len(intake) == 1 else None
-    order_source = None
-    if order_clause:
+    # An unnamed current order object must resolve independently of the
+    # proposed dataset. The measurement clause can have different framing.
+    order_clause = re.search(
+        r'(?:^|[，,。；;\n])\s*(?:明确\s*)?计算(?:并列出)?\s*订单记录数\s*(?:以及|和|及|与)\s*(?P<metric>[^。；;！？!\n]+)',
+        request_text)
+    order_measure = _literal_measurement(order_clause['metric'].strip()) if order_clause else None
+    order_source, order_anchor = None, None
+    if order_measure and len(intake) == 1 and re.match(r'(?:请\s*)?(?:先\s*)?基于当前订单', request_text):
         inventory = workspace._publication_source_identities()
         uploaded_name, = intake
         uploaded_identity = intake[uploaded_name]['identity']
@@ -1921,26 +1920,42 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
                       and 'order_id' in (workspace._native_input_schema(name) or {})]
         if len(candidates) == 1 and candidates[0] in intake:
             order_source = candidates[0]
-            clauses_by_name[order_source] = [request_text.strip()]
+            order_anchor = next((m[0].strip() for m in _CLAUSES.finditer(request_text)
+                                 if m.start() <= order_clause.start() < m.end()), None)
+            if order_anchor is not None:
+                clauses_by_name[order_source] = [order_anchor]
         else:
             return {}, {}  # An ambiguous current order operand cannot become a sole-upload default.
     named = [name for name, upload in intake.items() if any(_verify_source_measurements(clause, upload['filename'], False, dataset=name)
              for clause in clauses_by_name[name])]
     original_operand = order_source or (named[0] if len(named) == 1 else None)
-    if original_operand and (original_operand not in datasets or proposals and
-                             not any(p.get('dataset') == original_operand for p in proposals if isinstance(p, dict))):
-        proposals = [{'dataset': original_operand, 'source_text': clause}
-                     for clause in clauses_by_name[original_operand]]
     implicit = implicit_operand_clauses(root, set(workspace.list_datasets()), request_text=request_text)
-    proposed_names = dict.fromkeys([*datasets, *([original_operand] if original_operand else [])])
-    proposals = list(proposals or ({'dataset': name, 'source_text': clause}
-                                   for name in proposed_names for clause in clauses_by_name[name] or implicit))
-    # A shared original attachment operand retains every ticket in that set,
-    # including one the model omitted from its proposed business.
     shared = set.intersection(*(set(clauses_by_name[name]) for name in intake)) if len(intake) > 1 else set()
-    if shared:
-        proposals.extend({'dataset': name, 'source_text': clause} for name in intake
-                         for clause in clauses_by_name[name] if clause in shared)
+    # Verified original operands own their exact spans. Optional model quotes
+    # for those same objects cannot cut out a duty or replace these spans with
+    # stitched text, upload annotations, or the response to a confirmation.
+    resolved = {name: [clause for clause in clauses_by_name[name] if clause in shared]
+                for name in intake if shared}
+    if original_operand:
+        resolved[original_operand] = clauses_by_name[original_operand]
+    elif len(intake) == 1:
+        name, = intake
+        if name in datasets and (clauses := clauses_by_name[name] or implicit):
+            resolved[name] = clauses
+    unresolved = []
+    for proposal in proposals or ():
+        fields(proposal, {'dataset', 'source_text'})
+        name = text(proposal['dataset'], limit=128)
+        text(proposal['source_text'], limit=128000)
+        if name not in datasets:
+            raise ContractError('business_obligation_origin', '义务对象不属于拟登记业务。', recoverability='correct_proposal')
+        if name not in resolved:
+            unresolved.append(proposal)
+    proposals = unresolved + [{'dataset': name, 'source_text': clause}
+                              for name, clauses in resolved.items() for clause in clauses]
+    if not arguments.get('obligations'):
+        proposals.extend({'dataset': name, 'source_text': clause}
+                         for name in datasets if name not in resolved for clause in clauses_by_name[name])
     clause_spans = {clause: _clause_span(request_text, clause)
                     for clause in {*implicit, *(c for rows in clauses_by_name.values() for c in rows)}}
     sources, bindings = {}, {}
@@ -1971,8 +1986,8 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
         if not workspace._receipt_identity_matches(name, identity):
             raise ContractError('business_obligation_version', '本轮附件版本已变化。', recoverability='correct_proposal')
         anchor_clause, (anchor_offset, anchor_end) = anchor
-        if name == order_source and anchor_clause.rstrip('。！？!?；;') == order_clause[0].rstrip('。！？!?'):
-            measures = [_literal_measurement('记录数'), _literal_measurement(order_clause['metric'])]
+        if name == order_source and anchor_clause == order_anchor:
+            measures = [_literal_measurement('记录数'), order_measure.copy()]
         else:
             measures = _verify_source_measurements(anchor_clause, filename, sole_upload, dataset=name)
         sources[name] = identity

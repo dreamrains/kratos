@@ -84,15 +84,18 @@ def test_original_partial_answer_defers_only_current_delivered_products():
         **old, 'id': 'current', 'source_turn': 'current_message', 'source_request': '好的，继续。'})
     carried = partial_delivery_refs(host, 'current_message', baselines)
     assert set(carried) == {old['id']}
-    assert carried[old['id']]['answer_id'] == answer['answer_id']
-    refs = carried[old['id']]['products']
+    original, = carried[old['id']]
+    assert original['answer_id'] == answer['answer_id']
+    refs = original['products']
     assert len(refs['artifact']) == 6
     assert set(old['direct_product_refs']) <= set(refs['claim']) | set(refs['artifact'])
     assert baselines[0]['requirement_outcomes'][0]['status'] == 'partial'
     changed = deepcopy(host)
     changed['artifacts'][0]['sha256'] = digest('a different file')
-    assert not partial_delivery_refs(changed, 'current_message', baselines)
+    retained, = partial_delivery_refs(changed, 'current_message', baselines)[old['id']]
+    assert set(retained['products']['artifact']) == set(refs['artifact']) - {changed['artifacts'][0]['id']}
     host['requirements'][-1]['source_request'] = '继续，重新计算。'
+    host['requirements'][-1]['business_context'] = {'owner_id': 'current'}
     assert not partial_delivery_refs(host, 'current_message', baselines)
 
 

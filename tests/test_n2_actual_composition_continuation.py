@@ -58,12 +58,13 @@ def test_real_partial_delivery_is_known_by_actual_identity_without_a_projection_
         previous['source_request'] = '只保留另一项已经修订的任务。'
     elif fault == 'not_continuation':
         current['source_request'] = '请另行分析另一问题。'
+        current['business_context']['owner_id'] = current['id']
     carried = partial_delivery_refs(host, request_id, earlier)
     if fault:
         assert not carried
     else:
         assert set(carried) == {previous_id}
-        row = carried[previous_id]
+        row, = carried[previous_id]
         assert row['answer_id'] == earlier[0]['answer_id']
         expected = {kind: {p['ref'] for p in earlier[0]['published_products'] if p['kind'] == kind}
                     for kind in ('claim', 'artifact', 'effect')}

@@ -5,7 +5,8 @@ application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
 from .audit import review_parts, source_gap_products, AUDIT_REQUEST_SCHEMA
-from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, strict_loads, text_unit_spans
+from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest,
+                        strict_loads, text_unit_spans, prior_delivery_records, prior_delivery_products)
 from .deliveries import chart_publication_gap
 from .answer_references import selected_inline_claim_refs, slice_host_bindings
 from .renderer import Renderer
@@ -42,11 +43,10 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 prior_context=None, calculation_readbacks=None):
+                 prior_context=None):
         self.snapshot = snapshot
         self.auditor = auditor
         self.prior_context = prior_context or {}
-        self.calculation_readbacks = calculation_readbacks or {}
         from .review_rules import validate_rule_context
         self.rule_context = validate_rule_context(rule_context or {})
         self.model_view_issue = model_view_issue
@@ -194,8 +194,8 @@ class PublicationService:
         # It enters the same once-review as new prose, with its exact original
         # identity. Facts are still carried independently through their owners.
         prior_nodes = {}
-        for rid, req in active.items():
-            previous = req.get('prior_delivery', {})
+        for rid, previous in ((rid, prior) for rid, req in active.items()
+                              for prior in prior_delivery_records(req)):
             for part in previous.get('text_parts', ()):
                 key = (previous['answer_id'], part['part_id'])
                 if key in prior_nodes:
@@ -261,11 +261,11 @@ class PublicationService:
         # Coverage belongs to the original request, independently of the
         # model-selected deliveries. It uses the same single review dispatch.
         requests = {}
-        prior_products = {rid: req.get('prior_delivery', {}).get('products', {}) for rid, req in active.items()}
+        prior_products = {rid: prior_delivery_products(req) for rid, req in active.items()}
         prior_refs = {rid: {ref for ids in products.values() for ref in ids}
                       for rid, products in prior_products.items()}
-        historical_deliveries = [dict(deepcopy(req['prior_delivery']), requirement_id=rid)
-                                 for rid, req in active.items() if req.get('prior_delivery')]
+        historical_deliveries = [dict(deepcopy(prior), requirement_id=rid)
+                                 for rid, req in active.items() for prior in prior_delivery_records(req)]
         inherited_continuations = {}
         readback_products = {}
         for rid, req in active.items():
@@ -276,17 +276,6 @@ class PublicationService:
                     or any(req.get(key) for key in ('gap', 'gap_context', 'pending_deliveries'))):
                 continue
             prior = active.get(owner, {})
-            requested_claims = set()
-            readbacks = self.calculation_readbacks.get(req['source_turn'], ())
-            if readbacks:
-                origins = {(answer_id, requirement_id) for answer_id, requirement_id, _ in readbacks}
-                if len(origins) != 1:
-                    continue  # Multiple original answers need an authored composition.
-                answer_id, requirement_id = next(iter(origins))
-                prior = active.get(requirement_id, {})
-                if prior.get('inherited_answer', {}).get('answer_ref', {}).get('answer_id') != answer_id:
-                    continue
-                requested_claims = {ref for _, _, ref in readbacks}
             inherited = prior.get('inherited_answer')
             if (not inherited or inherited['business_requirement_id'] != owner
                     or inherited['requirement_id'] != prior['id']
@@ -296,11 +285,8 @@ class PublicationService:
             products = {kind: [] for kind in ('claim', 'artifact', 'effect')}
             for row in inherited['products']:
                 kind, ref = row['kind'], row['ref']
-                if (row['role'] == 'rendered' and (kind, ref) in retained
-                        and (not requested_claims or (kind == 'claim' and ref in requested_claims))):
+                if row['role'] == 'rendered' and (kind, ref) in retained:
                     products[kind].append(ref)
-            if requested_claims and not requested_claims.issubset(products['claim']):
-                continue
             if any(products.values()):
                 has_current_content = any(rid in node['requirement_ids'] for node in nodes)
                 historical_deliveries.append({'answer_id': inherited['answer_ref']['answer_id'],
@@ -332,7 +318,7 @@ class PublicationService:
                 if req.get('execution_boundary'):row['execution_boundary']=deepcopy(req['execution_boundary'])
                 context = req.get('context_claim_ids', req['claim_ids']) if not prior_refs[rid] else [
                     ref for ref in req['claim_ids'] if ref not in prior_refs[rid]]
-                carried = readback_products.get(rid, {}).get('claim', [])
+                carried = prior_products[rid].get('claim', []) + readback_products.get(rid, {}).get('claim', [])
                 row['claim_refs'] = list(dict.fromkeys(row['claim_refs'] + [ref for ref in context if ref not in deferred] + carried))
         request_parts = list(requests.values())
         if 'submission_trace' in draft:
@@ -379,6 +365,7 @@ class PublicationService:
             for rid in active:
                 if rid in owners:
                     support.extend(products_by_owner[rid])
+                    support.extend(sorted(prior_refs[rid]))
                     support.extend(ref for refs in readback_products.get(rid, {}).values() for ref in refs)
             part['support_refs'] = list(dict.fromkeys(support))
             if part.get('request_root'):
@@ -634,6 +621,17 @@ class PublicationService:
         # Host facts remain deliverable even when the model omits or corrupts
         # its draft. A withdrawn-only binding is not revived by this recovery.
         add_remaining(renderer, published, inline_delivered)
+        from urllib.parse import urlencode
+        carried_answers = {}
+        for rid, req in active.items():
+            for prior in prior_delivery_records(req):
+                if prior.get('reply_id'):
+                    carried_answers.setdefault(prior['answer_id'], (prior, []))[1].append(rid)
+        for aid, (prior, owners) in carried_answers.items():
+            original_url = '/?' + urlencode({'session_id': host['session_id'], 'reply_id': prior['reply_id']})
+            renderer.add('[查看已交付的结果与口径](' + original_url + ')。',
+                         part_id='prior_delivery:' + aid, kind='continuation', ref=aid, requirement_ids=owners)
+            renderer.trace[-1]['answer_ref'] = deepcopy(prior['answer_ref'])
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body

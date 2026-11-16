@@ -116,6 +116,21 @@ def strict_loads(raw: str, *, max_bytes: int = MAX_DRAFT_BYTES):
         raise ContractError("invalid_json", "无法解析结构化终局协议。") from exc
 
 
+def prior_delivery_records(requirement):
+    """Read live per-origin deliveries and the single origin in stored answers."""
+    if 'prior_deliveries' in requirement:
+        return requirement['prior_deliveries']
+    return [requirement['prior_delivery']] if 'prior_delivery' in requirement else []
+
+
+def prior_delivery_products(requirement):
+    result = {}
+    for origin in prior_delivery_records(requirement):
+        for kind, identifiers in origin['products'].items():
+            result.setdefault(kind, []).extend(identifiers)
+    return {kind: list(dict.fromkeys(identifiers)) for kind, identifiers in result.items()}
+
+
 def fields(obj, required, optional=()):
     if not isinstance(obj, dict) or not set(required).issubset(obj) or set(obj) - set(required) - set(optional):
         raise ContractError("invalid_fields", "协议字段缺失或包含未经允许的字段。")
@@ -332,7 +347,7 @@ class HostSnapshot:
             if len(items) > limit:
                 raise ContractError("manifest_size", "宿主清单超过上限。")
         for req in requirements:
-            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","uncovered_request_spans"})
+            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","prior_deliveries","uncovered_request_spans"})
             if 'uncovered_request_spans' in req:
                 spans = req['uncovered_request_spans']
                 if (not req.get('request_root') or not isinstance(spans, list)
@@ -340,10 +355,24 @@ class HostSnapshot:
                             not isinstance(span, str) or not span.strip() or span not in req.get('source_request', '')
                             for span in spans)):
                     raise ContractError('public_gap', '未覆盖片段须属于完整原请求。')
-            if 'prior_delivery' in req:
-                prior = req['prior_delivery']
-                fields(prior, {'answer_id', 'products'}, {'text_parts', 'outcome'})
-                text(prior['answer_id'], limit=128)
+            priors = prior_delivery_records(req)
+            if ('prior_deliveries' in req and 'prior_delivery' in req
+                    or not isinstance(priors, list) or len(priors) > 128):
+                raise ContractError('prior_delivery', '历史交付须按准确原答逐项绑定。')
+            origins = set()
+            for prior in priors:
+                fields(prior, {'answer_id', 'products'}, {'text_parts', 'outcome', 'answer_ref', 'reply_id'})
+                answer_id = text(prior['answer_id'], limit=128)
+                if answer_id in origins:
+                    raise ContractError('prior_delivery', '同一历史交付原答重复。')
+                origins.add(answer_id)
+                if 'prior_deliveries' in req:
+                    reference = prior.get('answer_ref')
+                    fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'},
+                           {'workbench_scope'})
+                    if reference['answer_id'] != answer_id:
+                        raise ContractError('prior_delivery', '原答引用与已交付成员不一致。')
+                    text(prior.get('reply_id'), limit=128)
                 if 'outcome' in prior:
                     outcome = prior['outcome']
                     fields(outcome, {'status', 'reason'})

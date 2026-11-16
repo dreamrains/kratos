@@ -79,14 +79,16 @@ def _turn_receipts(state, root_id, *names):
 
 
 @pytest.mark.parametrize('omission', [None, 'execution', 'answer'])
-def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_path, omission):
+def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_path, isolated_storage, omission):
     app, manager = _app(_author([]), RemainingReview())
     sid = 'unified_m05_suffix_' + tmp_path.name
     obligations = SEALED_M05_OBLIGATIONS[:1] if omission == 'execution' else SEALED_M05_OBLIGATIONS
     columns = [] if omission == 'execution' else ['amount']
     actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': obligations}),
                ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': columns})]
-    selected = {'rows'} if omission else {'rows', 'sum'}
+    selected = set() if omission == 'answer' else {'rows'}
+    if omission is None:
+        selected.add('sum')
     author = _author(actions, lambda row: row.get('target', {}).get('statistic') in selected,
                      [{'purpose': 'limitation', 'text': '本轮只覆盖当前快照；amount 单位未知。'}])
     review = RemainingReview()
@@ -109,7 +111,7 @@ def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_
                     if c['id'] in published_refs(answer, 'claim')]
         outcome, = answer['requirement_outcomes']
         assert len(review.wire) == 1
-        if omission:
+        if omission == 'execution':
             assert set(products) == {12}
             assert outcome['status'] == 'partial'
             assert 'amount' in answer['body'] and '合计' in answer['body']

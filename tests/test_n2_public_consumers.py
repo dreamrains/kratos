@@ -129,7 +129,8 @@ def test_partial_replacement_invalidates_only_its_actual_dependent_members():
         'requirement_id':'r','source_turn':'old','status':'partial','reason':'原来源 A 的必要交付尚未完成。'}],
         'published_products':[{'kind':'claim','ref':c['id'],'requirement_ids':['r'],'product_sha256':digest(encode(c))} for c in old_claims]}
     carried=partial_delivery_refs(host,'now',[baseline])
-    assert carried['r']['products']=={'claim':['b'],'artifact':[],'effect':[]}
-    assert carried['r']['outcome']=={'status':'partial','reason':'原来源 A 的必要交付尚未完成。'}
+    original, = carried['r']
+    assert original['products']=={'claim':['b'],'artifact':[],'effect':[]}
+    assert original['outcome']=={'status':'partial','reason':'原来源 A 的必要交付尚未完成。'}
     host['requirements'][0]['text']='已修改的业务义务'
     assert partial_delivery_refs(host,'now',[baseline])=={}

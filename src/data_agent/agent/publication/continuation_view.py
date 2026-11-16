@@ -6,7 +6,8 @@ Canonical history, workbench products and publication proofs are unchanged.
 """
 from copy import deepcopy
 
-from .contracts import ContractError, continuation_requirement_identity, digest, encode
+from .contracts import (ContractError, continuation_requirement_identity, digest, encode,
+                        prior_delivery_products, prior_delivery_records)
 
 
 def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
@@ -23,6 +24,7 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
     product_maps = {kind: {row['id']: row for row in host.get(key, [])} for kind, key in
                     (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
     result = {}
+    carried = {}
     def duty_identity(requirement):
         identity = continuation_requirement_identity(requirement)
         business = identity.get('business_context', {})
@@ -36,13 +38,14 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
         for outcome in baseline['requirement_outcomes']:
             rid = outcome['requirement_id']
             requirement = current.get(rid)
-            if (rid in result or outcome['status'] not in {'partial','answered'} or rid not in old or requirement is None
+            if (outcome['status'] not in {'partial','answered'} or rid not in old or requirement is None
                     or requirement['source_turn'] == request_id or not requirement.get('request_root')
                     or requirement.get('inherited_answer')
                     or owner != requirement.get('business_context', {}).get('owner_id')
                     or duty_identity(old[rid]) != duty_identity(requirement)):
                 continue
             refs = {kind: set() for kind in product_maps}
+            seen = carried.setdefault(rid, {kind: set() for kind in product_maps})
             for row in baseline['published_products']:
                 kind, ref = row['kind'], row['ref']
                 product = product_maps[kind].get(ref)
@@ -50,7 +53,7 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
                     from .deliveries import chart_publication_gap
                     if product is not None and chart_publication_gap(product):continue
                 if (rid in row.get('requirement_ids', []) and product is not None
-                        and row.get('product_sha256') == digest(encode(product))):
+                        and ref not in seen[kind] and row.get('product_sha256') == digest(encode(product))):
                     refs[kind].add(ref)
             if any(refs.values()):
                 prior_claims = {c['id']: c for c in baseline.get('claims', [])}
@@ -76,10 +79,13 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
                     except ContractError:
                         pass  # A changed rule invalidates only its dependent prose.
                 texts = valid_texts
-                result[rid] = {'answer_id': baseline['answer_id'],
+                for kind, identifiers in refs.items():
+                    seen[kind].update(identifiers)
+                result.setdefault(rid, []).append({'answer_id': baseline['answer_id'],
+                               **{key: deepcopy(baseline[key]) for key in ('answer_ref', 'reply_id') if key in baseline},
                                'products': {kind: sorted(values) for kind, values in refs.items()},
                                'outcome': {key: outcome[key] for key in ('status', 'reason')},
-                               **({'text_parts': texts} if texts else {})}
+                               **({'text_parts': texts} if texts else {})})
     return result
 
 
@@ -143,36 +149,18 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
         if rid not in members:
             continue
         inherited = req.get('inherited_answer', {})
-        prior = req.get('prior_delivery', {})
         refs = {row['ref'] for row in inherited.get('support', ())
                 if row['kind'] == 'claim' and row.get('rendered_sha256')}
-        refs.update(prior.get('products', {}).get('claim', ()))
-        if matches := current & refs:
-            answer_id = inherited['answer_ref']['answer_id'] if inherited else prior['answer_id']
+        origins = [(prior['answer_id'], prior['products']['claim']) for prior in prior_delivery_records(req)]
+        if inherited:
+            origins.append((inherited['answer_ref']['answer_id'], refs))
+        for answer_id, products in origins:
+            if not (matches := current.intersection(products)):
+                continue
             raise ContractError('calculation_already_delivered',
                 '相同来源、版本及参数的计算已交付在本次可读取的原答。请保留旧结果，只继续真正未决的义务。',
                 path=['prior_delivery', answer_id, rid, min(matches)],
                 fault_scope='call', recoverability='correct_proposal')
-
-
-def repeated_calculation_readback(messages):
-    """Current host refusal paths, to be requalified against the final snapshot."""
-    from data_agent.session.history import message_request_id
-
-    selected = set()
-    for message in reversed(messages):
-        if request_id := message_request_id(message):
-            return {request_id: selected} if selected else {}
-        if message.get('role') != 'tool':
-            continue
-        issue = message.get('tool_issue')
-        if not isinstance(issue, dict) or issue.get('code') != 'calculation_already_delivered':
-            continue
-        path = issue.get('path')
-        if (isinstance(path, list) and len(path) == 4
-                and path[0] == 'prior_delivery' and all(isinstance(value, str) for value in path)):
-            selected.add(tuple(path[1:]))
-    return {}
 
 
 def _covers_whole_comparison(claim, claims, receipts, wanted_metrics):
@@ -213,7 +201,8 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
     """
     requirements = {r['id']: r for r in host['requirements'] if not r['withdrawn']}
     completed = completed_requirement_ids(host, request_id, baselines)
-    partial = {rid: req['prior_delivery'] for rid, req in requirements.items() if req.get('prior_delivery')}
+    partial = {rid: prior_delivery_products(req) for rid, req in requirements.items()
+               if prior_delivery_records(req)}
     refs = {kind: set() for kind in ('claim', 'artifact', 'effect')}
     for baseline in baselines:
         # A partially completed answer cannot hide its unfinished products.
@@ -227,14 +216,14 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
         refs['artifact'].update(r.get('artifact_ids', []) + r.get('product_artifact_ids', []))
         refs['effect'].update(r.get('effect_ids', []) + r.get('product_effect_ids', []))
     for rid, previous in partial.items():
-        for kind, ids in previous['products'].items():
+        for kind, ids in previous.items():
             refs[kind].update(ids)
     # Unfinished old requirements and explicit current products remain fully
     # available. The new root's broad context is not itself a fresh obligation.
     for r in requirements.values():
         for kind, key in (('claim', 'claim_ids'), ('artifact', 'artifact_ids'), ('effect', 'effect_ids')):
             if r['id'] not in completed:
-                previous = partial.get(r['id'], {}).get('products', {}).get(kind, [])
+                previous = partial.get(r['id'], {}).get(kind, [])
                 needed = [ref for ref in r.get(key, []) if ref not in previous]
                 if r['id'] not in partial:
                     needed += r.get('direct_product_refs', [])

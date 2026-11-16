@@ -50,7 +50,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
                 view = http.get('/api/sessions/m05_current/trust').get_json()
                 early.append(view)
         Context().run(independent_get)
-    replay = M05Transport(before_final=observe, fault=proposal_fault, hosted_rewrite=True)
+    replay = M05Transport(before_final=observe, fault=proposal_fault)
     main = LLMClient(model_id="openai/glm-5.3" if actual_capacity else "private/m05-offline",
         max_tokens=65536 if actual_capacity else 4096, transport=replay, request_policy=ONE_SHOT)
     app.config['agent_manager'] = AgentManager(client_factory=lambda **_: main, auxiliary_client_factory=lambda: main.for_purpose())
@@ -186,7 +186,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     assert 'describe_dataset' in next(c for c in replay.calls if c['role']=='main')['offered_tools']
     tools = [t for c in replay.calls if c['role']=='main' for t in c['tools']]
     assert tools == ['start_analysis'] + ['describe_dataset'] * (2 if proposal_fault else 1) + [
-        'submit_answer', 'rewrite_answer', 'rewrite_answer']
+        'submit_answer', 'rewrite_answer', 'submit_answer']
     assert replay.authorization_requests[0]['proposed_rewrite']['answer_ref'] == original_ref
     assert len([c for c in replay.calls if c['role'] == 'audit']) == 2
     assert [[p['text'] for p in r['parts'] if p['kind'] == 'request']
@@ -222,7 +222,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     assets = tmp_path / 'original-inputs'
     assets.mkdir()
     _write_fixtures(assets)
-    author = M05Transport(hosted_rewrite=True, fault='rewrite_repair')
+    author = M05Transport(fault='rewrite_repair')
     client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=author, request_policy=ONE_SHOT)
     app = create_app()
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
@@ -294,6 +294,9 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     assert len({answer['body'] for _, answer, _ in answers}) == 6
     assert not capacity_refusal, 'The designated capacity-refusal rewrite was not reached.'
     assert len(author.authorization_requests) == 5 and len(author.audit_requests) == 6
+    assert len(author.rewrite_arguments) == 5
+    assert all(set(json.loads(arguments)) == {'source_answer', 'scope', 'audience'}
+               for arguments in author.rewrite_arguments)
     assert author.rewrite_repairs == 1
     repair = answers[1][1]['submission_trace']
     assert repair['recovery_failure'] is None

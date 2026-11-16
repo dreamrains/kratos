@@ -905,6 +905,18 @@ def _create_execution_authorization_owner():
                                        child_permission=child, pending_registration=pending_registration,
                                        proposed_replacements=proposed_replacements,
                                        common_confirmation=common_confirmation)
+        if name in {'start_analysis', 'preview_data', 'describe_dataset'}:
+            # Explicit ordering belongs to the original request. A proposed
+            # card or a quoted reply cannot stand in for a resolved card.
+            from .local_analysis_permission import (awaiting_explicit_scope_selection,
+                current_analysis_sources, local_action_allowed)
+            from .publication.requirements import analysis_obligation_sources
+
+            if (awaiting_explicit_scope_selection(loop, root)
+                    and not local_action_allowed(loop, root, name, arguments,
+                        current_analysis_sources(loop, analysis_obligation_sources(root)), replacement)):
+                raise ContractError('confirmation_pending', '原问要求先确认口径；当前动作须等待有效选择。',
+                                    fault_scope='call', recoverability='correct_proposal')
         if isinstance(arguments, dict):
             check_unit_proposal(loop, name, arguments)
             if name == 'describe_dataset' and isinstance(dataset := arguments.get('name'), str):
@@ -1008,7 +1020,7 @@ def _create_execution_authorization_owner():
                                 '同会话压缩归档不可核，未派发独立许可。') from exc
 
 
-    def _history_projection(loop, history, root, sources, expanded):
+    def _history_projection(loop, history, root, sources, expanded, *, rewrite=None):
         from data_agent.session.history import request_message_owners
         from .publication.runtime import _answer_origins
         from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
@@ -1026,8 +1038,35 @@ def _create_execution_authorization_owner():
                     opened[request_id] = origins.open(header) if header is not None else None
                 return opened[request_id]
 
+            remaining = AUXILIARY_HISTORY_BYTES - 2
+            pinned = None
+            if rewrite:
+                # Reserve room for the exact offered choice before admitting
+                # recent context. No unrelated answer supplies its authority.
+                candidates = [rid for rid, header in headers.items()
+                              if header[2]['answer_ref'] == rewrite['answer_ref']]
+                if len(candidates) != 1 or (origin := read_prior(candidates[0])) is None:
+                    raise ContractError('execution_rewrite_scope', '改写所选原答的规范回复已失效。')
+                request_id, = candidates
+                ref = origin.message['answer_ref']
+                pinned = {'request_id': request_id, 'text': headers[request_id][0]['original_text'],
+                          'answer_ref': {key: ref[key] for key in ('answer_id', 'sha256')}}
+                remaining -= _history_row_size(pinned)
+                if remaining < 0:
+                    raise ContractError('execution_rewrite_scope', '所选原答的原请求超过本次许可上下文容量。')
             business, remaining, exclude, bindings, incomplete = _prior_business(
-                loop, messages, root, AUXILIARY_HISTORY_BYTES - 2, sources, read_prior)
+                loop, messages, root, remaining, sources, read_prior)
+            if pinned:
+                exclude = {*exclude, pinned['request_id']}
+                if any(row.get('answer_ref', {}).get('answer_id') == pinned['answer_ref']['answer_id']
+                       for row in business):
+                    pinned = None
+                else:
+                    # Retain the canonical business identity if this answer
+                    # was outside the optional historical business window.
+                    business_id = headers[pinned['request_id']][1]
+                    if bindings:
+                        bindings.setdefault(business_id, []).append(pinned['answer_ref'])
             prior = prior_request_context(loop.session_id, history, root['source_message_ref'],
                                           expanded=expanded, remaining=remaining, exclude=exclude)
             retained = []
@@ -1042,13 +1081,13 @@ def _create_execution_authorization_owner():
                 if remaining < -1:
                     break
                 retained.append(row)
-            return business, list(reversed(retained)), bindings, incomplete
+            return business, ([pinned] if pinned else []) + list(reversed(retained)), bindings, incomplete
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise ContractError('execution_authorization_origin',
                                 '同会话压缩归档不可核，未派发独立许可。') from exc
 
 
-    def authorize_once(loop, *, proposed=(), rewrite=None, rewrite_material_requested=False):
+    def authorize_once(loop, *, proposed=(), rewrite=None):
         canonical = _canonical(loop)
         existing = _current_record(loop, canonical)
         if existing is not None:
@@ -1063,12 +1102,11 @@ def _create_execution_authorization_owner():
                 history=history, verified_history=projection[0])[0]
             for index, call in enumerate(proposed)
         }
-        for _ in _authorize(loop, canonical, actions, projection, rewrite=rewrite,
-                            rewrite_material_requested=rewrite_material_requested):
+        for _ in _authorize(loop, canonical, actions, projection, rewrite=rewrite):
             pass
 
 
-    def _authorize(loop, canonical, actions, projection, *, rewrite=None, rewrite_material_requested=False,
+    def _authorize(loop, canonical, actions, projection, *, rewrite=None,
                    response_frame=None, round_num=None):
         """Seal and dispatch the one exact C14 request for this original."""
         from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
@@ -1086,7 +1124,7 @@ def _create_execution_authorization_owner():
             'current_uploads': current_request_uploads(loop, binding['request_id']),
             'tool_catalog': _catalog_view(catalog)}
         business, prior_context, historical_bindings, incomplete = _history_projection(
-            loop, history, root, sources, expanded)
+            loop, history, root, sources, expanded, rewrite=rewrite)
         request['prior_business'] = business
         if incomplete:
             request['history_candidates_incomplete'] = True
@@ -1100,8 +1138,6 @@ def _create_execution_authorization_owner():
         request['proposed_actions'] = actions
         if rewrite:
             request['proposed_rewrite'] = rewrite
-            if rewrite_material_requested:
-                request['rewrite_material_requested'] = True
         request['reason_sources'] = {'current_request': {
             'source_message_ref':binding['request_id'], 'source_sha256':binding['source_sha256']}}
         execution_state = loop.context.turn_state
@@ -1284,7 +1320,7 @@ def _create_execution_authorization_owner():
     def require_tool_permission(loop, name, arguments=None):
         from data_agent.tools.registry import registry
         from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
-            deny_action, m04_preview_completed, m04_preview_request)
+            deny_action, approved_preview_completed, approved_preview_scope)
         from .publication.requirements import analysis_obligation_sources
         canonical = _canonical(loop)
         _, root, source, _ = canonical
@@ -1303,7 +1339,7 @@ def _create_execution_authorization_owner():
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         if child or current_request_local_permission(loop, root, name, arguments, bound, replacement) or comparison_chart:
             return
-        if m04_preview_request(root) and not m04_preview_completed(loop, root):
+        if (approval := approved_preview_scope(root)) and not approved_preview_completed(loop, root, approval):
             raise ContractError('exploration_pending', '先完成本轮票据上的限定预览，再提出实际检验。',
                                 fault_scope='call', recoverability='correct_proposal')
         if record is not None:
@@ -1401,7 +1437,7 @@ def _create_execution_authorization_owner():
     def authorize_proposed_actions(loop, frame, calls, round_num):
         from .execution_scope import dataset_arguments_for_tool
         from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
-            m04_preview_completed, m04_preview_request, proposed_replacement_input)
+            approved_preview_completed, approved_preview_scope, proposed_replacement_input)
         from .publication.native import INPUT_OPERATIONS
         from .publication.requirements import analysis_obligation_sources
         from data_agent.tools.registry import registry
@@ -1409,7 +1445,7 @@ def _create_execution_authorization_owner():
         history, root, source, _ = canonical
         if _current_record(loop, canonical) is not None:
             return
-        if m04_preview_request(root) and not m04_preview_completed(loop, root):
+        if (approval := approved_preview_scope(root)) and not approved_preview_completed(loop, root, approval):
             return  # The real exploration receipt precedes this request's sole C14.
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         rejected = getattr(loop, '_registration_denied_datasets', frozenset()) - bound.keys()
@@ -1477,8 +1513,7 @@ def _create_execution_authorization_owner():
         if not baseline:
             return
         authorize_once(loop, rewrite={'answer_ref': baseline['answer_ref'],
-                                      'scope': arguments['scope'], 'audience': arguments['audience']},
-                       rewrite_material_requested=bool(arguments.get('prepare') or arguments['content']))
+                                      'scope': arguments['scope'], 'audience': arguments['audience']})
         _accept_authorization_frame(loop, frame)
         return baseline['answer_ref']
 
@@ -1491,13 +1526,15 @@ def _create_execution_authorization_owner():
 
 
     def prompt_hint(loop):
-        from .local_analysis_permission import m04_preview_completed, m04_preview_request
+        from .local_analysis_permission import approved_preview_completed, approved_preview_scope
 
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
-        if m04_preview_request(canonical[1]) and not m04_preview_completed(loop, canonical[1]):
-            return ('本轮先登记已验票的 M04-hyp-v1，再用 preview_data(name="M04-hyp-v1", n=3) '
-                    '取得实际日期和金额。预览只用于探索。看到预览回执后才提出竞争假设及实际检验，用本轮唯一 C14 核准。')
+        root = canonical[1]
+        if (approval := approved_preview_scope(root)) and not approved_preview_completed(loop, root, approval):
+            dataset, rows = approval['source']['dataset'], approval['max_rows']
+            return (f'本轮先登记已验票的 {dataset}，再用 preview_data(name="{dataset}", n={rows}) '
+                    '取得限定字段。预览只用于探索。提交实际回执后再提议检验，用本轮唯一 C14 核准。')
         if bound_analysis_sources(canonical[1]):
             return ('当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。'
                     '必要结果由原回执直接交付。')
@@ -1527,7 +1564,7 @@ def _create_execution_authorization_owner():
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
         request = record and record['request_original']['input']
-        proposal = request and request.get('rewrite_material_requested') and request.get('proposed_rewrite')
+        proposal = request and request.get('proposed_rewrite')
         if proposal:
             try:
                 _require_resolved_reference(canonical[1], record, proposal['answer_ref'], proposal)

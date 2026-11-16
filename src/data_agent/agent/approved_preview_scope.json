@@ -1,0 +1,11 @@
+{
+  "authorization": "M04 v1 bounded exploration, full user chain repair design §2.1",
+  "request_sha256": "sha256:46c1d48e8dc649d7c8113e4d1c5e9a6c1acb1a4182920f7c2cecfa74bdf5a1d6",
+  "source": {
+    "filename": "M04-hyp-v1.csv",
+    "dataset": "M04-hyp-v1",
+    "sha256": "sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4"
+  },
+  "columns": ["date", "amount"],
+  "max_rows": 3
+}

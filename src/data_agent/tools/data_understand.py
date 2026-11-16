@@ -308,7 +308,7 @@ def preview_data(name: str, n: int = 10) -> ToolResult | str:
         return ToolResult(summary="预览行数 n 必须是 1—50 的整数。", data={"error": "unsupported_preview_rows"})
     from data_agent.agent.publication.contracts import ContractError, encode
     from data_agent.agent.publication.turns import current_request_root, current_turn_owner
-    from data_agent.agent.local_analysis_permission import M04_PREVIEW_COLUMNS, m04_preview_request, m04_preview_reservation
+    from data_agent.agent.local_analysis_permission import approved_preview_scope, approved_preview_reservation
 
     try:
         loop, frame = current_turn_owner()
@@ -317,20 +317,20 @@ def preview_data(name: str, n: int = 10) -> ToolResult | str:
             raise
         loop = None
     root = current_request_root(loop.context.analysis_state, loop.messages) if loop else None
-    if root and m04_preview_request(root):
+    if root and (approval := approved_preview_scope(root)):
         with loop._tool_lock:
             frame.validate_admission(loop)
-            marker, identity = m04_preview_reservation(loop, root, {'name': name, 'n': n})
+            marker, identity = approved_preview_reservation(loop, root, {'name': name, 'n': n}, approval)
             marker.parent.mkdir(parents=True, exist_ok=True)
             try:
                 with marker.open('xb') as original:
                     original.write(encode({'request_id': frame.request_id, 'source': identity,
-                                           'name': name, 'n': n, 'columns': list(M04_PREVIEW_COLUMNS)}).encode('utf-8'))
+                                           'name': name, 'n': n, 'columns': approval['columns']}).encode('utf-8'))
             except FileExistsError as exc:
                 raise ContractError('execution_not_authorized', '本轮限定预览已用。',
                                     fault_scope='call', recoverability='correct_proposal') from exc
             df, err = get_df(name)
-            if (err or list(df.columns) != list(M04_PREVIEW_COLUMNS)
+            if (err or list(df.columns) != approval['columns']
                     or not loop.context.workspace._publication_frame_matches(name, identity)):
                 raise ContractError('stale_request_source', '限定预览的当前来源或列已变化。')
             return ToolResult.from_str(encode(_preview_result(df, name, n)))

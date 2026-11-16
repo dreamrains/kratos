@@ -78,11 +78,21 @@ class _M03Author(ReceiptAuthor):
 
 
 @pytest.mark.parametrize('chart_mode', ['explicit_raw', 'omitted_scale', 'missing'])
-def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, chart_mode):
+def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, isolated_storage, chart_mode):
     app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
     sid = 'm03_bounded_charts_' + tmp_path.name
     author = _M03Author(M03_SOURCES, raw_scale=chart_mode == 'explicit_raw',
                         render_charts=chart_mode != 'missing')
+    if chart_mode == 'omitted_scale':
+        # 3623c00 #0001 stitched the two sentences around the disclosure
+        # instruction and the upload annotations. The six verified tickets
+        # and original scope decide which sources are registered.
+        stitched = ('请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。'
+                    '正文逐来源给出两日金额、绝对变化、相对变化和记录数；'
+                    '请同时展示六个来源各自的图表，保留原单位与来源身份。')
+        assert stitched not in M03_PROMPT
+        author.actions[0][1]['obligations'] = [
+            {'dataset': name, 'source_text': stitched} for name in M03_SOURCES]
     review = RemainingReview()
     review.authorization_permissions = 'all'
     with app.test_client() as http:

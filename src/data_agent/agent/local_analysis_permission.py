@@ -1,39 +1,40 @@
 """Host permission for bounded analysis of this request's verified uploads."""
+from importlib.resources import files
+import json
+
 from .publication.contracts import ContractError, digest
 from .publication.requirements import (analysis_obligation_sources, _restricted,
                                        _confirmed_restriction_deliveries, request_analysis_delivery_bindings,
                                        upload_input_requested)
 
-M04_PREVIEW_DATASET = 'M04-hyp-v1'
-_M04_PREVIEW_PROMPT = ('请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、'
-                       '反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。')
-_M04_FILE_SHA = 'sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4'
-M04_PREVIEW_COLUMNS = ('date', 'amount')
+_PREVIEW_APPROVAL = json.loads(files(__package__).joinpath('approved_preview_scope.json').read_text(encoding='utf-8'))
 
 
-def m04_preview_request(root):
-    return root['original_text'].strip().replace('\r\n', '\n') in {
-        _M04_PREVIEW_PROMPT, _M04_PREVIEW_PROMPT + '\n分析文件: M04-hyp-v1.csv'}
+def approved_preview_scope(root):
+    original = root['original_text'].strip().replace('\r\n', '\n')
+    original = original.removesuffix('\n分析文件: ' + _PREVIEW_APPROVAL['source']['filename'])
+    return _PREVIEW_APPROVAL if digest(original) == _PREVIEW_APPROVAL['request_sha256'] else None
 
 
-def m04_preview_reservation(loop, root, arguments):
-    """Check the specific preview approved for the original M04 intake."""
+def approved_preview_reservation(loop, root, arguments, approval):
+    """Check the approved scope against the actual request, ticket and bytes."""
     from data_agent.session.history import _session_dir
-    from data_agent.web.blueprints.uploads import current_request_uploads
+    from data_agent.web.blueprints.uploads import current_request_uploads, resolve_upload_source_reference
 
-    name = M04_PREVIEW_DATASET
+    expected = approval['source']
+    name = expected['dataset']
     request_id = root['source_message_ref']
     uploads = current_request_uploads(loop, request_id).get('uploads', [])
     ticket = root.get('request_upload_sources', {}).get(name, {})
     identity = analysis_obligation_sources(root).get(name)
     rows = arguments.get('n') if isinstance(arguments, dict) else None
-    if (type(rows) is not int or not 1 <= rows <= 3 or arguments.get('name') != name
+    if (type(rows) is not int or not 1 <= rows <= approval['max_rows'] or arguments.get('name') != name
             or not identity or identity != ticket.get('identity') or identity.get('role') != 'analysis'
-            or len(uploads) != 1 or uploads[0].get('filename') != name + '.csv'
-            or uploads[0].get('sha256') != _M04_FILE_SHA or uploads[0].get('dataset') != name
+            or len(uploads) != 1 or any(uploads[0].get(key) != value for key, value in expected.items())
             or verified_upload_sources(loop, uploads).get(name) != identity
-            or set(loop.context.workspace._native_input_schema(name) or {}) != set(M04_PREVIEW_COLUMNS)):
+            or set(loop.context.workspace._native_input_schema(name) or {}) != set(approval['columns'])):
         deny_action()
+    resolve_upload_source_reference(loop.context, uploads[0]['upload_id'])
     if any(r.get('source_message_ref') != request_id
            and r.get('request_upload_sources', {}).get(name, {}).get('identity', {}).get('source_origins')
            == identity['source_origins'] for r in loop.context.analysis_state.answer_requirements):
@@ -45,11 +46,12 @@ def m04_preview_reservation(loop, root, arguments):
     return marker, identity
 
 
-def m04_preview_completed(loop, root):
-    identity = analysis_obligation_sources(root).get(M04_PREVIEW_DATASET)
+def approved_preview_completed(loop, root, approval):
+    dataset = approval['source']['dataset']
+    identity = analysis_obligation_sources(root).get(dataset)
     return bool(identity and any(
         receipt.get('request_requirement_id') == root['id'] and receipt['tool_name'] == 'preview_data'
-        and receipt.get('exploration_only') and receipt.get('data_identities') == {M04_PREVIEW_DATASET: identity}
+        and receipt.get('exploration_only') and receipt.get('data_identities') == {dataset: identity}
         for receipt in loop.context.analysis_state.tool_receipts))
 
 
@@ -256,12 +258,24 @@ def current_analysis_sources(loop, bound):
             if workspace._receipt_identity_matches(name, identity)}
 
 
+def awaiting_explicit_scope_selection(loop, root):
+    """Enforce an original instruction to choose the scope before proceeding."""
+    import re
+    from .publication.runtime import current_confirmation_refs
+    from .publication.requirements import _without_upload_footer
+
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    return (re.search(r'先[^。；;]*?(?:口径|范围)[^。；;]*?[。；;]\s*(?:用户)?(?:选择|确认)后[，,]?\s*再', original)
+            and not any(ref['status'] == 'resolved'
+                        for ref in current_confirmation_refs(loop, current_request=True)))
+
+
 def current_request_local_permission(loop, root, name, arguments, sources, replaced):
     """The same named local rule for collecting proposals and dispatching them."""
     if name == 'tool_search':
         return True  # Registry discovery returns metadata without reading data.
-    if name == 'preview_data' and m04_preview_request(root):
-        m04_preview_reservation(loop, root, arguments)
+    if name == 'preview_data' and (approval := approved_preview_scope(root)):
+        approved_preview_reservation(loop, root, arguments, approval)
         return True
     if name in {'ask_user_question', 'compare_periods'}:
         # Recheck the committed version after scope validation reads tool declarations.

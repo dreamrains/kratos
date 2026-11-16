@@ -263,11 +263,84 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     assert follow.audit_requests
     assert all(q['historical_delivery'][0]['answer_id']==original['answer_id'] for q in follow.audit_requests)
     assert any(c['value']==12 for q in follow.audit_requests for c in q['claims'])
-    prior, = [r['prior_delivery'] for r in latest['source_snapshot']['requirements'] if r.get('prior_delivery')]
+    prior, = [p for r in latest['source_snapshot']['requirements'] for p in r.get('prior_deliveries', ())]
     assert prior['answer_id'] == original['answer_id'] and prior['products']['claim'] == [product]
-    assert any(t.get('ref') == product and t.get('rendered_text') for t in latest['render_trace'])
+    assert not any(t.get('ref') == product and t.get('rendered_text') for t in latest['render_trace'])
     assert all(r['status']=='answered' for r in latest['requirement_outcomes'])
     assert read_answer(loop.session_id, reference) == original
+
+
+def test_three_turn_continuation_keeps_both_published_members(engine):
+    from contextvars import Context
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_canonical_history, load_session, save_session
+    from data_agent.web.agent_manager import AgentManager
+    from tests.support.publication_runtime import published_refs
+    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+
+    loop, cfg = engine
+    seed(loop)
+    rows = {'name': 'orders', 'record_count': True, 'sum_columns': []}
+    total = {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}
+    state = loop.context.analysis_state
+    first = DirectMain('describe_dataset', rows)
+    first.expected_root_outcome = 'missing'
+    first.expected_result_available = False
+    loop.client = loop.auxiliary_llm_client = first
+    loop.run_turn_structured('请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
+    answer_a = read_answer(loop.session_id, state.accepted_answers[-1])
+    a, = published_refs(answer_a, 'claim')
+    assert answer_a['requirement_outcomes'][0]['status'] == 'partial'
+
+    second = ContinueMain()
+    second.actions.append(('describe_dataset', total))
+    second.authorization_permissions = ('continue_analysis', 'describe_dataset')
+    second.batch_actions = True
+    second.product_filters = [{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}]
+    second.terminal_content = [{'purpose': 'limitation', 'text': '金额单位仍未知。'}]
+    loop.client = loop.auxiliary_llm_client = second
+    loop.run_turn_structured('继续原业务，只补算尚缺的 amount 合计，保留前次记录数。')
+    answer_b = read_answer(loop.session_id, state.accepted_answers[-1])
+    refs = set(published_refs(answer_b, 'claim'))
+    assert a not in refs
+    b, = [c['id'] for c in answer_b['source_snapshot']['claims']
+          if c['id'] in refs and c['value'] == 180 and c['target'].get('statistic') == 'sum']
+    assert any(row['answer_id'] == answer_a['answer_id']
+               for req in answer_b['source_snapshot']['requirements'] for row in req.get('prior_deliveries', ()))
+    reply_a, = [m['reply_id'] for m in load_session(loop.session_id)['messages']
+                if m.get('answer_ref', {}).get('answer_id') == answer_a['answer_id']]
+    assert 'reply_id=' + reply_a in answer_b['body']
+
+    receipts = tuple(r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset')
+    third = ContinueMain()
+    history = load_canonical_history(loop.session_id)
+    compacted = loop.compact_context(history.messages, loop._compact_state, token_threshold=0)
+    assert loop._compact_state.has_compacted and len(compacted) < len(history.messages)
+    save_session(compacted, loop.session_id, merge_protect=False, expected_history_revision=history.revision,
+                 expected_history_sha256=history.sha256)
+    session_id = loop.session_id
+
+    def cold_continue():
+        manager = AgentManager(client_factory=lambda **_: third, auxiliary_client_factory=lambda: third)
+        cold = manager.get_or_create(session_id)
+        cold.run_turn_structured('好的，继续。')
+        return cold
+
+    loop = Context().run(cold_continue)
+    state = loop.context.analysis_state
+    answer_c = read_answer(loop.session_id, state.accepted_answers[-1])
+    carried = {row['answer_id']: {ref for refs in row['products'].values() for ref in refs}
+               for req in answer_c['source_snapshot']['requirements'] for row in req.get('prior_deliveries', ())}
+    assert a in carried.get(answer_a['answer_id'], set())
+    inherited = {row['ref'] for req in answer_c['source_snapshot']['requirements']
+                 for row in req.get('inherited_answer', {}).get('support', ())
+                 if row['kind'] == 'claim' and row.get('rendered_sha256')}
+    assert b in carried.get(answer_b['answer_id'], set()) | inherited
+    assert not published_refs(answer_c, 'claim')
+    assert tuple(r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset') == receipts
+    saved, = [m for m in load_session(loop.session_id)['messages']
+              if m.get('answer_ref') == state.accepted_answers[-1]]
+    assert _cold_refresh_export(cfg, loop.session_id, saved, answer_c)['export_sha256']
 
 
 def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_products(engine, monkeypatch):
@@ -285,33 +358,16 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     old = read_answer(loop.session_id, reference)
     receipts = deepcopy(state.tool_receipts)
     class Rewrite(NativeRewriteModel):
-        read=False
-        pages=[]
         def chat(self, messages, system='', **kwargs):
-            if '</accepted_answer_contract>\n' in system and not self.read:
-                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                page=None
-                for message in reversed(messages):
-                    if message.get('role')=='tool' and message.get('name')=='read_file':
-                        try:page=json.JSONDecoder().raw_decode(message['content'])[0]
-                        except ValueError:pass
-                        break
-                offset=0
-                if page and page.get('schema_version')=='accepted_answer_source_page.v1':
-                    if not self.pages or self.pages[-1]['offset']!=page['offset']:self.pages.append(page)
-                    offset=page['next_offset']
-                    self.read=offset is None
-                if not self.read and view.get('answer_details'):
-                    slot,detail=next(iter(view['answer_details'].items()))
-                    from data_agent.llm.client import ToolCall
-                    return Response(tool_calls=[ToolCall('read_exact_answer','read_file',{
-                        'path':detail['path'],'expected_sha256':detail['expected_sha256'],
-                        'view':'accepted_answer','source_answer':slot,'scope':'turn','max_chars':2000,'offset':offset})])
             response = super().chat(messages, system=system, **kwargs)
-            for call in response.tool_calls:
-                if call.name=='rewrite_answer':
-                    view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                    assert all('body' not in b for b in view['reusable_answers'])
+            if '</accepted_answer_contract>\n' in system:
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                assert all('body' not in row for row in view['reusable_answers'])
+                if view.get('rewrite_material'):
+                    assert view['rewrite_material']['answer_id'] == old['answer_id']
+                    assert view['rewrite_material']['body'] == old['body']
+                    call, = response.tool_calls
+                    assert call.name == 'submit_answer'
                     call.arguments['content'] = [{'purpose':'interpretation',
                         'text':'以下保留原始数值、来源、单位及描述性证据边界。'}]
             return response
@@ -324,7 +380,6 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
                 for slot,part in view['parts'].items()}
             return Response(text=json.dumps({'command':'submit_review','decisions':decisions}))
     model = Rewrite()
-    model.authorization_permissions=('read_file',)
     loop.client = loop.auxiliary_llm_client = model
     snapshot = runtime.snapshot_for_turn
     in_commit, commit_projections, selected_baselines = [], [], []
@@ -369,8 +424,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     assert all(o['status']=='answered' for o in current['requirement_outcomes']), current['issues']
     assert set(published_refs(current,'claim')) == set(published_refs(old,'claim'))
     assert state.tool_receipts[:len(receipts)] == receipts and len(model.audit_requests)==1
-    assert model.pages and model.pages[-1]['next_offset'] is None
-    assert [r['tool_name'] for r in state.tool_receipts[len(receipts):]]==['read_file']*len(model.pages)
+    assert state.tool_receipts == receipts
     assert read_answer(loop.session_id, reference) == old
 
 

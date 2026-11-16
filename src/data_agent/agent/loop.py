@@ -3670,9 +3670,9 @@ class AgentLoop:
                 from data_agent.agent.publication.contracts import ContractError
                 try:
                     final_text = prepare_terminal_draft(self, response)
-                except ContractError as exc:
-                    if exc.code == 'rewrite_source_ready':
+                    if final_text is None:
                         continue
+                except ContractError as exc:
                     shell_errors = {'typed_terminal_required', 'typed_terminal_envelope', 'invalid_json', 'duplicate_json_key',
                                     'invalid_unicode', 'typed_terminal_schema', 'terminal_parts_repair',
                                     'execution_rewrite_scope'}

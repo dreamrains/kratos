@@ -538,10 +538,12 @@ class NativeRewriteModel(_NativeProductModel):
             return super().chat(messages, system, tools, **kwargs)
         from data_agent.llm.client import Response, ToolCall
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+        if view.get('rewrite_material'):
+            return Response(tool_calls=[ToolCall('native_rewrite_submit', 'submit_answer', {'content': []})])
         assert len(view['reusable_answers']) == 1, 'Fixture requires exactly its original baseline.'
         return Response(tool_calls=[ToolCall('native_rewrite', 'rewrite_answer', {
             'source_answer': next(iter(view['answer_slots'])),
-            'audience': self.audience, 'scope': 'turn', 'content': []})])
+            'audience': self.audience, 'scope': 'turn'})])
 
 
 

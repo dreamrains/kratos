@@ -725,7 +725,7 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     assert not has_numeric_literal(answer["body"], '999')
 
 
-def _promotion_cost_author(frozen, *, wrong_metric=False):
+def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=False):
     from data_agent.llm.client import Response, ToolCall
 
     source = 'M01-sales'
@@ -736,9 +736,20 @@ def _promotion_cost_author(frozen, *, wrong_metric=False):
 
     class Author(_NativeProductModel):
         proposed = False
+        early_registration = False
 
         def chat(self, messages, system='', tools=None, **kwargs):
             if '</accepted_answer_contract>\n' in system and not self.proposed:
+                if sealed_registration and not self.early_registration:
+                    self.early_registration = True
+                    initial = [
+                        '请评估促销净收益。净收益的成本口径可能是仅扣代金券成本，也可能同时扣除渠道成本；这个选择会改变结果',
+                        '根据当前数据说明哪些结果已计算、哪些未计算、哪些证据不足，不得把用户选择当作缺失数据的替代证据',
+                    ]
+                    return Response(tool_calls=[
+                        ToolCall('early_register', registration[0], {'datasets': [source], 'obligations': [
+                            {'dataset': source, 'source_text': quote} for quote in initial]}),
+                        ToolCall('early_preview', 'preview_data', {'name': source, 'n': 10})])
                 self.proposed = True
                 source_ref = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])['request_source']['message_ref']
                 scope = {'datasets': [source], 'quantity': 'sum', 'metrics': ['amount']}
@@ -751,7 +762,14 @@ def _promotion_cost_author(frozen, *, wrong_metric=False):
                                             for i, (name, args) in enumerate([question, registration, total])])
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    author = Author('', None, None, None, [], [registration, total], batch_actions=True,
+    resumed_start = registration
+    if sealed_registration:
+        # 3623c00 #0008 included the actual response as an obligation.
+        resumed_start = (registration[0], {**registration[1], 'obligations': [
+            {'dataset': source, 'source_text': quote} for quote in (
+                '请评估促销净收益', frozen['response'],
+                '根据当前数据说明哪些结果已计算、哪些未计算、哪些证据不足，不得把用户选择当作缺失数据的替代证据')]})
+    author = Author('', None, None, None, [], [resumed_start, total], batch_actions=True,
         authorization_permissions=('ask_user_question', 'start_analysis', 'describe_dataset'),
         terminal_content=[{'purpose': 'limitation', 'text': limit}],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}])
@@ -778,7 +796,8 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
     inputs = tmp_path / 'matrix'
     inputs.mkdir()
     _write_fixtures(inputs)
-    author, reviewer = _promotion_cost_author(frozen, wrong_metric=wrong_metric)
+    author, reviewer = _promotion_cost_author(frozen, wrong_metric=wrong_metric,
+                                             sealed_registration=not wrong_metric and not exact_discovery)
     expanded_contracts = []
     if exact_discovery:
         from types import SimpleNamespace as NS
@@ -842,6 +861,8 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
         assert not any(r['tool_name'] == 'describe_dataset' for r in loop.context.analysis_state.tool_receipts)
         assert any(m.get('tool_issue', {}).get('code') == 'execution_not_authorized' for m in loop.messages)
     assert len(reviewer.authorization_requests) == len(reviewer.audit_requests) == 1
+    if not wrong_metric and not exact_discovery:
+        assert {action['name'] for action in reviewer.authorization_requests[0]['proposed_actions'].values()} == {'ask_user_question'}
     assert not any(c['target'].get('statistic') == 'accounting_net' for c in shown)
     assert '尚未计算' in accepted['body'] and '缺反事实证据' in accepted['body']
 

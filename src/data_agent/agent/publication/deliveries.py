@@ -5,7 +5,7 @@ claims and byte-verified artifacts, never from model completion or prose labels.
 No catalogue state or second evidence ledger is persisted.
 """
 from copy import deepcopy
-from .contracts import ContractError, fields, text, encode, digest
+from .contracts import ContractError, fields, text, encode, digest, prior_delivery_products
 
 CV_FOLDS_SCHEMA = {"type":"integer","anyOf":[{"const":0},{"minimum":2}]}
 
@@ -275,7 +275,7 @@ def product_admissions(requirements, available):
     admissions = {}
     for req in active:
         inherits = bool(req.get('inherited_answer'))
-        carried = req.get('prior_delivery', {}).get('products', {})
+        carried = prior_delivery_products(req)
         display = req.get('display_product_refs')
         for kind, products in available.items():
             key = kind + '_ids'
@@ -311,8 +311,8 @@ def product_admissions(requirements, available):
                     roles.add('candidate')
                 if selectable:
                     roles.add('selected')
-                    if offered and not inherits and ref in required:
-                        roles.add('default' if ref in direct else 'recoverable')
+                    if offered and not inherits and ref in direct and ref not in prior:
+                        roles.add('default')
     return admissions
 
 
@@ -340,7 +340,7 @@ def matches_withdrawn_scope(business, row, *, include_request_withdrawals=False,
                and (include_request_withdrawals or not change.get('source_request')))
 
 
-def formal_product_owners(admissions, *, selected=None, recover=False, retained=None):
+def formal_product_owners(admissions, *, selected=None, retained=None):
     """Project products eligible for formal presentation under the current owners.
 
     A model can select an eligible optional product. The same projection, with
@@ -353,7 +353,7 @@ def formal_product_owners(admissions, *, selected=None, recover=False, retained=
     selected = selected or {}
     return {key: eligible for key, owners in admissions.items()
             if (eligible := [rid for rid, roles in owners.items()
-                             if 'default' in roles or (recover and 'recoverable' in roles)
+                             if 'default' in roles
                              or ('selected' in roles and rid in selected.get(key, ()))])}
 
 
@@ -619,7 +619,7 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
                          for claim in deliveries[need]['claim_ids']} if parameters is None else set()
             delivery = None if parameters is None else {
                 'id': '', 'kind': 'measurement', 'scope': request_measurement_scope(name, measure)}
-            matched = None
+            matches_by_receipt = {}
             for row in candidates:
                 if row.get('completion_gap') or row['kind']!='measurement':
                     continue
@@ -629,13 +629,14 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
                 if (delivery is not None and (scoped or not row['source_scope'])
                         and matches(delivery, row, {name: bound[name]}, explicit=True)
                         or refs and set(refs) <= confirmed):
-                    if matched is None:
-                        matched = refs
+                    receipt_group = tuple(sorted(row['receipt_ids']))
+                    matches_by_receipt.setdefault(receipt_group, set()).update(refs)
                     compatible.update(refs)
                 elif scoped:
                     incompatible.update(refs)
-            if matched is not None:
-                required.extend(matched)
+            if len(matches_by_receipt) == 1:
+                matched, = matches_by_receipt.values()
+                required.extend(sorted(matched))
                 settled_scope_spans.update(measure.get('unverified_scope', ()))
             else:
                 pending.append((name, measure))

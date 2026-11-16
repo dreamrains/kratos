@@ -1086,9 +1086,11 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                                                   if case not in {'rewrite-unbound','rewrite-singleton'} else None)
                 if '</accepted_answer_contract>\n' in system:
                     view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                    if view.get('rewrite_material'):
+                        return Response(tool_calls=[ToolCall('rewrite_terminal', 'submit_answer', {'content': []})])
                     slot, = [k for k, aid in view['answer_slots'].items() if aid==target]
                     return Response(tool_calls=[ToolCall('rewrite_target','rewrite_answer',dict(
-                        source_answer=slot,scope='turn',audience='plain',content=[]))])
+                        source_answer=slot,scope='turn',audience='plain'))])
                 return super().chat(messages, system, tools, **kwargs)
 
         author = RewriteAuthor(question, [], (), [], select=None)

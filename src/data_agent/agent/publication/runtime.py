@@ -12,7 +12,9 @@ from data_agent.config import get_config
 from data_agent.agent.execution_authorization import require_tool_permission as _require_execution_permission
 from data_agent.session.history import CanonicalHistorySnapshot, load_canonical_history
 from data_agent.session.public_messages import _expanded_public_history
-from .contracts import ContractError, HostSnapshot, PreparedDraft, accepted_render_rows, continuation_requirement_identity, encode, digest, SCHEMA, READABLE_SCHEMAS, strict_loads
+from .contracts import (ContractError, HostSnapshot, PreparedDraft, accepted_render_rows,
+                        continuation_requirement_identity, encode, digest, SCHEMA, READABLE_SCHEMAS,
+                        strict_loads, prior_delivery_records, prior_delivery_products)
 from .facts import load_receipt_result, resolve_artifact
 from .history_origins import CanonicalAnswerOrigins
 from .native import resolve_hypothesis_claims
@@ -395,12 +397,13 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         if trace['kind'] in expected:
             supported.add((trace['kind'], trace['ref']))
         supported.update(('claim', ref) for ref in trace.get('claim_refs', ()))
-    previous_requirements = [req for req in source['requirements'] if req.get('prior_delivery')]
-    for req in previous_requirements:
-        previous = req['prior_delivery']
+    previous_deliveries = [(req, prior) for req in source['requirements']
+                           for prior in prior_delivery_records(req)]
+    for req, previous in previous_deliveries:
         refs = [ref for ref in loop.context.analysis_state.accepted_answers
                 if ref['answer_id'] == previous['answer_id']]
-        if len(refs) != 1 or refs[0] == registered_answer_ref:
+        if (len(refs) != 1 or refs[0] == registered_answer_ref
+                or previous.get('answer_ref', refs[0]) != refs[0]):
             raise ContractError('prior_delivery', '已交付产品没有准确的较早原答。')
         origin = read_answer(loop.session_id, refs[0])
         actual = {(t['kind'], t['ref']) for t in accepted_render_rows(origin, visible=True) if req['id'] in t['requirement_ids']}
@@ -417,7 +420,7 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         supported.update(declared)
     products = {kind: {ref: product for ref, product in rows.items() if (kind, ref) in supported}
                 for kind, rows in expected.items()}
-    if not previous_requirements:
+    if not previous_deliveries:
         cache[key] = deepcopy(products)
     return products
 
@@ -600,7 +603,7 @@ def _host_settlement_current(requirement, answer, trace):
     original = requirement.get('source_request', '')
     selected = {row['ref'] for row in accepted_render_rows(answer, {'claim', 'artifact', 'effect'}, visible=True)
                 if requirement['id'] in row['requirement_ids']}
-    selected.update(ref for refs in requirement.get('prior_delivery', {}).get('products', {}).values() for ref in refs)
+    selected.update(ref for refs in prior_delivery_products(requirement).values() for ref in refs)
     cursor = 0
     for check in sorted(checks, key=lambda row: row['source']['start']):
         start, end = check['source']['start'], check['source']['end']
@@ -671,6 +674,7 @@ def _inherit_completed_requirements(loop, origins, projected, *, request_id, can
                 prior = next((r for r in answer['source_snapshot']['requirements']
                     if r['id'] == requirement['id']), None)
                 if (prior is None or prior.get('inherited_answer')
+                        or prior_delivery_records(prior)
                         or continuation_requirement_identity(prior) != continuation_requirement_identity(requirement)):
                     continue
                 outcomes = [o for o in answer['requirement_outcomes'] if o['requirement_id'] == requirement['id']]
@@ -845,14 +849,16 @@ def _snapshot_receipt_ids(host):
 
 def _rewrite_candidates(session_id, headers, request, recent_requests):
     """Locate canonical replies without opening unselected accepted objects."""
-    from data_agent.agent.request_language import HISTORICAL_DEMONSTRATIVE, QUOTED_HISTORY_NAME, literal_business_title
+    from data_agent.agent.request_language import QUOTED_HISTORY_NAME, literal_business_title
+    from .turns import AUXILIARY_HISTORY_BYTES
 
     import re
     current = request.casefold()
     labels = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, request)
               for label in match if label}
-    latest_result, candidates = None, {}
-    for root, _, message, _ in headers:
+    terms = set(re.findall(r'[a-z0-9_]+|[\u4e00-\u9fff]', current))
+    ranked = []
+    for index, (root, _, message, _) in enumerate(headers):
         if root.get('lifecycle_status') != 'active':
             continue
         ref = message['answer_ref']
@@ -860,25 +866,24 @@ def _rewrite_candidates(session_id, headers, request, recent_requests):
         sha = ref.get('content_sha256')
         if not sha or message.get('answer_sha256', sha) != sha:
             continue
-        if message.get('context_kind') != 'knowledge':
-            latest_result = (aid, root, sha)
-        if source in recent_requests or aid in request:
-            candidates[aid] = (root, sha)
-            continue
         title = literal_business_title(original)
         names = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, original)
                  for label in match if label}
-        named_reference = labels & names or any(re.search(
-            re.escape(name) + r'\s*(?:' + HISTORICAL_DEMONSTRATIVE + r'|的(?:正式|旧|原)?答复)', current)
-            for name in names)
-        if title and title[1].strip().casefold() in current or named_reference:
-            candidates[aid] = (root, sha)
-    if latest_result:
-        aid, root, sha = latest_result
-        candidates[aid] = (root, sha)
-    return {aid:{'answer_id':aid, 'session_id':session_id, 'content_sha256':sha,
-                 'source_requirement_ids':[root['id']], 'original_requests':[root['original_text']]}
-            for aid, (root, sha) in candidates.items()}
+        named = bool(labels & names or title and title[1].strip().casefold() in current)
+        candidate_terms = set(re.findall(r'[a-z0-9_]+|[\u4e00-\u9fff]', original.casefold()))
+        priority = (aid in request, named, len(terms & candidate_terms), source in recent_requests, index)
+        row = {'answer_id': aid, 'session_id': session_id, 'content_sha256': sha,
+               'source_requirement_ids': [root['id']],
+               'original_requests': [original] if aid in request or named or source in recent_requests else []}
+        ranked.append((priority, row))
+    candidates = {}
+    remaining = AUXILIARY_HISTORY_BYTES
+    for _, row in sorted(ranked, key=lambda item: item[0], reverse=True):
+        size = len(encode(row).encode('utf-8'))
+        if size <= remaining:
+            candidates[row['answer_id']] = row
+            remaining -= size
+    return candidates
 
 
 def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=False,
@@ -1236,13 +1241,15 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         canonical_products=_product_maps(claims, artifacts, effects), qualify=qualify, settlement=settled, baselines=baselines,
         shared_rewrite_needs=shared_rewrite_needs)
     from .continuation_view import partial_delivery_refs
+    delivery_baselines = [dict(baseline, answer_ref=headers[aid][2]['answer_ref'],
+                               reply_id=headers[aid][2]['reply_id']) for aid, baseline in baselines.items()]
     prior_deliveries = partial_delivery_refs({'requirements': projected, 'claims': claims,
         'artifacts': artifacts, 'effects': effects}, last_request,
-        list(baselines.values()),
+        delivery_baselines,
         rule_context=getattr(loop,'_effective_rule_context',{}))
     for req in projected:
         if req['id'] in prior_deliveries:
-            req['prior_delivery'] = prior_deliveries[req['id']]
+            req['prior_deliveries'] = prior_deliveries[req['id']]
     # Explicit old-answer reads provide expression context, never new business
     # products, required scope or a completion vote.
     read_sources, source_claims, source_catalog, read_paths, rewrite_material = source_context(
@@ -1281,7 +1288,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         _review_context(root, headers, prior_requests, read_relevant, read_sources), expanded,
         (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
-        admissions, formal_product_owners(admissions, recover=True), selected_products, native_checks,
+        admissions, formal_product_owners(admissions), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
         None if archive_errors else tuple(archive_digests))
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
@@ -1296,8 +1303,8 @@ def publication_prompt(loop, *, base_prompt=""):
 def _publication_prompt(loop, snapshot, baselines, base_prompt):
     instruction = """<accepted_answer_contract>
 登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。
-完成计算后调用submit_answer提交终稿，解释、限制和条件建议放入content的原purpose/text项；直接散文不会进入审核、保存或正式答案。rewrite_answer选择本次answer_slots提供的source_answer、audience和scope。同一响应只提交一个终稿，不与执行工具混批。
-只有product_slots中included_by_default=true的产品由宿主按真实确认及实际回执直接交付；其他需要展示的合法产品须在submit_answer.products显式选择真实身份。类型、指标、窗口、单位与来源由宿主从该回执绑定，不重复描述以取得发表资格。原问词语不自动产生默认选择。槽位可见不等于已发表，content复述结果不能替代产品交付。额外完整产品保留工作台。纯咨询、合法未知或无合格产品仍可省略并给有用说明，原必需结果未取得仍保留缺口。不得造槽、自动全选或放宽来源/版本/方法/范围。rewrite_answer保留所选原答案实际交付的产品。
+完成计算后调用submit_answer提交终稿，解释、限制和条件建议放入content的原purpose/text项；直接散文不会进入审核、保存或正式答案。改写用rewrite_answer选择本次answer_slots中的准确原答、受众和范围。选择或终稿各自独立提交。
+product_slots中included_by_default=true的产品已按有效原问、范围及实际回执纳入草案。submit_answer.products可选额外展示产品。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。已核改写沿同一终稿通道保留原答案实际交付的适用产品。
 展示选择不改变原请求义务、必要效果或完成标准。解释和条件建议沿原一次审核；保持单位、范围和证据强度，建议不表示已经执行。无需生成内部ID、SHA或revision。
 </accepted_answer_contract>
 """
@@ -1313,7 +1320,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
     read = loop._publication_runtime
     source = request_source_view(loop, read.history)
     host = snapshot.as_dict()
-    carried = {r['id']: r['prior_delivery'] for r in host['requirements'] if r.get('prior_delivery')}
+    carried = {r['id']: prior_delivery_records(r) for r in host['requirements'] if prior_delivery_records(r)}
     provider_messages = getattr(loop, '_preparing_provider_messages', None)
     if provider_messages is None:
         provider_messages = loop._provider_messages() or []
@@ -1352,16 +1359,18 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
     loop._publication_request_source = source
     from .products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in offered_tools})
-    context['reusable_answer_policy'] = ('改写先用 rewrite_answer 选择本次准确原答槽、范围和受众，给 content=[] 与 prepare=true。'
-        '获准后从 rewrite_material 和本轮 answer_references 撰写，再用同一选择提交正文。只重排宿主原产品可省略 prepare。'
+    context['reusable_answer_policy'] = ('改写用 rewrite_answer 选择一次与本轮请求明确对应的准确原答槽、范围和受众。'
+        'original_requests 为空的远距条目仅提供身份，须从本轮请求核实实际所指。'
+        '获准后从 rewrite_material 和本轮 answer_references 撰写，用 submit_answer 提交正文。'
         '用户明确查阅详情时使用 read_file，沿 answer_details 的路径、SHA 和范围分页。已完成义务无需重算。')
     if read.rewrite_material is not None:
         context['rewrite_material'] = read.rewrite_material
     if carried:
         context['prior_deliveries'] = {
-            rid: {'answer_id': row['answer_id'],
-                  'counts': {kind: len(refs) for kind, refs in row['products'].items()}}
-            for rid, row in carried.items()}
+            rid: [{'answer_id': row['answer_id'],
+                   'counts': {kind: len(refs) for kind, refs in row['products'].items()}}
+                  for row in rows]
+            for rid, rows in carried.items()}
         context['reusable_answer_policy'] += ('prior_deliveries 是仍有效且已实际写入旧答的产品。'
             '原问可仍有未完成的表达或解释，按真实缺口继续；这些已交付产品无需搜索工具或再计算。')
     from .requirements import business_task_binding
@@ -1809,13 +1818,11 @@ def _publication_service_for(loop, raw):
     cache=getattr(loop,"_publication_service",None)
     if cache is None or cache.snapshot.digest!=snapshot.digest:
         # One audit budget belongs to this turn even if a late snapshot changed.
-        from .continuation_view import repeated_calculation_readback
         used=getattr(loop,"_publication_audit_used",False)
         read = loop._publication_runtime
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             rule_context=getattr(loop,"_publication_rule_context",{}),
-            prior_context=read.review_context,
-            calculation_readbacks=repeated_calculation_readback(loop.messages))
+            prior_context=read.review_context)
         loop._publication_service=cache
     return cache
 
@@ -1976,7 +1983,7 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
 def _without_invalid_artifacts(loop, read, host, history, invalid, root):
     """Reproject the same original duties over still-current issued products."""
     if not root or read.read_sources or host.get('current_use_views') or host.get('hypotheses') or any(
-            req.get('answer_baseline') or req.get('inherited_answer') or req.get('prior_delivery')
+            req.get('answer_baseline') or req.get('inherited_answer') or prior_delivery_records(req)
             for req in host['requirements']):
         return None  # These paths requalify their exact original inputs.
     products = (host['claims'], [row for row in host['artifacts'] if row['id'] not in invalid],
@@ -2084,14 +2091,22 @@ def _verify_publication_origins(loop, host, messages, read_sources):
 
     state = loop.context.analysis_state
     references = {row['answer_id']: row['answer_ref'] for row in read_sources}
+    replies = {}
     for req in host['requirements']:
         for key in ('inherited_answer', 'answer_baseline'):
             if ref := req.get(key, {}).get('answer_ref'):
                 if references.get(ref['answer_id']) not in (None, ref):
                     raise ContractError('publication_origin', '终局的原接受答案身份冲突。')
                 references[ref['answer_id']] = ref
-        if aid := req.get('prior_delivery', {}).get('answer_id'):
-            references.setdefault(aid, None)
+        for prior in prior_delivery_records(req):
+            aid = prior['answer_id']
+            ref = prior.get('answer_ref')
+            if ref:
+                if references.get(aid) not in (None, ref) or replies.get(aid) not in (None, prior['reply_id']):
+                    raise ContractError('publication_origin', '已交付成员引用了冲突的原答。')
+                references[aid], replies[aid] = ref, prior['reply_id']
+            else:
+                references.setdefault(aid, None)
     if references:
         query = _answer_origins(loop)
         root = _publication_root(loop, host)
@@ -2099,7 +2114,8 @@ def _verify_publication_origins(loop, host, messages, read_sources):
         for header in query.headers(messages, before_request=before):
             ref = header[2]['answer_ref']
             aid = ref['answer_id']
-            if aid in references and references[aid] in (None, ref):
+            if (aid in references and references[aid] in (None, ref)
+                    and replies.get(aid, header[2]['reply_id']) == header[2]['reply_id']):
                 query.open(header, strict=True)
                 del references[aid]
         if references:
