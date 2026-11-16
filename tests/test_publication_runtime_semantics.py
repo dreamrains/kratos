@@ -833,7 +833,8 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
     assert '尚未计算' in accepted['body'] and '缺反事实证据' in accepted['body']
 
 
-def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp_path):
+@pytest.mark.parametrize('composer_footer', [False, True], ids=['exact-http', 'browser-composer'])
+def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp_path, composer_footer):
     import hashlib
     import io
     from data_agent.agent.publication.runtime import read_answer
@@ -858,7 +859,7 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
     _write_fixtures(inputs)
     sid = 'm06_five'
     staged = {s['before_prompt']: s['fixtures'] for s in author.spec['upload_stages']}
-    answers, cards = [], {}
+    answers, cards, sent_requests = [], {}, []
     with app.test_client() as http:
         for number, original in enumerate(author.spec['prompts'], 1):
             uploads = []
@@ -869,7 +870,14 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                 assert ticket.status_code == 200
                 assert ticket.get_json()['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
                 uploads.append(ticket.get_json())
-            events = _events(http.post('/api/chat', json={'message': original, 'session_id': sid, 'uploads': uploads}))
+            sent = original
+            if composer_footer:
+                for filename in staged.get(number, []):
+                    footer = '分析文件: ' + filename
+                    if footer not in sent.splitlines():
+                        sent += '\n' + footer
+            sent_requests.append(sent)
+            events = _events(http.post('/api/chat', json={'message': sent, 'session_id': sid, 'uploads': uploads}))
             (tmp_path / f'turn-{number}.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
             suspended = [r for e, r in events if e == 'suspended']
             if frozen := author.spec['confirmations'].get(str(number)):
@@ -898,7 +906,7 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                         and m.get('reply_id') == end['reply_id']]
             answer = read_answer(sid, message['answer_ref'])
             assert answer['body'] == end['reply_content'] and answer['audit_status'] == 'reviewed'
-            assert original in [r['source_request'] for r in answer['source_snapshot']['requirements'] if r.get('request_root')]
+            assert sent in [r['source_request'] for r in answer['source_snapshot']['requirements'] if r.get('request_root')]
             answers.append((message, answer))
             if number in cards:
                 request_count = len(dispatches)
@@ -929,7 +937,7 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
     assert len({card.confirmation_id for card in cards.values()}) == 3
     authorized = [json.loads(row['messages'][-1]['content'])['current_request']['text']
                   for row in dispatches if row['purpose'] == 'execution_authorization']
-    assert authorized == author.spec['prompts'][1:]
+    assert authorized == sent_requests[1:]
     assert len([row for row in dispatches if row['purpose'] == 'publication_review']) == 5
     assert _cold_refresh_export(cfg, sid, *answers[-1])['export_sha256']
     (tmp_path / 'actual-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')

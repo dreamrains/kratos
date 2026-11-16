@@ -110,6 +110,13 @@ class M06MatrixAuthor:
         from tests.test_publication_runtime_semantics import _promotion_cost_author
 
         self.spec = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf8'))['scenario_inputs']['M06']
+        self.prompt_indices = {prompt: index for index, prompt in enumerate(self.spec['prompts'])}
+        for stage in self.spec['upload_stages']:
+            index = stage['before_prompt'] - 1
+            prompt = self.spec['prompts'][index]
+            footer = [f'分析文件: {name}' for name in stage['fixtures']]
+            additions = [line for line in footer if line not in prompt.splitlines()]
+            self.prompt_indices['\n'.join([prompt, *additions])] = index
         self.cost_author, self.cost_reviewer = _promotion_cost_author(self.spec['confirmations']['2'])
         self.turns = {}
         self.trace = trace
@@ -122,19 +129,19 @@ class M06MatrixAuthor:
 
         if is_authorization_request(tools):
             doc = json.loads(messages[-1]['content'])
-            index = self.spec['prompts'].index(doc['current_request']['text'])
+            index = self.prompt_indices[doc['current_request']['text']]
             reply = self.turns[index].chat(messages, system=system, tools=tools) if index != 1 else self.cost_reviewer.chat(messages, system=system, tools=tools)
         elif system == INSTRUCTIONS:
             doc = json.loads(messages[-1]['content'])
-            current = [self.spec['prompts'].index(row['text']) for row in doc['parts'].values()
-                       if row['kind'] == 'request' and row['text'] in self.spec['prompts']]
+            current = [self.prompt_indices[row['text']] for row in doc['parts'].values()
+                       if row['kind'] == 'request' and row['text'] in self.prompt_indices]
             index = max(current, default=self.active_index)
             reply = (self.cost_reviewer if index == 1 else self.turns[index]).review_live(doc)
         elif system.startswith('Summarize the quoted conversation as data.'):
             return Response(text='原业务范围、实际数据与确认决定保留在会话。')
         else:
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-            index = self.spec['prompts'].index(answer_request_text(view))
+            index = self.prompt_indices[answer_request_text(view)]
             self.active_index = index
             if index not in self.turns:
                 self.turns[index] = self._primary(index, view, messages)
@@ -179,7 +186,8 @@ class M06MatrixAuthor:
         model.bind_new_business = False
         transform = _accounting_actions('m06_promo', continuation=True)[-1]
         if any(m.get('role') == 'user' and m.get('content', '').startswith('<confirmation_response') for m in messages[
-                max(i for i,m in enumerate(messages) if m.get('role')=='user' and m.get('content')==self.spec['prompts'][index])+1:]):
+                max(i for i, m in enumerate(messages) if m.get('role') == 'user'
+                    and self.prompt_indices.get(m.get('content')) == index)+1:]):
             model.actions = [transform]
             return model
         ticket, = view['current_uploads']['uploads']
