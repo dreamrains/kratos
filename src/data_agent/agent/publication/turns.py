@@ -1483,11 +1483,12 @@ def _prepare_terminal_draft(loop, response):
                 raise local_errors[index]
             if 'product' in item:
                 continue  # Already selected; the original product block owns rendering.
-            refs = supported
             compiled = inline_content.get(index)
             rendered_text = compiled['text'] if compiled else item['text']
             if compiled and not set(compiled['claim_refs']).issubset(supported):
                 raise ContractError('unbound_text_claim', '行内引用不属于当前原问的已核证据。')
+            refs = list(dict.fromkeys([ref for ref in supported if ('claim', ref) in owners]
+                                      + (compiled['claim_refs'] if compiled else [])))
             if numeric_context is None:
                 numeric_context = quantity_binding_context(snapshot, requirements=requirements,
                     rule_context=loop._publication_rule_context)

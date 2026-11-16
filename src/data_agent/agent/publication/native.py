@@ -4,7 +4,7 @@ from datetime import datetime
 import math
 
 from .contracts import ContractError, encode, digest, fields, text
-from .facts import load_receipt_result, resolve_artifact
+from .facts import MAX_RESULT_BYTES, load_receipt_result, resolve_artifact
 
 DESCRIBE_FIELD_STATISTICS = ("missing_count", "missing_pct", "unique_values", "top_values")
 DESCRIBE_NUMERIC_STATISTICS = ("sum", "mean", "std", "min", "25%", "50%", "75%", "max")
@@ -2412,154 +2412,22 @@ def _hypothesis_action_roles_current(item, source):
 
 
 def hypothesis_role_action_current(state, answer, requirement, trace):
-    """Read original generated role actions under the existing cold-read owner.
-
-    Generic independent reviewed guidance keeps its existing source guard.
-    Exact host-generated role actions additionally need current original roles.
-    """
-    # One accepted atomic part may bind both a generic request and its
-    # typed owner. Every projection of that same part inherits the owner's
-    # original source dependency; the generic route cannot bypass it.
-    # Only this trace's actual frozen requirement bindings participate.
-    bound_ids = set(trace.get('requirement_ids', []))
-    matched = [(owner,item) for owner in answer['source_snapshot']['requirements']
-               if owner['id'] in bound_ids
-               for item in owner.get('verified_limits',[])
-               if item.get('kind') == 'hypothesis_pending'
-               and item.get('candidate_action') == trace.get('rendered_text')]
-    if not matched:
-        return True
-    if (requirement.get('id') not in bound_ids
-            or any(not item.get('source_current') or not item.get('roles_current') for _,item in matched)):
-        return False
-    from pathlib import Path
-    from contextlib import nullcontext
-    from hashlib import sha256
-    import json
-    from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.context import AgentContext, get_current_context, use_agent_context
-    from data_agent.session.history import load_canonical_history
-    from data_agent.session.workspace import persisted_receipt_identity_matches
-    from .facts import MAX_RESULT_BYTES
-    from data_agent.config import get_config
-    try:
-        identities = answer['source_snapshot']['data_identities']
-        active = {r['id']: r['source_data_identities'] for r in state.answer_requirements
-                  if r.get('request_root') and r.get('business_requirement_id') == r['id']
-                  and r.get('lifecycle_status') == 'active' and r.get('source_data_identities')}
-        checks = []
-        for owner, item in matched:
-            business = owner.get('business_context', {}).get('owner_id') or owner['id']
-            dataset = item['dataset']
-            identity = identities[dataset]
-            refs = [ref for ref in state.hypothesis_sets if ref.get('business_requirement_id') == business
-                    and ref.get('dataset') == dataset and ref.get('source_data_identity') == identity]
-            if not refs or active.get(business, {}).get(dataset) != identity:
-                return False
-            checks.append((business, item['hypothesis_id'], dataset, identity, refs))
-        history = load_canonical_history(state.session_id)
-        for owner,_ in matched:
-            originals = [m for m in history.messages if m.get('role') == 'user'
-                         and m.get('request_id') == owner['source_turn']]
-            if len(originals) != 1 or originals[0]['content'] != owner.get('source_request'):
-                return False
-        needed = {dataset: identity for _, _, dataset, identity, _ in checks}
-        if not needed or any(not persisted_receipt_identity_matches(state.session_id,name,identity)
-                             for name,identity in needed.items()):
-            return False
-        context = get_current_context()
-        warm_state = None
-        if context is not None:
-            if (context.session_id != state.session_id
-                    or (context.project_name or '') != (state.project_name or '')
-                    or type(context.analysis_state) is not AnalysisSessionState):
-                return False
-            warm_state = context.analysis_state
-            current_state = warm_state.to_dict()
-            current_state.pop('updated_at',None)
-            state_image = json.dumps(current_state,sort_keys=True,ensure_ascii=False,separators=(',',':'))
-            # The real HTTP trust reader loads a persisted state copy while
-            # retaining its actual same-session owner. Its complete state
-            # must agree, including downstream receipt/baseline dependencies.
-            if warm_state is not state:
-                if type(state) is not AnalysisSessionState:
-                    return False
-                requested_state = state.to_dict()
-                requested_state.pop('updated_at',None)
-                # Match the existing state persistence representation; this
-                # comparison grants no source, numeric or completion rights.
-                if state_image != json.dumps(requested_state,sort_keys=True,ensure_ascii=False,separators=(',',':')):
-                    return False
-            binding = nullcontext(context)
-        else:
-            context = AgentContext(session_id=state.session_id,project_name=state.project_name,
-                                   analysis_state=deepcopy(state),mcp_visible=False)
-            binding = use_agent_context(context)
-        with binding:
-            for name,identity in needed.items():
-                # Host recovery may materialize only a missing same-owner
-                # snapshot. It never replaces existing, possibly newer RAM.
-                if (not context.workspace._publication_dataset_exists(name)
-                        and not context.workspace._restore_persisted_snapshot(name)):
-                    return False
-                if not context.workspace._receipt_identity_matches(name,identity):
-                    return False
-            own = (get_config().sessions_resolved/state.session_id).resolve()
-            for business, hypothesis, dataset, identity, refs in checks:
-                found = []
-                for reference in refs:
-                    try:
-                        path = Path(reference['artifact_path']).resolve()
-                        if not path.is_relative_to(own) or path.stat().st_size > MAX_RESULT_BYTES:
-                            continue
-                        raw = path.read_bytes()
-                        if len(raw) > MAX_RESULT_BYTES or 'sha256:' + sha256(raw).hexdigest() != reference['sha256']:
-                            continue
-                        payload = json.loads(raw)
-                        if (payload.get('id') != reference['id']
-                                or payload.get('dataset') != dataset
-                                or payload.get('business_requirement_id') != business
-                                or payload.get('source_data_identity') != identity):
-                            continue
-                        found.extend(item for item in payload.get('hypotheses',[])
-                                     if item.get('id') == hypothesis
-                                     and item.get('dataset') == original['dataset'])
-                    except (ValueError,OSError,KeyError,TypeError):
-                        continue  # An unrelated original cannot authorize this action.
-                if len(found) != 1:
-                    return False
-                source = _hypothesis_source_roles(context.analysis_state,dataset)
-                from data_agent.agent.hypotheses import hypothesis_distinguishing_step
-                if (not _hypothesis_action_roles_current(found[0],source)
-                        or hypothesis_distinguishing_step(found[0]) != trace['rendered_text']):
-                    return False
-        if warm_state is not None:
-            if get_current_context() is not context or context.analysis_state is not warm_state:
-                return False
-            current_state = warm_state.to_dict()
-            current_state.pop('updated_at',None)
-            if json.dumps(current_state,sort_keys=True,ensure_ascii=False,separators=(',',':')) != state_image:
-                return False
-        return True
-    except (ValueError,OSError,KeyError,TypeError):
-        return False
+    """Keep old generated suggestions in their historical answer only."""
+    return not any(item.get('kind') == 'hypothesis_pending'
+                   and item.get('candidate_action') == trace.get('rendered_text')
+                   for owner in answer['source_snapshot']['requirements']
+                   if owner['id'] in trace.get('requirement_ids', ())
+                   for item in owner.get('verified_limits', ()))
 
 
-def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records, measurements=None):
+def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=None,hypothesis_set=None,measurements=None):
     from data_agent.agent.context import get_current_context
     ctx=get_current_context()
     if ctx is None or ctx.session_id!=session_id or ctx.analysis_state is None:
         raise ContractError("hypothesis_session", "假设没有当前执行上下文。")
     state=ctx.analysis_state
-    business_id=hypothesis_set.get('business_requirement_id')
-    business_source_current=True
-    if business_id:
-        owner=next((r for r in state.answer_requirements if r['id']==business_id and r.get('lifecycle_status')=='active'),None)
-        business_source_current=bool(owner and owner.get('source_data_identities',{}).get(hypothesis_set['dataset'])==hypothesis_set.get('source_data_identity')
-            and ctx.workspace._receipt_identity_matches(hypothesis_set['dataset'],hypothesis_set.get('source_data_identity',{})))
-    elif not hypothesis_set.get("plan_id") or (state.analysis_plan or {}).get("id")!=hypothesis_set["plan_id"]:
-        raise ContractError("hypothesis_plan", "假设没有绑定当前真实计划。")
-    registered=[r for r in state.hypothesis_sets if isinstance(r,dict) and r.get("id")==hypothesis_set.get("id")]
+    identity = hypothesis_set_id if hypothesis_set is None else hypothesis_set.get('id')
+    registered=[r for r in state.hypothesis_sets if isinstance(r,dict) and r.get("id")==identity]
     if len(registered)!=1 or not registered[0].get("sha256"):
         raise ContractError("hypothesis_registration", "假设不是当前已注册的有摘要产物。")
     from pathlib import Path
@@ -2569,11 +2437,26 @@ def resolve_hypothesis_claims(*,session_id,hypothesis_set,evidence_records, meas
     if not path.is_relative_to(own):
         raise ContractError("hypothesis_artifact_scope", "假设产物不属于当前会话。")
     reference=path.relative_to(own).as_posix()
-    source_artifact=resolve_artifact(session_id=session_id,artifact_id=registered[0]["id"],path=reference,
-        kind="hypothesis_set",description="当前假设集",expected_sha256=registered[0]["sha256"])
-    import json
-    if encode(json.loads(path.read_text(encoding="utf-8")))!=encode(hypothesis_set):
+    source_artifact, raw = resolve_artifact(session_id=session_id,artifact_id=identity,path=reference,
+        kind="hypothesis_set",description="当前假设集",expected_sha256=registered[0]["sha256"],with_bytes=True)
+    from .contracts import strict_loads
+    original = strict_loads(raw.decode('utf-8'), max_bytes=MAX_RESULT_BYTES)
+    if (not isinstance(original, dict) or original.get('id') != identity
+            or hypothesis_set is not None and encode(original) != encode(hypothesis_set)):
         raise ContractError("hypothesis_artifact", "假设候选与宿主已注册原产物不一致。")
+    hypothesis_set = original
+    business_id=hypothesis_set.get('business_requirement_id')
+    if hypothesis_set_id is not None and (not business_id or any(
+            registered[0].get(key) != hypothesis_set.get(key)
+            for key in ('business_requirement_id', 'dataset', 'source_data_identity'))):
+        raise ContractError('hypothesis_registration', '已登记候选的当前业务和来源身份不符。')
+    business_source_current=True
+    if business_id:
+        owner=next((r for r in state.answer_requirements if r['id']==business_id and r.get('lifecycle_status')=='active'),None)
+        business_source_current=bool(owner and owner.get('source_data_identities',{}).get(hypothesis_set['dataset'])==hypothesis_set.get('source_data_identity')
+            and ctx.workspace._receipt_identity_matches(hypothesis_set['dataset'],hypothesis_set.get('source_data_identity',{})))
+    elif not hypothesis_set.get('plan_id') or (state.analysis_plan or {}).get('id') != hypothesis_set['plan_id']:
+        raise ContractError('hypothesis_plan', '历史计划候选不能参与当前正式答复。')
     hypotheses=hypothesis_set.get("hypotheses",[])
     if len({h.get("id") for h in hypotheses})!=len(hypotheses):
         raise ContractError("hypothesis_identity", "假设身份重复。")

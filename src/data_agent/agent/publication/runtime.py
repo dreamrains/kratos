@@ -189,9 +189,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
                 gaps.append({"receipt_id":rid,"reason":str(exc),"code":getattr(exc,"code","receipt_unavailable")})
     for reference in hypothesis_refs:
         try:
-            path=Path(reference["artifact_path"])
-            candidate=json.loads(path.read_text(encoding="utf-8"))
-            resolved, missing = resolve_hypothesis_claims(session_id=session_id, hypothesis_set=candidate,
+            resolved, missing = resolve_hypothesis_claims(session_id=session_id, hypothesis_set_id=reference['id'],
                 evidence_records=state.evidence_records, measurements=measurements)
             claims.extend(resolved)
             gaps.extend(missing)
@@ -443,12 +441,8 @@ def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=N
     gaps = None
     if canonical_products is None:
         receipt_ids = _snapshot_receipt_ids(answer['source_snapshot'])
-        hypothesis_ids = {part['hypothesis_set_id'] for part in answer['source_snapshot'].get('hypotheses', [])
-                          if part.get('hypothesis_set_id')}
-        state = loop.context.analysis_state
-        hypotheses = [ref for ref in state.hypothesis_sets if ref.get('id') in hypothesis_ids]
         claims, artifacts, gaps, _, effects = collect_products(
-            state, loop.session_id, receipt_ids=receipt_ids, hypothesis_refs=hypotheses)
+            loop.context.analysis_state, loop.session_id, receipt_ids=receipt_ids)
         canonical_products = _product_maps(claims, artifacts, effects)
     subjects = {(row['kind'], row['ref']): row.get('subject') for row in manifest['products']}
     products = {kind: {} for kind in expected}
@@ -519,7 +513,7 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_id
     result = []
     if settlement is None:
         settlement = _host_settlement_current
-    from data_agent.session.public_messages import _expanded_public_history
+    from data_agent.session.public_messages import _expanded_public_history, read_accepted_reply
     messages = _expanded_public_history(list(history.messages), loop.session_id) if expanded is None else expanded
     if answer_id is not None:
         answer_ids = {answer_id}
@@ -528,10 +522,10 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_id
         if not ref or answer_ids is not None and ref['answer_id'] not in answer_ids:
             continue
         try:
-            answer = read_answer(loop.session_id, ref) if read is None else read(ref)
-            if answer is None:
+            answer = read(ref) if read else None
+            if read and answer is None:
                 continue
-            if message.get('content')!=answer['body']:continue
+            answer = read_accepted_reply(message, loop.session_id, answer=answer)
             if reused and ref['answer_id'] in reused:
                 result.append(reused[ref['answer_id']])
                 continue
@@ -1200,11 +1194,11 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             if context is None or context.session_id != loop.session_id or context.analysis_state is not state:
                 raise ContractError('hypothesis_execution_context', '冻结前没有同一真实执行所有者。')
             candidate = dict(part, plan_id=part.get('candidate_plan_id', ''))
-            view = _hypothesis_execution_context(context, candidate,
+            part['execution_context'] = _hypothesis_execution_context(context, candidate,
                 [host_claims[cid] for cid in part['claim_refs']])
-            part['execution_context'] = view
-            part['evidence_snapshot'] = candidate_evidence_snapshot(state, part)
-            if view is None:
+        part['evidence_snapshot'] = candidate_evidence_snapshot(state, part)
+        if part['claim_refs']:
+            if part['execution_context'] is None:
                 # Preserve the candidate, evidence records and historical facts,
                 # but offer no current measurement binding for a closed relation.
                 # The existing audit_hypothesis_evidence guard still owns refusal.
@@ -1799,6 +1793,7 @@ def _publication_root(loop, host):
 
 def _review_context(root, registered, prior, read, prior_messages, read_sources):
     """Use original request context and only exact accepted historical material."""
+    from data_agent.session.public_messages import read_accepted_reply
     if not root:
         return {}
     request_ids = {row['request_id'] for row in prior}
@@ -1816,10 +1811,14 @@ def _review_context(root, registered, prior, read, prior_messages, read_sources)
         if not selected and (source not in request_ids or message.get('context_kind') != 'knowledge'
                              or isinstance(content, str) and len(content.encode('utf-8')) > remaining):
             continue
-        answer = read(ref)
-        if answer is None:
+        try:
+            answer = read(ref)
+            if answer is None:
+                raise ValueError('Missing accepted answer')
+            read_accepted_reply(message, answer['session_id'], answer=answer)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
             if selected:
-                raise ContractError('stale_answer_baseline', '原审核所用的准确答复当前不可读。')
+                raise ContractError('stale_answer_baseline', '原审核所用的准确答复当前不可读。') from exc
             continue
         host = answer['source_snapshot']
         prior_root = next((r for r in host['requirements'] if r.get('request_root')), None)
@@ -1927,10 +1926,11 @@ def retain_repair_draft(loop, code):
     saved = pending.get('prepared')
     read = pending['runtime']
     try:
-        original = _expanded_public_history(read.history.messages, loop.session_id, strict=True)
         current = _expanded_public_history(history.messages, loop.session_id, strict=True)
         feedback = current[-1] if current else {}
-        if (current[:-1] != original or feedback.get('role') != 'system'
+        if ((history.messages[:-1] != read.history.messages
+                and current[:-1] != _expanded_public_history(read.history.messages, loop.session_id, strict=True))
+                or feedback.get('role') != 'system'
                 or feedback.get('context_kind') != 'terminal_feedback'
                 or strict_loads(feedback['content']).get('repair', {}).get('repair_of') != pending['token']):
             raise ContractError('publication_origin', '预算阻断后规范历史已变化。')

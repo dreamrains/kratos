@@ -879,6 +879,8 @@ def _create_execution_authorization_owner():
         terms = ('竞争假设', '竞争性假设', 'competing hypotheses',
                  '竞争原因', '竞争性原因', '竞争解释', '竞争性解释',
                  'competing causes', 'competing explanations')
+        if name == 'propose_hypotheses':
+            terms += ('未排除的原因', '区分性检验')
         if name == 'record_evidence_record':
             terms += ('研究备注', '记录证据', '登记证据', 'evidence note')
         if keyword_group_state(source['text'].casefold(), terms) == 'affirmative':
@@ -985,7 +987,7 @@ def _create_execution_authorization_owner():
 
     def _history_projection(loop, history, root, sources):
         from data_agent.session.history import request_message_owners
-        from data_agent.session.public_messages import _expanded_public_history
+        from data_agent.session.public_messages import _expanded_public_history, read_accepted_reply
         from .publication.runtime import _registered_reply, read_answer
         from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
 
@@ -1006,11 +1008,12 @@ def _create_execution_authorization_owner():
                     except (ValueError, OSError, KeyError, TypeError):
                         answers[aid] = None
                 answer = answers[aid]
-                if answer and answer['body'] == message.get('content') and any(
-                        req.get('request_root') and req['source_turn'] == request_id
-                        for req in answer['source_snapshot']['requirements']):
-                    return answer
-                return None
+                if answer and any(req.get('request_root') and req['source_turn'] == request_id
+                                  for req in answer['source_snapshot']['requirements']):
+                    try:
+                        return read_accepted_reply(message, loop.session_id, answer=answer)
+                    except ValueError:
+                        return None
 
             business, remaining, exclude, bindings, incomplete = _prior_business(
                 loop, messages, root, AUXILIARY_HISTORY_BYTES - 2, sources, registered, read_prior)

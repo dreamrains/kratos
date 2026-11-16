@@ -126,8 +126,7 @@ def scoped_request(request):
     active['wire_protocol'] = PROTOCOL
     claims = {claim['id']: claim for claim in active['claims']}
     context = active.setdefault('answer_context', {})
-    fixed_products = {p['ref'] for p in context.setdefault('selected_products', []) if p['kind'] == 'claim'}
-    retained = fixed_products | {ref for node in context.get('nodes', ()) for ref in node.get('inline_claim_refs', ())}
+    retained = {p['ref'] for p in context.setdefault('selected_products', []) if p['kind'] == 'claim'}
     retained.update(ref for row in context.get('historical_delivery', ()) for ref in row['products'].get('claim', ()))
     sums = {ref: _describe_sum(claim) for ref, claim in claims.items()}
     for part in active['parts']:

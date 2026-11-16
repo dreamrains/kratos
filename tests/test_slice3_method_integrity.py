@@ -3454,43 +3454,139 @@ def _h_with_reviewed_action_candidates(raw, requirements):
     return encode(proposal)
 
 
-@pytest.mark.parametrize('route',['direct','registry'])
-@pytest.mark.parametrize('source',['known_roles','unknown_roles','changed_version','missing_original'])
-def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body(engine,tmp_path,monkeypatch,route,source):
-    from data_agent.tools.data_io import load_data
-    from tests.test_trusted_publication_runtime import request,draft
-    from data_agent.agent.hypotheses import build_hypothesis_set,persist_hypothesis_set
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish
-    loop,cfg=engine;frame=(pd.DataFrame({'day':pd.date_range('2026-09-01',periods=60),'amount':list(range(1,61)),'orders':[i/10 for i in range(1,61)],'segment':['A','B']*30}) if source!='unknown_roles' else pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.],'orders':[1.,1.,2.,2.],'segment':['A','B','A','B']}));path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);load_data(str(path),'sales')
-    content='检验sales的amount变化，未排除的原因保持未决并给出分别需要什么数据及怎样检验的具体动作。'
-    request(loop,content);_h_bind_original_business(loop,route,['sales'],content);_h_scope_formal_plan(loop,route,['sales'],'distinguish')
-    state=loop.context.analysis_state;hs=build_hypothesis_set('检验amount变化',{'decision':'direct_analysis','dataset':'sales','route':'period_compare'},state);state.add_hypothesis_set_ref(persist_hypothesis_set(loop.session_id,hs));rid,result,_=_p1_original_call(loop,route,'analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'});response,record=_h_scope_record(loop,route,'sales',hs['hypotheses'][0]['claim'],[hs['hypotheses'][0]['id']],rid,1.);assert record,response
-    if source=='changed_version':loop.context.workspace.add('sales',frame.assign(amount=0.))
-    elif source=='missing_original':
-        original=Path(next(r['artifact_path'] for r in state.dataset_contracts if r.get('dataset')=='sales'));original_raw=original.read_bytes();original.rename(original.with_suffix('.preserved'));assert original.with_suffix('.preserved').read_bytes()==original_raw and not original.exists()
-    snap=snapshot_for_turn(loop)
-    reviewer=_HOriginalPublicReview(content);loop.auxiliary_llm_client=reviewer
-    body,error=publish(loop,_h_with_reviewed_action_candidates(draft(snap),snap.as_dict()['requirements']));assert error is None
-    assert reviewer.calls==1
-    pending=[v for r in snap.as_dict()['requirements'] for v in r.get('verified_limits',[]) if v.get('kind')=='hypothesis_pending']
-    assert not any(c.get('target',{}).get('statistic')=='hypothesis_status' for c in snap.as_dict()['claims'])
-    gaps=snap.as_dict()['requirements'][0]['gap'];(tmp_path/'h12-specific-body.json').write_text(json.dumps(dict(hypotheses=hs,body=body,gap=gaps,answer=loop._accepted_answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    if source in ['changed_version','missing_original']:
-        assert pending and all(not v['roles_current'] and not v['candidate_action'] for v in pending)
-        assert not any(t.get('purpose')=='conditional_action' and t.get('disposition')=='accepted' for t in loop._accepted_answer['render_trace'])
-        if source=='changed_version':assert all(not v['source_current'] for v in pending)
-        else:assert '原字段角色原件、版本或原权限尚未核定' in body
-    else:
-        assert all(h['claim'] in body for h in hs['hypotheses'])
-        if source=='known_roles':assert all(v in body for v in ['orders','segment','day','对照','分组','基线','尚未执行'])
-        else:
-            assert '未核定可对照的其他指标角色' in body and '未核定分组字段角色' in body
-            assert 'orders' not in body and 'segment 分组' not in body
-        assert '未决' in body and '已排除' not in body
+@pytest.mark.parametrize('route', ['direct', 'registry'])
+@pytest.mark.parametrize('source', ['known_roles', 'unknown_roles', 'changed_version', 'missing_original'])
+def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body(engine, tmp_path, monkeypatch, route, source):
+    import io
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.native import _hypothesis_source_roles
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.session.workspace import Workspace
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+    from tests.support.review_observation import observe_review
+    from tests.test_n2_multiturn_context import ReturnAuthor, fixed_client
 
-    if source=='known_roles':
-        _qualify_h12_saved_role_action_currentness(loop,cfg,tmp_path,monkeypatch,snap,loop._accepted_answer,reviewer)
+    _, cfg = engine
+    sid = f'h12_current_{route}'
+    setup = '请计算本轮附件 sales.csv 的记录数。'
+    content = '检验sales的amount变化，未排除的原因保持未决并给出分别需要什么数据及怎样检验的具体动作。'
+    frame = (pd.DataFrame({'day': pd.date_range('2026-09-01', periods=4), 'amount': [1., 2., 3., 4.],
+                           'orders': [1., 1., 2., 2.], 'segment': ['A', 'B', 'A', 'B']})
+             if source == 'unknown_roles' else
+             pd.DataFrame({'day': pd.date_range('2026-09-01', periods=60), 'amount': list(range(1, 61)),
+                           'orders': [i / 10 for i in range(1, 61)], 'segment': ['A', 'B'] * 30}))
+    requests = []
+    measure = [('start_analysis', {'datasets': ['sales']}), ('describe_dataset', {'name': 'sales', 'record_count': True})]
+    initial = ReturnAuthor(setup, measure, (), [], statistic='rows', select=None)
+    client = fixed_client(initial, requests)
+    app = create_app()
+    manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client)
+    app.config['agent_manager'] = manager
+    with app.test_client() as http:
+        upload = http.post('/api/upload', data={'file': (io.BytesIO(frame.to_csv(index=False).encode('utf-8')), 'sales.csv')},
+                           content_type='multipart/form-data')
+        assert upload.status_code == 200
+        setup_stream = http.post('/api/chat', json={'session_id': sid, 'message': setup, 'uploads': [upload.get_json()]})
+        assert '"status": "completed"' in setup_stream.get_data(as_text=True)
+        loop = manager.get(sid)
+        state = loop.context.analysis_state
+        role = next(r for r in state.dataset_contracts if r.get('dataset') == 'sales')
+        role_path = Path(role['artifact_path'])
+        role_raw = role_path.read_bytes()
+        with use_agent_context(loop.context):
+            before = loop.context.workspace._publication_data_identity('sales')
+        assert before
+        if source == 'changed_version':
+            changed = Workspace()
+            changed.add('sales', frame.assign(amount=0.))
+            assert changed.persist_dataset(sid, 'sales')
+            changed.save_meta(sid, ['sales'])
+            manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client)
+            app.config['agent_manager'] = manager
+            loop = manager.get_or_create(sid)
+            state = loop.context.analysis_state
+            with use_agent_context(loop.context):
+                actual = loop.context.workspace._publication_data_identity('sales')
+            assert actual and actual != before
+        elif source == 'missing_original':
+            role_path.rename(role_path.with_suffix('.preserved'))
+            assert role_path.with_suffix('.preserved').read_bytes() == role_raw and not role_path.exists()
+        with use_agent_context(loop.context):
+            roles = _hypothesis_source_roles(state, 'sales')
+        healthy = source in {'known_roles', 'unknown_roles'}
+        assert roles['source_current'] is healthy
+        statements = [
+            'amount changed between the compared periods in sales.',
+            f"amount changed because {'volume' if source == 'unknown_roles' else 'orders'} moved between periods.",
+            f"amount changed because {'a segment' if source == 'unknown_roles' else 'segment'} mix shifted between periods.",
+            'amount movement is consistent with normal baseline variation between periods.',
+        ]
+        candidates = [{'statement': statement, 'claim_type': kind, 'target_metrics': ['amount']}
+                      for statement, kind in zip(statements, ('descriptive', 'causal', 'causal', 'statistical'))]
+        if source == 'known_roles':
+            advice = [
+                '待做指标对照（尚未执行）：按 day 对齐，在相同窗口对照 amount 与 orders 的变化；描述性同变不能证明因果，仍需可比对照或随机分配等有效设计证据。',
+                '待做分组对照（尚未执行）：按 segment 分组并按 day 对齐，在相同窗口比较各组占比与组内 amount 变化；描述比较不能证明因果。',
+                '待做基线检验（尚未执行）：收集 amount 在 day 上的可比历史重复窗口，对照当前变化与基线波动；当前描述测量不能排除噪声解释，不表示已完成显著性检验。',
+            ]
+        elif source == 'unknown_roles':
+            advice = [
+                '所需字段缺口：当前原件尚未核定可对照的其他指标角色；不从列名猜测。',
+                '所需字段缺口：当前原件尚未核定分组字段角色；不从列名猜测。',
+            ]
+        else:
+            advice = []
+        limitation = '原字段角色原件、版本或原权限尚未核定，竞争原因仍未决。' if not healthy else (
+            '当前描述测量不能排除竞争原因，原因仍未决。')
+        parts = [{'purpose': 'limitation', 'text': limitation}]
+        parts.extend({'purpose': 'conditional_action', 'text': text} for text in advice)
+        actions = [('start_analysis', {'datasets': ['sales']}), ('propose_hypotheses', {'data': 'sales', 'candidates': candidates})]
+        if healthy:
+            actions.append(('analyze_time_series', {'name': 'sales', 'date_col': 'day', 'value_col': 'amount'}))
+        author = ReturnAuthor(content, actions, tuple(tool for tool, _ in actions), parts, select=None)
+        reviewer = _HOriginalPublicReview(content, texts=[p['text'] for p in parts])
+        loop.client = fixed_client(author, requests)
+        loop.auxiliary_llm_client = fixed_client(reviewer, requests)
+        with observe_review(reviewer):
+            if route == 'registry':
+                response = http.post('/api/chat', json={'session_id': sid, 'message': content})
+                assert '"status": "completed"' in response.get_data(as_text=True)
+            else:
+                result = loop.run_turn_structured(content)
+                assert not result.execution_notice
+        saved = load_session(sid)
+        message = next(m for m in reversed(saved['messages']) if m.get('answer_ref'))
+        answer = read_answer(sid, message['answer_ref'])
+        scope, = [r for r in answer['source_snapshot']['requirements'] if r['source_request'] == content]
+        assert scope['request_root'] and reviewer.calls == 1
+        assert not any(c['target'].get('statistic') == 'hypothesis_status' for c in answer['source_snapshot']['claims'])
+        actual_advice = {t['rendered_text'] for t in answer['render_trace'] if t.get('purpose') == 'conditional_action'
+                         and t['disposition'] == 'accepted'}
+        assert actual_advice == set(advice)
+        assert '未决' in answer['body'] and '已排除' not in answer['body']
+        if healthy:
+            assert all(statement in answer['body'] for statement in statements)
+            assert all(text in answer['body'] for text in advice)
+            assert any(r['tool_name'] == 'analyze_time_series' and r.get('request_requirement_id') == scope['id']
+                       for r in state.tool_receipts)
+        if source == 'unknown_roles':
+            assert 'orders' not in answer['body'] and 'segment 分组' not in answer['body']
+        if not healthy:
+            assert limitation in answer['body']
+        fresh = AgentManager(client_factory=lambda **_: None, auxiliary_client_factory=lambda: None)
+        app.config['agent_manager'] = fresh
+        restored = http.get(f'/api/sessions/{sid}').get_json()
+        assert any(row.get('answer_ref') == message['answer_ref'] and row['content'] == answer['body']
+                   for row in restored['messages'])
+        exported = http.post(f'/api/sessions/{sid}/export-reply', json={'reply_id': message['reply_id'], 'format': 'markdown'})
+        assert exported.status_code == 200
+        (tmp_path / 'h12-specific-body.json').write_text(json.dumps(
+            {'answer': answer, 'original': content, 'roles': roles, 'requests': requests, 'Provider': 0},
+            ensure_ascii=False), 'utf-8')
+    if (source, route) == ('known_roles', 'registry'):
+        _qualify_h12_saved_role_action_currentness(cfg, tmp_path)
 
 
 @pytest.mark.parametrize('case',['other_object','same_business_next_operation','current_control','distinguishing_steps'])
@@ -3502,7 +3598,9 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
     statement=lambda name:name+'在这两个原窗口的amount合计不同。'
     causal=lambda name:name+'的渠道构成导致amount变化。'
     selected='other' if case=='other_object' else 'sales'
-    actions=[('describe_dataset',{'name':selected,'record_count':True,'sum_columns':['amount']})]
+    actions=[('start_analysis',{'datasets':names})]
+    if case != 'current_control':
+        actions.append(('describe_dataset',{'name':selected,'record_count':True,'sum_columns':['amount']}))
     for name in names:
         actions.append(('propose_hypotheses',{'data':name,'candidates':[
             {'statement':statement(name),'claim_type':'descriptive','target_metrics':['amount']},
@@ -3518,7 +3616,8 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
     content_parts=[{'purpose':'interpretation','text':text}]
     if case=='distinguishing_steps':content_parts.append({'purpose':'conditional_action','text':'下一步先按segment分组核对day窗口及orders基线，再补充对照分组与分配信息设计区分性检验；目前未执行这些步骤，渠道成因仍未决。'})
     model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],
-        business_datasets=names,expected_root_outcome='legitimate_unknown',terminal_content=content_parts)
+        batch_actions=True, expected_root_outcome='legitimate_unknown',terminal_content=content_parts)
+    model.coalesce_tools = {name for name, _ in actions}
     model.hypothesis_relations={statement(n):'supported' if n==selected else 'unresolved' for n in names}
     model.hypothesis_relations.update({causal(n):'unresolved' for n in names})
     frame=(pd.DataFrame({'day':pd.date_range('2026-09-01',periods=60),'amount':list(range(1,61)),
@@ -6514,159 +6613,80 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
         main_auxiliary_distinct=main is not auxiliary,Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-def _qualify_h12_saved_role_action_currentness(loop, cfg, tmp_path, monkeypatch, snapshot, answer, reviewer):
-    """Additional reader qualification on the original known-roles producer.
-
-    Reuses its actual single typed review, source, role artifact and user input.
-    No new model/tool/request or fabricated AcceptedAnswer is introduced.
-    """
-    from contextvars import Context
-    from copy import deepcopy
+def _qualify_h12_saved_role_action_currentness(cfg, tmp_path):
+    """Read and export the real old reply, with its former guidance kept historical."""
     import hashlib
-    import json
-    from pathlib import Path
-    from data_agent.agent.context import get_current_context, use_agent_context
-    from data_agent.agent.publication import native
-    from data_agent.agent.publication.runtime import read_answer
-    from tests.support.publication_runtime import commit
-    from data_agent.agent.workbench_view import build_workbench_view
-    from data_agent.session.history import load_session
-
-    assert commit(loop, {'role': 'assistant'}, answer['body']) is None
-    saved = load_session(loop.session_id)
-    message = next(m for m in reversed(saved['messages']) if m.get('answer_ref'))
-    original_answer = read_answer(loop.session_id, message['answer_ref'])
-    assert original_answer == answer
-    root = cfg.sessions_resolved / loop.session_id
-    originals = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
-    state = loop.context.analysis_state
-    original_state = deepcopy(state.to_dict())
-    original_identity = deepcopy(loop.context.workspace._publication_data_identity('sales'))
-    original_calls = reviewer.calls
-    limits = [item for requirement in answer['source_snapshot']['requirements']
-              for item in requirement.get('verified_limits', [])
-              if item.get('kind') == 'hypothesis_pending' and item.get('candidate_action')
-              and item.get('source_current') and item.get('roles_current')]
-    assert limits
-    actions = {item['candidate_action'] for item in limits}
-    traces = [trace for trace in answer['render_trace']
-              if trace.get('purpose') == 'conditional_action' and trace.get('disposition') == 'accepted'
-              and trace.get('rendered_text') in actions]
-    assert traces and {trace['rendered_text'] for trace in traces} == actions
-    assert all(answer['body'][trace['start']:trace['end']] == trace['rendered_text'] for trace in traces)
-    current_contracts = [item for item in state.dataset_contracts if item.get('dataset') == 'sales']
-    assert len(current_contracts) == 1
-    contract = current_contracts[0]
-    target = Path(contract['artifact_path'])
-    target_raw = target.read_bytes()
-    assert target.resolve().is_relative_to(root.resolve())
-    assert contract['source_binding']['data_identity'] == original_identity
-    assert hashlib.sha256(target_raw).hexdigest() == contract['source_binding']['artifact_sha256']
-    observed = []
-    actual = native.hypothesis_role_action_current
-
-    def observe_actual_action(current_state, actual_answer, requirement, trace):
-        value = actual(current_state, actual_answer, requirement, trace)
-        if actual_answer['answer_id'] == answer['answer_id'] and trace.get('rendered_text') in actions:
-            observed.append({'text': trace['rendered_text'], 'result': value,
-                             'part_id': trace['part_id'], 'requirement_id': requirement['id']})
-        return value
-
-    monkeypatch.setattr(native, 'hypothesis_role_action_current', observe_actual_action)
-
-    def view_pair():
-        with use_agent_context(loop.context):
-            warm = build_workbench_view(state)
-        def cold_read():
-            assert get_current_context() is None
-            return build_workbench_view(state)
-        cold = Context().run(cold_read)
-        return warm, cold
-
-    def available(view):
-        return {reference['text'] for item in view['pending_findings']
-                for reference in item.get('guidance_refs', [])
-                if reference.get('purpose') == 'conditional_action'}
-
-    warm, cold = view_pair()
-    assert not actions & available(warm) and not actions & available(cold)
-    assert actions <= {item['text'] for item in observed if item['result'] is False}
-    assert all(p.read_bytes() == raw for p, raw in originals.items())
-    expected_routes = {(trace['part_id'], rid) for trace in traces for rid in trace['requirement_ids']}
-    assert expected_routes == {(item['part_id'], item['requirement_id']) for item in observed}
-    assert observed and not any(item['result'] for item in observed)
-    evidence = [{'stage': 'legacy_plan_is_read_only', 'warm': warm, 'cold': cold, 'guard': deepcopy(observed)}]
-    # Match the real /sessions/<id>/trust consumer: persisted state copy and
-    # its existing same-session scoped owner, with no replacement context.
+    from contextvars import Context
+    from unittest.mock import patch
+    from zipfile import ZipFile
     from data_agent.agent.analysis_state import load_analysis_state
-    loaded = load_analysis_state(loop.session_id)
-    with use_agent_context(loop.context):
-        outer = get_current_context()
-        before_scope = outer.workspace_scope
-        observed.clear()
-        loaded_view = build_workbench_view(loaded)
-        assert not actions & available(loaded_view)
-        assert expected_routes == {(item['part_id'], item['requirement_id']) for item in observed}
-        assert observed and not any(item['result'] for item in observed)
-        assert get_current_context() is outer and outer.workspace_scope == before_scope
-        assert outer.workspace._publication_data_identity('sales') == original_identity
-        evidence.append({'stage': 'persisted_copy_same_owner', 'warm': loaded_view, 'guard': deepcopy(observed)})
-        # Each counterexample reaches the actual role-action reader directly
-        # with the original accepted atomic parts and physical current source.
-        # No user/model/tool call or fabricated AcceptedAnswer is introduced.
-        by_requirement = {item['id']: item for item in answer['source_snapshot']['requirements']}
-        for field, foreign in (('analysis_plan', {}),
-                               ('active_business_requirement_id', 'foreign_business'),
-                               ('answer_requirements', []),
-                               ('hypothesis_sets', []),
-                               ('dataset_contracts', [])):
-            changed = deepcopy(loaded)
-            setattr(changed, field, deepcopy(foreign))
-            decisions = [{'part_id': trace['part_id'], 'requirement_id': rid,
-                          'result': actual(changed, answer, by_requirement[rid], trace)}
-                         for trace in traces for rid in trace['requirement_ids']]
-            assert decisions and all(item['result'] is False for item in decisions)
-            assert get_current_context() is outer and outer.workspace_scope == before_scope
-            assert outer.workspace._publication_data_identity('sales') == original_identity
-            assert state.to_dict() == original_state and reviewer.calls == original_calls
-            assert all(p.read_bytes() == raw for p, raw in originals.items())
-            evidence.append({'stage': 'copied_state_mismatch_' + field, 'decisions': decisions})
-    # Both are explicit component faults against the actual original source-role
-    # artifact after a useful action has genuinely been reviewed and persisted.
-    for fault in ('missing_original', 'changed_original_bytes'):
-        observed.clear()
-        if fault == 'missing_original':
-            backup = target.with_name(target.name + '.h12-preserved')
-            assert not backup.exists()
-            target.rename(backup)
-            assert backup.read_bytes() == target_raw and not target.exists()
-        else:
-            target.write_bytes(target_raw + b' ')
-            assert target.read_bytes() != target_raw
-        try:
-            assert loop.context.workspace._publication_data_identity('sales') == original_identity
-            fault_files = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
-            bad_warm, bad_cold = view_pair()
-            assert not actions & available(bad_warm) and not actions & available(bad_cold)
-            assert actions <= {item['text'] for item in observed if item['result'] is False}
-            assert not any(item['result'] for item in observed)
-            assert all(p.read_bytes() == raw for p, raw in fault_files.items())
-            assert read_answer(loop.session_id, message['answer_ref']) == original_answer
-            assert state.to_dict() == original_state and reviewer.calls == original_calls
-            evidence.append({'stage': fault, 'warm': bad_warm, 'cold': bad_cold, 'guard': deepcopy(observed)})
-        finally:
-            if fault == 'missing_original':
-                backup.rename(target)
-            else:
-                target.write_bytes(target_raw)
-        assert target.read_bytes() == target_raw
-    assert {p: p.read_bytes() for p in root.rglob('*') if p.is_file()} == originals
-    assert state.to_dict() == original_state and reviewer.calls == original_calls
+    from data_agent.agent.publication.native import hypothesis_role_action_current
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+
+    archive = Path('artifacts/g3-completion-20261030-r1/review/h12d01-originals.zip')
+    archive_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert archive_sha == 'a9e712ad27b6cfc8d4938238760f5c459aa81449f5956643c7169d2a4b6d9e44'
+    sid = 'native_contract'
+    root = (cfg.sessions_resolved / sid).resolve()
+    originals = {}
+    with ZipFile(archive) as sealed:
+        prefix = next(name for name in sealed.namelist() if name.endswith('h12-specific-body.json')).rsplit('/', 1)[0]
+        prefix += f'/sessions/{sid}/'
+        for name in sealed.namelist():
+            if name.startswith(prefix):
+                path = (root / name.removeprefix(prefix)).resolve()
+                assert path.is_relative_to(root)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                originals[path] = sealed.read(name)
+                path.write_bytes(originals[path])
+    state = load_analysis_state(sid)
+    ref, = state.accepted_answers
+    answer = read_answer(sid, ref)
+    assert answer['schema'] == 'answer_bindings.v3' and state.analysis_plan
+    assert state.hypothesis_sets and all(not row.get('business_requirement_id') for row in state.hypothesis_sets)
+    actions = [part for part in answer['render_trace'] if part.get('purpose') == 'conditional_action'
+               and part.get('disposition') == 'accepted']
+    assert len(actions) == 3
+    by_id = {req['id']: req for req in answer['source_snapshot']['requirements']}
+    text = {part['rendered_text'] for part in actions}
+    for part in actions:
+        assert answer['body'][part['start']:part['end']] == part['rendered_text']
+        assert any(item.get('candidate_action') == part['rendered_text']
+                   for rid in part['requirement_ids'] for item in by_id[rid]['verified_limits'])
+
+    def forbidden(*_, **__):
+        pytest.fail('Historical guidance must stay read-only without legacy plan or provider access')
+
+    def available(workbench):
+        return {guide['text'] for row in workbench['pending_findings'] for guide in row.get('guidance_refs', ())}
+
+    with patch('data_agent.session.history.load_canonical_history', forbidden):
+        for part in actions:
+            for rid in part['requirement_ids']:
+                assert not hypothesis_role_action_current(state, answer, by_id[rid], part)
+        assert not text & available(Context().run(build_workbench_view, state))
+    app = create_app()
+    app.config['agent_manager'] = AgentManager(client_factory=forbidden, auxiliary_client_factory=forbidden)
+    with app.test_client() as http:
+        saved = http.get(f'/api/sessions/{sid}').get_json()
+        message, = [row for row in saved['messages'] if row.get('answer_ref') == ref]
+        assert message['content'] == answer['body']
+        workbench = http.get(f'/api/sessions/{sid}/trust').get_json()['workbench']
+        assert not text & available(workbench)
+        assert all(path.read_bytes() == raw for path, raw in originals.items())
+        export = http.post(f'/api/sessions/{sid}/export-reply', json={'reply_id': message['reply_id'], 'format': 'markdown'})
+        assert export.status_code == 200
+    report, = (root / 'reports').glob('*.md')
+    assert answer['body'].replace('\r\n', '\n') in report.read_text('utf-8')
+    assert {path.name for path, raw in originals.items() if path.read_bytes() != raw} == {'artifacts.json'}
     (tmp_path / 'h12-saved-role-action-currentness.json').write_text(json.dumps({
-        'answer_id': answer['answer_id'], 'original_role_artifact_sha256': hashlib.sha256(target_raw).hexdigest(),
-        'original_source_identity': original_identity, 'actions': sorted(actions), 'observations': evidence,
-        'original_input_unchanged': True, 'new_model_or_tool_calls': 0, 'Provider': 0,
-    }, ensure_ascii=False, indent=2), encoding='utf8')
+        'archive_sha256': archive_sha, 'answer_ref': ref, 'historical_actions': sorted(text),
+        'historical_state': answer['schema'], 'legacy_current_actions': 0, 'provider_calls': 0,
+        'original_files_preserved': len(originals), 'report_sha256': hashlib.sha256(report.read_bytes()).hexdigest(),
+    }, ensure_ascii=False, indent=2), 'utf-8')
 
 
 def _qualify_h03_legacy_execution_metadata_reader():
@@ -6725,10 +6745,14 @@ def _qualify_h03_current_plan_reader_boundaries(loop,answer,reviewer,monkeypatch
     owner=part['business_requirement_id'];assert owner==state.active_business_requirement_id and part['execution_context']
     assert part['text']=='sales在这两个原窗口的amount合计不同。'
     claims={c['id']:c for c in answer['source_snapshot']['claims']}
-    assert trace['evidence_refs'] and all(claims[c]['value']['amount']['exact_aggregates']=={'period_a':3.,'period_b':7.,'diff':4.} for c in trace['evidence_refs'])
+    assert trace['evidence_refs'] and all(claims[c]['scope']['dataset'] == 'sales' for c in trace['evidence_refs'])
     receipt_ids={p['receipt_id'] for cid in trace['evidence_refs'] for p in claims[cid]['basis_refs']}
     assert len(receipt_ids)==1
     comparison=next(r for r in state.tool_receipts if r['id'] in receipt_ids)
+    from data_agent.agent.publication.facts import load_receipt_result
+    with use_agent_context(loop.context):
+        _, _, original_comparison, _ = load_receipt_result(session_id=loop.session_id, receipt_id=comparison['id'])
+    assert original_comparison['metrics']['amount']['exact_aggregates'] == {'period_a':3.,'period_b':7.,'diff':4.}
     comparison_step=next(s for s in before_plan['method_plan'] if s['step_id']==comparison['step_id'])
     from data_agent.session.task_manager import task_manager
     completed_task=task_manager.get(comparison['task_id']);assert completed_task and completed_task['status']=='completed'

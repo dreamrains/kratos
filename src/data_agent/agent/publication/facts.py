@@ -289,33 +289,40 @@ def _result_claim(context, receipt, payload, binding, *, claim_id, label, result
                            "result_path":list(result_path)}]}
 
 
-def resolve_artifact(*, session_id, artifact_id, path, kind, description, expected_sha256):
+def read_artifact_bytes(session_id, path, expected_sha256):
+    """Read the exact bounded bytes of a registered same-session artifact."""
+    from data_agent.session.artifact_paths import resolve_reference
+    cfg = get_config()
+    resolved = resolve_reference(path, project=cfg.project_resolved, sessions=cfg.sessions_resolved, session_id=session_id)
+    own = (cfg.sessions_resolved / session_id).resolve()
+    if not resolved.is_relative_to(own) or not resolved.is_file():
+        raise ContractError("artifact_scope", "产物不是当前会话中的真实文件。")
+    with resolved.open('rb') as file:
+        raw = file.read(MAX_RESULT_BYTES + 1)
+    if len(raw) > MAX_RESULT_BYTES:
+        raise ContractError("artifact_size", "产物超过本次有界读取上限。")
+    if "sha256:" + hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ContractError("artifact_digest", "产物文件与登记的字节摘要不一致。")
+    return raw
+
+
+def resolve_artifact(*, session_id, artifact_id, path, kind, description, expected_sha256, with_bytes=False):
     """Verify a host-registered artifact, never a model-created path or digest."""
     context = get_current_context()
     if context is None or context.session_id != session_id:
         raise ContractError("artifact_session", "产物没有当前会话执行上下文。")
     reference = text(path).replace("\\", "/")
-    resolved = _safe_path(reference)
-    own = (get_config().sessions_resolved / session_id).resolve()
-    if not resolved.is_relative_to(own) or not resolved.is_file():
-        raise ContractError("artifact_scope", "产物不是当前会话中的真实文件。")
-    if resolved.stat().st_size > MAX_RESULT_BYTES:
-        raise ContractError("artifact_size", "产物超过本次有界读取上限。")
-    actual = "sha256:" + hashlib.sha256(resolved.read_bytes()).hexdigest()
-    if actual != expected_sha256:
-        raise ContractError("artifact_digest", "产物文件与登记的字节摘要不一致。")
-    return {"id":text(artifact_id,limit=128),"session_id":session_id,"path":reference,
-            "type":text(kind,limit=128),"description":text(description),"sha256":actual}
+    raw = read_artifact_bytes(session_id, reference, expected_sha256)
+    artifact = {"id":text(artifact_id,limit=128),"session_id":session_id,"path":reference,
+            "type":text(kind,limit=128),"description":text(description),"sha256":expected_sha256}
+    return (artifact, raw) if with_bytes else artifact
 
 
 def artifact_identity_matches(session_id,reference):
     """Boolean equality for an accepted source artifact, including after restart."""
-    from pathlib import Path
-    import hashlib
-    own=(get_config().sessions_resolved/session_id).resolve()
     try:
-        path=(own/reference["path"]).resolve()
-        return (reference["session_id"]==session_id and path.is_relative_to(own) and path.is_file()
-                and path.stat().st_size<=MAX_RESULT_BYTES
-                and "sha256:"+hashlib.sha256(path.read_bytes()).hexdigest()==reference["sha256"])
+        if reference['session_id'] != session_id:
+            return False
+        read_artifact_bytes(session_id, reference['path'], reference['sha256'])
+        return True
     except (OSError,ValueError,KeyError,TypeError): return False

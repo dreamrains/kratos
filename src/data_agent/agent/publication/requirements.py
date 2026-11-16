@@ -2191,6 +2191,16 @@ def upload_input_requested(root, name, action, target=None):
     change = r'(?:(?:把|将)\s*[^，,。；;]+?\s*)?改用\s*' + operand
     load = r'(?:加载|载入|导入)(?:为|到|至|成)?\s*'
     if action == 'load_data':
+        # An explicit same-name list binds each current ticket independently.
+        # It cannot assign a different alias or select a subset of the uploads.
+        if len(uploads) > 1 and target == name:
+            aliases = re.match(_REQUEST + r'(?:加载|载入|导入)附件[，,]?\s*([^。；;！？!\n]+)', original)
+            if aliases:
+                assignments = re.findall(r'(?:把|将)其命名为\s*([A-Za-z0-9_-]+)', aliases[1])
+                syntax = r'(?:把|将)其命名为\s*[A-Za-z0-9_-]+'
+                if (len(assignments) == len(uploads) and set(assignments) == uploads.keys()
+                        and re.fullmatch(syntax + rf'(?:\s*(?:和|及|与|、)\s*{syntax})+', aliases[1].strip())):
+                    return True
         named_operand = rf'(?:{operand}|附件)' if len(uploads) == 1 else operand
         requested = (operand + r'(?:\s*请先)?\s*' + load + _source_operand(target)
                      + r'|(?:加载|载入|导入)\s*' + named_operand

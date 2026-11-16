@@ -255,102 +255,161 @@ def test_s3_pending_basis_is_readable_evidence_instead_of_an_opaque_answer_id(en
 @pytest.mark.parametrize("fault", ["none", "reject", "unassessed", "other_requirement", "changed_version", "receipt_tamper", "unrelated_version", "old_untyped", "answer_tamper"])
 def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_inference(engine, fault):
     from copy import deepcopy
-    from types import SimpleNamespace
+    import hashlib
+    import io
+    import pandas as pd
     from data_agent.agent.publication.runtime import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    from data_agent.agent.publication.contracts import encode, AcceptedAnswer
-    from data_agent.agent.workbench_view import build_workbench_view
-    from tests.test_trusted_publication_runtime import request
-    from tests.test_trusted_publication_semantics import execute
-    from tests.test_trusted_publication_pipeline import accept_all
-    from pathlib import Path
+    from data_agent.llm.client import Response
+    from data_agent.session.history import load_session, save_session
+    from data_agent.session.workspace import Workspace, persisted_receipt_identity_matches
+    from data_agent.web.agent_manager import AgentManager
+    from tests.test_n2_multiturn_context import ReturnAuthor, fixed_client, original_request_gap
+
     loop, cfg = engine
-    if fault == "unrelated_version":
-        import pandas as pd
-        loop.context.workspace.add("other", pd.DataFrame({"amount":[3]}))
-        request(loop, "独立其他来源合计", {"kind":"measurement", "scope":{"datasets":["other"], "metrics":["amount"], "quantity":"sum"}})
-        execute(loop, "describe_dataset", {"name":"other"})
-    request(loop, "当前完整用户ARPU", {"kind":"measurement", "scope":{"datasets":["orders"], "metrics":["arpu"], "quantity":"value"}})
-    request(loop, "另一个独立窗口判断", kind="gap")
-    request(loop, "当前支付额", {"kind":"measurement", "scope":{"datasets":["orders"], "metrics":["amount"], "quantity":"sum"}})
-    execute(loop, "describe_dataset", {"name":"orders"})
-    snap = snapshot_for_turn(loop);host = snap.as_dict()
-    target = next(q for q in host["requirements"] if q["text"] == "当前完整用户ARPU")
-    other = next(q for q in host["requirements"] if q["text"] == "另一个独立窗口判断")
-    assert target["gap"] and target["gap"]["status"] == "not_computed"
-    total = next(q for q in host["requirements"] if q["text"] == "当前支付额")
+    sid = "workbench_guidance"
+    folder = cfg.sessions_resolved / sid
+    payment, window, arpu = "当前支付额", "另一个独立窗口判断", "当前完整用户ARPU"
     limitation = "同范围全体有效用户分母未提供，付费记录数不能替代该分母。"
     action = "补充同范围全体有效用户分母，确认口径后再重算ARPU。"
-    sections = []
-    for q in host["requirements"]:
-        parts = [{"kind":"claim", "ref":cid} for cid in q["claim_ids"]]
-        if q["id"] == (other["id"] if fault == "other_requirement" else target["id"]):
-            parts += [{"kind":"text", "purpose":purpose, "text":text,
-                       "claim_refs":total["claim_ids"] if q["id"] == target["id"] else []}
-                for purpose,text in [("limitation",limitation),("conditional_action",action)]]
-        sections.append({"requirement_ids":[q["id"]], "parts":parts})
-    requests = []
-    def review(messages, **kwargs):
-        request_body = json.loads(messages[0]["content"]);requests.append(request_body)
-        from tests.support.audit_return import document
-        decisions=[]
-        for part in request_body['parts']:
-            row=dict(part_id=part['part_id'],disposition='accept',reason='Fixed original guidance/source oracle.',
-                evidence_refs=part.get('support_refs') or part['requirement_ids']+part['claim_refs'])
-            if part.get('request_root'):
-                complete=part['text'] in {'当前支付额','独立其他来源合计'}
-                row.update(disposition='accept' if complete else 'reject',obligation_checks=[{
-                    'source':{'start':0,'end':len(part['text'])},'kind':'result',
-                    'outcome':'satisfied' if complete else 'missing',
-                    'support_refs':list(part['support_refs']) if complete else [],
-                    'reason':'Original amount is computed; required ARPU denominator and the independent window are absent.'}])
-            decisions.append(row)
-        result = document(request_body,decisions)
-        if fault in {"reject", "unassessed"}:
-            for row in result["decisions"].values():row["disposition"] = fault
-        from tests.support.audit_return import response
-        return response(result)
-    loop.client = SimpleNamespace(chat=review)
-    raw = encode({"schema":CURRENT_ANSWER_SCHEMA, "sections":sections})
-    body,error = publish(loop,raw);assert error is None and len(requests) == 1
-    if fault == "old_untyped":
-        historical = deepcopy(loop._accepted_answer);historical.pop("answer_id")
-        for trace in historical["render_trace"]:
-            for key in ("purpose", "claim_refs", "semantic_reviewed"):trace.pop(key,None)
-        loop._accepted_answer = AcceptedAnswer.create(historical).as_dict()
-    assert commit(loop, {"role":"assistant"}, body) is None
-    state = loop.context.analysis_state;ref = state.accepted_answers[-1]
-    saved_bytes = (cfg.sessions_resolved/loop.session_id/ref["path"]).read_bytes()
-    if fault == "changed_version":
-        import pandas as pd
-        loop.context.workspace.add("orders", pd.DataFrame({"amount":[999]}))
-    if fault == "unrelated_version":
-        import pandas as pd
-        loop.context.workspace.add("other", pd.DataFrame({"amount":[9]}))
-    if fault == "receipt_tamper":
-        detail = state.tool_receipts[-1]["detail_ref"]
-        (cfg.sessions_resolved/loop.session_id/detail["path"]).write_text("{}",encoding="utf-8")
-    if fault == "answer_tamper":
-        (cfg.sessions_resolved/loop.session_id/ref["path"]).write_bytes(saved_bytes+b" ")
-    workbench = build_workbench_view(state)
-    if fault == "answer_tamper":
-        assert not any(action in p["next_step"] for p in workbench["pending_findings"])
-        assert any(p["status"] == "unassessed" for p in workbench["pending_findings"])
-        return
-    pending = next(p for p in workbench["pending_findings"] if p["id"] == target["id"])
-    assert pending["status"] == "not_computed"
-    if fault in {"none", "unrelated_version"}:
-        assert pending["gap_explanation"] == limitation and pending["next_step"] == action
-        assert pending["next_step_status"] == "reviewed"
-        assert len(pending["guidance_refs"]) == 2
-        assert all(g["answer_id"] == ref["answer_id"] and g["requirement_id"] == target["id"] for g in pending["guidance_refs"])
-        original = read_answer(loop.session_id,ref)
-        assert all(original["body"][g["start"]:g["end"]] == g["text"] for g in pending["guidance_refs"])
-        with create_app().test_client() as http:
-            projected = http.get('/api/sessions/'+loop.session_id+'/trust').get_json()["workbench"]
-        assert next(p for p in projected["pending_findings"] if p["id"] == target["id"])["next_step"] == action
-    else:
-        assert action not in pending["next_step"] and pending["next_step_status"] == "unassessed"
-        assert not pending["gap_explanation"]
-    assert (cfg.sessions_resolved/loop.session_id/ref["path"]).read_bytes() == saved_bytes
+    guidance = [{"purpose": "limitation", "text": limitation},
+                {"purpose": "conditional_action", "text": action}]
+    author = None
+    sdk = []
+
+    class GuidanceAuthor(ReturnAuthor):
+        def review_live(self, view):
+            result = super().review_live(view)
+            if self.original in {arpu, window}:
+                result = original_request_gap(result, view, self.original, "原范围的分母或窗口尚未核定。")
+            if self.original != arpu:
+                return result
+            if fault == "unassessed":
+                return Response(text="{}")
+            payload = json.loads(result.text)
+            if fault == "reject":
+                for slot, part in view["parts"].items():
+                    if part["kind"] == "text":
+                        payload["decisions"][slot] = {"disposition": "gap", "reason": "未取得同需求审核。"}
+            return Response(text=json.dumps(payload, ensure_ascii=False))
+
+    def client():
+        return fixed_client(author, sdk)
+
+    app = create_app()
+    manager = AgentManager(client_factory=lambda **_: client(), auxiliary_client_factory=client)
+    app.config["agent_manager"] = manager
+
+    def turn(http, question, actions=(), parts=(), statistic=None, uploads=()):
+        nonlocal author
+        author = GuidanceAuthor(question, list(actions), tuple(name for name, _ in actions),
+                                list(parts), statistic=statistic, select=None)
+        existing = manager.get(sid)
+        if existing:
+            existing.client = existing.auxiliary_llm_client = client()
+        offset = len(sdk)
+        response = http.post("/api/chat", json={"session_id": sid, "message": question, "uploads": list(uploads)})
+        assert response.status_code == 200
+        stream = response.get_data(as_text=True)
+        saved = load_session(sid)
+        assert saved, stream
+        replies = [m for m in saved["messages"] if m.get("answer_ref")
+                    and any(r.get("source_request") == question for r in
+                        read_answer(sid, m["answer_ref"])["source_snapshot"]["requirements"])]
+        assert len(replies) == 1, stream
+        message, = replies
+        answer = read_answer(sid, message["answer_ref"])
+        if question in {arpu, window}:
+            assert len(author.audit_requests) == 1, [row["purpose"] for row in sdk[offset:]]
+        return message, answer
+
+    def upload(http, name, frame):
+        raw = frame.to_csv(index=False).encode("utf-8")
+        response = http.post("/api/upload", data={"file": (io.BytesIO(raw), name + ".csv")},
+                             content_type="multipart/form-data")
+        assert response.status_code == 200
+        ticket = response.get_json()
+        assert ticket["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+        _, prepared = turn(http, f"请计算本轮附件 {name}.csv 的记录数。",
+            (("start_analysis", {"datasets": [name]}),
+             ("describe_dataset", {"name": name, "record_count": True})),
+            statistic="rows", uploads=[ticket])
+        assert any(c["value"] == len(frame) for c in prepared["source_snapshot"]["claims"])
+
+    measure = (("start_analysis", {"datasets": ["orders"]}),
+               ("describe_dataset", {"name": "orders", "record_count": False, "sum_columns": ["amount"]}))
+    with app.test_client() as http:
+        upload(http, "orders", loop.context.workspace.get("orders"))
+        if fault == "unrelated_version":
+            upload(http, "other", pd.DataFrame({"amount": [3]}))
+            turn(http, "独立其他来源合计", (
+                ("start_analysis", {"datasets": ["other"]}),
+                ("describe_dataset", {"name": "other", "record_count": False, "sum_columns": ["amount"]})),
+                statistic="sum")
+        turn(http, window, parts=guidance if fault == "other_requirement" else [
+            {"purpose": "limitation", "text": "另一个窗口尚未指定。"}])
+        _, payment_answer = turn(http, payment, measure, statistic="sum")
+        assert any(row["value"] == 180 for row in payment_answer["source_snapshot"]["claims"])
+        message, original = turn(http, arpu, measure, () if fault == "other_requirement" else guidance, "sum")
+        target, = [r for r in original["source_snapshot"]["requirements"] if r["source_request"] == arpu]
+        assert not any(c["target"].get("statistic") == "arpu" for c in original["source_snapshot"]["claims"])
+        outcome, = [o for o in original["requirement_outcomes"] if o["requirement_id"] == target["id"]]
+        assert outcome["status"] != "answered"
+        ref = message["answer_ref"]
+        path = folder / ref["path"]
+        saved_bytes = path.read_bytes()
+        state = manager.get(sid).context.analysis_state
+        if fault in {"changed_version", "unrelated_version"}:
+            dataset = "orders" if fault == "changed_version" else "other"
+            identity = original["source_snapshot"]["data_identities"]["orders"]
+            assert persisted_receipt_identity_matches(sid, "orders", identity)
+            changed = Workspace()
+            changed.add(dataset, pd.DataFrame({"amount": [999]}))
+            assert changed.persist_dataset(sid, dataset)
+            changed.save_meta(sid, [dataset])
+            assert persisted_receipt_identity_matches(sid, "orders", identity) == (dataset != "orders")
+        if fault == "receipt_tamper":
+            receipt = next(r for r in reversed(state.tool_receipts) if r["tool_name"] == "describe_dataset")
+            assert receipt["request_requirement_id"] == target["id"]
+            (folder / receipt["detail_ref"]["path"]).write_bytes(b"{}")
+        if fault == "answer_tamper":
+            path.write_bytes(saved_bytes + b" ")
+        if fault == "old_untyped":
+            # Install a separate historical read fixture without changing the real answer bytes.
+            historical = deepcopy(original)
+            historical["schema"] = "answer_bindings.v3"
+            for trace in historical["render_trace"]:
+                for key in ("purpose", "claim_refs", "semantic_reviewed"):
+                    trace.pop(key, None)
+            old_path = path.with_name("historical_untyped.json")
+            old_bytes = json.dumps(historical, ensure_ascii=False).encode("utf-8")
+            old_path.write_bytes(old_bytes)
+            old_ref = dict(ref, path=old_path.relative_to(folder).as_posix(),
+                           sha256="sha256:" + hashlib.sha256(old_bytes).hexdigest())
+            state.accepted_answers[-1] = old_ref
+            state.save()
+            saved = load_session(sid)
+            for row in saved["messages"]:
+                if row.get("answer_ref") == ref:
+                    row["answer_ref"] = old_ref
+            save_session(saved["messages"], sid, merge_protect=False)
+            assert read_answer(sid, old_ref)["body"] == original["body"]
+        app.config["agent_manager"] = AgentManager(client_factory=lambda **_: client(), auxiliary_client_factory=client)
+        projection = http.get(f"/api/sessions/{sid}/trust")
+        assert projection.status_code == 200
+        pending = projection.get_json()["workbench"]["pending_findings"]
+        if fault == "answer_tamper":
+            assert not any(action in p["next_step"] for p in pending)
+            assert any(p["id"] == ref["answer_id"] and p["status"] == "unassessed" for p in pending)
+            return
+        displayed, = [row for row in pending if row["id"] == target["id"]]
+        if fault in {"none", "unrelated_version"}:
+            assert displayed["gap_explanation"] == limitation and displayed["next_step"] == action
+            assert displayed["next_step_status"] == "reviewed"
+            refs = displayed["guidance_refs"]
+            assert len(refs) == 2
+            assert all(g["answer_id"] == ref["answer_id"] and g["requirement_id"] == target["id"] for g in refs)
+            assert all(original["body"][g["start"]:g["end"]] == g["text"] for g in refs)
+        else:
+            assert action not in displayed["next_step"] and displayed["next_step_status"] == "unassessed"
+            assert not displayed["gap_explanation"]
+        assert path.read_bytes() == saved_bytes
