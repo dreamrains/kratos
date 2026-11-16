@@ -599,7 +599,7 @@ def confirmation_response_origin(raw, loaded, *, root, associated, sources, answ
             or record.status not in {ConfirmationStatus.RESOLVED, ConfirmationStatus.SKIPPED, ConfirmationStatus.CANCELLED}
             or not confirmation_record_belongs_to_request(record, session_id=answer['session_id'],
                 root=root, associated=associated, sources=sources)
-            or record.continuation_context.get('turn_id') != answer['turn_id']):
+            or record.continuation_context.get('turn_id', record.turn_id) != answer['turn_id']):
         return None
     refs = [ref for ref in answer['source_snapshot'].get('confirmation_refs', [])
             if ref.get('confirmation_id') == card_id]

@@ -611,12 +611,12 @@ def test_publication_review_does_not_open_over_budget_optional_knowledge(engine,
     reads = []
     review_context = runtime._review_context
 
-    def measure(root, registered, prior, read, messages, sources):
+    def measure(root, headers, prior, read, sources):
         def observe(ref):
             reads.append(ref['answer_id'])
             return read(ref)
 
-        return review_context(root, registered, prior, observe, messages, sources)
+        return review_context(root, headers, prior, observe, sources)
 
     monkeypatch.setattr(runtime, '_review_context', measure)
     offset = len(sdk)

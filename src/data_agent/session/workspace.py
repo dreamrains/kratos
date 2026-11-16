@@ -713,12 +713,15 @@ def _create_workspace_registry(
             and not is_context_workspace_token(active_owner, token)
         ):
             return operate_context_workspace(active_owner, operation, *args)
-        if operation == "publication_source_identities":
-            # Physical request identities belong to storage. Reading them
-            # must not resolve or advance the model-facing task read window.
-            storage=stores.get(token)
-            if storage is None:raise RuntimeError("Workspace binding is no longer available")
-            return {name:storage.get_data_identity(name) for name in sorted(storage._datasets)}
+        if operation in {"publication_chart_sources", "publication_source_identities"}:
+            # Physical metadata does not resolve or advance a task read window.
+            storage = stores.get(token)
+            if storage is None:
+                raise RuntimeError("Workspace binding is no longer available")
+            if operation == "publication_chart_sources":
+                return {name: (storage.get_data_identity(name), len(frame))
+                        for name, frame in storage._datasets.items()}
+            return {name: storage.get_data_identity(name) for name in sorted(storage._datasets)}
         storage, owner, scope = resolve(token)
         if operation in {"set_project", "clear_project"} and scope.phase == "execution":
             return "Error: execution_cannot_change_project_identity"
@@ -1306,6 +1309,10 @@ class WorkspaceProxy:
     def _publication_source_identities(self) -> dict[str, dict]:
         """Storage-owned request identity inventory; never grants tool reads."""
         return self.__operate("publication_source_identities")
+
+    def _publication_chart_sources(self) -> dict[str, tuple[dict, int]]:
+        """Host chart default selection can compare scoped identities and sizes."""
+        return self.__operate("publication_chart_sources")
 
     def _publication_group_aggregate_result(self, arguments):
         """Host replay of producer-declared whole-source aggregates."""

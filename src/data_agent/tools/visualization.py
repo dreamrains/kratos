@@ -901,10 +901,10 @@ def chart_input_arguments(context,arguments):
         owners=selected_business_owners(context.analysis_state,context.turn_requirement_ids)
         bound=[owner for owner in owners.values() if owner.get('source_data_identities')]
         if bound:
-            inventory=context.workspace.list_datasets()
-            visible={name:meta for name,meta in inventory.items() if any(
-                business_input_current(context.analysis_state,owner,name,context.workspace._publication_data_identity(name))
-                for owner in bound)}
+            visible = {name: {'rows': rows}
+                for name, (identity, rows) in context.workspace._publication_chart_sources().items()
+                if any(business_input_current(context.analysis_state, owner, name, identity)
+                       for owner in bound)}
         else:visible=context.workspace.list_datasets()
         name=_default_chart_dataset(visible)
         if name:resolved['data']=name

@@ -22,6 +22,26 @@ from tests.support.publication_runtime import _NativeProductModel, request
 from tests.support.execution_authorization import is_authorization_request, authorization_response
 from tests.test_publication_runtime_extensions import _mcp_config_setup
 
+
+def _current_record_author(actions, choose, *, permissions=None, available=True):
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.test_n2_publication_simplification import ReceiptAuthor
+    from tests.test_shared_contract_normal_chains import _app
+
+    author = ReceiptAuthor(actions, choose)
+    author.coalesce_tools = {name for name, _ in actions}
+    reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=available,
+        authorization_permissions=('tool_search', 'load_data', *author.coalesce_tools)
+        if permissions is None else permissions)
+    sdk = []
+    app, manager = _app(fixed_client(author, sdk), fixed_client(reviewer, sdk))
+    return author, reviewer, app, manager, sdk
+
+
+def _record_row(row):
+    target = row.get('target', {})
+    return row['kind'] == 'claim' and target.get('tool') == 'describe_dataset' and target.get('statistic') == 'rows'
+
 _planning_out=Path('tmp/s3-planning-records-20261013-r1')
 
 
@@ -119,20 +139,26 @@ def test_normal_planning_context_then_native_user_delivery_s3_planning(engine,tm
  from data_agent.llm.client import Response,ToolCall
  cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch)
  content='加载上传数据并将其命名为experiment；先登记分析需求或展示草案作为规划上下文，再报告当前真实记录数。'
- model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],preparatory_calls=[(action,_planning_args(action,_planning_payload(action,'new_'+action)))]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='p_'+hashlib.sha256((action+'_'+mode).encode('utf-8')).hexdigest()[:10];raw=b'amount\n10\n20\n30\n'
+ actions=[(action,_planning_args(action,_planning_payload(action,'new_'+action))),
+          ('start_analysis',{'datasets':['experiment']}),
+          ('describe_dataset',{'name':'experiment','record_count':True})]
+ model,reviewer,app,manager,sdk=_current_record_author(actions,_record_row)
+ sid='p_'+hashlib.sha256((action+'_'+mode).encode('utf-8')).hexdigest()[:10];raw=b'amount\n10\n20\n30\n'
+ prompt=content+'\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
  with monkeypatch.context() as m:
   fired=_planning_fault(m,action,mode)
   with app.test_client() as http:
-   ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
+   ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket};response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);message=next((m for m in reversed(saved['messages']) if m.get('answer_ref')),None);answer=read_answer(sid,message['answer_ref']) if message else None;loop=manager.get(sid);state=loop.context.analysis_state;rows=state.data_requirements if action=='record_data_requirement' else [state.analysis_spec or {}];ghost=any(r.get('id')=='new_'+action for r in rows);files=list((cfg.sessions_resolved/sid/'analysis_flow').glob('*.json'));planning_files=[{'path':str(p),'hex':p.read_bytes().hex()} for p in files if json.loads(p.read_text(encoding='utf-8')).get('id')=='new_'+action]
  folder=_planning_capture(cfg,'normal_'+action+'_'+mode,{'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'model_calls':model.calls,'action':action,'mode':mode,'state':state.to_dict(),'ghost':ghost,'planning_files':planning_files,'fired':fired,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex(),'provider_calls':0})
  assert next(v for k,v in events if k=='turn_end')['status']==('completed' if mode=='ok' else 'failed')
  if mode!='ok':
   assert fired and answer is None and any(k=='error' for k,v in events)
   assert not ghost and not planning_files and not state.accepted_answers
-  assert model.calls.count(action)==1 and 'describe_dataset' not in model.calls
+  assert model.calls.count(action)==1 and not any(r['tool_name']=='describe_dataset' for r in state.tool_receipts)
   return
  assert answer['requirement_outcomes'][0]['status']=='answered'
+ assert any(c['value']==3 for c in answer['source_snapshot']['claims'] if c['target'].get('statistic')=='rows')
  assert ghost==(mode=='ok') and bool(planning_files)==(mode=='ok')
  assert all(b['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for b in c['basis_refs'])
  with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
@@ -174,9 +200,9 @@ def test_saved_planning_record_has_original_effect_without_business_or_data_fact
     arguments=_planning_args(action,payload)
     spec=dict(kind='operation',scope=dict(operation=dict(action=action,arguments=arguments)))
     content='只保存这份研究草案，不执行数据分析；草案中9999不是已经测得的记录数。'
-    model=_NativeProductModel(content,None,action,arguments,[spec],expected_root_kind=review_kind)
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
-    app=create_app();app.config['agent_manager']=manager;sid='sv_'+str(_planning_actions.index(action))+'_'+review_kind[0]
+    model, reviewer, app, manager, sdk = _current_record_author(
+        [(action, arguments)], lambda row: row['kind'] == 'effect', available=review_kind == 'operation')
+    sid='sv_'+str(_planning_actions.index(action))+'_'+review_kind[0]
     with app.test_client() as http:
         response=http.post('/api/chat',json=dict(session_id=sid,message=content))
         events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
@@ -192,9 +218,12 @@ def test_saved_planning_record_has_original_effect_without_business_or_data_fact
     assert len(actual)==1 and json.loads(actual[0].read_bytes())['id']==payload['id']
     digest='sha256:'+hashlib.sha256(actual[0].read_bytes()).hexdigest()
     assert any(a['sha256']==digest and a['type'] in {'data_requirement','analysis_spec'} for a in list_artifacts(sid))
-    assert len(model.audit_requests)==1
-    nodes=model.audit_requests[0]['answer_context']['nodes']
-    assert any(n['kind']=='effect' for n in nodes) and not any(n['kind'] in {'claim','artifact'} for n in nodes)
+    audit, = reviewer.audit_requests
+    assert not audit['claims']
+    product, = audit['products'].values()
+    assert product['kind'] == 'effect' and product['action'] == action
+    actual_audit, = [request for request in sdk if request['purpose'] == 'publication_review']
+    assert json.loads(actual_audit['messages'][-1]['content']) == audit
     if review_kind=='operation':
         assert answer and answer['requirement_outcomes'][0]['status']=='answered'
         snapshot=answer['source_snapshot'];assert not snapshot['claims'] and snapshot['data_identities']=={}
@@ -287,11 +316,16 @@ def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_recor
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall
  cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);content='加载上传数据并将其命名为experiment；计算真实记录数，登记研究备注作为分析上下文；登记失败时仍交付真实记录数，不将备注作为数据事实。'
- model=_NativeProductModel(content,'experiment','record_evidence_record',{'record_json':_evidence_record_payload(form,True,'experiment')},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],preparatory_calls=[('describe_dataset',{'name':'experiment'}),('record_evidence_record',{'record_json':_evidence_record_payload(form,False,'experiment')})]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='ev_'+form[0]+'_'+str(_evidence_record_modes.index(mode));raw=b'amount\n10\n20\n30\n'
+ actions=[('start_analysis',{'datasets':['experiment']}),('describe_dataset',{'name':'experiment','record_count':True})]
+ actions.extend(('record_evidence_record',{'record_json':_evidence_record_payload(form,new,'experiment')})
+                for new in (False, True))
+ model,reviewer,app,manager,sdk=_current_record_author(actions,_record_row)
+ sid='ev_'+form[0]+'_'+str(_evidence_record_modes.index(mode));raw=b'amount\n10\n20\n30\n'
+ prompt=content+'\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
  with monkeypatch.context() as m:
   fired=_evidence_record_fault(m,mode)
   with app.test_client() as http:
-   ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
+   ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket};response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);message=next((m for m in reversed(saved['messages']) if m.get('answer_ref')),None);answer=read_answer(sid,message['answer_ref']) if message else None;loop=manager.get(sid);state=loop.context.analysis_state;updated=any(r.get('result_summary')=='updated_annotation' for r in state.evidence_records);root=cfg.sessions_resolved/sid;files=[{'path':str(p),'hex':p.read_bytes().hex()} for p in (root/'analysis_flow').glob('*.json') if json.loads(p.read_text(encoding='utf-8')).get('result_summary') in {'original_annotation','updated_annotation'}]
  folder=_evidence_record_capture(cfg,'normal_'+form+'_'+mode,{'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'model_calls':model.calls,'form':form,'mode':mode,'state':state.to_dict(),'updated':updated,'evidence_files':files,'fired':fired,'session_dir':str(root),'upload':ticket,'upload_hex':raw.hex(),'provider_calls':0})
  assert next(v for k,v in events if k=='turn_end')['status']==('completed' if mode=='ok' else 'failed')
@@ -437,10 +471,13 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
  for i in range(2 if case=='repeated' else 1):
   actions.append(('record_evidence_record',{'record_json':{'id':'context_note_'+str(i+1),'claim':'记录数9999的未核研究备注','dataset':'experiment','method':'description','tool_calls':['describe_dataset'],'result_summary':'仅用于测试导航职责的备注','limitations':['不能作为当前事实'],'confidence':'high'}}))
   if i==0 and case=='repeated':actions.append(('get_analysis_summary',{}))
- model=_NativeProductModel(content,'experiment','get_analysis_summary',{},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],preparatory_calls=actions);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='summary_'+case;raw=b'amount\n10\n20\n30\n';ticket=None
+ actions.append(('get_analysis_summary',{}))
+ model,reviewer,app,manager,sdk=_current_record_author(actions,_record_row)
+ prompt=content if is_sql else content+'\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
+ sid='summary_'+case;raw=b'amount\n10\n20\n30\n';ticket=None
  with app.test_client() as http:
-  if not is_sql:ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket
-  response=http.post('/api/chat',json={'session_id':sid,'message':content,**({'uploads':[ticket]} if ticket else {})});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
+  if not is_sql:ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket}
+  response=http.post('/api/chat',json={'session_id':sid,'message':prompt,**({'uploads':[ticket]} if ticket else {})});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);loop=manager.get(sid);state=loop.context.analysis_state;results=[e[1]['web'].get('data') or json.loads(e[1]['web']['summary']) for e in events if e[0]=='tool_result' and e[1]['name']=='get_analysis_summary'];folder=_analysis_summary_capture(cfg,'normal_'+case,{'case':case,'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'state':state.to_dict(),'summary_results':results,'model_calls':model.calls,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex() if ticket else None,'connection':connection if is_sql else None,'query':query if is_sql else None,'database':str(database) if is_sql else None,'provider_calls':0})
  assert answer['requirement_outcomes'][0]['status']=='answered'
  assert results[0]['evidence_count']==0 and results[-1]['evidence_count']==(2 if case=='repeated' else 1)
@@ -483,44 +520,90 @@ def _answer_targets_setup(engine,tmp_path,monkeypatch):
  request(loop,'计算amount均值与合计',[{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':q}} for q in ['mean','sum']]);loop._auto_save();execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']});claims,*_=collect_products(state,loop.session_id);mean=next(c for c in claims if c['target'].get('metric')=='amount' and c['target'].get('statistic')=='mean');total=next(c for c in claims if c['target'].get('metric')=='amount' and c['target'].get('statistic')=='sum');deliveries=sorted(state.answer_requirements[0]['necessary_deliveries'],key=lambda d:0 if d['scope']['quantity']=='mean' else 1);p={'requirement_revision':state.requirement_revision,'bindings':[{'delivery_id':deliveries[0]['id'],'catalogue_ids':[mean['id']]}]};return cfg,loop,p,mean,total,deliveries
 
 
-def _answer_targets_fault(monkeypatch,mode):
- from data_agent.agent.analysis_state import AnalysisSessionState
- import data_agent.agent.publication.requirements as requirements
- import data_agent.utils.atomic_files as atomic
- from data_agent.config import get_config
- fired=[];observations=[];active=[False];old_save=AnalysisSessionState.save;old_replace=atomic.replace_file;old_owner=requirements.record_execution_targets
- def save(state):
-  if active[0] and mode=='before_save' and not fired:fired.append(mode);raise OSError('INJECT_TARGET_BEFORE_SAVE')
-  path=old_save(state)
-  if active[0] and mode in {'after_save','readback'} and not fired:
-   fired.append(mode)
-   if mode=='after_save':raise OSError('INJECT_TARGET_AFTER_SAVE')
-   atomic.write_text_atomic(path,'{"corrupted":true}')
-  return path
- def replace(source,destination,**kwargs):
-  result=old_replace(source,destination,**kwargs)
-  if active[0] and mode=='after_replace' and destination.name=='analysis_state.json' and not fired:fired.append(mode);raise OSError('INJECT_TARGET_AFTER_REPLACE')
-  return result
- def observed(state,history,workspace,payload):
-  root=get_config().sessions_resolved/state.session_id;record={'payload':deepcopy(payload),'before_state':deepcopy(state.to_dict()),'before_disk':_answer_targets_disk(root),'result':None,'exception':None};active[0]=True
-  try:record['result']=old_owner(state,history,workspace,payload);return record['result']
-  except Exception as exc:record['exception']={'type':type(exc).__name__,'message':str(exc)};raise
-  finally:active[0]=False;record['after_state']=deepcopy(state.to_dict());record['after_disk']=_answer_targets_disk(root);observations.append(record)
- monkeypatch.setattr(AnalysisSessionState,'save',save);monkeypatch.setattr(atomic,'replace_file',replace);monkeypatch.setattr(requirements,'record_execution_targets',observed);return fired,observations
-
-
 @pytest.mark.parametrize('route',_answer_targets_routes)
 @pytest.mark.parametrize('mode',_answer_targets_modes)
 def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,monkeypatch,route,mode):
- cfg,loop,p,*_=_answer_targets_setup(engine,tmp_path,monkeypatch);state=loop.context.analysis_state;root=cfg.sessions_resolved/loop.session_id;before=deepcopy(state.to_dict());before_disk=_answer_targets_disk(root);oldctx=loop.context.requirement_revision;result=None;error=None
- with monkeypatch.context() as m:
-  fired,observations=_answer_targets_fault(m,mode)
-  try:result=_answer_targets_invoke(loop,p,route)
-  except Exception as exc:error={'type':type(exc).__name__,'message':str(exc)}
- after=deepcopy(state.to_dict());after_disk=_answer_targets_disk(root);_answer_targets_capture(cfg,route+'_'+mode,{'route':route,'mode':mode,'payload':p,'before_state':before,'after_state':after,'before_disk':before_disk,'after_disk':after_disk,'before_context_revision':oldctx,'after_context_revision':loop.context.requirement_revision,'result':result,'exception':error,'fired':fired,'observations':observations,'session_dir':str(root),'provider_calls':0})
- if mode=='ok':assert result['status']=='host_verified_bindings' and state.requirement_revision==before['requirement_revision']+1;return
- assert fired and (error or result.get('error'))
- assert before==after and before_disk==after_disk and oldctx==loop.context.requirement_revision
+    from data_agent.agent.analysis_state import AnalysisSessionState
+    from data_agent.session import history
+    from data_agent.utils import atomic_files
+    from tests.test_shared_contract_normal_chains import _answer, _cold_refresh_export, _events, _raw
+
+    assert route == 'owner' and registry.get('record_answer_targets') is None
+    _, cfg = engine
+    original = '计算amount均值与合计'
+    prompt = original + '。\n加载附件，将其命名为orders。\n分析文件: orders.csv'
+    source = _raw('orders-v1.csv')
+    sid = 'target_commit_' + mode
+    root = cfg.sessions_resolved / sid
+    model, reviewer, app, manager, sdk = _current_record_author(
+        [('start_analysis', {'datasets': ['orders']}),
+         ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})],
+        lambda row: row['kind'] == 'claim' and row.get('target', {}).get('statistic') in {'mean', 'sum'})
+    fired, observations = [], []
+    commit = history.commit_accepted_answer
+    save, replace = AnalysisSessionState.save, atomic_files.replace_file
+
+    def disk():
+        paths = [root / name for name in ('conversation.json', 'conversation.jsonl', 'meta.json',
+                                         'analysis_state.json', 'artifacts.json')]
+        paths.extend((root / 'analyses').glob('answer_*.json'))
+        return {path.relative_to(root).as_posix(): path.read_bytes().hex() for path in paths if path.exists()}
+
+    def save_fault(state, **kwargs):
+        if mode == 'before_save' and not fired:
+            fired.append(mode)
+            raise OSError('before accepted state save')
+        path = save(state, **kwargs)
+        if mode == 'after_save' and not fired:
+            fired.append(mode)
+            raise OSError('after accepted state save')
+        if mode == 'readback' and not fired:
+            fired.append(mode)
+            atomic_files.write_text_atomic(path, '{"corrupted":true}')
+        return path
+
+    def replace_fault(source_file, destination, **kwargs):
+        replace(source_file, destination, **kwargs)
+        if mode == 'after_replace' and destination.name == 'analysis_state.json' and not fired:
+            fired.append(mode)
+            raise OSError('after accepted state replacement')
+
+    def observe(session_id, messages, message, state, answer, history_view, metadata):
+        before, before_disk = deepcopy(state.to_dict()), disk()
+        try:
+            with monkeypatch.context() as fault:
+                fault.setattr(AnalysisSessionState, 'save', save_fault)
+                fault.setattr(atomic_files, 'replace_file', replace_fault)
+                return commit(session_id, messages, message, state, answer, history_view, metadata)
+        finally:
+            observations.append((before, before_disk, deepcopy(state.to_dict()), disk(), answer))
+
+    monkeypatch.setattr(history, 'commit_accepted_answer', observe)
+    with app.test_client() as http:
+        upload = http.post('/api/upload', data={'file': (io.BytesIO(source), 'orders.csv')})
+        assert upload.status_code == 200
+        model.tickets = {'orders': upload.get_json()}
+        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt,
+                                                      'uploads': list(model.tickets.values())}))
+        if mode == 'ok':
+            _, reply, saved = _answer(http, manager, sid, events)
+    (before, before_disk, after, after_disk, answer), = observations
+    accepted = {part['ref'] for part in answer['render_trace']
+                if part['kind'] == 'claim' and part['disposition'] == 'accepted'}
+    assert {c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in accepted} == {15, 180}
+    assert before['answer_requirements'] == after['answer_requirements']
+    if mode == 'ok':
+        assert not fired and answer == saved and len(after['accepted_answers']) == len(before['accepted_answers']) + 1
+        assert all(row['status'] == 'answered' for row in saved['requirement_outcomes'])
+        _cold_refresh_export(cfg, sid, reply, saved)
+    else:
+        assert fired == [mode] and before == after and before_disk == after_disk
+        assert not any(row.get('answer_ref') for row in history.load_session(sid)['messages'])
+        assert any(name == 'error' for name, _ in events)
+    (tmp_path / 'target-persistence.json').write_text(json.dumps({
+        'original': original, 'prompt': prompt, 'candidate': answer, 'before': before, 'after': after,
+        'before_disk': before_disk, 'after_disk': after_disk, 'events': events, 'fired': fired,
+    }, ensure_ascii=False), encoding='utf8')
 
 
 @pytest.mark.parametrize('route',_answer_targets_routes)
@@ -727,23 +810,31 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,mo
  from copy import deepcopy
  cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch);left,right=_syn_frames(case);p=_syn_args(case);sources=['experiment','second'];content='加载两份输入，分别将其命名为experiment和将其命名为second；'+('只创建按day日粒度汇总外对齐的新表aligned，保留两父来源，不另做分析。' if case=='save_only' else '按day日粒度求amount合计并外对齐，完整交付两个来源每个日期的真实数值，不能只给对齐行数。')
  specs=[{'kind':'operation','scope':{'datasets':sources,'operation':{'action':'synthesize_time_series','arguments':p}}}] if case=='save_only' else [{'kind':'series','scope':{'datasets':sources}}]
- model=_NativeProductModel(content,'experiment','synthesize_time_series',deepcopy(p),deepcopy(specs),business_datasets=deepcopy(sources),expected_result_available=False if case=='nonfinite' else None)
- auxiliary=_NativeProductModel(content,'experiment','synthesize_time_series',deepcopy(p),deepcopy(specs),business_datasets=deepcopy(sources),expected_result_available=False if case=='nonfinite' else None)
- model.tickets={};manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:auxiliary);app=create_app();app.config['agent_manager']=manager;sid='time_synthesis_'+case;uploads={};events=[]
+ def select(row):
+  if case=='save_only':return row['kind']=='effect'
+  product=row.get('target',{}).get('business_product',{})
+  return row['kind']=='claim' and product.get('parameters',{}).get('synthesis_output')=='aligned_data'
+ actions=[('start_analysis',{'datasets': sources}),('synthesize_time_series', p)]
+ model,auxiliary,app,manager,sdk=_current_record_author(actions,select,available=case!='nonfinite')
+ prompt=('加载附件，将其命名为experiment和将其命名为second。\n'+content
+         +'\n分析文件: experiment.csv\n分析文件: second.csv')
+ sid='time_synthesis_'+case;uploads={};events=[]
  with app.test_client() as http:
   for name,frame in [('experiment',left),('second',right)]:
    raw=frame.to_csv(index=False).encode();ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),name+'.csv')},content_type='multipart/form-data').get_json();model.tickets[name]=ticket;uploads[name]={'raw_hex':raw.hex(),'ticket':ticket}
-  response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':list(model.tickets.values())});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
+  response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':list(model.tickets.values())});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);loop=manager.get(sid);message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer(sid,message['answer_ref']);md=None
  with use_agent_context(loop.context):child=loop.context.workspace.get('aligned');child_identity=loop.context.workspace._publication_data_identity('aligned')
  with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
- assert model is not auxiliary and loop.client is model and loop.auxiliary_llm_client is auxiliary
+ assert loop.client is not loop.auxiliary_llm_client
  ends=[v for k,v in events if k=='turn_end']
  assert response.status_code==200 and len(ends)==1 and ends[0]['status']=='completed'
  assert not any(k=='error' for k,v in events)
  assert answer['body']==message['content']==ends[0]['reply_content'] and answer['audit_status']=='reviewed'
  assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in refreshed['messages'])
  assert auxiliary.audit_requests and not model.audit_requests
+ reviewed, = [request for request in sdk if request['purpose']=='publication_review']
+ assert auxiliary.audit_requests == [json.loads(reviewed['messages'][-1]['content'])]
  assert md['status']=='exported' and md['format']=='markdown'
  exported_file=cfg.sessions_resolved/sid/'reports'/md['artifact_path'].split('/')[-1]
  assert exported_file.is_file()
@@ -938,13 +1029,17 @@ def test_normal_upload_reject_correct_calculate_save_export_s3_python_timeout(en
  good={'code':code,'inputs':['experiment'],'outputs':[{'key':'calculation','kind':'table'}]}
  if case=='max':good['timeout']=30
  bad={'bool':True,'float':1.75,'string':'1','zero':0,'negative':-1,'oversized':31}
- preparatory=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':['amount']})]
+ preparatory=[('start_analysis',{'datasets':['experiment']}),
+              ('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':['amount']})]
  if case in bad:preparatory.append(('run_python',dict(good,timeout=bad[case])))
- model=_NativeProductModel(content,'experiment','run_python',good,[{'kind':'table','scope':{'datasets':['experiment']}}],preparatory_calls=preparatory)
- manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='sandbox_timeout_'+case;raw=b'amount\n10\n20\n30\n'
+ model,reviewer,app,manager,sdk=_current_record_author(preparatory+[('run_python',good)],lambda row:
+  _record_row(row) or row.get('target',{}).get('tool')=='run_python'
+  or row.get('target',{}).get('statistic')=='sum')
+ prompt='加载附件，将其命名为experiment。分析experiment.csv。\n'+content+'\n分析文件: experiment.csv'
+ sid='sandbox_timeout_'+case;raw=b'amount\n10\n20\n30\n'
  with app.test_client() as http:
-  ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket
-  response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+sid).get_json()
+  ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket}
+  response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);loop=manager.get(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']);ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed'
  with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
  root=cfg.sessions_resolved/sid;mdpath=root/'reports'/md['artifact_path'].split('/')[-1];(_s3py_out/('normal_'+case+'.md')).write_bytes(mdpath.read_bytes());receipts=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'))['tool_receipts'];native=next(r for r in receipts if r['tool_name']=='run_python' and r['arguments']==good)
@@ -1025,7 +1120,9 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from data_agent.agent.publication.contracts import encode
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+ from tests.test_n2_multiturn_context import fixed_client
+ from tests.test_n2_publication_simplification import ReceiptAuthor
+ from tests.test_shared_contract_normal_chains import _app
  _,cfg=engine;monkeypatch.setattr(cfg,'mcp_enabled',False)
  def png_unavailable(*args,**kw):raise RuntimeError('controlled static renderer unavailable; actual HTML remains the requested artifact')
  monkeypatch.setattr(go.Figure,'to_image',png_unavailable)
@@ -1035,11 +1132,36 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
  selected='main' if case=='main' else 'alternative' if case=='largest' else 'experiment';content='加载上传文件，'+ '；'.join('将其命名为'+n for n in inputs)+'；'+('针对指定来源not_loaded绘制amount折线图，不能改用别的数据。' if case=='missing' else '按指定来源绘制day与amount折线图。' if case=='explicit' else '保留工具原默认来源选择，绘制day与amount折线图。')
  args={'chart_type':'line','x_col':'day','y_col':'amount','title':'Source selection check'}
  if case in {'explicit','missing'}:args['data']='not_loaded' if case=='missing' else selected
- model=_NativeProductModel(content,selected,'create_chart',args,[{'kind':'chart','scope':{'datasets':[selected]}}],business_datasets=list(inputs),expected_result_available=False if case=='missing' else None);model.tickets={};manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_source_'+case;uploads={}
+ args['purpose']='evidence'
+ start=('start_analysis',{'datasets':list(inputs)})
+ actions=[start]
+ if case!='missing':
+  actions.extend(('describe_dataset',{'name':name,'record_count':True}) for name in inputs)
+ actions.append(('create_chart',args))
+ class ChartAuthor(ReceiptAuthor):
+  def chat(self,messages,system='',tools=None,**kwargs):
+   marker='</accepted_answer_contract>\n'
+   if case!='missing' and marker in system and self.actions and self.actions[0][0]=='create_chart':
+    view=json.loads(system.split(marker,1)[1])
+    proof,=[row['ref'] for row in view['product_slots'].values()
+            if _record_row(row) and row['target']['dataset']==selected]
+    self.actions[0][1]['evidence_ids']=proof
+   return super().chat(messages,system=system,tools=tools,**kwargs)
+ model=ChartAuthor(actions,lambda row:row['kind']=='artifact' or _record_row(row))
+ model.batch_actions=case=='missing'
+ reviewer=_NativeProductModel('',None,None,{},[],expected_result_available=case!='missing',
+                             authorization_permissions=('load_data','tool_search','start_analysis','describe_dataset','create_chart'))
+ sdk=[]
+ app,manager=_app(fixed_client(model,sdk),fixed_client(reviewer,sdk));sid='chart_source_'+case;uploads={}
+ aliases='加载附件，'+'和'.join('将其命名为'+name for name in inputs)+'。'
+ sources=''.join('\n分析文件: '+name+'.csv' for name in inputs)
+ attribution='' if case=='missing' else (
+  ''.join('分析'+name+'.csv。统计'+name+'.csv的记录数。' for name in inputs))
+ prompt=aliases+attribution+'\n'+content+sources
  with app.test_client() as http:
   for name,raw in inputs.items():
    t=http.post('/api/upload',data={'file':(io.BytesIO(raw),name+'.csv')},content_type='multipart/form-data').get_json();model.tickets[name]=t;uploads[name]={'raw_hex':raw.hex(),'ticket':t}
-  response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':list(model.tickets.values())});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+sid).get_json()
+  response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':list(model.tickets.values())});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+sid).get_json()
  root=cfg.sessions_resolved/sid;saved=load_session(sid);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));html=list((root/'charts').glob('*.html'));ends=[v for k,v in events if k=='turn_end'];answer=None;md=None;metadata=None
  if case!='missing':
   msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']);assert len(html)==1;metadata=json.loads(html[0].with_suffix('.json').read_text(encoding='utf-8'));loop=manager.get(sid)
@@ -1050,7 +1172,10 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
   assert ends[0]['status']=='completed' and not html and not any(r['tool_name']=='create_chart' for r in state['tool_receipts'])
   failed=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));missing=read_answer(sid,failed['answer_ref'])
   assert all(r['status']!='answered' for r in missing['requirement_outcomes'])
-  assert any(m.get('tool_issue',{}).get('code')=='source_missing' for m in saved['messages']);return
+  limits = [limit for row in missing['source_snapshot']['requirements'] for limit in row.get('verified_limits', [])]
+  assert any(limit['kind']=='dataset_absence' and limit['dataset']=='not_loaded'
+             and limit['tool_name']=='create_chart' for limit in limits)
+  return
  assert ends[0]['status']=='completed' and answer['requirement_outcomes'][0]['status']=='answered' and len(answer['artifact_refs'])==1;assert metadata['dataset']==selected and metadata['static_image']['status']=='failed';assert answer['body']==saved['messages'][-1]['content']==ends[0]['reply_content'];assert answer['body'] in mdpath.read_text(encoding='utf-8')
 
 

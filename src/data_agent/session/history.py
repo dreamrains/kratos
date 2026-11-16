@@ -151,12 +151,12 @@ def load_canonical_history(session_id: str) -> CanonicalHistorySnapshot:
 
 
 def _write_json_atomic(path: Path, value: Any) -> None:
+    from data_agent.utils.atomic_files import write_text_atomic
+
     if os.name == "nt" and len(str(path.resolve())) > 210:
         absolute = str(path.resolve())
         path = Path("\\\\?\\UNC\\" + absolute[2:] if absolute.startswith("\\\\") else "\\\\?\\" + absolute)
-    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    temp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
+    write_text_atomic(path, json.dumps(value, ensure_ascii=False, indent=2))
 
 
 def _refresh_history_identity(sdir: Path, session_id: str) -> CanonicalHistorySnapshot:
@@ -368,8 +368,8 @@ def save_session(
     _write_json_atomic(sdir / "conversation.json", conv)
     # JSONL 已合并到 JSON，先删除再发布对应 metadata，避免写入中断后
     # 同一消息同时存在于 JSON 和 JSONL。
-    jsonl_path = sdir / "conversation.jsonl"
-    jsonl_path.unlink(missing_ok=True)
+    from data_agent.utils.atomic_files import unlink_with_rollback
+    unlink_with_rollback(sdir / "conversation.jsonl")
     _write_json_atomic(sdir / "meta.json", meta)
 
     _try_index_session_evidence(session_id)
@@ -1051,15 +1051,14 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
     with _artifact_manifest_lock:
         import copy
         from data_agent.agent.publication.contracts import digest, encode, SCHEMA
+        from data_agent.utils.atomic_files import rollback_atomic_writes
         sdir=_session_dir(session_id)
         current=_read_canonical_snapshot(sdir)
         if (current.revision,current.sha256)!=(expected_history.revision,expected_history.sha256):
             raise CanonicalHistoryConflict("History changed before accepted answer commit")
         if answer["schema"]!=SCHEMA or answer["session_id"]!=session_id or digest(answer["body"])!=answer["content_sha256"]:
             raise ValueError("Invalid accepted answer identity")
-        old_refs=copy.deepcopy(state.accepted_answers)
-        old_scopes = state.workbench_answers
-        old_files={name:(sdir/name).read_bytes() if (sdir/name).exists() else None for name in ("conversation.json","conversation.jsonl","meta.json","analysis_state.json","artifacts.json")}
+        old_refs, old_scopes, old_updated = state.accepted_answers, state.workbench_answers, state.updated_at
         path=sdir/"analyses"/("answer_"+answer["answer_id"][-24:]+".json")
         if path.exists():
             previous = json.loads(path.read_text(encoding="utf-8"))
@@ -1070,35 +1069,36 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
             if len(existing) != 1 or existing[0].get("content") != answer["body"]:
                 raise ValueError("Conflicting accepted answer replay")
             return copy.deepcopy(current.messages)
-        _write_json_atomic(path,answer)
-        reference={"answer_id":answer["answer_id"],"path":path.relative_to(sdir).as_posix(),"sha256":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest(),"snapshot_digest":answer["snapshot_digest"],"content_sha256":answer["content_sha256"]}
         host = answer['source_snapshot']
-        if (host['mode'] == 'consultation'
-                and not any(host.get(key) for key in ('claims', 'artifacts', 'effects', 'hypotheses'))
-                and all(o['status'] in {'answered', 'withdrawn'} for o in answer['requirement_outcomes'])):
-            reference['workbench_scope'] = 'none'
-        message=copy.deepcopy(assistant_msg)
-        message.update(content=answer["body"],answer_id=answer["answer_id"],answer_ref=reference,answer_sha256=answer["content_sha256"])
-        committed=copy.deepcopy(messages)+[message]
+        path_from_session = path.relative_to(sdir).as_posix()
         try:
-            state.accepted_answers=[r for r in old_refs if r["answer_id"]!=reference["answer_id"]]+[reference]
-            if 'workbench_scope' not in reference:
-                from data_agent.agent.workbench_view import workbench_answer_scope
-                owners = {row['id']: row.get('request_requirement_id') for row in state.tool_receipts}
-                state.workbench_answers = {**old_scopes, reference['sha256']: workbench_answer_scope(answer, owners)}
-            state.save()
-            register_artifact(session_id,"sessions/"+session_id+"/"+path.relative_to(sdir).as_posix(),"accepted_answer","当前接受答案与事实引用")
-            save_session(committed,session_id,extra_meta=metadata,merge_protect=False,
-                expected_history_revision=current.revision,expected_history_sha256=current.sha256)
-        except Exception:
-            state.accepted_answers=old_refs
-            state.workbench_answers=old_scopes
-            # Same existing lock holds: no other history mutation can be discarded.
-            for name,raw in old_files.items():
-                target=sdir/name
-                if raw is None: target.unlink(missing_ok=True)
+            with rollback_atomic_writes():
+                _write_json_atomic(path, answer)
+                raw = path.read_bytes()
+                if encode(json.loads(raw)) != encode(answer):
+                    raise OSError("Accepted answer could not be read back")
+                reference = {key: answer[key] for key in ("answer_id", "snapshot_digest", "content_sha256")}
+                reference.update(path=path_from_session, sha256="sha256:"+hashlib.sha256(raw).hexdigest())
+                if (host['mode'] == 'consultation'
+                        and not any(host.get(key) for key in ('claims', 'artifacts', 'effects', 'hypotheses'))
+                        and all(o['status'] in {'answered', 'withdrawn'} for o in answer['requirement_outcomes'])):
+                    reference['workbench_scope'] = 'none'
                 else:
-                    temporary=target.with_name("."+name+"."+uuid.uuid4().hex+".tmp")
-                    temporary.write_bytes(raw);temporary.replace(target)
+                    from data_agent.agent.workbench_view import workbench_answer_scope
+                    owners = {row['id']: row.get('request_requirement_id') for row in state.tool_receipts}
+                    state.workbench_answers = {**old_scopes, reference['sha256']: workbench_answer_scope(answer, owners)}
+                state.accepted_answers = [r for r in old_refs if r["answer_id"] != reference["answer_id"]] + [reference]
+                state_path = state.save()
+                if encode(json.loads(state_path.read_bytes())) != encode(state.to_dict()):
+                    raise OSError("Accepted answer state could not be read back")
+                message = dict(assistant_msg, content=answer["body"], answer_id=answer["answer_id"],
+                               answer_ref=reference, answer_sha256=answer["content_sha256"])
+                committed = copy.deepcopy(messages + [message])
+                register_artifact(session_id, f"sessions/{session_id}/{path_from_session}",
+                                  "accepted_answer", "当前接受答案与事实引用")
+                save_session(committed,session_id,extra_meta=metadata,merge_protect=False,
+                    expected_history_revision=current.revision,expected_history_sha256=current.sha256)
+        except BaseException:
+            state.accepted_answers, state.workbench_answers, state.updated_at = old_refs, old_scopes, old_updated
             raise
         return committed

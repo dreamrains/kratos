@@ -470,9 +470,8 @@ def _create_execution_authorization_owner():
         return packed
 
 
-    def _prior_business(loop, messages, root, remaining, sources, registered, read_prior):
+    def _prior_business(loop, messages, root, remaining, sources, read_prior):
         """Offer verified old business candidates independently of conversational recency."""
-        from .publication.runtime import _registered_reply
         selected = root.get('business_requirement_id')
         if selected == root['id']:
             selected = None
@@ -484,7 +483,7 @@ def _create_execution_authorization_owner():
             owners.intersection_update({selected})
         by_request = {r['source_message_ref']: r for r in members
                       if r.get('business_requirement_id') in owners}
-        originals, answer_refs = {}, {}
+        originals = {}
         for request_id, message in messages:
             if request_id not in by_request or message.get('inherited_from'):
                 continue
@@ -492,8 +491,6 @@ def _create_execution_authorization_owner():
                 if request_id in originals or by_request[request_id]['original_text'] != message.get('content'):
                     raise ContractError('execution_authorization_origin', '授权上下文原请求与规范历史不一致。')
                 originals[request_id] = message['content']
-            if _registered_reply(message, registered):
-                answer_refs[request_id] = message
 
         if selected and set(originals) != set(by_request):
             raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
@@ -519,8 +516,9 @@ def _create_execution_authorization_owner():
             row = {'request_id': request_id, 'text': originals[request_id],
                    'business_id': item['business_requirement_id'],
                    'necessary_scope': deepcopy(item.get('necessary_scope'))}
-            message = answer_refs.get(request_id)
-            if message and (answer := read_prior(request_id, message)) is not None:
+            origin = read_prior(request_id)
+            if origin is not None:
+                answer, message = origin.answer, origin.message
                 try:
                     snapshot = answer['source_snapshot']
                     row['answer_ref'] = {'answer_id': answer['answer_id'], 'content_sha256': answer['content_sha256'],
@@ -990,49 +988,37 @@ def _create_execution_authorization_owner():
         from data_agent.session.history import request_message_owners
         from data_agent.session.public_messages import _expanded_public_history
         from .publication.history_origins import CanonicalAnswerOrigins
-        from .publication.runtime import _registered_reply, read_answer
+        from .publication.runtime import read_answer
         from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
 
         try:
             expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
             messages = list(request_message_owners(expanded))
             state = loop.context.analysis_state
-            registered = {ref['answer_id']: ref for ref in state.accepted_answers}
             origins = CanonicalAnswerOrigins(state, lambda ref: read_answer(loop.session_id, ref),
                                               sessions_root=get_config().sessions_resolved)
-            headers = {header[2]['answer_ref']['answer_id']: header
+            headers = {header[0]['source_message_ref']: header
                        for header in origins.headers(expanded, before_request=root['source_message_ref'])}
-            answers = {}
+            opened = {}
 
-            def read_prior(request_id, message):
-                aid = message.get('answer_ref', {}).get('answer_id')
-                header = headers.get(aid)
-                if header is None or header[2] is not message or header[0]['source_message_ref'] != request_id:
-                    return None
-                if aid not in answers:
-                    origin = origins.open(header)
-                    answers[aid] = origin.answer if origin is not None else None
-                return answers[aid]
+            def read_prior(request_id):
+                if request_id not in opened:
+                    header = headers.get(request_id)
+                    opened[request_id] = origins.open(header) if header is not None else None
+                return opened[request_id]
 
             business, remaining, exclude, bindings, incomplete = _prior_business(
-                loop, messages, root, AUXILIARY_HISTORY_BYTES - 2, sources, registered, read_prior)
+                loop, messages, root, AUXILIARY_HISTORY_BYTES - 2, sources, read_prior)
             prior = prior_request_context(loop.session_id, history, root['source_message_ref'],
                                           expanded=expanded, remaining=remaining, exclude=exclude)
-            requested = {row['request_id'] for row in prior}
-            replies = {}
-            for owner, message in messages:
-                if owner in requested and _registered_reply(message, registered):
-                    replies.setdefault(owner, []).append(message)
             retained = []
             for row in reversed(prior):
                 request_id = row['request_id']
                 if _history_row_size(row) > remaining + 1:
                     break
-                for message in reversed(replies.get(request_id, ())):
-                    if read_prior(request_id, message):
-                        ref = message['answer_ref']
-                        row['answer_ref'] = {key: ref[key] for key in ('answer_id', 'sha256')}
-                        break
+                if origin := read_prior(request_id):
+                    ref = origin.message['answer_ref']
+                    row['answer_ref'] = {key: ref[key] for key in ('answer_id', 'sha256')}
                 remaining -= _history_row_size(row)
                 if remaining < -1:
                     break
