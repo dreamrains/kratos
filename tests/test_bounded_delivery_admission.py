@@ -13,6 +13,7 @@ import pytest
 from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, sealed_file
 from tests.test_n2_request_delivery import RemainingReview
 from tests.test_shared_contract_normal_chains import _app, _answer, _events
+from tests.test_web_upload_binding import isolated_storage
 from tests.support.publication_runtime import published_refs
 
 MATRIX_DATA = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']
@@ -119,6 +120,57 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, ch
         else:
             assert len(charts) == len(artifacts) == 6
             assert outcome['status'] == 'answered'
+
+
+
+@pytest.mark.parametrize('mode', ['synonym', 'synonym_missing', 'forbidden'])
+def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, isolated_storage, mode):
+    original = '请同时展示六个来源各自的图表，保留原单位与来源身份。'
+    assert M03_PROMPT.count(original) == 1
+    request = M03_PROMPT.replace(original,
+        '本轮不要绘图。' if mode == 'forbidden' else '请给每个来源画一张图，保留原单位与来源身份。')
+    model = _M03Author(M03_SOURCES, raw_scale=False, render_charts=mode != 'synonym_missing')
+    if mode == 'forbidden':
+        model.charts = model.charts[:1]
+    reviewer = RemainingReview()
+    reviewer.authorization_permissions = 'all'
+    app, manager = _app(model, reviewer)
+    sid = 'm03_per_source_' + tmp_path.name
+    with app.test_client() as http:
+        model.tickets = {name: _upload(http, name) for name in M03_SOURCES}
+        events = _events(http.post('/api/chat', json={
+            'session_id': sid, 'message': request, 'uploads': list(model.tickets.values())}))
+        (tmp_path / 'm03-chart-directive-wire.json').write_text(json.dumps({
+            'request': request, 'events': events, 'authorization': reviewer.authorization_requests,
+        }, ensure_ascii=False), encoding='utf-8')
+        _, _, answer = _answer(http, manager, sid, events)
+    loop = manager.get(sid)
+    root = _current_root(loop.context.analysis_state, _last_request_id(loop))
+    receipts = [r for r in loop.context.analysis_state.tool_receipts if r['request_requirement_id'] == root['id']]
+    comparisons = [r for r in receipts if r['tool_name'] == 'compare_periods']
+    charts = [r for r in receipts if r['tool_name'] == 'create_chart']
+    assert len(comparisons) == 6
+    c14, = reviewer.authorization_requests
+    assert {slot['name'] for slot in c14['proposed_actions'].values()} == {'compare_periods'}
+    pending = answer['source_snapshot']['requirements'][0]['pending_deliveries']
+    missing = {d['datasets'][0] for d in pending if d['kind'] == 'chart'}
+    accepted = [a for a in answer['source_snapshot']['artifacts'] if a['id'] in published_refs(answer, 'artifact')]
+    outcome, = answer['requirement_outcomes']
+    (tmp_path / 'm03-chart-directive.json').write_text(json.dumps({
+        'request': request, 'events': events, 'authorization': c14, 'answer': answer,
+        'chart_receipts': charts, 'comparison_receipts': comparisons,
+    }, ensure_ascii=False), encoding='utf-8')
+    if mode == 'synonym':
+        assert len(charts) == len(accepted) == 6 and not missing
+        assert outcome['status'] == 'answered'
+    else:
+        assert not charts and not accepted
+        if mode == 'synonym_missing':
+            assert missing == set(M03_SOURCES) and outcome['status'] == 'partial'
+        else:
+            assert not missing and outcome['status'] == 'answered'
+            assert any(name == 'tool_issue' and event.get('name') == 'create_chart'
+                       and event.get('code') == 'execution_not_authorized' for name, event in events)
 
 
 def test_m03_chart_license_rejects_wrong_metric_or_drifted_source(tmp_path):

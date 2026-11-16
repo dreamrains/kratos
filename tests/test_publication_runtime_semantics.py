@@ -795,7 +795,9 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
             if 'tool_search' in tools and 'ask_user_question' in tools:
                 scope = tools['ask_user_question']['properties']['necessary_scope']
                 if not requested:
-                    assert scope['type'] == 'string'
+                    # This original has a current upload. Its typed card is
+                    # offered immediately and remains available after discovery.
+                    assert {'object', 'string'} <= {option.get('type') for option in scope['anyOf']}
                     requested = True
                     call = NS(index=0, id='discover_confirmation', function=NS(name='tool_search',
                         arguments=json.dumps({'keyword': 'ask_user_question'})))
@@ -815,6 +817,7 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
                                                         'M01-sales.csv')}, content_type='multipart/form-data')
         first = _events(http.post('/api/chat', json={'session_id': sid, 'message': original,
                                                      'uploads': [upload.get_json()]}))
+        (tmp_path / 'm06-cost-first.json').write_text(json.dumps(first, ensure_ascii=False), 'utf-8')
         card, = [data for name, data in first if name == 'suspended']
         assert bool(expanded_contracts) is exact_discovery
         assert _choice(card, frozen) == frozen['response']

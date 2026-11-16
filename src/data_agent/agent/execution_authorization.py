@@ -881,7 +881,8 @@ def _create_execution_authorization_owner():
         return True
 
 
-    def _check_action_scope(loop, root, source, name, arguments, *, check_sources=True, pending_registration=()):
+    def _check_action_scope(loop, root, source, name, arguments, *, pending_registration=(),
+                            proposed_replacements=(), common_confirmation=None):
         from .local_analysis_permission import (check_scoped_analysis_proposal, check_unit_proposal,
             deny_action, replacement_analysis_sources, scoped_child_permission)
         from .request_language import keyword_group_state
@@ -896,24 +897,23 @@ def _create_execution_authorization_owner():
         }
         if name in prohibited_terms and keyword_group_state(source['text'], prohibited_terms[name]) == 'negated':
             deny_action()
-        replacement = (replacement_analysis_sources(loop, root)
-                       if check_sources or name in {'ask_user_question', 'compare_periods'} else {})
-        if check_sources:
-            child = scoped_child_permission(loop, root, name, arguments)
-            if child is False:
-                deny_action()
-            check_scoped_analysis_proposal(loop, root, name, arguments, replacement,
-                                           child_permission=child, pending_registration=pending_registration)
-            if isinstance(arguments, dict):
-                check_unit_proposal(loop, name, arguments)
-                if name == 'describe_dataset' and isinstance(dataset := arguments.get('name'), str):
-                    from .publication.requirements import missing_source_recovery
-                    if (missing_source_recovery(root, [dataset])
-                            and not loop.context.workspace._publication_dataset_exists(dataset)):
-                        raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
-                                            path=['name'], fault_scope='call', recoverability='correct_proposal')
-            return child, replacement
-        return None, replacement
+        replacement = replacement_analysis_sources(loop, root)
+        child = scoped_child_permission(loop, root, name, arguments)
+        if child is False:
+            deny_action()
+        check_scoped_analysis_proposal(loop, root, name, arguments, replacement,
+                                       child_permission=child, pending_registration=pending_registration,
+                                       proposed_replacements=proposed_replacements,
+                                       common_confirmation=common_confirmation)
+        if isinstance(arguments, dict):
+            check_unit_proposal(loop, name, arguments)
+            if name == 'describe_dataset' and isinstance(dataset := arguments.get('name'), str):
+                from .publication.requirements import missing_source_recovery
+                if (missing_source_recovery(root, [dataset])
+                        and not loop.context.workspace._publication_dataset_exists(dataset)):
+                    raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
+                                        path=['name'], fault_scope='call', recoverability='correct_proposal')
+        return child, replacement
 
 
     def _action(name, arguments, *, canonical=False):
@@ -1379,10 +1379,29 @@ def _create_execution_authorization_owner():
         deny_action()
 
 
+    def _common_confirmation_scope(loop, frame, history, proposal):
+        from .publication.requirements import necessary_scope_binding, necessary_scope_choices, propose_necessary_scope
+
+        payload = propose_necessary_scope(loop, frame, proposal)
+        choices = necessary_scope_choices(payload)
+        if len(choices) < 2:
+            return None
+        common = [result for result in choices[0]['results'] if not result.get('replaces')
+                  and all(any(part['scope'] == result['scope'] and not part.get('replaces')
+                              for part in choice['results']) for choice in choices[1:])]
+        if not common:
+            return None
+        binding = necessary_scope_binding(loop.context, loop.context.workspace_scope, payload, history=history)
+        if binding is None:
+            return None
+        sources = {name for result in common for name in result['scope'].get('datasets', ())}
+        return {'confirmed_necessary_scope': {'results': common},
+                'source_data_identities': {name: binding['objects'][name] for name in sources}}
+
     def authorize_proposed_actions(loop, frame, calls, round_num):
         from .execution_scope import dataset_arguments_for_tool
         from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
-            m04_preview_completed, m04_preview_request)
+            m04_preview_completed, m04_preview_request, proposed_replacement_input)
         from .publication.native import INPUT_OPERATIONS
         from .publication.requirements import analysis_obligation_sources
         from data_agent.tools.registry import registry
@@ -1394,11 +1413,11 @@ def _create_execution_authorization_owner():
             return  # The real exploration receipt precedes this request's sole C14.
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         rejected = getattr(loop, '_registration_denied_datasets', frozenset()) - bound.keys()
-        # An earlier operation or confirmation can still change the inputs
-        # within this batch. Keep those checks at dispatch after the effect.
-        transitions = INPUT_OPERATIONS | {'continue_analysis', 'replace_current_analysis_source', 'ask_user_question'}
-        transition_pending = False
+        # Only this call's current scope can admit it. A preceding proposal is
+        # neither a confirmed dependency nor evidence that another source is legal.
         pending_registration = set()
+        proposed_replacements = set()
+        common_confirmation = None
         actions = {}
         projection = None
         for call in calls:
@@ -1410,16 +1429,27 @@ def _create_execution_authorization_owner():
                 if call.name == 'create_chart':
                     _bounded_chart_license(loop, root, arguments, None)
                 child, replacement = _check_action_scope(loop, root, source, call.name, arguments,
-                    check_sources=not transition_pending, pending_registration=pending_registration)
+                    pending_registration=pending_registration, proposed_replacements=proposed_replacements,
+                    common_confirmation=common_confirmation)
                 if child:
                     continue
                 if call.name == 'continue_analysis':
                     if projection is None:
                         projection = _authorization_history(loop, history)
                     target, _ = _continuation_target(loop, root, arguments, history=history, verified_history=projection[0])
-                transition_pending |= call.name in transitions
                 if call.name == 'start_analysis':
                     pending_registration.update(arguments['datasets'])
+                if call.name == 'replace_current_analysis_source':
+                    dataset = proposed_replacement_input(loop, root, history, arguments)
+                    if dataset is not None:
+                        proposed_replacements.add(dataset)
+                if call.name == 'ask_user_question':
+                    common_confirmation = None
+                    if proposal := arguments.get('necessary_scope'):
+                        try:
+                            common_confirmation = _common_confirmation_scope(loop, frame, history, proposal)
+                        except ContractError:
+                            pass  # The card is validated at dispatch by its own owner.
                 if current_request_local_permission(loop, root, call.name, arguments, bound, replacement):
                     continue
             except ContractError:

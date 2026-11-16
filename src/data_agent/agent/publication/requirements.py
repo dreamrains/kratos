@@ -1820,7 +1820,7 @@ def missing_source_recovery(root, sources):
 
 def comparison_charts_forbidden(root):
     original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
-    return bool(re.search(r'(?:^|[，,。；;\n])\s*(?:请\s*)?(?:不要|无需|不用)\s*'
+    return bool(re.search(r'(?:^|[，,。；;\n])\s*(?:请\s*)?(?:(?:本轮|此次|这次)\s*)?(?:不要|无需|不用|不需要)\s*'
                           r'(?:绘图|画图|制图|(?:展示|绘制|生成|提供)(?:任何)?图表)(?=[，,。；;\n]|$)', original))
 
 
@@ -1838,8 +1838,13 @@ def comparison_chart_duties(root):
     if count == 2:
         counts.append('两')
     per_source = r'(?:' + '|'.join(counts) + r')个来源各自(?:的)?'
-    if not re.search(r'(?:^|[。；;\n])\s*' + _REQUEST + r'(?:同时\s*)?(?:展示|绘制|提供)\s*'
-                     + per_source + r'图表(?:[，,。；;\n]|$)', original):
+    each_source = r'每(?:一)?个来源'
+    one_chart = r'(?:[一1]\s*张\s*)?(?:图表|柱状图|折线图|图)'
+    chart_action = r'(?:展示|绘制|提供|生成|画)\s*'
+    chart_scope = (chart_action + rf'(?:{per_source}|{each_source}(?:各自)?的)\s*{one_chart}'
+                   + rf'|(?:给|为)\s*(?:{each_source}|{per_source})\s*{chart_action}{one_chart}')
+    if not re.search(r'(?:^|[。；;\n])\s*' + _REQUEST + r'(?:同时\s*)?(?:' + chart_scope
+                     + r')(?=[，,。；;\n]|$)', original):
         return {}
     dates = r'\d{4}-\d{2}-\d{2}'
     compare = re.match(_REQUEST + r'分别(?:比较|对比)\s*当前(?:' + '|'.join(counts) +

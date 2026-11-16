@@ -134,7 +134,8 @@ def _requested_load(root, name, tickets):
     return tickets and all(upload_input_requested(root, ticket, 'load_data', name) for ticket in tickets)
 
 
-def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, child_permission=None, pending_registration=()):
+def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, child_permission=None,
+                                   pending_registration=(), proposed_replacements=(), common_confirmation=None):
     """Check the actual inputs even when C14 grants the tool slot."""
     if not isinstance(arguments, dict):
         return
@@ -160,7 +161,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
             if not confirmed_upload_input(loop.context, dataset, arguments.get('name'), action=name):
                 deny_action()
     unauthorized = {dataset for dataset, tickets in input_tickets.items()
-                    if dataset not in original and dataset not in replacement
+                    if dataset not in original and dataset not in replacement and dataset not in proposed_replacements
                     and not _requested_load(root, dataset, tickets)}
     if uploads and name in {'start_analysis', 'describe_dataset'}:
         names = (set(arguments.get('datasets', ())) if name == 'start_analysis'
@@ -168,6 +169,8 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
         affected = unauthorized if name == 'start_analysis' else input_tickets.keys() - original.keys()
         if names.intersection(affected):
             effective = _effective_requirement(loop, root)
+            if common_confirmation and not effective.get('confirmed_necessary_scope'):
+                effective = common_confirmation
             required = effective.get('confirmed_necessary_scope', {}).get('results', [])
             confirmed = effective.get('source_data_identities', {})
             if name == 'start_analysis' and names == confirmed.keys() and required:
@@ -325,6 +328,20 @@ def replacement_analysis_sources(loop, root):
                     and owner['source_data_identities'].get(name) == identity):
                 bound[name] = identity
     return current_analysis_sources(loop, bound)
+
+
+def proposed_replacement_input(loop, root, history, arguments):
+    """A separately loaded attachment can have an exact C14 input before rebinding."""
+    from .publication.requirements import business_task_binding, selected_business_task
+
+    data, replacement = arguments['data'], arguments['replacement']
+    ticket = root.get('request_upload_sources', {}).get(replacement)
+    if (data == replacement or not ticket or not upload_input_requested(root, replacement, 'reload_data', data)
+            or not loop.context.workspace._receipt_identity_matches(replacement, ticket['identity'])):
+        return None
+    binding = business_task_binding(loop.context, data=data, history=history)
+    owner, _ = selected_business_task(root, binding)
+    return replacement if owner else None
 
 
 def require_current_formula_source(loop, dataset):

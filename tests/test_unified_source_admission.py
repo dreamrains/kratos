@@ -15,6 +15,7 @@ import pytest
 from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, sealed_file
 from tests.test_n2_request_delivery import RemainingReview
 from tests.test_shared_contract_normal_chains import _app, _answer, _events
+from tests.test_web_upload_binding import isolated_storage
 from tests.support.publication_runtime import published_refs
 
 M05_PROMPT = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
@@ -153,6 +154,64 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
         reads_of_b = [r for r in state.tool_receipts if r['request_requirement_id'] == root['id']
                       and 'M03-source-1' in json.dumps(r.get('data_identities', {}))]
         assert reads_of_b == []
+
+
+
+@pytest.mark.parametrize('ask_first', [False, True], ids=['independent-first', 'question-first'])
+def test_confirmation_batch_does_not_admit_known_wrong_source(tmp_path, isolated_storage, ask_first):
+    from data_agent.llm.client import Response, ToolCall
+
+    comparison = ('compare_periods', {'name': 'M01-sales', 'date_col': 'date', 'metrics': ['amount'],
+        'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'})
+    wrong = ('preview_data', {'name': 'M03-source-1', 'n': 2})
+    question = ('ask_user_question', {'question': '活动成本口径是否计入渠道成本？',
+        'options': [{'label': '仅活动成本', 'value': 'campaign'}, {'label': '含渠道成本', 'value': 'channel'}]})
+    batch = [question, wrong, comparison] if ask_first else [comparison, wrong, question]
+
+    class Author(ReceiptAuthor):
+        sent = False
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if '</accepted_answer_contract>\n' in system and not self.actions and not self.sent:
+                offered = {tool.get('function', tool)['name'] for tool in tools}
+                missing = [name for name, _ in batch if name not in offered]
+                if missing:
+                    return Response(tool_calls=[ToolCall('discover_' + missing[0], 'tool_search',
+                                                         {'keyword': missing[0]})])
+                self.sent = True
+                return Response(tool_calls=[ToolCall(f'admission_{i}', name, args)
+                                            for i, (name, args) in enumerate(batch)])
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    app, manager = _app(_author([]), RemainingReview())
+    sid = 'unified_confirm_batch_' + tmp_path.name
+    with app.test_client() as http:
+        standby = _upload(http, 'M03-source-1')
+        seed = _author([], content=[{'purpose': 'knowledge', 'text': '附件已收到，保持备用。'}])
+        seed.tickets = {'M03-source-1': standby}
+        events, _ = _run(http, manager, sid, '这个文件只作备用，先不要分析。', seed, RemainingReview(), [standby])
+        _answer(http, manager, sid, events)
+        ticket = _upload(http, 'M01-sales')
+        author = Author([('start_analysis', {'datasets': ['M01-sales']})],
+                        lambda row: row.get('target', {}).get('tool') == 'compare_periods')
+        author.tickets = {'M01-sales': ticket}
+        review = RemainingReview()
+        review.authorization_permissions = 'all'
+        prompt = ('请计算 M01-sales.csv 的记录数。另对比该表 9 月 1 日和 9 月 2 日的 amount；'
+                  '活动成本是否计入渠道成本，请向我确认。\n分析文件: M01-sales.csv')
+        events, loop = _run(http, manager, sid, prompt, author, review, [ticket])
+    assert author.sent
+    root = _current_root(loop.context.analysis_state, _last_request_id(loop))
+    assert set(root['local_analysis_sources']) == {'M01-sales'}
+    assert _turn_receipts(loop.context.analysis_state, root['id'], 'preview_data') == []
+    (tmp_path / 'confirmation-batch-http.json').write_text(json.dumps({
+        'prompt': prompt, 'events': events, 'requests': review.authorization_requests,
+    }, ensure_ascii=False), encoding='utf-8')
+    c14, = review.authorization_requests
+    actions = list(c14['proposed_actions'].values())
+    assert any(a['name'] == 'compare_periods' and a['action']['arguments']['name'] == 'M01-sales' for a in actions)
+    assert not any(action['name'] == 'preview_data' for action in actions)
+    assert _turn_receipts(loop.context.analysis_state, root['id'], 'compare_periods')
 
 
 def test_failed_registration_does_not_preview_same_name_old_object(tmp_path):
