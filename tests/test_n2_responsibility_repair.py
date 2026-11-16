@@ -96,7 +96,9 @@ def test_chart_missing_ticket_continues_independent_calls_but_foreign_stops(engi
         args['evidence_ids'] = 'foreign-product'
     model = _NativeProductModel('', 'orders', 'create_chart',
         {**args, 'purpose': 'exploratory', 'evidence_ids': '', 'title': 'Independent actual chart'}, [],
-        preparatory_calls=[('create_chart', args)], batch_actions=True)
+        preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('create_chart', args)], batch_actions=True)
+    model.bind_new_business = False
+    model.coalesce_tools = {'start_analysis', 'create_chart'}
     loop.client = loop.auxiliary_llm_client = model
     loop.run_turn_structured('为orders交付两个独立图表。')
     messages = [m for m in loop.messages if m.get('name') == 'create_chart' and m.get('role') == 'tool']
@@ -275,7 +277,10 @@ class ProjectionMain(DirectMain):
             assert any('invalid_tool_arguments' in m.get('content','') and 'response_projection' in m.get('content','')
                 for m in messages if m['role']=='tool')  # Actual SDK messages omit host-only tool_issue metadata.
             self.projection_pending=False
-            return Response(tool_calls=[ToolCall('legal_start_after_retired_projection','start_analysis',{'datasets':['orders']})])
+            name, arguments = self.actions.pop(0)
+            assert name == 'describe_dataset'
+            return Response(tool_calls=[ToolCall('legal_start_after_retired_projection','start_analysis',{'datasets':['orders']}),
+                                        ToolCall('describe_after_retired_projection', name, arguments)])
         response = super().chat(messages, system=system, **kwargs)
         for call in response.tool_calls:
             if call.name == 'start_analysis' and self.only_count:
@@ -310,7 +315,9 @@ def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_o
     loop, _ = engine
     seed(loop)
     original = '只报告orders记录数。'
-    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']},only_count=True)
+    # The producer's all-field profile can still contain its actual sum.
+    # Only the independent publication choice limits the display to rows.
+    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True}, only_count=True)
     review = ProjectionReview(original)
     loop.client, loop.auxiliary_llm_client = author, review
     loop.run_turn_structured(original)

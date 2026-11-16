@@ -87,7 +87,8 @@ def test_current_fixed_author_never_converts_a_stale_numeric_response():
 
 @pytest.mark.parametrize('fault', ['none', 'source_map', 'invented_kind', 'old_proof'])
 def test_live_review_anchors_semantic_verdict_without_model_proofs(fault):
-    from data_agent.agent.publication.audit import reference_slots, decision_slots
+    from data_agent.agent.publication.audit import decision_slots
+    from tests.support.publication_runtime import reference_slots
     from data_agent.agent.publication.live_review import PROTOCOL, scoped_request, review_view
 
     q = request('比较之前应先核对分组和观察口径。', curve=False, root=True)

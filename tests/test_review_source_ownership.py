@@ -4,7 +4,8 @@ from copy import deepcopy
 import pytest
 
 from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, reference_slots
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+from tests.support.publication_runtime import reference_slots
 from data_agent.agent.publication.contracts import ContractError, digest
 from data_agent.agent.publication.review_sources import mechanical_source_refs
 from data_agent.agent.publication.answer_references import part_reference_catalog, validate_host_bindings

@@ -12,7 +12,7 @@ from data_agent.config import get_config
 from data_agent.tools.file_ops import _safe_path
 from data_agent.tools.result_reference import structured_result_digest, verify_result_binding
 
-from .contracts import ContractError, encode, text
+from .contracts import ContractError, METADATA_RECEIPT_BINDINGS, encode, text
 
 MAX_RESULT_BYTES = 8_000_000
 
@@ -116,10 +116,7 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False):
         raise ContractError("result_detail", "回执缺少精确结果文件及内容摘要。")
     from .native import OPERATION_TOOLS
     nondata=operation and receipt.get("tool_name") in OPERATION_TOOLS and not receipt.get("data_identities") and not receipt.get("dataset_refs")
-    nondata = nondata or receipt.get("tool_name")=="list_data" and isinstance(receipt.get("catalog_binding"),dict)
-    nondata = nondata or receipt.get("tool_name") in {"read_file","list_files"} and isinstance(receipt.get("file_binding"),dict)
-    nondata = nondata or receipt.get("tool_name")=="list_skills" and isinstance(receipt.get("skills_binding"),dict)
-    nondata = nondata or receipt.get("tool_name")=="list_mcp_servers" and isinstance(receipt.get("mcp_binding"),dict)
+    nondata = nondata or isinstance(receipt.get(METADATA_RECEIPT_BINDINGS.get(receipt.get('tool_name'), '')), dict)
     identities = receipt.get("data_identities")
     if not isinstance(identities,dict) or not identities and not nondata or any(
         not isinstance(v,dict) or not v.get("version_id") or not v.get("fingerprint") for v in identities.values()
@@ -226,43 +223,6 @@ def source_limitations(binding, limitations):
            for origin in identity.get('source_origins',[])):
         result.append('包含会话生成文件来源；仅描述该探索输入，未证明其代表原上传源或完整保留原记录')
     return list(dict.fromkeys(result))
-
-
-def resolve_result_claim(*, session_id, receipt_id, claim_id, label, result_path,
-                         unit=None, scope=None, limitations=()):
-    original = load_receipt_result(session_id=session_id, receipt_id=receipt_id)
-    return _result_claim(*original, claim_id=claim_id, label=label, result_path=result_path,
-                         unit=unit, scope=scope, limitations=limitations)
-
-
-def _result_claim(context, receipt, payload, binding, *, claim_id, label, result_path,
-                  unit=None, scope=None, limitations=()):
-    identities = binding["data_identities"]
-    if not isinstance(result_path,(list,tuple)) or not result_path or len(result_path)>16:
-        raise ContractError("result_field_path", "需要具体的有界结果字段路径。")
-    value = payload
-    for key in result_path:
-        if isinstance(value,dict) and isinstance(key,str) and key in value:
-            value = value[key]
-        elif isinstance(value,list) and type(key) is int and 0<=key<len(value):
-            value = value[key]
-        else:
-            raise ContractError("result_field", "指定结果字段不存在或类型不匹配。")
-    # Reject NaN/Infinity and keep a detached, lossless JSON value.
-    encode(value)
-    scope = dict(scope or {})
-    dataset = scope.get("dataset")
-    if dataset is None and len(identities)==1:
-        dataset = next(iter(identities))
-    if dataset not in identities:
-        raise ContractError("result_dataset", "结果字段必须绑定具体来源数据。")
-    return {"id":text(claim_id,limit=128),"label":text(label),"value":deepcopy(value),"unit":unit,
-            "scope":{"dataset":dataset,"population":scope.get("population", "当前工具读取范围"),
-                     "time_scope":scope.get("time_scope", ""),"grain":scope.get("grain", "")},
-            "limitations":source_limitations(binding,list(limitations) or ["仅描述已执行工具输出，未授予因果或外部验证强度"]),
-            "basis_refs":[{"receipt_id":receipt["id"],"session_id":context.session_id,"tool_name":receipt["tool_name"],
-                           "result_sha256":binding["result_sha256"],"data_identities":deepcopy(identities),
-                           "result_path":list(result_path)}]}
 
 
 def read_artifact_bytes(session_id, path, expected_sha256):

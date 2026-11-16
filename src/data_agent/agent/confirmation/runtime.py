@@ -107,14 +107,14 @@ def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id):
             # A restatement cannot reopen or redefine this same request's
             # durable choice, including a previously applied named change.
             return QuestionCandidate(**{f.name:getattr(original,f.name) for f in dataclass_fields(QuestionCandidate)})
-    try:payload=propose_necessary_scope(loop,frame,proposal)
+    try:payload=propose_necessary_scope(loop,frame,proposal,effective=effective)
     except ContractError as error:
         path = list(error.path)
         if path[:1] != ['necessary_scope']:
             path.insert(0, 'necessary_scope')
         raise ContractError(error.code,str(error),path=path,
                             fault_scope='call',recoverability='correct_proposal') from error
-    binding=necessary_scope_binding(loop.context,loop.context.workspace_scope,payload)
+    binding=necessary_scope_binding(loop.context,loop.context.workspace_scope,payload,history=history)
     if binding is None:
         raise ContractError('necessary_scope_binding','必要范围的原业务、来源版本或读取权限不可核。',
             fault_scope='call',recoverability='correct_proposal')
@@ -1383,7 +1383,8 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
                 and scope is not None and scope.phase == 'synthesis'
                 and not names.issubset(scope.allowed_datasets)
                 and _can_record_suspended_scope(record, context, request_id, payload, relevant_frozen))
-            binding=necessary_scope_binding(context,scope,payload,choices=choices,
+            history=load_canonical_history(context.session_id)
+            binding=necessary_scope_binding(context,scope,payload,history=history,choices=choices,
                 metadata_authority=authority,allow_metadata=authority is not None,
                 record_only_resume=record_only_resume)
             if (record.session_id!=context.session_id or record.spec_version!=NECESSARY_SCOPE_SPEC
@@ -1397,8 +1398,8 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
                 # The original before must still be the live named target.
                 # Exclude this record so an idempotent read can validate the
                 # very transition it already applied, rather than a new grant.
-                effective=load_confirmed_scope_requirements(context.analysis_state,
-                    load_canonical_history(context.session_id),exclude_confirmation_id=record.confirmation_id)
+                effective=load_confirmed_scope_requirements(context.analysis_state,history,
+                    exclude_confirmation_id=record.confirmation_id,confirmation_records=loaded)
                 for before in replacements:
                     actual=resolve_necessary_replacement(effective,payload['business_requirement_id'],
                         {'confirmation_id':before['current_confirmation_id'],'scope':before['scope']})
@@ -1459,11 +1460,12 @@ def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id):
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.agent.publication.requirements import (AMENDMENT_SCHEMA,AMENDMENT_SOURCE,
         propose_scope_amendment,scope_amendment_binding,necessary_scope_binding_version,
-        _scope_amendment_target,load_confirmed_scope_requirements)
+        verify_scope_amendment_targets,load_confirmed_scope_requirements)
     from data_agent.agent.publication.contracts import ContractError,digest,encode
     from data_agent.session.history import load_canonical_history
-    payload=propose_scope_amendment(loop,frame,proposal,validate_target=False)
-    binding=scope_amendment_binding(loop.context,loop.context.workspace_scope,payload)
+    history=load_canonical_history(loop.session_id)
+    payload=propose_scope_amendment(loop,frame,proposal,history=history,validate_target=False)
+    binding=scope_amendment_binding(loop.context,loop.context.workspace_scope,payload,history=history)
     if binding is None:
         raise ContractError('scope_amendment_binding','具名变更的当前业务、真实来源或读取权限不可核。',
             fault_scope='call',recoverability='correct_proposal')
@@ -1477,8 +1479,8 @@ def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id):
             and encode(existing.resolution_params.get('necessary_scope_amendment'))==encode(payload)
             and scope_amendment_is_current(existing,context=loop.context,scope=loop.context.workspace_scope)):
         return QuestionCandidate(**{f.name:getattr(existing,f.name) for f in dataclass_fields(QuestionCandidate)})
-    effective=load_confirmed_scope_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id))
-    for row in payload['amendments']:_scope_amendment_target(effective,row['original'],row['before'])
+    effective=load_confirmed_scope_requirements(loop.context.analysis_state,history,confirmation_records=loaded)
+    verify_scope_amendment_targets(effective,payload)
     if any(r.source==AMENDMENT_SOURCE and r.resolution_params.get('necessary_scope_amendment',{}).get('requirement_id')==payload['requirement_id']
            and r.status==ConfirmationStatus.RESOLVED for r in loaded.records.values()):
         raise ContractError('scope_amendment_conflict','本原请求已有真实具名选择，不再重开或改写。')
@@ -1507,7 +1509,7 @@ def scope_amendment_is_current(record,*,context,scope):
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.agent.publication.requirements import (AMENDMENT_SCHEMA,AMENDMENT_SOURCE,
         load_confirmed_scope_requirements,scope_amendment_binding,necessary_scope_binding_version,
-        _scope_amendment_target)
+        verify_scope_amendment_targets)
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.config import get_config
@@ -1536,14 +1538,14 @@ def scope_amendment_is_current(record,*,context,scope):
             # Historical validity is pure original-store replay, not a current
             # main frame or a copied projection. Fresh product/read guards stay
             # independent; a closed record alone grants no execution authority.
-            effective=load_confirmed_scope_requirements(context.analysis_state,history)
+            effective=load_confirmed_scope_requirements(context.analysis_state,history,confirmation_records=loaded)
             entries=[e for r in effective for e in r.get('recorded_scope_amendments',[])
                      if e['confirmation_id']==record.confirmation_id and e['response_id']==record.response_id]
             return bool(entries)
-        binding=scope_amendment_binding(context,scope,payload)
+        binding=scope_amendment_binding(context,scope,payload,history=history)
         if binding is None or necessary_scope_binding_version(binding)!=record.data_version:return False
         if binding['business_changes']!=frozen['business_changes']:return False
-        effective=load_confirmed_scope_requirements(context.analysis_state,history)
-        for row in payload['amendments']:_scope_amendment_target(effective,row['original'],row['before'])
+        effective=load_confirmed_scope_requirements(context.analysis_state,history,confirmation_records=loaded)
+        verify_scope_amendment_targets(effective,payload)
         return True
     except (OSError,ValueError,KeyError,TypeError,PermissionError):return False

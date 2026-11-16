@@ -7,6 +7,14 @@ from data_agent.agent.loop import AgentLoop as _NativeScopeLoop
 _native_scope_guard = _NativeScopeLoop._current_task_scope_guard
 
 
+def reference_slots(request):
+    """Encode original evidence slots for the historical review fixtures."""
+    from data_agent.agent.publication.audit import review_evidence_refs
+
+    identities = dict.fromkeys(ref for part in request['parts'] for ref in review_evidence_refs(request, part))
+    return {f'e{index}': ref for index, ref in enumerate(identities)}
+
+
 def is_publication_review(system):
     """Recognize the declared review purpose, not incidental prose in main."""
     from data_agent.agent.publication.live_review import INSTRUCTIONS
@@ -908,9 +916,17 @@ def publish(loop, raw):
 
 def commit(loop, assistant_msg, final_text):
     """Exercise the same commit fences on an explicitly constructed fixture."""
-    from data_agent.agent.publication.runtime import _commit
+    from unittest.mock import patch
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import current_request_root
 
-    return _commit(loop, assistant_msg, final_text, refresh=snapshot_for_turn)
+    if current_request_root(loop.context.analysis_state, loop.messages):
+        return runtime._commit(loop, assistant_msg, final_text)
+    def refresh_fixture(owner, **kwargs):
+        kwargs.pop('issued_receipts', None)
+        return snapshot_for_turn(owner, **kwargs)
+    with patch.object(runtime, 'snapshot_for_turn', refresh_fixture):
+        return runtime._commit(loop, assistant_msg, final_text)
 
 
 def model_publication_context(snapshot, state, *, budget=None, measure=None, soft_budget=None):
@@ -1165,7 +1181,7 @@ def snapshot_for_turn(loop, *, _save=True, **kwargs):
             return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
 
 
-def _project_pre_root(project, requirements, claims, artifacts, *, effects=(), rows=None, qualified=None, **kwargs):
+def _project_pre_root(project, requirements, claims, artifacts, *, effects=(), rows=None, **kwargs):
     """Exercise saved fixture selections using only prequalified test rows."""
     from data_agent.agent.artifact_refs import trust_delivery_gap
     from data_agent.agent.context import get_current_context
@@ -1185,7 +1201,7 @@ def _project_pre_root(project, requirements, claims, artifacts, *, effects=(), r
                         and matches(need, row, req.get('source_data_identities', {}), explicit=True)}
             gap = trust_delivery_gap(context.analysis_state, need) if context else None
             qualified[need['id']] = (eligible, gap, set())
-    return project(requirements, claims, artifacts, effects=effects, rows=rows, qualified=qualified, **kwargs)
+    return project(requirements, claims, artifacts, effects=effects, rows=rows, **kwargs)
 
 
 def _legacy_hypothesis_pending(loop, requirements, gaps, history):

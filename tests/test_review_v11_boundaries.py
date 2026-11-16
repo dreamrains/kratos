@@ -39,7 +39,7 @@ def scoped(q):
 @pytest.mark.parametrize('cycle', ['self', 'two_parents'])
 def test_cyclic_original_parent_is_a_contract_refusal(cycle):
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.review_contract import part_numeric_atoms
+    from data_agent.agent.publication.review_contract import quantity_atoms
     q = request('原记录数7。')
     first = q['parts'][0]
     second = deepcopy(first)
@@ -54,7 +54,7 @@ def test_cyclic_original_parent_is_a_contract_refusal(cycle):
         second['text_origin'] = origin(first)
         q['parts'].append(second)
     with pytest.raises(ContractError, match='父来源循环') as error:
-        part_numeric_atoms(q, first)
+        quantity_atoms(q, first)
     assert error.value.code == 'audit_literal_units'
 
 

@@ -162,7 +162,8 @@ def test_full_hypothesis_result_requires_current_complete_measurement_and_cannot
 
 @pytest.mark.parametrize('fault',['foreign_hypothesis_id','foreign_business_ref'])
 def test_hypothesis_review_identity_and_foreign_business_evidence_are_host_bound(fault):
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, reference_slots
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA
+    from tests.support.publication_runtime import reference_slots
     from tests.support.audit_return import review_parts
     from tests.support.audit_return import document,bind
     request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[{'id':'current-measurement','value':1},{'id':'foreign-measurement','value':1}],
@@ -388,7 +389,7 @@ def test_available_internal_detail_is_not_automatically_published_or_required(pr
 
 
 def test_review_slots_are_frozen_sets_and_duplicate_json_is_never_repaired():
-    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame, reference_slots
+    from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
     from tests.support.audit_return import review_parts, admit_review
     from data_agent.agent.publication.contracts import ContractError,encode
     from tests.support.audit_return import bind,document
@@ -427,9 +428,10 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(t
     from tests.support.audit_return import bind,document
     source=dict(requirement('source',claims=['total']),
         source_request='报告当前总额并验证未来增长。')
-    baseline={'answer_id':'original-answer','session_id':'s1','turn_id':'original-turn',
-        'body':'当前总额120，未来未观测。','content_sha256':digest('当前总额120，未来未观测。'),
-        'source_requirement_ids':['source'],'requirements':[deepcopy(source)],'data_identities':{},
+    baseline={'answer_id':'original-answer','obligation_origins':[],
+        'answer_ref':{'answer_id':'original-answer','path':'analyses/original.json',
+            'sha256':digest('original object'),'snapshot_digest':digest('original snapshot'),
+            'content_sha256':digest('当前总额120，未来未观测。')},
         'requirement_outcomes':[dict(requirement_id='source',source_turn='user-1',status='partial',reason='未来窗口未观测。')]}
     style=dict(requirement('style'),source_turn='user-2',source_request='请向负责人改写原答，保留数值与未完成项。',
         context_claim_ids=['total'],answer_baseline=baseline,

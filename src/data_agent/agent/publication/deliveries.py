@@ -27,12 +27,23 @@ def business_scope_schema(*, required=False, measurement=False, operation=None, 
     from .native import OPERATION_TOOLS
     names={"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":_bounded_text()}
     parameters={k:_bounded_text(512) for k in ("period_a","period_b","start_date","end_date","chart_type")}
-    parameters['python_output']=_bounded_text()
+    parameters.update({key: _bounded_text() for key in (
+        'python_output', 'comparison_date_col', 'forecast_date_col', 'curve_weight_col', 'curve_mature_through_col',
+        'ab_unit', 'model_algorithm', 'simulation_dimension', 'simulation_dimension_value', 'cohort_user_col',
+        'cohort_time_col', 'synthesis_date_col', 'time_series_date_col', 'time_series_value_col',
+        'decomposition_dimension', 'decomposition_date_col', 'topn_sort_by')})
+    parameters.update({key: {'type': 'boolean'} for key in ('profile_compact', 'curve_compare_weights', 'topn_ascending')})
+    parameters.update({key: {'type': 'string', 'maxLength': 128} for key in ('cohort_event_col', 'factor_unit_col', 'factor_time_col')})
+    for minimum, keys in ((0, ('comparison_dimensions', 'factor_features')), (1, ('topn_columns', 'segmentation_features'))):
+        parameters.update({key: dict(type='array', uniqueItems=True, items=_bounded_text(),
+            **({'minItems': minimum} if minimum else {})) for key in keys})
     parameters['transform_operation']={'enum':['filter','select','rename','sort','group_aggregate','resample','pivot','merge']}
     parameters['transform_parameters']={'type':'object','maxProperties':32}
     parameters['transform_output']={'enum':['measurement_records','source_observation','resample_audit','confirmed_measurement','aggregate_measurement','derived_rows','columns']}
-    parameters.update({k:{"type":"integer","minimum":1} for k in ("horizon","forecast_periods","window_days")})
-    parameters.update({k:{"type":"number"} for k in ("x_start","x_end")})
+    parameters.update({key: {'type': 'integer', 'minimum': 1} for key in
+                       ('horizon', 'forecast_periods', 'window_days', 'topn_n', 'segmentation_n_clusters')})
+    parameters.update({key: {'type': 'number'} for key in
+                       ('x_start', 'x_end', 'simulation_change_pct', 'simulation_target', 'goal_pct')})
     parameters["forecast_periods"]["maximum"]=365
     parameters["comparison_formulas"]={"type":"object","maxProperties":32,"additionalProperties":{"type":"object","required":["operator","numerator","denominator"],"additionalProperties":False,"properties":{"operator":{"enum":["ratio_of_sums"]},"numerator":_bounded_text(),"denominator":_bounded_text()}}}
     parameters["catalog_output"]={"enum":["datasets","transform_history","skills","mcp_servers","mcp_health"]}
@@ -41,76 +52,49 @@ def business_scope_schema(*, required=False, measurement=False, operation=None, 
         "file_path":_bounded_text(2048),"file_pattern":_bounded_text(2048),"file_offset":{"type":"integer","minimum":0},
         "file_limit":{"type":["integer","null"],"minimum":1},"file_max_chars":{"type":"integer","minimum":1,"maximum":2000},
         "file_sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}})
-    parameters["profile_compact"]={"type":"boolean"}
     parameters["readiness_intent"]={"type":"string","maxLength":512}
     parameters["interpret_output"]={"enum":["columns_classified","column_role_basis","grain_basis","theme_basis","date_observation","time_range","analysis_signals","data_shape","suggested_analyses","cross_dataset_hints"]}
     parameters["type_advice_output"]={"enum":["suggestions","observation"]}
     parameters["quality_output"]={"enum":["issues","column_diagnostics","observation","rows","total_issues"]}
     parameters["diagnostic_output"]={"enum":["shape","columns","quality","grain","grain_hint","readiness","warnings","summary","column_diagnostics","suggested_next","suggested_analyses","overall","findings","recommendations","rows","cols"]}
-    parameters["comparison_date_col"]=_bounded_text()
-    parameters["comparison_dimensions"]={"type":"array","uniqueItems":True,"items":_bounded_text()}
     parameters["comparison_output"]={"enum":["measurement","comparison","observation"]}
-    parameters["forecast_date_col"]=_bounded_text()
     parameters["forecast_method"]={"enum":["auto","backtest"]}
     parameters["forecast_output"]={"enum":["forecast","backtest","interval","observation","date_range"]}
     parameters["curve_value_scale"]={"enum":["unknown","fraction","percentage_points"]}
-    parameters["curve_compare_weights"]={"type":"boolean"}
     parameters["curve_output"]={"enum":["sensitivity","max_absolute_difference"]}
     parameters["zero_values"]={"type":"string","enum":["exclude","keep"]}
-    parameters.update({key:_bounded_text() for key in ("curve_weight_col","curve_mature_through_col")})
     parameters["correlation_method"]={"type":"string","enum":["pearson","spearman","kendall"]}
     parameters["causal_method"]={"type":"string","enum":["did"]}
     parameters["causal_output"]={"type":"string","enum":["effect","confidence_interval","p_value","standard_error","cell_means","cell_counts","observations"]}
     parameters["ab_method"]={"type":"string","enum":["auto","ttest","mannwhitneyu","chi2"]}
     parameters["ab_design"]={"type":"string","enum":["paired","independent"]}
-    parameters["ab_unit"]=_bounded_text()
     parameters["unit_aggregation"]={"type":"string","enum":["sum","mean"]}
     parameters["ab_output"]={"type":"string","enum":["groups","difference","test","p_value","statistic","confidence_interval","paired_sample_size","contingency"]}
     parameters["classification_method"]={"type":"string","enum":["auto","logistic","rf"]}
     parameters["regression_method"]={"type":"string","enum":["auto","linear","rf","gbrt"]}
     parameters["cv_folds"]=deepcopy(CV_FOLDS_SCHEMA)
-    parameters["model_algorithm"]=_bounded_text()
     parameters["model_output"]={"type":"string","enum":["metrics","feature_importance","class_metrics","confusion_matrix","coefficients_by_class","coefficients","cv","train_size","test_size"]}
     parameters["model_kind"]={"type":"string","enum":["regression","classification"]}
     parameters["shap_aggregation"]={"type":"string","enum":["equal_weight_mean_across_classes","mean_abs_across_observations","single_model_output"]}
     parameters["shap_output"]={"type":"string","enum":["overall","per_class","observations"]}
     parameters["simulation_mode"]={"type":"string","enum":["sensitivity","sensitivity_reverse","predict","optimize"]}
-    parameters["simulation_dimension"]=_bounded_text()
-    parameters["simulation_dimension_value"]=_bounded_text()
-    parameters["simulation_change_pct"]={"type":"number"}
-    parameters["simulation_target"]={"type":"number"}
     parameters["simulation_output"]={"enum":["baseline","baseline_total","projected","impact","breakdown","target","gap","required_total_pct","feature_importance"]}
     parameters["simulation_feature_changes"]={"type":"object","minProperties":1,"additionalProperties":{"type":"number"}}
-    parameters["goal_pct"]={"type":"number"}
     parameters["allocation_constraints"]={"type":"object"}
     parameters["funnel_mode"]={"enum":["steps","aggregate","rates"]}
     parameters["funnel_output"]={"enum":["steps","overall_conversion","dimension_funnels","biggest_drop"]}
     parameters["funnel_window_hours"]={"type":"integer","minimum":0}
     for key in ['funnel_steps', 'funnel_dimension', 'funnel_user_col', 'funnel_event_col', 'funnel_time_col', 'funnel_step_col', 'funnel_count_col', 'funnel_rate_cols']:parameters[key]={"type":"string","maxLength":1024}
-    for key in ["cohort_user_col","cohort_time_col"]:parameters[key]=_bounded_text()
-    parameters["cohort_event_col"]={"type":"string","maxLength":128}
     parameters["cohort_output"]={"enum":["cohorts","observation"]}
-    parameters["synthesis_date_col"]=_bounded_text()
     parameters["synthesis_metrics"]={"type":"object","minProperties":2,"additionalProperties":_bounded_text()}
     parameters["synthesis_output"]={"enum":["aligned_data","aligned_rows","coverage","observation","missing_aligned_dates"]}
-    for key in ["time_series_date_col","time_series_value_col"]:parameters[key]=_bounded_text()
     parameters["time_series_output"]={"enum":["statistics","trend","window_comparisons","change_points","autocorrelation","seasonality","observation","data_points","date_range"]}
-    parameters["factor_features"]={"type":"array","uniqueItems":True,"items":_bounded_text()}
-    for key in ["factor_unit_col","factor_time_col"]:parameters[key]={"type":"string","maxLength":128}
     parameters["factor_output"]={"enum":["estimates","bivariate_associations","observation","excluded_features","unstable_features","vif","unit_observation","time_observation","effective_n"]}
-    parameters["decomposition_dimension"]=_bounded_text()
     parameters["decomposition_aggregation"]={"enum":["sum","mean"]}
-    parameters["decomposition_date_col"]=_bounded_text()
     parameters["decomposition_output"]={"enum":["decomposition","total_change","total_change_pct","period_a","period_b","comparability","daily_normalized","observation"]}
-    parameters["topn_sort_by"]=_bounded_text()
-    parameters["topn_ascending"]={"type":"boolean"}
     parameters["preview_n"]={"type":"integer","minimum":1,"maximum":50}
     parameters["preview_output"]={"enum":["data","observation"]}
-    parameters["topn_n"]={"type":"integer","minimum":1}
-    parameters["topn_columns"]={"type":"array","minItems":1,"uniqueItems":True,"items":_bounded_text()}
     parameters["topn_output"]={"enum":["records","observation","n"]}
-    parameters["segmentation_features"]={"type":"array","minItems":1,"uniqueItems":True,"items":_bounded_text()}
-    parameters["segmentation_n_clusters"]={"type":"integer","minimum":1}
     parameters["segmentation_output"]={"enum":["clusters","observation","requested_n_clusters","n_clusters","total_samples"]}
     parameters["source_unit_columns"]={"type":"object","minProperties":1,"maxProperties":32,
         "description":"Explicit original metric-to-unit-column declaration, e.g. amount:currency. Host checks current source cells; no inferred currency or conversion.",
@@ -488,7 +472,7 @@ def record_chart_delivery_failure(context, binding, arguments, structured_data, 
 
 
 def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=(),
-                       state=None, _trust_read_proof=None, rows=None, kinds=None, qualified=None):
+                       state=None, _trust_read_proof=None, rows=None, amendment_ownership=None):
     if rows is None:
         rows = catalogue(claims, artifacts, effects, state=state)
     result = {}
@@ -497,9 +481,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
     ctx=get_current_context()
     owner=state if state is not None else getattr(ctx,'analysis_state',None)
     receipts={r['id']:r for r in getattr(owner,'tool_receipts',[])}
-    amendment_owner=(owner if ctx is not None and owner is ctx.analysis_state
-        and getattr(owner,'session_id',None)==ctx.session_id else None)
-    amendment_ownership=None
+    amendment_ownership = amendment_ownership or {}
     business_receipts = {}
     paths = {c['id']: c['basis_refs'][0]['result_path'] for c in claims}
     explicit_ids = {c['id'] for c in claims if c.get('target', {}).get('business_product', {}).get('kind')}
@@ -517,43 +499,23 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
         if req.get('confirmed_necessary_scope') and req.get('business_requirement_id'):
             scope_owned = current_receipts(req['business_requirement_id'])
         for delivery in req.get("necessary_deliveries",[]):
-            if delivery["kind"] in OPEN_KINDS or kinds is not None and delivery['kind'] not in kinds:
+            if delivery['kind'] in OPEN_KINDS:
                 continue
             delivery_scope_owned=scope_owned
             need = delivery['id']
-            cached = qualified.get(need) if qualified is not None else None
-            if (cached is None and not req.get('confirmed_necessary_scope') and req.get('request_root')
-                    and req.get('business_requirement_id') and delivery['kind']=='measurement'
-                    # The canonical ID shape only selects a possible v1 read.
-                    # Eligibility still requires the fresh exact owner proof.
-                    and delivery['id'].startswith('need_') and len(delivery['id'])==29
-                    and all(ch in '0123456789abcdef' for ch in delivery['id'][5:])
-                    and amendment_owner is not None
-                    and any(row['kind']=='measurement' and delivery['id'] not in row['declared_delivery_ids']
-                        and not row.get('requires_execution_binding') for row in rows)):
-                if amendment_ownership is None:
-                    from data_agent.session.history import load_canonical_history
-                    from .requirements import selected_amendment_delivery_ownership
-                    amendment_ownership=selected_amendment_delivery_ownership(amendment_owner,
-                        load_canonical_history(amendment_owner.session_id))
-                proof=amendment_ownership.get((req['id'],delivery['id']))
+            if req.get('request_root') and not req.get('confirmed_necessary_scope'):
+                proof=amendment_ownership.get((req['id'],need))
                 if (proof is not None and proof['delivery']==delivery
                         and proof['business_requirement_id']==req['business_requirement_id']
                         and all(req.get(k)==v for k,v in proof['request_source'].items())
                         and proof['source_data_identities']=={n:expected.get(n)
                             for n in delivery['scope']['datasets']}):
                     delivery_scope_owned = current_receipts(proof['business_requirement_id'])
-            if cached is None:
-                candidates=[r for r in rows if matches(delivery,r,expected,
-                    explicit=bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
-                    and (not r.get("source_message_ref") or r["source_message_ref"]==req["source_message_ref"])]
-                from data_agent.agent.artifact_refs import trust_delivery_gap
-                trust_gap = trust_delivery_gap(getattr(ctx, "analysis_state", None), delivery, **trust_options) if ctx else None
-                if qualified is not None:
-                    qualified[need] = ({row['id'] for row in candidates}, trust_gap, delivery_scope_owned)
-            else:
-                eligible, trust_gap, delivery_scope_owned = cached
-                candidates = [row for row in rows if row['id'] in eligible]
+            candidates = [r for r in rows if matches(delivery, r, expected,
+                explicit=bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
+                and (not r.get('source_message_ref') or r['source_message_ref'] == req['source_message_ref'])]
+            from data_agent.agent.artifact_refs import trust_delivery_gap
+            trust_gap = trust_delivery_gap(ctx.analysis_state, delivery, **trust_options) if ctx else None
             # Whole products cover their internal cells; retain a specific
             # child only when its business type/scope excludes the parent.
             candidates=[r for r in candidates if not any(other["id"]!=r["id"] and other["receipt_ids"]==r["receipt_ids"]

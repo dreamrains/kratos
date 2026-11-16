@@ -445,8 +445,6 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
         return curve_table
     target=claim.get("target",{})
     source_unit=target.get("source_unit_proof",{})
-    literal_unit=source_unit.get("render_as_source_label",False)
-    display=target.get("curve_display",{})
     scale=_curve_display_scale(claim)
     path=claim["basis_refs"][0]["result_path"]
     if target.get("tool")=="curve_fitting" and path==["sensitivity"]:
@@ -474,11 +472,10 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
         return "\n\n".join([_cell(claim["label"]),_structured_tables(claim["value"]),
             "；".join(_cell(v) for v in [claim["scope"]["population"],claim["scope"]["time_scope"]]+claim["limitations"])])
     if claim["scope"]["dataset"] is not None and isinstance(claim["value"], (dict, list)):
-        proof = target.get("source_unit_proof", {})
-        unit = ("核定源单位：" + _cell(proof["units"][0]) if proof else "单位未知" if claim["unit"] is None else _cell(claim["unit"]))
+        unit = ("核定源单位：" + _cell(source_unit["units"][0]) if source_unit else "单位未知" if claim["unit"] is None else _cell(claim["unit"]))
         if not include_context:
             return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"])]
-                + ([unit] if proof or claim['unit'] is not None else []))
+                + ([unit] if source_unit or claim['unit'] is not None else []))
         return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"]),
                                 _scope_caption(claim, context), unit,
                                 "；".join(_cell(v) for v in dict.fromkeys(claim["limitations"]))])
@@ -566,6 +563,15 @@ def effect_text(effect):
     if effect.get("details"):result+="；实际处理 "+encode(effect["details"])
     if gap:result+="；"+gap["reason"]
     return result
+
+
+def _same_result_cell(value, path, expected):
+    try:
+        for key in path:
+            value = value[key]
+    except (KeyError, IndexError, TypeError):
+        return False
+    return encode(value) == encode(expected)
 
 
 class Renderer:
@@ -692,12 +698,7 @@ class Renderer:
             path, prefix = claim['basis_refs'][0]['result_path'], table['basis_refs'][0]['result_path']
             if len(path) <= len(prefix) or path[:len(prefix)] != prefix:
                 continue
-            try:
-                value = table['value']
-                for part in path[len(prefix):]: value = value[part]
-            except (KeyError, IndexError, TypeError):
-                continue
-            if encode(value) == encode(claim['value']):
+            if _same_result_cell(table['value'], path[len(prefix):], claim['value']):
                 return True
         return False
 
@@ -721,12 +722,7 @@ class Renderer:
                     or product.get('parameters', {}).get('comparison_output') != 'comparison'
                     or path[1] not in product.get('metrics', [])):
                 continue
-            try:
-                value = table['value']
-                for key in path[1:]: value = value[key]
-            except (KeyError, TypeError):
-                continue
-            if encode(value) == encode(claim['value']):
+            if _same_result_cell(table['value'], path[1:], claim['value']):
                 return True
         return False
 
@@ -770,11 +766,7 @@ class Renderer:
             pieces += [_scope_caption(first, context, include_time=first['id'] not in self._comparison_scopes), '' if self._unknown_unit_shared else '未声明的单位保持未知。',
                        '；'.join(_cell(note) for note in limits)]
             value = '\n\n'.join(piece for piece in pieces if piece)
-            start = self._length + (2 if self._pieces else 0)
-            end = start + len(value)
-            self._pieces.append(value)
-            self._length = end
-            self._receipt_spans[key] = (start,end,value)
+            self._receipt_spans[key] = (*self._append_block(value), value)
         start,end,value = self._receipt_spans[key]
         self.trace.append(dict(part_id=part_id,kind='claim',ref=ref,requirement_ids=list(requirement_ids),
             disposition='accepted',reason='',start=start,end=end,rendered_text=value))
@@ -897,23 +889,8 @@ class Renderer:
             self.add(claim_text(claim, context=context), part_id=pid, kind="claim", ref=ref, requirement_ids=rids)
             return
         first, context = pending[0][:2]
-        if first.get("target",{}).get("tool")=="curve_fitting" and any(isinstance(c["value"],list) for c,*_ in pending):
-            products=[c for c,*_ in pending if c["basis_refs"][0]["result_path"] in (["points"],["fits"],["scenarios"])]
-            prefixes=[c["basis_refs"][0]["result_path"] for c in products]
-            pieces=[_curve_product_table(c,context,include_context=False) for c in products]
-            from copy import deepcopy
-            for claim,*_ in pending:
-                path=claim["basis_refs"][0]["result_path"]
-                if any(path[:len(prefix)]==prefix for prefix in prefixes):continue
-                local=deepcopy(claim);local["limitations"]=[]
-                pieces.append(claim_text(local,context=context))
-            pieces += [_scope_caption(first,context),"单位未知" if first["unit"] is None else _cell(first["unit"]),
-                       "；".join(_cell(v) for v in dict.fromkeys(first["limitations"]))]
-            self._append_claim_group("\n\n".join(p for p in pieces if p),pending)
-            return
         rows = []
         for claim, _, _, _, _ in pending:
-            display = claim.get("target", {}).get("curve_display", {})
             scale = _curve_display_scale(claim)
             path = claim["basis_refs"][0]["result_path"]
             shown = (_declared_curve_number(claim["value"], scale) if claim["value"] is not None and
@@ -939,15 +916,16 @@ class Renderer:
             self.add(value, part_id=part_id, kind=kind, ref=ref, requirement_ids=requirement_ids)
 
     def _append_claim_group(self,value,pending):
-        start = self._length + (2 if self._pieces else 0)
-        end = start + len(value)
-        self._pieces.append(value)
-        self._length = end
-        # Every original claim keeps its own ID/owners and points to the exact
-        # shared visible block, including its necessary local limitations.
+        start, end = self._append_block(value)
         for _, _, pid, ref, rids in pending:
             self.trace.append(dict(part_id=pid, kind="claim", ref=ref, requirement_ids=rids,
                                    disposition="accepted", reason="", start=start, end=end, rendered_text=value))
+
+    def _append_block(self, value):
+        start = self._length + (2 if self._pieces else 0)
+        self._pieces.append(value)
+        self._length = start + len(value)
+        return start, self._length
 
     @property
     def body(self):

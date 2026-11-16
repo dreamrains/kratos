@@ -249,11 +249,13 @@ class PublicationService:
                         displayed[kind].add(ref)
 
         def add_text(target, node, *, value, reason='', disposition='accepted', reviewed=False):
+            origin = _assembly_origin(node)
             target.add(value, part_id=node['part_id'], kind='text', ref=node.get('ref'),
                        requirement_ids=node['requirement_ids'], disposition=disposition, reason=reason,
                        purpose=node['purpose'], claim_refs=node['claim_refs'], semantic_reviewed=reviewed,
                        source_turns=[active[rid]['source_turn'] for rid in node['requirement_ids']],
-                       text_origin=_assembly_origin(node))
+                       text_origin=origin)
+            return origin
         # Input isolation is not an exemption or a knowledge/data verdict.
         # New unresolved originals use the same once review as ordinary answers.
         # Coverage belongs to the original request, independently of the
@@ -348,11 +350,10 @@ class PublicationService:
         for part in request_parts:
             anchors = []
             for baseline in style_baselines:
-                originals = {r['id']:r for r in baseline['requirements']}
                 for origin in baseline.get('obligation_origins', []):
                     rid = origin['requirement_id']
                     if (rid in part['requirement_ids'] and origin['source_turn'] == part.get('source_turn')
-                            and originals[rid].get('source_request') == part['text']):
+                            and origin['source_request'] == part['text']):
                         anchor = {k:deepcopy(origin[k]) for k in ('source','kind')}
                         if origin.get('products'):
                             anchor['products'] = origin['products']
@@ -549,6 +550,7 @@ class PublicationService:
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
             if 'obligation_checks' in decision:
                 renderer.trace[-1]['obligation_checks']=deepcopy(decision['obligation_checks'])
+        inline_delivered = {}
         for node in nodes:
             pid,kind,rids = node["part_id"],node["kind"],node["requirement_ids"]
             rids = selected_nodes.get(pid, rids)
@@ -586,11 +588,11 @@ class PublicationService:
                 renderer.add(value, part_id=pid, kind=kind, ref=node.get('ref'), requirement_ids=rids,
                              disposition=disposition, reason=reason)
             if kind=='text':
-                add_text(renderer, node, value=value, reason=reason, disposition=disposition,
-                         reviewed=disposition == 'accepted' and decisions.get(pid, {}).get('disposition') == 'accept')
-                origin = _assembly_origin(node)
-                renderer.trace[-1]['host_bindings']=deepcopy(node.get('host_bindings', []))
+                reviewed = decisions.get(pid, {})
+                origin = add_text(renderer, node, value=value, reason=reason, disposition=disposition,
+                                  reviewed=disposition == 'accepted' and reviewed.get('disposition') == 'accept')
                 parent_trace=renderer.trace[-1]
+                parent_trace['host_bindings'] = deepcopy(node.get('host_bindings', []))
                 inline_refs = {}
                 if 'prior_answer_id' in node:
                     parent_trace.update(prior_answer_id=node['prior_answer_id'], prior_part_id=node['prior_part_id'])
@@ -602,6 +604,7 @@ class PublicationService:
                         if not owners:
                             continue
                         inline_refs[cid] = None
+                        inline_delivered.setdefault(cid, set()).update(owners)
                         renderer.trace.append({'part_id':pid+':inline:'+str(span['start']),
                             'kind':'claim','ref':cid,'requirement_ids':owners,'disposition':'accepted','reason':'',
                             'start':parent_trace['start']+span['start'],'end':parent_trace['start']+span['end'],
@@ -610,7 +613,6 @@ class PublicationService:
                 published['claim'].update(inline_refs)
                 if origin is not None:
                     parent_trace['text_origin'] = {key: value for key, value in origin.items() if key != 'text'}
-                reviewed = decisions.get(pid, {})
                 if disposition == 'accepted' and 'correction' in reviewed:
                     correction = reviewed['correction']
                     parent_trace['review_correction'] = {k: deepcopy(correction[k]) for k in ('source', 'original_sha256')}
@@ -631,10 +633,6 @@ class PublicationService:
                 limitations=list(decision.get('limitations', [])))
         # Host facts remain deliverable even when the model omits or corrupts
         # its draft. A withdrawn-only binding is not revived by this recovery.
-        inline_delivered = {}
-        for trace in renderer.trace:
-            if trace.get('inline') and trace['disposition'] == 'accepted':
-                inline_delivered.setdefault(trace['ref'], set()).update(trace['requirement_ids'])
         add_remaining(renderer, published, inline_delivered)
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.

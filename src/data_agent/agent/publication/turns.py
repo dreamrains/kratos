@@ -5,7 +5,7 @@ another planner, state machine or completion store.
 """
 from copy import deepcopy
 from dataclasses import dataclass
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from data_agent.session.history import load_canonical_history
 
@@ -44,7 +44,7 @@ def current_baseline_metadata_selection(context=None):
             or id(ctx.analysis_state) != binding['state_identity']):
         return None
     loop, frame = binding['loop'], binding['frame']
-    frame.validate(loop)
+    _validate_terminal_origin(loop, frame)
     if load_canonical_history(ctx.session_id).sha256 != binding['history_digest']:
         raise ContractError('stale_answer_baseline', '选择期间原规范请求已变化。')
     return deepcopy(binding['proof'])
@@ -86,7 +86,7 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref):
     """Associate only this selected historical source; never grant raw access."""
     import asyncio
     import threading
-    frame.validate(loop)
+    _validate_terminal_origin(loop, frame)
     import json
     pinned = json.loads(frame.products_json).get('baseline_views', {}).get(baseline['answer_id'])
     if not pinned or pinned['answer_ref'] != answer_ref:
@@ -256,10 +256,7 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
     raise exc
 
 
-def _assemble_part_repair(loop, frame, raw):
-    repair = loop._terminal_repair
-    if any(getattr(frame, key) != value for key, value in repair['frame'].items()):
-        raise ContractError('stale_terminal_repair', '修复期间原来源、范围、产品或合同身份发生变化。')
+def _assemble_part_repair(repair, raw):
     if raw['repair_of'] != repair['token']:
         raise ContractError('terminal_repair_identity', '修复不属于原提交。')
     replacements = raw['replacements']
@@ -521,7 +518,12 @@ class RequestFrame:
             raise ContractError('request_source_ref', '原文引用没有精确的当前消息归属。')
         return span
 
-    def original_span(self, loop, reference):
+    def source_origin(self, source_ref):
+        span = self.source_span(source_ref)
+        return {'source_message_ref': self.request_id, 'source_start': span['start'],
+                'source_end': span['end'], 'original_text': span['text']}
+
+    def original_span(self, loop, reference, *, history=None):
         """Resolve only a source actually offered by this current response."""
         import json
         self.validate_admission(loop)
@@ -532,7 +534,7 @@ class RequestFrame:
         if not any(reference == f'original_{i}' and row == candidate for i, candidate in enumerate(original)):
             raise ContractError('scope_amendment_origin','具名变更须选择本次实际提供的同业务旧原请求。',
                 path=['original_ref'],fault_scope='call',recoverability='correct_proposal')
-        _verify_request_spans(loop.session_id, load_canonical_history(loop.session_id), [row])
+        _verify_request_spans(loop.session_id, history or load_canonical_history(loop.session_id), [row])
         return deepcopy(row)
 
     def visible_refs(self):
@@ -590,7 +592,7 @@ class RequestFrame:
             baseline = exact[0]
             if with_products:
                 with selected_baseline_metadata(loop, self, baseline, ref):
-                    _, products = _baseline_product_views(loop, ref, read=selected)
+                    products = _baseline_product_views(loop, ref, answer=original)
                 baseline = (baseline, products)
         except (ValueError, OSError, KeyError, TypeError) as cause:
             exc = (cause if isinstance(cause, ContractError) and cause.code == 'stale_answer_baseline'
@@ -626,7 +628,6 @@ class RequestFrame:
         Equal current and offered contracts make that its one schema authority.
         """
         import json
-        self._validate_owner(loop)
         self.validate_admission(loop)
         if _inspect.__code__ is not _inspect_code:
             raise ContractError('execution_authorization_owner', '真实许可检查所有者已变化。')
@@ -671,13 +672,10 @@ class RequestFrame:
     def validate_admission(self, loop):
         """Recognize only this response's committed domain writes, never rebind it."""
         self._validate_owner(loop)
-        state = loop.context.analysis_state
         expected = getattr(loop, '_native_admission_state', None)
-        actual = (state.requirement_revision, encode(state.analysis_plan or {}),
-                  encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']))
         origin = (self.requirement_revision, self.plan_state_json, self.goals_json)
         committed = expected[1] if expected and expected[0] is self else origin + (self.sources_json,)
-        if actual != committed[:3]:
+        if _admission_state(loop.context.analysis_state) != committed[:3]:
             raise ContractError('stale_admission', '需求或计划发生本响应以外的变化。')
         if encode(loop.context.workspace._publication_source_identities()) != committed[3]:
             raise ContractError('stale_request_source', '当前来源版本与原响应快照不一致。')
@@ -685,6 +683,10 @@ class RequestFrame:
     def admitted_sources(self, loop):
         expected = getattr(loop, '_native_admission_state', None)
         return expected[1][3] if expected and expected[0] is self else self.sources_json
+
+    def accept_admission(self, loop, *dispatch, sources=None):
+        sources = self.admitted_sources(loop) if sources is None else sources
+        loop._native_admission_state = (self, (*_admission_state(loop.context.analysis_state), sources), *dispatch)
 
     def accept_source_effect(self, loop, receipt_id):
         """Advance the existing admission checkpoint only by a verified effect.
@@ -712,6 +714,11 @@ class RequestFrame:
             raise ContractError('stale_request_source', '来源变化超出本响应已核执行效果。')
         admission = loop._native_admission_state
         loop._native_admission_state = (self, admission[1][:3] + (encode(expected),), *admission[2:])
+
+
+def _admission_state(state):
+    return (state.requirement_revision, encode(state.analysis_plan or {}),
+            encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']))
 
 
 def ensure_request_root(loop):
@@ -842,8 +849,7 @@ def bind_start_obligations(loop, frame, arguments):
         state.requirement_revision, state.updated_at = revision, updated
         loop.context.requirement_revision = revision
         raise
-    loop._native_admission_state = (frame, (state.requirement_revision, encode(state.analysis_plan or {}),
-        encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']), admitted_sources))
+    frame.accept_admission(loop, sources=admitted_sources)
     loop._prompt_cache_dirty = True
 
 
@@ -964,9 +970,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                    'execution_deliveries': outputs, 'method': tool.name, 'method_parameters': deepcopy(arguments)}
         if domain_only: binding['input_data_identities'] = {}
         if exploration: binding['exploration_only'] = True
-        loop._native_admission_state = (frame, (state.requirement_revision, encode(state.analysis_plan or {}),
-            encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']),
-            frame.admitted_sources(loop)), {**binding, '_business_continuation': continuation})
+        frame.accept_admission(loop, {**binding, '_business_continuation': continuation})
         loop._prompt_cache_dirty = True
         return binding
     step_id = 'step_' + digest(encode([loop.session_id, frame.request_id, call.id])).removeprefix('sha256:')[:20]
@@ -1061,9 +1065,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         state.save(touch=False)
         raise
     loop._prompt_cache_dirty = True
-    loop._native_admission_state = (frame, (state.requirement_revision, encode(state.analysis_plan or {}),
-        encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']),
-        frame.admitted_sources(loop)))
+    frame.accept_admission(loop)
     locator = committed.get("_plan_artifact_locator")
     if type(locator) is dict:
         loop._native_admission_state += ({"_formal_plan_artifact": {
@@ -1166,25 +1168,43 @@ def _prepare_terminal_transition(loop, response):
         loop._terminal_rewrite_staged = False
 
 
-def _authorize_terminal_rewrite(loop, response):
+def _terminal_submission(loop, response):
     import json
+
+    calls = getattr(response, 'tool_calls', [])
+    if not calls:
+        raise ContractError('typed_terminal_required', '终稿须通过本次提供的 submit_answer 结构化通道提交，不能从散文提取JSON。')
+    if len(calls) != 1 or calls[0].name not in {TERMINAL_CHANNEL, 'rewrite_answer'}:
+        raise ContractError('typed_terminal_envelope', '终稿提交须独立，不能混入执行工具。')
+    call, = calls
+    offered = next((d for d in json.loads(response.request_frame.tools_json) if d['name'] == call.name), None)
+    if offered is None or encode(offered) != encode(terminal_tool_definition(loop, rewrite=call.name == 'rewrite_answer')):
+        raise ContractError('terminal_contract', '终稿通道没有在本次实际请求提供或合同已变化。')
+    return call, offered
+
+
+def _terminal_arguments(call):
+    original = getattr(call, 'raw_arguments', None)
+    raw = strict_loads(original if isinstance(original, str) else encode(call.arguments))
+    if encode(raw) != encode(call.arguments):
+        raise ContractError('typed_terminal_arguments', '解码参数与原始提交不一致。')
+    return raw
+
+
+def _authorize_terminal_rewrite(loop, response):
     from jsonschema import Draft7Validator
     from data_agent.agent.execution_authorization import authorize_rewrite
 
     calls = getattr(response, 'tool_calls', [])
     if len(calls) != 1 or calls[0].name != 'rewrite_answer':
         return
-    call, = calls
-    frame = response.request_frame
-    offered = next((d for d in json.loads(frame.tools_json) if d['name'] == call.name), None)
-    if offered != terminal_tool_definition(loop, rewrite=True):
-        return
     try:
-        arguments = strict_loads(call.raw_arguments if isinstance(call.raw_arguments, str) else encode(call.arguments))
+        call, offered = _terminal_submission(loop, response)
+        arguments = _terminal_arguments(call)
     except ContractError:
         return  # The existing terminal parser owns the actual diagnostic.
-    if encode(arguments) == encode(call.arguments) and Draft7Validator(offered['parameters']).is_valid(arguments):
-        authorize_rewrite(loop, frame, arguments)
+    if Draft7Validator(offered['parameters']).is_valid(arguments):
+        authorize_rewrite(loop, response.request_frame, arguments)
 
 
 def _validate_terminal_origin(loop, frame):
@@ -1213,15 +1233,7 @@ def _prepare_terminal_draft(loop, response):
     frame = response.request_frame
     frame.validate(loop)
     loop._publication_rule_context = json.loads(frame.rules_json)
-    calls = getattr(response, 'tool_calls', [])
-    if not calls:
-        raise ContractError('typed_terminal_required', '终稿须通过本次提供的 submit_answer 结构化通道提交，不能从散文提取JSON。')
-    if len(calls) != 1 or calls[0].name not in {TERMINAL_CHANNEL,'rewrite_answer'}:
-        raise ContractError('typed_terminal_envelope', '终稿提交须独立，不能混入执行工具。')
-    offered = next((d for d in json.loads(frame.tools_json) if d['name'] == calls[0].name), None)
-    if offered is None or encode(offered) != encode(terminal_tool_definition(loop, rewrite=calls[0].name == 'rewrite_answer')):
-        raise ContractError('terminal_contract', '终稿通道没有在本次实际请求提供或合同已变化。')
-    call = calls[0]
+    call, offered = _terminal_submission(loop, response)
     # Preserve the actual transport JSON until strict duplicate/Unicode parsing.
     original = getattr(call, 'raw_arguments', None)
     terminal_recovery_checkpoint(loop)
@@ -1231,14 +1243,12 @@ def _prepare_terminal_draft(loop, response):
     if repair is not None and any(getattr(frame, key) != value for key, value in repair['frame'].items()):
         raise ContractError('stale_terminal_repair', '修复期间原来源、范围、产品或合同身份发生变化。')
     try:
-        raw = strict_loads(original if isinstance(original, str) else encode(call.arguments))
-        if encode(raw) != encode(call.arguments):
-            raise ContractError('typed_terminal_arguments', '解码参数与原始提交不一致。')
+        raw = _terminal_arguments(call)
         if repair is not None:
             bad = next(Draft7Validator(offered['parameters']).iter_errors(raw), None)
             if bad is not None:
                 raise ContractError('typed_terminal_schema', '修复参数不符合本次合同。', path=list(bad.absolute_path))
-            raw, channel = _assemble_part_repair(loop, frame, raw)
+            raw, channel = _assemble_part_repair(repair, raw)
     except ContractError as exc:
         if repair is None:
             raise
@@ -1361,8 +1371,10 @@ def _prepare_terminal_draft(loop, response):
             # The fresh failure path keeps the original per-product diagnostics.
             pass
     if fresh_snapshot is None:
-        fresh_snapshot = snapshot_for_turn(loop, _save=not introduced,
-                                          verify_read_sources=source_views, previous_read=read, rewrite_source=rewrite_source)
+        metadata = selected_baseline_metadata(loop, frame, baseline, rewrite_source[0]) if introduced else nullcontext()
+        with metadata:
+            fresh_snapshot = snapshot_for_turn(loop, _save=not introduced, verify_read_sources=source_views,
+                                               previous_read=read, rewrite_source=rewrite_source)
     if introduced:
         rewrite_products = loop._publication_runtime.rewrite_products
         if rewrite_products is None:
@@ -1404,7 +1416,7 @@ def _prepare_terminal_draft(loop, response):
                 stage='terminal_product')
             raise exc
         verified.add((kind, ref))
-    sections, represented = [], set()
+    sections = []
     by_id = {req['id']: req for req in requirements}
     for (kind, ref), rids in owners.items():
         retained = [rid for rid in rids if rid in selections.get((kind, ref), ())
@@ -1412,8 +1424,6 @@ def _prepare_terminal_draft(loop, response):
         if retained:
             require_product(kind, ref)
             sections.append({'requirement_ids': retained, 'parts': [{'kind': kind, 'ref': ref}]})
-            represented.update(retained)
-    sections.extend({'requirement_ids': [rid], 'parts': []} for rid in by_id if rid not in represented)
     owner = answer_owner(requirements, frame.request_id)
     offered_owner = answer_owner(previous, frame.request_id)
     offered_context = {'text':offered_owner['source_request'],

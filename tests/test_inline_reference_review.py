@@ -235,10 +235,10 @@ def test_author_partition_keeps_original_inline_quantity_role():
 
 @pytest.mark.parametrize('original,substring', [('原值0.55', '55'), ('M02-retention.csv', 'retention.csv')])
 def test_author_partition_cannot_cut_a_numeric_atom_or_full_source_label(original, substring):
-    from data_agent.agent.publication.review_contract import part_numeric_atoms
+    from data_agent.agent.publication.review_contract import quantity_atoms
     q = authored_slice(request(), original, original.index(substring), len(original))
     with pytest.raises(ContractError) as exc:
-        part_numeric_atoms(q, q['parts'][0])  # shared atom walker guards every cut
+        quantity_atoms(q, q['parts'][0])
     assert exc.value.code == 'audit_literal_units'
 
 

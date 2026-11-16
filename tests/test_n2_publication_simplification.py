@@ -81,6 +81,91 @@ def _missing_m03_measurement(row):
         ('M03-source-2', 'amount：前期'), ('M03-source-4', 'amount：相对变化')}
 
 
+def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_path, monkeypatch):
+    from urllib.parse import quote
+    from plotly.graph_objects import Figure
+    from data_agent.tools import _utils
+    from tests.support.publication_runtime import NativeRewriteModel
+    from tests.test_shared_contract_normal_chains import _app, _answer, _cold_refresh_export, _events
+
+    _, cfg = engine
+    original_name = _utils.sanitize_filename
+    # Exercise a real registered filename containing a space, the distinct
+    # URL-encoding assertion of the original fixture. Keep the writers intact.
+    monkeypatch.setattr(_utils, 'sanitize_filename',
+        lambda title: 'current chart' if title == 'current_chart' else original_name(title))
+    def png_unavailable(*args, **kwargs):
+        raise OSError('Optional static export unavailable; actual HTML remains required.')
+    monkeypatch.setattr(Figure, 'to_image', png_unavailable)
+
+    class ChartAuthor(ReceiptAuthor):
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if '</accepted_answer_contract>\n' in system and self.actions and self.actions[0][0] == 'create_chart':
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                proof, = [row['ref'] for row in view['product_slots'].values()
+                          if row.get('target', {}).get('statistic') == 'rows']
+                self.actions[0][1]['evidence_ids'] = proof
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    main = ChartAuthor([
+        ('start_analysis', {'datasets': ['orders']}),
+        ('describe_dataset', {'name': 'orders', 'record_count': True}),
+        ('create_chart', {'data': 'orders', 'chart_type': 'line', 'x_col': 'day', 'y_col': 'amount',
+                          'title': 'current chart', 'purpose': 'evidence', 'scale_mode': 'raw'}),
+    ], lambda row: row['kind'] == 'artifact' or row.get('target', {}).get('statistic') == 'rows')
+    main.batch_actions = False
+    reviewer = RemainingReview()
+    reviewer.authorization_permissions = ('load_data', 'tool_search', 'start_analysis', 'describe_dataset', 'create_chart')
+    app, manager = _app(main, reviewer)
+    sid, prompt = 'p2_original_view_chart', '查看图表'
+    raw = b'day,amount\n2026-10-01,10\n2026-10-02,20\n'
+    with app.test_client() as http:
+        upload = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'orders.csv')})
+        assert upload.status_code == 200
+        ticket = upload.get_json()
+        assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+        main.tickets = {'orders': ticket}
+        setup = ('加载附件，将其命名为orders。分析orders.csv。统计orders.csv的记录数。\n'
+                 '加载上传文件，将其命名为orders；按指定来源绘制day与amount折线图。\n分析文件: orders.csv')
+        produced = _events(http.post('/api/chat', json={'session_id': sid, 'message': setup, 'uploads': [ticket]}))
+        (tmp_path / 'chart-producer-http.json').write_text(json.dumps({'events': produced, 'views': main.views,
+            'review': reviewer.wire, 'errors': main.errors}, ensure_ascii=False), encoding='utf-8')
+        loop, _, first = _answer(http, manager, sid, produced)
+        loop.client, loop.auxiliary_llm_client = NativeRewriteModel(), NativeRewriteModel()
+        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt}))
+        (tmp_path / 'original-chart-http.json').write_text(json.dumps({'prompt': prompt, 'events': events,
+            'views': main.views, 'review': reviewer.wire, 'errors': main.errors}, ensure_ascii=False), encoding='utf-8')
+        loop, saved, answer = _answer(http, manager, sid, events)
+        artifact, = answer['artifact_refs']
+        assert [artifact] == first['artifact_refs']
+        chart = artifact['target']['chart_binding']
+        assert artifact['session_id'] == sid and chart['publication_level'] == 'result_bound'
+        root = cfg.sessions_resolved / sid
+        html = (root / artifact['path']).read_bytes()
+        assert artifact['sha256'] == 'sha256:' + hashlib.sha256(html).hexdigest()
+        meta_bytes = (root / chart['metadata_ref']).read_bytes()
+        meta = json.loads(meta_bytes)
+        assert chart['metadata_sha256'] == 'sha256:' + hashlib.sha256(meta_bytes).hexdigest()
+        receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'create_chart']
+        describe, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
+        assert chart['result_sha256'] == receipt['structured_result_sha256']
+        proof, = meta['evidence_products'].values()
+        assert proof['receipt_ids'] == [describe['id']]
+        assert meta['dataset'] == 'orders' and meta['publication_level'] == 'result_bound'
+        assert [value[:10] for value in meta['figure']['data'][0]['x']] == ['2026-10-01', '2026-10-02']
+        link = '/api/files/' + quote(f"sessions/{sid}/{artifact['path']}", safe='/')
+        assert 'charts/current%20chart_' in link and f']({link})' in answer['body']
+        downloaded = http.get(link)
+        assert downloaded.status_code == 200 and downloaded.data == html
+        original, = [r for r in answer['source_snapshot']['requirements'] if r.get('request_root')
+                     and r.get('source_request') == prompt]
+        outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id'] == original['id']]
+        assert outcome['status'] == 'answered'
+    cold = _cold_refresh_export(cfg, sid, saved, answer)
+    (tmp_path / 'original-chart-result.json').write_text(json.dumps({'answer': answer, 'meta': meta, 'url': link,
+        'html_sha256': artifact['sha256'], 'export': cold['export']}, ensure_ascii=False), encoding='utf-8')
+
+
 def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
                  review_budget=None, partial_m03=False, chart_purpose='evidence'):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export

@@ -12,6 +12,7 @@ from data_agent.agent.loop import UserConfirmationRequired
 
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_named_scope_replacement_retains_original_need_identity_and_sibling(engine,route):
+    from data_agent.llm.client import ToolCall
     old_sum={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
     rows={'datasets':['orders'],'quantity':'rows'}
     required=[{'meaning':'全表记录数','scope':rows},{'meaning':'amount的合计','scope':old_sum}]
@@ -23,7 +24,10 @@ def test_named_scope_replacement_retains_original_need_identity_and_sibling(engi
     old_ids={d['scope']['quantity']:d['id'] for d in first['necessary_deliveries']}
     original_bytes=json.dumps(original.to_dict(),sort_keys=True,ensure_ascii=False)
     content='将原amount合计改为amount均值；全表记录数仍须保留。'
-    native_operation_request(loop,content,['continue_analysis','ask_user_question','describe_dataset'])
+    describe = {'name':'orders','record_count':True}
+    native_operation_request(loop,content,['continue_analysis','ask_user_question','describe_dataset'],
+        proposed=[ToolCall('continue_scope_change','continue_analysis',{}),
+                  ToolCall('describe_confirmed_scope','describe_dataset',describe)])
     receipt,continued=native_tool_receipt(loop,'registry','continue_analysis',{})
     assert receipt and continued['business_requirement_id']==first['business_requirement_id']
     frame=kernel_request_frame(loop,['ask_user_question'])
@@ -52,7 +56,7 @@ def test_named_scope_replacement_retains_original_need_identity_and_sibling(engi
         sort_keys=True,ensure_ascii=False)==original_bytes
     state_before=deepcopy(loop.context.analysis_state.answer_requirements)
     assert all(not r.get('confirmed_necessary_scope') for r in state_before)
-    executed,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','record_count':True})
+    executed,result=native_tool_receipt(loop,'registry','describe_dataset',describe)
     assert executed,result
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.agent.publication.deliveries import project_deliveries

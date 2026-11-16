@@ -90,7 +90,8 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
     assert all(o['status']=='answered' for o in second['requirement_outcomes'])
     baseline, = {r['answer_baseline']['answer_id']: r['answer_baseline']
                   for r in host_reviews[1]['requirements'] if r.get('answer_baseline')}.values()
-    assert baseline['body'] == first['body'] and baseline['answer_id'] == first['answer_id']
+    assert baseline['answer_id'] == first['answer_id']
+    assert read_answer(loop.session_id, baseline['answer_ref']) == first
     assert {p['text'] for p in BUSINESS_CONTENT} <= {p['rendered_text'] for p in second['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
     assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts)==2
 

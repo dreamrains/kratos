@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 from tests.test_trusted_publication_semantics import engine
 
-from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame, reference_slots
+from data_agent.agent.publication.audit import AUDIT_REQUEST_SCHEMA, review_frame
+from tests.support.publication_runtime import reference_slots
 from tests.support.audit_return import admit_review, review_parts
 from data_agent.agent.publication.contracts import ContractError, digest, encode
 from data_agent.agent.publication.review_contract import quantity_atoms

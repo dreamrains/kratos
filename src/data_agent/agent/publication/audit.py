@@ -62,13 +62,6 @@ def decision_slots(request):
     return {'part_'+str(i):p for i,p in enumerate(request['parts'])}
 
 
-def reference_slots(request):
-    """A request-local dictionary; persisted proofs retain their exact identities."""
-    identities = list(dict.fromkeys(ref for p in request['parts']
-        for ref in review_evidence_refs(request, p)))
-    return {'e'+str(i):ref for i,ref in enumerate(identities)}
-
-
 def require_obligation_checks(request, part, decision, parts, decisions):
     if decision['disposition'] != 'accept':
         return
@@ -179,7 +172,7 @@ def review_parts(request, auditor):
     except Exception as exc:
         return {pid: _failed(row, exc, getattr(exc, 'path', [])) for pid, row in fallback.items()}, 'unavailable'
 
-    result, seen = dict(fallback), set()
+    result = dict(fallback)
     slots = decision_slots(request)
     malformed = []
     intended = {}
@@ -198,7 +191,6 @@ def review_parts(request, auditor):
             result[pid] = _admit_segment(request, part, row, corrected, evidence)
             if corrected is not None:
                 parts[pid] = corrected
-            seen.add(pid)
         except (ValueError, TypeError, KeyError) as exc:
             result[pid] = _failed(fallback[pid], exc, ['decisions', slot] + getattr(exc, 'path', []))
             result[pid]['issue']['submitted_decision'] = deepcopy(submitted)
@@ -210,17 +202,14 @@ def review_parts(request, auditor):
         support = set(result[pid]['evidence_refs']) & set(part.get('support_refs', []))
         if not support or any(ref in parts and result[ref]['disposition'] != 'accept' for ref in support):
             result[pid] = _failed(fallback[pid], ContractError('audit_support', '整体约束缺少实际保留的正文或产品。'), ['decisions', pid])
-            seen.discard(pid)
-    settled = settle_reviewed_duties(request, result, parts, intended, malformed)
-    result.update(settled)
-    seen.difference_update(settled)
-    seen.update(pid for pid, row in settled.items() if 'issue' not in row)
+    result.update(settle_reviewed_duties(request, result, parts, intended, malformed))
     if malformed and result:
         result[next(iter(result))]['issues'] = malformed
     # The typed response arrived; local proof/compilation rejection is an
     # incomplete review, not an unavailable transport. It never grants accept.
-    mandatory = set(parts)
-    return result, ('reviewed' if mandatory <= seen and not malformed else 'incomplete')
+    complete = not malformed and all(row['disposition'] != 'unassessed' and 'issue' not in row
+                                     for row in result.values())
+    return result, 'reviewed' if complete else 'incomplete'
 
 
 def _admit_segment(request, part, row, corrected, evidence):
@@ -242,7 +231,7 @@ def _admit_segment(request, part, row, corrected, evidence):
                 'source': deepcopy(part.get('text_origin') or {'part_id': part['part_id'], 'start': 0, 'end': len(part['text'])})}
     elif part['kind'] == 'hypothesis':
         _hypothesis_trace(part, row, decision)
-    if not set(decision['evidence_refs']).issubset(review_evidence_refs(request, part)):
+    if part['kind'] != 'text' and not set(decision['evidence_refs']).issubset(review_evidence_refs(request, part)):
         raise ContractError('audit_evidence', '审核引用了当前片段以外的证据。')
     return decision
 
@@ -258,15 +247,9 @@ def _text_trace(request, part, decision, bindings, roles):
     combined = list(dict.fromkeys(evidence + mechanical['claims'] + mechanical['requirements']))
     if not set(combined).issubset(review_evidence_refs(request, part)):
         raise ContractError('audit_evidence', '机械来源不属于当前片段。')
+    status = 'semantic_only' if not proofs else 'bound_checks' if decision['disposition'] == 'accept' else 'unassessed'
     decision.update(host_bindings=bindings, semantic_sources=evidence, mechanical_sources=mechanical,
-                    professional_proofs=proofs, evidence_refs=combined,
-                    professional_status=_proof_status(proofs, decision['disposition']))
-
-
-def _proof_status(proofs, disposition):
-    if all(p['status'] == 'semantic_only' for p in proofs):
-        return 'semantic_only'
-    return 'bound_checks' if disposition == 'accept' else 'unassessed'
+                    professional_proofs=proofs, evidence_refs=combined, professional_status=status)
 
 
 def _hypothesis_trace(part, row, decision):

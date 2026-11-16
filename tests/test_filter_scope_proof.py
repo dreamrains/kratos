@@ -148,8 +148,46 @@ def test_real_filter_and_describe_preserve_zero_versus_empty_unknown(engine, emp
     assert amount['stats']['sum'] == (None if empty else 0)
 
 
+def _run_filter_actions(loop, prompt, actions):
+    """Dispatch the declared dependent actions in one real response frame."""
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.llm.client import Response, ToolCall, bind_request_frame
+    from data_agent.web.blueprints.uploads import current_request_uploads
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from tests.support.publication_runtime import native_operation_request, kernel_request_frame
+    from uuid import uuid4
+
+    names = [name for name, _ in actions]
+    root = native_operation_request(loop, prompt, names)
+    if uploads := current_request_uploads(loop, root['source_message_ref']):
+        loop._publication_request_view['current_uploads'] = uploads
+    frame = kernel_request_frame(loop, names)
+    calls = [ToolCall('filter_' + uuid4().hex, name, arguments) for name, arguments in actions]
+    with bind_request_frame(frame):
+        response = Response(tool_calls=calls)
+    loop.messages.append({'role': 'assistant', 'content': '', 'tool_calls': [
+        {'id': call.id, 'type': 'function',
+         'function': {'name': call.name, 'arguments': json.dumps(call.arguments, ensure_ascii=False)}} for call in calls]})
+    auxiliary = loop.auxiliary_llm_client
+    try:
+        loop.auxiliary_llm_client = FixedAuthorizationClient(permitted='all')
+        events = list(loop._process_tool_calls(response, 0))
+    finally:
+        loop.auxiliary_llm_client = auxiliary
+    results = []
+    for call in calls:
+        matches = [r for r in loop.context.analysis_state.tool_receipts if r['tool_call_id'] == call.id]
+        if not matches:
+            tool_result = next((m for m in loop.messages if m.get('tool_call_id') == call.id), None)
+            pytest.fail(str((call.name, tool_result or events[-2:])))
+        receipt, = matches
+        _, _, result, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'],
+            operation=call.name != 'describe_dataset')
+        results.append((receipt['id'], result))
+    return root, results
+
+
 def _native_describe(engine, *, condition=CONDITION, operation='filter'):
-    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
     from data_agent.agent.publication.native import resolve_native_products
     loop, cfg = engine
     file = cfg.workspace_resolved / 'inbox' / 'literal-original.csv'
@@ -157,22 +195,20 @@ def _native_describe(engine, *, condition=CONDITION, operation='filter'):
     # The actual input is independent fixed data; no production calculation
     # manufactures expected20/30 or the selected original row identities.
     file.write_text(_frame().to_csv(index=False), encoding='utf-8')
-    native_operation_request(loop, '读取真实原表；执行明确筛选或重命名并计算原amount均值。',
-                             ['load_data', 'start_analysis', 'transform_data', 'describe_dataset'])
-    rid, result = native_tool_receipt(loop, 'automatic', 'load_data', {'source': str(file), 'name': 'original'})
-    assert rid and result.get('status') == 'loaded', result
-    rid, result = native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets': ['original']})
-    assert rid and result.get('status') == 'started', result
+    actions = [('load_data', {'source': str(file), 'name': 'original'}),
+               ('start_analysis', {'datasets': ['original']})]
     child = 'original'
     if operation != 'unfiltered':
         arguments = {'name': 'original', 'operation': operation, 'save_as': 'native_child'}
         arguments.update({'condition': condition} if operation == 'filter' else {'rename_mapping': {'row_id': 'row_key'}})
-        rid, result = native_tool_receipt(loop, 'automatic', 'transform_data', arguments)
-        assert rid and result.get('dataset') == 'native_child', result
+        actions.append(('transform_data', arguments))
         child = 'native_child'
-    rid, detail = native_tool_receipt(loop, 'automatic', 'describe_dataset',
-                                      {'name': child, 'record_count': True, 'sum_columns': ['amount']})
-    assert rid and 'error' not in detail, detail
+    actions.append(('describe_dataset', {'name': child, 'record_count': True, 'sum_columns': ['amount']}))
+    _, results = _run_filter_actions(loop, '读取真实原表；执行明确筛选或重命名并计算原amount均值。', actions)
+    assert results[0][1]['status'] == 'loaded' and results[1][1]['status'] == 'started'
+    if operation != 'unfiltered':
+        assert results[2][1]['dataset'] == child
+    rid, _ = results[-1]
     claims, _ = resolve_native_products(session_id=loop.session_id, receipt_id=rid)
     for claim in claims:
         if claim.get('derivation', {}).get('operator') == 'inclusive_calendar_days':
@@ -297,9 +333,11 @@ def test_actual_filter_proof_fresh_fence_rejects_original_changes(engine, fault)
 
 
 def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_facts(engine):
-    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from io import BytesIO
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.publication.native import project_filter_claim_subject, revalidate_filter_source_scope
+    from data_agent.web.app import create_app
+    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
     loop, cfg, _, mean = _native_describe(engine)
     proof = mean['target']['source_scope']
     selected = project_filter_claim_subject(mean, _scope('original', WINDOW), {'original': proof['source_data_identity']})
@@ -307,12 +345,17 @@ def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_fact
     frame = _frame()
     frame['amount'] += 1
     new_source.write_text(frame.to_csv(index=False), encoding='utf-8')
-    native_operation_request(loop, '同一original业务改用literal-new.csv，保留实际旧子表的原始记录。',
-                             ['reload_data', 'replace_current_analysis_source'])
-    rid, result = native_tool_receipt(loop, 'automatic', 'reload_data', {'source': str(new_source), 'name': 'original'})
-    assert rid and result.get('status') == 'loaded', result
-    rid, result = native_tool_receipt(loop, 'automatic', 'replace_current_analysis_source', {'data': 'original', 'replacement': 'original'})
-    assert rid and result.get('status') == 'source_replaced', result
+    with create_app().test_client() as http:
+        uploaded = http.post('/api/upload', data={'file': (BytesIO(new_source.read_bytes()), new_source.name)})
+    assert uploaded.status_code == 200
+    ticket, = bind_uploads_to_session(loop.session_id, [uploaded.get_json()])
+    ingest_bound_uploads(loop, [ticket])
+    _, ((rid, loaded), (replaced_id, replaced)) = _run_filter_actions(loop,
+        '同一original业务改用literal-new.csv，保留实际旧子表的原始记录。', [
+            ('reload_data', {'source': 'upload:' + ticket.upload_id, 'name': 'original'}),
+            ('replace_current_analysis_source', {'data': 'original', 'replacement': 'original'})])
+    assert rid and loaded.get('status') == 'loaded', loaded
+    assert replaced_id and replaced.get('status') == 'source_replaced', replaced
     assert loop.context.workspace._publication_data_identity('original') != proof['source_data_identity']
     assert loop.context.workspace._publication_data_identity('native_child') == proof['child_data_identity']
     assert revalidate_filter_source_scope(mean) is None  # Only its real child/describe fresh proof.
@@ -452,7 +495,12 @@ class _ProductViewEvidence:
         original_projection = TaskManager._task_delivery_projection
         def step_projection(manager, task):
             ctx = get_current_context()
-            result = original_projection(manager, task)
+            try:
+                result = original_projection(manager, task)
+            except Exception as error:
+                self.save('actual-task-delivery-refusal', task=task,
+                          code=getattr(error, 'code', type(error).__name__), detail=str(error))
+                raise
             self.save('actual-task-delivery-projection', task=task, result=result,
                       original_requirements=ctx.analysis_state.answer_requirements if ctx else None)
             return result
@@ -485,10 +533,16 @@ class _ProductViewEvidence:
             def observed(*args, _original=original, _name=name, **kwargs):
                 # loop/state objects are not serialized as invented evidence.
                 inputs = [arg for arg in args if isinstance(arg, (dict, list, str, int, type(None)))]
+                observed_kwargs = dict(kwargs)
+                if observed_kwargs.get('receipt_originals') is not None:
+                    observed_kwargs['receipt_originals'] = list(observed_kwargs['receipt_originals'])
+                if (previous := observed_kwargs.get('previous_read')) is not None:
+                    observed_kwargs['previous_read'] = {
+                        'snapshot_digest': previous.snapshot.digest, 'history_sha256': previous.history.sha256}
                 try:
                     result = _original(*args, **kwargs)
                 except Exception as error:
-                    self.save(_name + '-error', inputs=inputs, kwargs=kwargs,
+                    self.save(_name + '-error', inputs=inputs, kwargs=observed_kwargs,
                               code=getattr(error, 'code', None), path=getattr(error, 'path', None),
                               selected_metadata=current_selection(), error_type=type(error).__name__, detail=str(error))
                     raise
@@ -500,7 +554,8 @@ class _ProductViewEvidence:
                 elif _name == '_load_receipt_result_originals':
                     value = {'receipt_id': result[1]['id'], 'detail_ref': result[1]['detail_ref'],
                              'actual_raw_sha256': __import__('hashlib').sha256(result[3]).hexdigest()}
-                self.save(_name + '-return', inputs=inputs, kwargs=kwargs, selected_metadata=current_selection(), result=value)
+                self.save(_name + '-return', inputs=inputs, kwargs=observed_kwargs,
+                          selected_metadata=current_selection(), result=value)
                 return result
 
             monkeypatch.setattr(module, name, observed)
@@ -509,9 +564,9 @@ class _ProductViewEvidence:
 class _LiteralProductViewMain:
     """One typed response using only the actual public slots and descriptors."""
 
-    def __init__(self, *, dataset=None, parameters=None, baseline_subject=None, baseline_answer_id=None, table=False):
+    def __init__(self, *, dataset=None, parameters=None, baseline_answer_id=None, table=False):
         self.dataset, self.parameters = dataset, deepcopy(parameters)
-        self.baseline_subject, self.table = baseline_subject, table
+        self.table = table
         self.baseline_answer_id = baseline_answer_id
         self.public_views = []
 
@@ -531,18 +586,6 @@ class _LiteralProductViewMain:
             slots = [slot for slot, aid in view['answer_slots'].items() if aid == candidates[0]['answer_id']]
             assert len(slots) == 1
             return Response(tool_calls=[ToolCall('view-exact-saved-rewrite', 'rewrite_answer', {
-                'source_answer': slots[0], 'audience': 'plain', 'scope': 'turn', 'content': []})])
-        if self.baseline_subject is not None:
-            candidates = [answer for answer in view['reusable_answers'] if any(
-                p['kind'] == 'claim' and p.get('subject', {}).get('kind') == self.baseline_subject
-                and p.get('subject', {}).get('quantity') == 'mean'
-                and p.get('subject', {}).get('metrics') == ['amount']
-                for p in answer['published_products'])]
-            assert len(candidates) == 1, ('Exact public subject baseline must be unique', self.baseline_subject, candidates)
-            chosen = candidates[0]
-            slots = [slot for slot, aid in view['answer_slots'].items() if aid == chosen['answer_id']]
-            assert len(slots) == 1
-            return Response(tool_calls=[ToolCall('view-exact-rewrite', 'rewrite_answer', {
                 'source_answer': slots[0], 'audience': 'plain', 'scope': 'turn', 'content': []})])
         selected = []
         for slot, product in view['product_slots'].items():
@@ -565,9 +608,10 @@ class _LiteralProductViewMain:
 class _LiteralMeanViewReview:
     """Independent fixed30/scope oracle; no main, state or raw-reader access."""
 
-    def __init__(self, dataset, parameters, originals):
+    def __init__(self, dataset, parameters, originals, *, answer_id=None):
         self.dataset, self.parameters = dataset, deepcopy(parameters)
         self.originals = tuple(originals)
+        self.answer_id = answer_id
         self.audit_requests = []
         self.authorization_requests = []
 
@@ -576,42 +620,31 @@ class _LiteralMeanViewReview:
         return self.chat(messages, system=system, **kwargs)
     def chat(self, messages, system='', tools=None, **kwargs):
         from tests.support.execution_authorization import is_authorization_request, authorization_response
-        from tests.support.audit_return import document, response
+        from data_agent.llm.client import Response
         request = decode_review_request(messages)
         if is_authorization_request(tools):
             self.authorization_requests.append(deepcopy(request))
-            return authorization_response(request, permitted=())
+            if proposed := request.get('proposed_rewrite'):
+                assert proposed['answer_ref']['answer_id'] == self.answer_id
+            return authorization_response(request, permitted=(), history_answer_id=self.answer_id)
         assert is_publication_review(system)
         self.audit_requests.append(deepcopy(request))
         assert 'current_use_views' not in json.dumps(request, ensure_ascii=False)
-        means = [c for c in request['claims'] if c['target'].get('dataset') == self.dataset
-                 and c['target'].get('statistic') == 'mean' and c['target'].get('metric') == 'amount']
-        assert len(means) == 1, means
-        mean = means[0]
-        assert mean['value'] == 30 and not mean['target'].get('completion_gap')
-        assert mean['target']['business_product']['parameters'] == self.parameters
-        source = mean['target']['source_scope']
-        assert source['source_dataset'] == 'original' and source['child_dataset'] == 'native_child'
-        assert source['parameters'] == WINDOW and source['inclusive_lower'] and source['inclusive_upper']
-        decisions = []
-        for part in request['parts']:
-            assert mean['id'] in part['support_refs'], part
+        by_id = {claim['id']: claim for claim in request['claims']}
+        decisions = {}
+        for slot, part in request['parts'].items():
             if part['kind'] == 'style':
                 assert part['style']['style'] == 'plain' and part['style']['scope'] == 'turn'
-                decisions.append({'part_id': part['part_id'], 'disposition': 'accept',
-                                  'reason': 'Only presentation changes; the original30 and exact supported subject remain.',
-                                  'evidence_refs': [mean['id']]})
-                continue
-            assert part.get('request_root') and part['text'] in self.originals, part
-            presentation = part['text'].startswith('仅改写')
-            decisions.append({'part_id': part['part_id'], 'disposition': 'accept',
-                'reason': 'The independent fixed input contains six30 rows in the exact closed window.',
-                'evidence_refs': [mean['id']], 'obligation_checks': [{
-                    'source': {'start': 0, 'end': len(part['text'])},
-                    'kind': 'presentation' if presentation else 'result', 'outcome': 'satisfied',
-                    'support_refs': [mean['id']],
-                    'reason': 'Original30 and exact filter scope are present; no new calculation is asserted.'}]})
-        return response(document(request, decisions))
+                assert part['style']['source_answer_id'] == self.answer_id
+            else:
+                assert part['kind'] == 'request' and part['text'] in self.originals, part
+                claims = [by_id[product['source']] for ref in part['products']
+                          if (product := request['products'][ref])['kind'] == 'claim']
+                mean, = [claim for claim in claims if claim['dataset'] == self.dataset and claim['label'] == 'amount：mean']
+                assert mean['value'] == 30 and mean['source_versions']
+            decisions[slot] = {'disposition': 'accept',
+                'reason': 'The independent fixed input contains six amount=30 rows in the closed window.'}
+        return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions}))
 
 
 def _issue_real_product_view_response(loop, main, reviewer, observations):
@@ -631,7 +664,8 @@ def _issue_real_product_view_response(loop, main, reviewer, observations):
     return responses[0]
 
 
-def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commit_now=True):
+def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commit_now=True,
+                               expected_audit='reviewed'):
     from data_agent.agent.publication import runtime, turns
     response = _issue_real_product_view_response(loop, main, reviewer, observations)
     if main.baseline_answer_id is not None:
@@ -639,7 +673,8 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
         from data_agent.llm.client import ToolCall
         from data_agent.agent.publication.contracts import ContractError
         view = main.public_views[-1]
-        offered = next(b for b in view['reusable_answers'] if b['answer_id'] == main.baseline_answer_id)
+        slot = response.tool_calls[0].arguments['source_answer']
+        offered = response.request_frame.answer_baseline(loop, slot)
         ordinary = {p['ref'] for p in view['product_slots'].values()}
         sealed_only = [p['ref'] for p in offered['published_products'] if p['kind'] == 'claim' and p['ref'] not in ordinary]
         if sealed_only:
@@ -653,7 +688,7 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
             observations.save('ordinary-submit-cannot-borrow-sealed-reference', code=denied.value.code, ref=sealed_only[0], normal_slots=view['product_slots'], attempted_slot='product_999999')
     prepared = turns.prepare_terminal_draft(loop, response)
     observations.save('prepared-terminal', draft=prepared.as_dict())
-    if main.baseline_answer_id is not None or main.baseline_subject is not None:
+    if main.baseline_answer_id is not None:
         assert turns.current_baseline_metadata_selection() is None, 'The response capability must not outlive fresh admission.'
         registered = turns.current_baseline_metadata_owner(loop.context)
         assert registered is not None and registered['selection_kind'] == 'registered'
@@ -663,10 +698,18 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
     observations.save('actual-publication', answer=answer, review_inputs=reviewer.audit_requests,
                       main_public_views=main.public_views, error=error)
     assert error is None and body == answer['body']
-    assert len(reviewer.audit_requests) == 1, 'Publication must use the original one review.'
+    assert answer['audit_status'] == expected_audit
+    assert len(reviewer.audit_requests) == (1 if expected_audit == 'reviewed' else 0)
+    mean = _retained_mean(answer)
+    assert mean['target']['dataset'] == reviewer.dataset and mean['value'] == 30
+    assert mean['target']['business_product']['parameters'] == reviewer.parameters
+    source = mean['target']['source_scope']
+    assert source['source_dataset'] == 'original' and source['child_dataset'] == 'native_child'
+    assert source['parameters'] == WINDOW and source['inclusive_lower'] and source['inclusive_upper']
     if not commit_now:
         return answer, prepared
-    notice = runtime.commit(loop, {'role': 'assistant'}, body)
+    from uuid import uuid4
+    notice = runtime.commit(loop, {'role': 'assistant', 'reply_id': uuid4().hex}, body)
     observations.save('actual-commit', notice=notice, registered_refs=loop.context.analysis_state.accepted_answers)
     assert notice is None, notice
     reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
@@ -674,7 +717,7 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     observations.save('durable-exact-answer', reference=reference, answer=saved,
                       raw_sha256=__import__('hashlib').sha256(raw).hexdigest())
-    assert saved == answer and saved['audit_status'] == 'reviewed'
+    assert saved == answer
     return reference, saved, raw
 
 
@@ -728,14 +771,14 @@ def _real_dual_subject_baselines(engine, observations):
     observations.save('frozen-independent-input', rows=original_rows, full_mean=20, last6_mean=30)
     assert len(original_rows) == 12 and [Decimal(r['amount']) for r in original_rows] == [10] * 6 + [30] * 6
     assert sum(Decimal(r['amount']) for r in original_rows) / Decimal(12) == 20
-    root_a = native_operation_request(loop, _VIEW_CHILD_ORIGINAL,
-        ['load_data', 'start_analysis', 'transform_data', 'describe_dataset'])
-    for tool, arguments in [('load_data', {'source': str(file), 'name': 'original'}),
-                            ('start_analysis', {'datasets': ['original']}),
-                            ('transform_data', {'name': 'original', 'operation': 'filter',
-                                                'condition': CONDITION, 'save_as': 'native_child'}),
-                            ('describe_dataset', {'name': 'native_child', 'record_count': True, 'sum_columns': ['amount']})]:
-        rid, result = native_tool_receipt(loop, 'automatic', tool, arguments)
+    from data_agent.llm.client import ToolCall
+    actions = [('load_data', {'source': str(file), 'name': 'original'}),
+               ('start_analysis', {'datasets': ['original']}),
+               ('transform_data', {'name': 'original', 'operation': 'filter',
+                                    'condition': CONDITION, 'save_as': 'native_child'}),
+               ('describe_dataset', {'name': 'native_child', 'record_count': True, 'sum_columns': ['amount']})]
+    root_a, results = _run_filter_actions(loop, _VIEW_CHILD_ORIGINAL, actions)
+    for (tool, arguments), (rid, result) in zip(actions, results):
         observations.save('actual-native-' + tool, receipt_id=rid, arguments=arguments, result=result)
         assert rid and 'error' not in result, result
     claims = resolve_native_products(session_id=loop.session_id, receipt_id=rid)[0]
@@ -745,7 +788,9 @@ def _real_dual_subject_baselines(engine, observations):
     assert native_mean['target']['business_product']['parameters'] == {}
     reviewer_a = _LiteralMeanViewReview('native_child', {}, (_VIEW_CHILD_ORIGINAL,))
     child = _publish_real_product_view(loop, cfg, _LiteralProductViewMain(dataset='native_child', parameters={}), reviewer_a, observations)
-    root_b = native_operation_request(loop, _VIEW_PARENT_ORIGINAL, ['continue_analysis', 'ask_user_question'])
+    root_b = native_operation_request(loop, _VIEW_PARENT_ORIGINAL, ['continue_analysis', 'ask_user_question'],
+        proposed=[ToolCall('continue_proposal', 'continue_analysis', {}),
+                  ToolCall('scope_card_permission', 'ask_user_question', {})])
     continued, result = native_tool_receipt(loop, 'automatic', 'continue_analysis', {})
     observations.save('actual-continue-parent-owner', receipt_id=continued, result=result, root=root_b)
     assert continued and result['status'] == 'continued'
@@ -753,7 +798,9 @@ def _real_dual_subject_baselines(engine, observations):
     selected = _confirm_real_product_scope(loop, _scope('original', WINDOW), observations)
     before = deepcopy(loop.context.analysis_state.tool_receipts)
     reviewer_b = _LiteralMeanViewReview('original', WINDOW, (_VIEW_CHILD_ORIGINAL, _VIEW_PARENT_ORIGINAL))
-    parent = _publish_real_product_view(loop, cfg, _LiteralProductViewMain(dataset='original', parameters=WINDOW), reviewer_b, observations)
+    parent = _publish_real_product_view(loop, cfg, _LiteralProductViewMain(dataset='original', parameters=WINDOW),
+                                       reviewer_b, observations, expected_audit='not_applicable')
+    assert all(row['status'] == 'answered' for row in parent[1]['requirement_outcomes'])
     assert loop.context.analysis_state.tool_receipts == before, 'Parent view cannot reexecute the original mean.'
     host = snapshot_for_turn(loop).as_dict()
     observations.save('genuine-dual-baselines', child_ref=child[0], child=child[1], parent_ref=parent[0], parent=parent[1],
@@ -844,20 +891,19 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
     for subject, dataset, parameters in [('child_self', 'native_child', {}), ('parent_window', 'original', WINDOW)]:
         text = '仅改写原' + subject + '答案，保持amount均值、精确范围和限制。'
         native_operation_request(loop, text, [])
-        main = _LiteralProductViewMain(baseline_subject=subject)
-        reviewer = _LiteralMeanViewReview(dataset, parameters, (_VIEW_CHILD_ORIGINAL, _VIEW_PARENT_ORIGINAL, text))
+        aid = (child if subject == 'child_self' else parent)[0]['answer_id']
+        main = _LiteralProductViewMain(baseline_answer_id=aid)
+        reviewer = _LiteralMeanViewReview(dataset, parameters, (_VIEW_CHILD_ORIGINAL, _VIEW_PARENT_ORIGINAL, text), answer_id=aid)
         reference, answer, _ = _publish_real_product_view(loop, cfg, main, reviewer, observations)
         view = main.public_views[0]
-        from tests.support.publication_runtime import expand_reusable_answer_requirements
-        logical = expand_reusable_answer_requirements(view,session_id=loop.session_id)
         canonical = {b['answer_id']:b for b in runtime.answer_baselines(loop)}
-        assert [runtime.encode(b) for b in logical['reusable_answers']] == [runtime.encode(canonical[b['answer_id']]) for b in logical['reusable_answers']]
-        encoded_refs = [r for b in view['reusable_answers'] for r in b['requirements'] if isinstance(r,dict) and set(r)=={'same_payload_requirement_v1'}]
-        assert encoded_refs, 'These actual distinct saved baselines share original complete requirement values.'
+        assert all(b['content_sha256'] == canonical[b['answer_id']]['content_sha256']
+                   for b in view['reusable_answers'])
+        assert all('requirements' not in b and 'published_products' not in b for b in view['reusable_answers'])
         assert 'same_payload_requirement_v1' not in runtime.encode(answer)
         assert 'same_payload_requirement_v1' not in runtime.encode(reviewer.audit_requests)
         assert {child[0]['answer_id'], parent[0]['answer_id']} <= {b['answer_id'] for b in view['reusable_answers']}
-        exact = [b for b in view['reusable_answers'] if b['answer_id'] in {child[0]['answer_id'], parent[0]['answer_id']}]
+        exact = [canonical[original[0]['answer_id']] for original in (child, parent)]
         descriptions = [p['subject'] for b in exact for p in b['published_products']
                         if p['kind'] == 'claim' and p['ref'] == child_mean['id']]
         assert {s['kind'] for s in descriptions} == {'child_self', 'parent_window'}
@@ -869,8 +915,19 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
         assert selected['target']['business_product']['parameters'] == parameters
         if subject == 'child_self':
             assert selected == child_mean
-            assert case['root_b']['id'] in {r['id'] for r in answer['source_snapshot']['requirements']}
-            outcome = next(o for o in answer['requirement_outcomes'] if o['requirement_id'] == case['root_b']['id'])
+            rid = case['root_b']['id']
+            original_b, = [r for r in parent[1]['source_snapshot']['requirements'] if r['id'] == rid]
+            retained_b, = [r for r in answer['source_snapshot']['requirements'] if r['id'] == rid]
+            assert retained_b['source_request'] == original_b['source_request'] == case['root_b']['original_text']
+            assert retained_b['required_delivery_contracts'] == original_b['required_delivery_contracts']
+            assert retained_b['inherited_answer']['answer_ref'] == parent[0]
+            use, = [u for u in answer['source_snapshot']['current_use_views'] if u['requirement_id'] == rid]
+            assert use['delivery_id'] == original_b['required_delivery_contracts'][0]['id']
+            assert use['ref'] == child_mean['id'] and use['scope'] == parent_mean['scope']
+            assert use['subject']['kind'] == 'parent_window' and use['subject']['parameters'] == WINDOW
+            assert use['subject_data_identities'] == parent_mean['target']['subject_data_identities']
+            assert use['view_sha256'] == runtime.digest(runtime.encode(parent_mean))
+            outcome = next(o for o in answer['requirement_outcomes'] if o['requirement_id'] == rid)
             assert outcome['status'] == 'answered', 'B retains its own actual prior delivery; A supplies no new permission.'
         else:
             assert selected == parent_mean
@@ -903,13 +960,16 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
             assert answer['body'] in md_text
             assert 'same_payload_requirement_v1' not in md_text
             assert runtime.read_answer(loop.session_id,reference)==answer
-            observations.save('compressed-requirements-persisted-cold-md',reference=reference,logical_baselines=logical['reusable_answers'],
+            observations.save('exact-baselines-persisted-cold-md',reference=reference,logical_baselines=exact,
                 cold=cold,exported=exported,actual_md_sha256=__import__('hashlib').sha256(actual_md).hexdigest())
 
 
 def test_selected_product_view_rejects_real_post_frame_changes_at_their_original_owner(engine, monkeypatch, tmp_path):
+    from hashlib import sha256
     from data_agent.agent.publication import runtime, native, turns
-    from data_agent.agent.publication.contracts import ContractError, encode
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.execution_authorization import require_resolved_reference, require_tool_permission
+    from data_agent.agent.publication.contracts import ContractError, digest, encode
     from data_agent.session.history import load_canonical_history
     from tests.support.publication_runtime import native_operation_request
     loop, cfg = engine
@@ -931,8 +991,9 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
         try:
             text = '仅改写原parent_window答案；晚变挑战' + fault + '，保留真实范围与amount均值。'
             native_operation_request(loop, text, [])
-            main = _LiteralProductViewMain(baseline_subject='parent_window')
-            reviewer = _LiteralMeanViewReview('original', WINDOW, (_VIEW_CHILD_ORIGINAL, _VIEW_PARENT_ORIGINAL, text))
+            aid = case['parent'][0]['answer_id']
+            main = _LiteralProductViewMain(baseline_answer_id=aid)
+            reviewer = _LiteralMeanViewReview('original', WINDOW, (_VIEW_CHILD_ORIGINAL, _VIEW_PARENT_ORIGINAL, text), answer_id=aid)
             response = _issue_real_product_view_response(loop, main, reviewer, observations)
             frame = response.request_frame
             slot = response.tool_calls[0].arguments['source_answer']
@@ -944,13 +1005,10 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 from data_agent.agent.context import use_agent_context, get_current_context
                 from data_agent.agent.loop import AgentLoop
                 wire=json.loads(frame.view_json)
-                from tests.support.publication_runtime import expand_reusable_answer_requirements
-                logical=expand_reusable_answer_requirements(wire,session_id=loop.session_id)
                 index=next(i for i,b in enumerate(wire['reusable_answers']) if b['answer_id']==case['parent'][0]['answer_id'])
-                refs=[(j,r) for j,r in enumerate(wire['reusable_answers'][index]['requirements']) if isinstance(r,dict) and set(r)=={'same_payload_requirement_v1'}]
-                assert not refs, 'The retired compressed-reference wire must not reappear in a current frame.'
+                assert 'requirements' not in wire['reusable_answers'][index]
                 selected_baseline,products=frame.answer_baseline(loop,slot,with_products=True)
-                assert runtime.encode(selected_baseline)==runtime.encode(logical['reusable_answers'][index])
+                assert selected_baseline['content_sha256']==wire['reusable_answers'][index]['content_sha256']
                 assert selected_baseline in runtime.answer_baselines(loop)
                 parent_product,=[p for p in products['claim'].values() if p['target'].get('dataset')=='original' and p['target'].get('statistic')=='mean']
                 original_owner=get_current_context();original_scope=loop.context.workspace_scope
@@ -975,14 +1033,20 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     if invalid=='content_sha256':row['content_sha256']='sha256:'+'f'*64
                     elif invalid=='turn_id':row['turn_id']='reply-forged'
                     elif invalid=='foreign_session':row['session_id']='foreign_session'
-                    else:changed['reusable_answers'][-1]['answer_id']=row['answer_id']
+                    else:
+                        other = next(candidate for candidate in changed['reusable_answers'] if candidate is not row)
+                        other['answer_id'] = row['answer_id']
                     with pytest.raises(ContractError) as refused:
                         replace(frame,view_json=encode(changed)).answer_baseline(loop,slot)
                     assert refused.value.code==expected_code
                 assert frame.answer_baseline(loop,slot,with_products=True)[0]==selected_baseline
-                observations.save('actual-multi-baseline-reference-guards',wire=wire,expanded=logical,baseline=selected_baseline,
+                observations.save('actual-multi-baseline-reference-guards',wire=wire,baseline=selected_baseline,
                     foreign_code=denied.code,original_scope=vars(original_scope))
             assert native.revalidate_filter_source_scope(_retained_mean(case['parent'][1])) == native_mean['target']['source_scope']
+            if fault == 'baseline_bytes':
+                # The exact C14 decision is already durable when the selected
+                # AA changes. Exercise the selected AA reader's own fence.
+                turns._authorize_terminal_rewrite(loop, response)
             before_events = len(observations.events)
             path = {'source_bytes': source, 'producer_bytes': producer, 'baseline_bytes': baseline}.get(fault)
             raw = path.read_bytes() if path else None
@@ -1003,10 +1067,57 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                                   mutation_path=str(path) if path else None)
                 state_before_admission = deepcopy(loop.context.analysis_state.answer_requirements)
                 revision_before_admission = loop.context.analysis_state.requirement_revision
+                receipts_before = deepcopy(loop.context.analysis_state.tool_receipts)
+                answers_before = deepcopy(loop.context.analysis_state.accepted_answers)
+                plan_at_admission = deepcopy(loop.context.analysis_state.analysis_plan)
+                history_at_admission = load_canonical_history(loop.session_id).sha256
                 with pytest.raises(ContractError) as rejected:
                     turns.prepare_terminal_draft(loop, response)
-                assert loop.context.analysis_state.answer_requirements == state_before_admission
-                assert loop.context.analysis_state.requirement_revision == revision_before_admission
+                state = loop.context.analysis_state
+                expected_revision = revision_before_admission
+                if path:
+                    # C14 closes its exact request before the business rollback
+                    # boundary. Prove that its original decision alone survives.
+                    before_root, = [r for r in state_before_admission if r['source_message_ref'] == frame.request_id]
+                    after_root, = [r for r in state.answer_requirements if r['id'] == before_root['id']]
+                    record = after_root['execution_authorization']
+                    if fault == 'baseline_bytes':
+                        assert record == before_root['execution_authorization']
+                    else:
+                        assert 'execution_authorization' not in before_root
+                        expected_revision += 2  # Durable requested and decided records.
+                    assert record['status'] == 'decided' and record['allowed_contracts'] == {}
+                    assert record['binding']['request_id'] == frame.request_id
+                    assert record['binding']['source_sha256'] == digest(text)
+                    requested, = reviewer.authorization_requests
+                    arguments = response.tool_calls[0].arguments
+                    assert requested['proposed_rewrite'] == {key: value for key, value in (
+                        ('answer_ref', case['parent'][0]), ('audience', arguments['audience']), ('scope', arguments['scope']))}
+                    for key in ('request_ref', 'response_ref'):
+                        reference = record[key]
+                        original = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
+                        assert 'sha256:' + sha256(original).hexdigest() == reference['sha256']
+                    require_resolved_reference(loop, case['parent'][0], arguments=arguments)
+                    with pytest.raises(ContractError) as wrong_answer:
+                        require_resolved_reference(loop, case['child'][0], arguments=arguments)
+                    assert wrong_answer.value.code == 'execution_reference_unresolved'
+                    with pytest.raises(ContractError) as wrong_scope:
+                        require_resolved_reference(loop, case['parent'][0], arguments=dict(arguments, scope='session'))
+                    assert wrong_scope.value.code == 'execution_rewrite_scope'
+                    with pytest.raises(ContractError) as execution:
+                        require_tool_permission(loop, 'describe_dataset', {'name': 'original', 'record_count': True})
+                    assert execution.value.code == 'execution_not_authorized'
+                    before_root['execution_authorization'] = deepcopy(record)
+                else:
+                    assert not reviewer.authorization_requests
+                assert state.answer_requirements == state_before_admission
+                assert state.requirement_revision == expected_revision
+                assert state.tool_receipts == receipts_before and state.accepted_answers == answers_before
+                assert state.analysis_plan == plan_at_admission
+                assert load_canonical_history(loop.session_id).sha256 == history_at_admission
+                durable = load_analysis_state(loop.session_id, loop.context.project_name)
+                assert durable.answer_requirements == state_before_admission
+                assert durable.requirement_revision == expected_revision
                 assert turns.current_baseline_metadata_selection() is None
                 events = observations.events[before_events:]
                 observations.save('refused-' + fault, code=rejected.value.code, path=rejected.value.path, delegated_events=events)
@@ -1038,8 +1149,9 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
         # must keep the real parent raw-byte fence. No synthetic dependency field.
         text = '仅改写原child_self答案，保留同业务已交付parent必要项及其原范围。'
         native_operation_request(loop, text, [])
-        main = _LiteralProductViewMain(baseline_subject='child_self')
-        reviewer = _LiteralMeanViewReview('native_child', {}, (_VIEW_CHILD_ORIGINAL, _VIEW_PARENT_ORIGINAL, text))
+        aid = case['child'][0]['answer_id']
+        main = _LiteralProductViewMain(baseline_answer_id=aid)
+        reviewer = _LiteralMeanViewReview('native_child', {}, (_VIEW_CHILD_ORIGINAL, _VIEW_PARENT_ORIGINAL, text), answer_id=aid)
         answer, _ = _publish_real_product_view(loop, cfg, main, reviewer, observations, commit_now=False)
         host = answer['source_snapshot']
         observations.save('parent-use-positive-candidate', host=host, parent_owner=case['parent_owner'], parent_answer=case['parent'][1])

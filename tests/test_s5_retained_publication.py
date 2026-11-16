@@ -185,7 +185,7 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
         assert style['disposition'] == 'accepted' and optional['part_id'] not in style['evidence_refs']
         baseline, = {r['answer_baseline']['answer_id']:r['answer_baseline']
                       for r in host_reviews[-1]['requirements'] if r.get('answer_baseline')}.values()
-        assert baseline['body'] == first['body'] and baseline['answer_id'] == first['answer_id']
+        assert baseline['answer_ref'] == first_ref and baseline['answer_id'] == first['answer_id']
         assert first_path.read_bytes() == first_bytes and read_answer(loop.session_id, first_ref) == first
     assert sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==1
 

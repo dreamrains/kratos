@@ -63,12 +63,6 @@ def scoped_literal_evidence(request, part):
     return request.get('_text_evidence', {}).get(literal_identity(part)) or analyze_literals(request, part)
 
 
-def part_numeric_atoms(request, part):
-    """Known complete identities get their role before numeric syntax checks."""
-    roles = _source_literal_roles(request, part)
-    return numeric_atoms(part['text'], opaque_spans=[r['source'] for r in roles])
-
-
 def quantity_atoms(request, part, *, evidence=None):
     """Return quantities outside the current segment's validated literal spans."""
     bindings, roles = literal_evidence(request, part) if evidence is None else evidence

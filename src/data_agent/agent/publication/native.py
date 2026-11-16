@@ -3,7 +3,7 @@ from copy import deepcopy
 from datetime import datetime
 import math
 
-from .contracts import ContractError, encode, digest, fields, text
+from .contracts import ContractError, METADATA_RECEIPT_BINDINGS, encode, digest, fields, text
 from .facts import MAX_RESULT_BYTES, load_receipt_result, resolve_artifact
 
 DESCRIBE_FIELD_STATISTICS = ("missing_count", "missing_pct", "unique_values", "top_values")
@@ -603,7 +603,7 @@ def _operation_effect(context, receipt, result, binding):
         if not isinstance(payload,dict) or payload.get('id')!=result.get(id_key) or not payload.get('id'):
             raise ContractError('operation_record_identity','记录身份和原保存回执不一致。')
         content=json.dumps({k:v for k,v in payload.items() if k!='artifact_path'},ensure_ascii=False,sort_keys=True,indent=2)
-        if path.read_text(encoding='utf-8')!=content:
+        if raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')!=content:
             raise ContractError('operation_record_content','记录原件与生产者保存格式不一致。')
         expected='af_'+digest(kind+'\0'+content)[7:47]+'.json'
         if path.name!=expected:raise ContractError('operation_record_digest','记录内容寻址身份不一致。')
@@ -928,24 +928,20 @@ def _days(start,end):
 
 
 def _claim(receipt,binding,path,value,label,unit=None,scope="",limitations=(),derivation=None):
-    dataset=receipt.get("arguments",{}).get("name") or next(iter(binding["data_identities"]),None)
-    catalog=receipt["tool_name"]=="list_data" and isinstance(binding.get("catalog_binding"),dict)
-    file=receipt["tool_name"] in {"read_file","list_files"} and isinstance(binding.get("file_binding"),dict)
-    skills=receipt["tool_name"]=="list_skills" and isinstance(binding.get("skills_binding"),dict)
-    mcp=receipt["tool_name"]=="list_mcp_servers" and isinstance(binding.get("mcp_binding"),dict)
-    if catalog or file or skills or mcp: dataset=None
-    if not (catalog or file or skills or mcp) and (not isinstance(dataset,str) or dataset not in binding["data_identities"]):
-        raise ContractError("native_dataset", "原生测量没有绑定唯一执行数据集。")
+    key = METADATA_RECEIPT_BINDINGS.get(receipt['tool_name'])
+    metadata = {key: deepcopy(binding[key])} if isinstance(binding.get(key), dict) else {}
+    dataset = None
+    if not metadata:
+        dataset = receipt.get('arguments', {}).get('name') or next(iter(binding['data_identities']), None)
+        if not isinstance(dataset, str) or dataset not in binding['data_identities']:
+            raise ContractError('native_dataset', '原生测量没有绑定唯一执行数据集。')
     encode(value)
     result={"id":"c_"+digest(encode([receipt["id"],path,label]))[7:31],"label":label,"value":deepcopy(value),"unit":unit,
         "scope":{"dataset":dataset,"population":"当前回执读取范围","time_scope":scope,"grain":"原工具计算粒度"},
         "limitations":list(limitations) or ["仅描述当前观测；未授予因果、统计推断或外推验证"],
         "basis_refs":[{"receipt_id":receipt["id"],"session_id":binding["session_id"],"tool_name":receipt["tool_name"],
             "result_sha256":binding["result_sha256"],"data_identities":deepcopy(binding["data_identities"]),"result_path":list(path),
-            **({"catalog_binding":deepcopy(binding["catalog_binding"])} if catalog else {}),
-            **({"file_binding":deepcopy(binding["file_binding"])} if file else {}),
-            **({"skills_binding":deepcopy(binding["skills_binding"])} if skills else {}),
-            **({"mcp_binding":deepcopy(binding["mcp_binding"])} if mcp else {})}]}
+            **metadata}]}
     result["target"]={"dataset":dataset,"tool":receipt["tool_name"],"parameters":deepcopy(receipt.get("arguments",{}))}
     if receipt["tool_name"]=="run_python":
         # Every dependency was read by the actual execution and revalidated.
@@ -2027,12 +2023,10 @@ def _minimal_business_product(claim,receipt,result):
             kind="series" if path[0]=="aligned_data" else "measurement" if path[0]=="aligned_rows" else "table"
             quantity="count" if kind=="measurement" else "value";metrics=list(dict.fromkeys(result["parameters"]["metric_map"].values()))
             parameters={"synthesis_date_col":result["parameters"]["date_col"],"synthesis_metrics":deepcopy(result["parameters"]["metric_map"]),"synthesis_output":path[0]}
-    elif tool=="interpret_dataset":
-        if len(path)==1 and path[0] in RESULT_FIELDS[tool]:
-            kind="table";parameters={"interpret_output":path[0]}
-    elif tool=="suggest_column_types":
-        if len(path)==1 and path[0] in {"suggestions","observation"}:
-            kind="table";parameters={"type_advice_output":path[0]}
+    elif tool in {'interpret_dataset', 'suggest_column_types'}:
+        if len(path) == 1 and path[0] in RESULT_FIELDS[tool]:
+            kind = 'table'
+            parameters = {('interpret_output' if tool == 'interpret_dataset' else 'type_advice_output'): path[0]}
     elif tool=="detect_data_quality":
         if len(path)==1 and path[0] in {"issues","column_diagnostics","observation","rows","total_issues"}:
             kind="measurement" if path[0] in {"rows","total_issues"} else "table"
@@ -2042,15 +2036,12 @@ def _minimal_business_product(claim,receipt,result):
         kind="table";metrics=list(result["column_diagnostics"]);parameters={"diagnostic_output":path[0]}
         if tool=="quick_profile":parameters["profile_compact"]=receipt["arguments"].get("compact",False)
         else:parameters["readiness_intent"]=receipt["arguments"].get("intent","")
-    elif tool in {"read_file","list_files"}:
-        if path==(["content"] if tool=="read_file" else ["entries"]):
-            kind="table";parameters=deepcopy(receipt["file_binding"]["parameters"])
-    elif tool=="list_mcp_servers":
-        if path in (["servers"],["health"]):kind="table";parameters={"catalog_scope":"current_visible","catalog_output":"mcp_servers" if path==["servers"] else "mcp_health"}
-    elif tool=="list_skills":
-        if path==["skills"]:kind="table";parameters={"catalog_scope":"current_visible","catalog_output":"skills"}
-    elif tool=="list_data":
-        if path in (["datasets"], ["transform_history"]):kind="table";parameters={"catalog_scope":"current_visible","catalog_output":path[0]}
+    elif tool in METADATA_RECEIPT_BINDINGS:
+        if len(path) == 1 and path[0] in RESULT_FIELDS[tool]:
+            kind = 'table'
+            parameters = (deepcopy(receipt['file_binding']['parameters']) if METADATA_RECEIPT_BINDINGS[tool] == 'file_binding'
+                          else {'catalog_scope': 'current_visible',
+                                'catalog_output': 'mcp_' + path[0] if tool == 'list_mcp_servers' else path[0]})
     elif tool=="describe_dataset":
         kind="measurement"
         # Date derivations retain their separate original operand proof.

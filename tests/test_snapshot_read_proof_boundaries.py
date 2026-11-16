@@ -269,27 +269,46 @@ def test_returned_hydrated_projection_cannot_mutate_another_hit_or_original(engi
 
 @pytest.mark.parametrize('boundary', ['new_collect', 'issued_view', 'before_commit'])
 def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, boundary):
-    from data_agent.agent.publication.runtime import collect_products
+    from data_agent.agent.publication import runtime
     from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
+    from tests.support.publication_runtime import publish
     from data_agent.agent.publication.contracts import PreparedDraft, ContractError
 
-    loop, _, ref = _source(engine, tmp_path)
+    loop, _, ref = _source(engine, tmp_path, formal=boundary != 'before_commit')
     state = loop.context.analysis_state
+    if boundary == 'before_commit':
+        from tests.test_native_business_contracts import run
+        from unittest.mock import patch
+        real_commit = runtime._commit
+        changed = []
+
+        def change_at_commit(owner, message, body):
+            candidate = owner._accepted_answer
+            assert [claim['value'] for claim in _amounts(candidate['source_snapshot']['claims'])] == [30.]
+            _same_stat_change(ref['artifact_path'])
+            changed.append(candidate['answer_id'])
+            return real_commit(owner, message, body)
+
+        with patch.object(runtime, '_commit', change_at_commit):
+            _, result = run(loop, '报告orders的amount合计和当前记录数，保持原始数值及未知单位边界。', [
+                ('start_analysis', {'datasets': ['orders']}),
+                ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})],
+                bind_business=False, batch_actions=True)
+        assert len(changed) == 1, result
+        for reference in state.accepted_answers:
+            assert reference['answer_id'] != changed[0]
+            saved = runtime.read_answer(loop.session_id, reference)
+            assert not _amounts(saved['source_snapshot']['claims'])
+            assert all(outcome['status'] != 'answered' for outcome in saved['requirement_outcomes'])
+        return
     first = snapshot_for_turn(loop)
     assert [c['value'] for c in _amounts(first.as_dict()['claims'])] == [30.]
-    if boundary == 'before_commit':
-        body, error = publish(loop, draft(first))
-        assert error is None
     _same_stat_change(ref['artifact_path'])
     if boundary == 'new_collect':
-        assert not _amounts(collect_products(state, loop.session_id)[0])
-    elif boundary == 'issued_view':
+        assert not _amounts(runtime.collect_products(state, loop.session_id)[0])
+    else:
         with pytest.raises(ContractError):
             publish(loop, PreparedDraft(draft(first), first.digest))
-        assert not state.accepted_answers
-    else:
-        assert commit(loop, {'role': 'assistant'}, body)
         assert not state.accepted_answers
 
 
@@ -302,7 +321,9 @@ def test_native_cold_read_has_no_warm_collect_proof_authority(engine, tmp_path):
 
     loop, _, ref = _source(engine, tmp_path, formal=False)
     _, result = run(loop, '报告orders的amount合计，保留源单位未知边界。', [
-        ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})])
+        ('start_analysis', {'datasets': ['orders']}),
+        ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})],
+        bind_business=False, batch_actions=True)
     assert loop.context.analysis_state.accepted_answers, result
     assert [c['value'] for c in _amounts(collect_products(loop.context.analysis_state, loop.session_id)[0])] == [30.]
     warm_context = get_current_context()
@@ -530,14 +551,22 @@ def _locator_native_result(engine, tmp_path, monkeypatch, *, metadata_available=
     from data_agent.agent.publication import products
     from data_agent.agent.publication import turns
     from tests.test_native_business_contracts import PublicModel
+    from tests.test_filter_scope_proof import _run_filter_actions
 
     loop, cfg, _ = _source(engine, tmp_path, formal=False)
     if historical:
         for index in range(2):
             request(loop, f'定位器原先请求{index}：报告orders记录数。',
                 {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    model = PublicModel([('describe_dataset',
-        {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})])
+    # Register the existing source in a preceding native transaction. The
+    # literal historical question remains intact and selects that business
+    # explicitly before producing the locator-bearing result.
+    _, ((started_id, started),) = _run_filter_actions(loop, '为orders登记当前定位器核验业务。', [
+        ('start_analysis', {'datasets': ['orders']})])
+    assert started_id and started['status'] == 'started'
+    model = PublicModel([('continue_analysis', {}),
+        ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})], batch_actions=True)
+    model.bind_new_business = False
     content = '报告orders的amount原合计30和记录数2，保持原始数值及未知单位边界。'
     model.content = content
     original_chat = model.chat
@@ -822,15 +851,14 @@ def test_native_child_plan_locator_bad_then_restore_same_proof_and_second_byte_r
         engine, tmp_path, monkeypatch):
     from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
     from data_agent.agent.publication import facts
-    from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
+    from tests.test_filter_scope_proof import _run_filter_actions
 
     loop, cfg, _ = _source(engine, tmp_path, formal=False)
-    kernel_request_frame(loop, ['start_analysis', 'derive_field'],
-        '从orders按amount * 2派生scaled新列，保留原表及原来源，不授新权限。')
-    _, started = native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets': ['orders']})
+    _, ((_, started), (rid, derived)) = _run_filter_actions(loop,
+        '从orders按amount * 2派生scaled新列，保留原表及原来源，不授新权限。', [
+            ('start_analysis', {'datasets': ['orders']}),
+            ('derive_field', {'name': 'orders', 'field_name': 'scaled', 'expression': 'amount * 2'})])
     assert started['status'] == 'started'
-    rid, derived = native_tool_receipt(loop, 'automatic', 'derive_field',
-        {'name': 'orders', 'field_name': 'scaled', 'expression': 'amount * 2'})
     assert rid and derived['dataset'] == 'orders_scaled'
     state = loop.context.analysis_state
     receipt = next(r for r in state.tool_receipts if r['id'] == rid)
@@ -893,14 +921,15 @@ def test_native_historical_plan_locator_local_lookup_cost_is_attributable_not_ba
         engine, tmp_path, monkeypatch, historical=True)
     assert any(row.get('type') == 'analysis_plan' and row['id'] != entry['id']
                for row in list_artifacts(loop.session_id))
-    original_resolve, original_read = facts.resolve_artifact, Path.read_bytes
+    original_resolve, original_read = facts.resolve_artifact, facts.read_artifact_bytes
+    target_ref = entry['path'].split('/', 2)[2]
     visits, target_reads = [], []
     def observed_resolve(**kwargs):
         visits.append(kwargs['artifact_id'])
         return original_resolve(**kwargs)
-    def observed_read(owner, *args, **kwargs):
-        raw = original_read(owner, *args, **kwargs)
-        if owner == path:
+    def observed_read(session_id, path, expected_sha256):
+        raw = original_read(session_id, path, expected_sha256)
+        if session_id == loop.session_id and path == target_ref:
             target_reads.append(len(raw))
         return raw
     # Comparison is the plan-loader seam only. The compatibility input omits
@@ -909,7 +938,7 @@ def test_native_historical_plan_locator_local_lookup_cost_is_attributable_not_ba
     measurements, plans = [], []
     with monkeypatch.context() as hook:
         hook.setattr(facts, 'resolve_artifact', observed_resolve)
-        hook.setattr(Path, 'read_bytes', observed_read)
+        hook.setattr(facts, 'read_artifact_bytes', observed_read)
         for label, candidate in [('legacy_header_reader_only', header_only), ('native_hint', receipt)]:
             visits.clear(); target_reads.clear()
             start = time.perf_counter()

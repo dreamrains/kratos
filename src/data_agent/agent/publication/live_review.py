@@ -264,8 +264,14 @@ def _lean_claim(claim, slot, source_versions):
 def review_view(request):
     from .audit import decision_slots
 
+    decisions = decision_slots(request)
+    context = request.get('answer_context', {})
+    history = context.get('historical_delivery', [])
+    historical_refs = {ref for row in history for refs in row['products'].values() for ref in refs}
+    selected_refs = {p['ref'] for p in context.get('selected_products', ())}
+    actual = selected_refs | historical_refs
     parts = {}
-    for slot, part in decision_slots(request).items():
+    for slot, part in decisions.items():
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
                                          'limitations', 'measurement_scope', 'uncovered_request_spans') if key in part}
         row['sources'] = part.get('_model_claim_refs', part.get('review_claim_refs', part['claim_refs']))
@@ -289,21 +295,20 @@ def review_view(request):
             row['decision_fields'] = ['relation', 'limitations']
         parts[slot] = row
 
-    by_id = {part['part_id']: slot for slot, part in decision_slots(request).items()}
+    by_id = {part['part_id']: slot for slot, part in decisions.items()}
     for unit in request.get('_request_units', ()):
-        part = next(part for part in request['parts'] if part['part_id'] == unit['part_id'])
-        row = parts[by_id[unit['part_id']]]
+        slot = by_id[unit['part_id']]
+        part, row = decisions[slot], parts[slot]
         row['segments'] = [by_id[ref] for ref in unit['members']]
         row['membership_sha256'] = unit['members_sha256']
         row['scope'] = {key: deepcopy(part[key]) for key in ('necessary_scope', 'execution_boundary') if key in part}
-    for slot, part in decision_slots(request).items():
+    for slot, part in decisions.items():
         if part['kind'] in {'style', 'constraint'}:
-            parts[slot]['segments'] = [other for other, row in decision_slots(request).items()
+            parts[slot]['segments'] = [other for other, row in decisions.items()
                                        if row['part_id'] in part.get('support_refs', [])]
     allowed = {ref for part in parts.values() for ref in part['sources']}
-    allowed.update(p['ref'] for p in request.get('answer_context', {}).get('selected_products', ()) if p['kind']=='claim')
-    allowed.update(ref for row in request.get('answer_context', {}).get('historical_delivery', ())
-                   for ref in row['products'].get('claim', ()))
+    allowed.update(p['ref'] for p in context.get('selected_products', ()) if p['kind'] == 'claim')
+    allowed.update(ref for row in history for ref in row['products'].get('claim', ()))
     selected = [claim for claim in request['claims'] if claim['id'] in allowed]
     slots = {claim['id']: f'c{index}' for index, claim in enumerate(selected)}
     for part in parts.values():
@@ -314,15 +319,9 @@ def review_view(request):
     result = {'protocol': PROTOCOL, 'parts': parts, 'claims': claims,
               'response_contract': {'command': AUDIT_CHANNEL, 'keys': sorted(RETURN_FIELDS),
                                     'decision_slots': list(parts)}}
-    context = request.get('answer_context', {})
-    history = context.get('historical_delivery', [])
-    historical_refs = {ref for row in history for refs in row['products'].values() for ref in refs}
-    selected_refs = {p['ref'] for p in context.get('selected_products', ())}
-    current_refs = selected_refs - historical_refs
-    actual = selected_refs | historical_refs
     products = {ref: {'kind': 'claim', 'source': slots[ref]} for ref in actual if ref in slots}
     for kind, key in (('artifact', 'artifacts'), ('effect', 'effects')):
-        for product in request.get('answer_context', {}).get(key, ()):
+        for product in context.get(key, ()):
             if product['id'] in actual:
                 target = product.get('target', {})
                 products[product['id']] = {'kind': kind, **{k: deepcopy(product[k]) for k in
@@ -337,7 +336,7 @@ def review_view(request):
     from .deliveries import chart_publication_gap
     unpublished = [{'type':p['type'],'description':p['description'],
         'dataset':p.get('target',{}).get('dataset'), 'gap':chart_publication_gap(p)}
-        for p in request.get('answer_context',{}).get('unpublished_artifacts',()) if chart_publication_gap(p)]
+        for p in context.get('unpublished_artifacts', ()) if chart_publication_gap(p)]
     if unpublished:result['unpublished_artifacts']=unpublished
     result['historical_delivery'] = [{
         'answer_id': row['answer_id'], 'requirement_id': row['requirement_id'],
@@ -348,19 +347,17 @@ def review_view(request):
     if request.get('prior_context'):
         result['prior_context'] = deepcopy(request['prior_context'])
     result['current_candidate'] = {
-        'segments': [slot for slot, part in decision_slots(request).items() if part['kind']=='text'],
-        'products': [product_slots[ref] for ref in products if ref in current_refs]}
+        'segments': [slot for slot, part in decisions.items() if part['kind']=='text'],
+        'products': [product_slots[ref] for ref in products if ref in selected_refs - historical_refs]}
     result['rendered_candidate'] = context.get('rendered_candidate')
-    for slot, part in decision_slots(request).items():
+    from .review_rules import rule_catalog
+    rules = rule_catalog(request) if any(p.get('review_rule_ids') for p in decisions.values()) else {}
+    for slot, part in decisions.items():
         if part['kind'] == 'request':
             parts[slot]['products'] = [product_slots[ref] for ref in part.get('support_refs', ()) if ref in product_slots]
-    if any(part.get('review_rule_ids') for part in request['parts']):
-        from .review_rules import rule_catalog
-        rules = rule_catalog(request)
-        for slot, part in decision_slots(request).items():
-            if part.get('review_rule_ids'):
-                parts[slot]['rules'] = [{name: rules[key][name] for name in ('kind', 'value', 'unit', 'authority')
-                                         if name in rules[key]} for key in part['review_rule_ids']]
+        if part.get('review_rule_ids'):
+            parts[slot]['rules'] = [{name: rules[key][name] for name in ('kind', 'value', 'unit', 'authority')
+                                     if name in rules[key]} for key in part['review_rule_ids']]
     return result
 
 

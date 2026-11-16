@@ -335,16 +335,20 @@ def test_amendment_whole_original_owner_keeps_legitimate_partial_citations(engin
 def _selected_amendment_native_mean(engine):
     """One real selected delta and its actual formal filter/describe products."""
     from data_agent.agent.publication.native import resolve_native_products,resolve_operation_effect
+    from tests.test_filter_scope_proof import _run_filter_actions
     loop,cfg,frame,proposal,_=_setup(engine)
     active=_suspend(loop,frame,proposal)
     pending_events=loop._confirmation_runtime()._store(loop.session_id).events_path.read_bytes()
     selected=answer(loop,active,'confirm_amendment')
-    produced,result=native_tool_receipt(loop,'automatic','transform_data',{
-        'name':'orders','operation':'filter',
-        'condition':"day >= '2026-09-07' and day <= '2026-09-12'",'save_as':'orders_selected_window'})
+    root, ((_, continued), (produced, result), (described, detail)) = _run_filter_actions(loop,
+        '继续同一orders业务，按已选日期范围生成子表，并报告子表amount均值。', [
+            ('continue_analysis', {}),
+            ('transform_data', {'name':'orders','operation':'filter',
+                'condition':"day >= '2026-09-07' and day <= '2026-09-12'",'save_as':'orders_selected_window'}),
+            ('describe_dataset', {'name':'orders_selected_window','record_count':True,'sum_columns':['amount']})])
+    assert continued['status']=='continued'
+    assert root['business_requirement_id'] == selected.resolution_params['necessary_scope_amendment']['business_requirement_id']
     assert produced and result.get('dataset')=='orders_selected_window',result
-    described,detail=native_tool_receipt(loop,'automatic','describe_dataset',{
-        'name':'orders_selected_window','record_count':True,'sum_columns':['amount']})
     assert described and detail.get('shape',{}).get('rows')==6,detail
     native=resolve_native_products(session_id=loop.session_id,receipt_id=described)[0]
     mean,=[c for c in native if c['target'].get('statistic')=='mean' and c['target'].get('metric')=='amount']
@@ -360,16 +364,19 @@ def _selected_amendment_native_mean(engine):
     return loop,cfg,selected,owner,delivery,mean,effect,pending_events
 
 
-def _observe_amendment_projection(monkeypatch,state,requirement,mean):
-    """Delegate both actual owners; capture eligibility handed to old matches."""
+def _observe_amendment_projection(monkeypatch,state,requirement,mean,*,use_scope=True):
+    """Project the actual Store once and observe what reaches the matcher."""
     from data_agent.agent.publication import deliveries,requirements
+    from data_agent.session.history import load_canonical_history
     original_matches=deliveries.matches
-    original_ownership=requirements.selected_amendment_delivery_ownership
     calls=[];proof_reads=[]
-    def ownership(actual_state,history):
-        result=original_ownership(actual_state,history)
-        proof_reads.append([{'owner_id':key[0],'need_id':key[1],**deepcopy(value)} for key,value in result.items()])
-        return result
+    ownership = {}
+    if use_scope:
+        requirements.load_confirmed_scope_requirements(state,load_canonical_history(state.session_id),
+            amendment_ownership=ownership)
+        proof_reads.append([{'owner_id':key[0],'need_id':key[1],**deepcopy(value)} for key,value in ownership.items()])
+    def reopened(*args,**kwargs):
+        pytest.fail('The matcher must consume the provided proof without replaying the Store.')
     def match(delivery,row,expected,*,explicit=False):
         result=original_matches(delivery,row,expected,explicit=explicit)
         calls.append({'delivery_id':delivery['id'],'delivery':deepcopy(delivery),
@@ -378,9 +385,10 @@ def _observe_amendment_projection(monkeypatch,state,requirement,mean):
             'explicit':explicit,'matched':result})
         return result
     with monkeypatch.context() as patch:
-        patch.setattr(requirements,'selected_amendment_delivery_ownership',ownership)
+        patch.setattr(requirements,'selected_amendment_delivery_ownership',reopened)
+        patch.setattr(requirements,'load_confirmed_scope_requirements',reopened)
         patch.setattr(deliveries,'matches',match)
-        rows,projection=deliveries.project_deliveries([requirement],[mean],state=state)
+        rows,projection=deliveries.project_deliveries([requirement],[mean],state=state,amendment_ownership=ownership)
     return {'rows':rows,'projection':projection,'matches':calls,'owner_proof_reads':proof_reads}
 
 
@@ -490,7 +498,7 @@ def test_selected_amendment_need_does_not_authorize_unselected_sibling_or_other_
     ordinary_delivery['id']='dl_unselected_read_hint_control'
     ordinary['necessary_deliveries']=[ordinary_delivery]
     ordinary.pop('recorded_scope_amendments',None);ordinary.pop('_scope_amendment_subjects',None)
-    ordinary_observation=_observe_amendment_projection(monkeypatch,state,ordinary,mean)
+    ordinary_observation=_observe_amendment_projection(monkeypatch,state,ordinary,mean,use_scope=False)
     evidence['ordinary_delivery_read_path']=ordinary_observation
     (tmp_path/'selected-amendment-boundaries.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf-8')
     assert ordinary_observation['owner_proof_reads']==[]

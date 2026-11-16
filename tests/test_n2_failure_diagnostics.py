@@ -75,7 +75,8 @@ def test_compiled_quantity_survives_actual_scope_but_cannot_survive_discarded_in
 
 @pytest.mark.parametrize('fault',['none','source_map','invented_kind','old_proof'])
 def test_current_original_segment_replaces_retired_duties_without_accepting_old_fields(tmp_path,fault):
-    from data_agent.agent.publication.audit import decision_slots,reference_slots
+    from data_agent.agent.publication.audit import decision_slots
+    from tests.support.publication_runtime import reference_slots
     q=scoped_request(dict(request('比较之前应先核对分组和观察口径。',curve=False,root=True),answer_context={'nodes':[]}))
     view=review_view(q)
     assert 'duties' not in view

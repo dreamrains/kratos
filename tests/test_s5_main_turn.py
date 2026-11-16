@@ -112,15 +112,14 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         assert any(r.get('context_sources') for r in state2['answer_requirements'])
         assert all(r.get('source_answer_id') == answer1['answer_id'] for r in state2['answer_requirements'] if r.get('context_sources'))
         baseline = presentation['answer_baseline']
-        assert baseline['answer_id'] == answer1['answer_id'] and baseline['body'] == answer1['body']
+        original_ref = next(m['answer_ref'] for m in saved1['messages'] if m.get('answer_ref'))
+        assert baseline['answer_id'] == answer1['answer_id'] and baseline['answer_ref'] == original_ref
         assert list({r['answer_baseline']['answer_id']: r['answer_baseline']
                 for r in host_reviews[-1]['requirements'] if r.get('answer_baseline')}.values()) == [baseline]
         offered, = replay.main_views[-1]['reusable_answers']
-        for key in ('answer_id', 'session_id', 'turn_id', 'content_sha256',
-                    'source_requirement_ids', 'requirement_outcomes', 'data_identities'):
-            assert offered[key] == baseline[key]
+        assert offered['answer_id'] == original_ref['answer_id']
+        assert offered['content_sha256'] == answer1['content_sha256']
         assert 'body' not in offered
-        original_ref = next(m['answer_ref'] for m in saved1['messages'] if m.get('answer_ref'))
         detail = replay.main_views[-1]['answer_details']['answer_0']
         assert detail['path'] == original_ref['path']
         assert detail['expected_sha256'] == original_ref['sha256'].removeprefix('sha256:')
