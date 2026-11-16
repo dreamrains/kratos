@@ -119,12 +119,12 @@ P2 以旧在线裁决退出、同职责重复收敛及同一候选原行为成�
 
 ### 一次实施与下一出口
 
-2026-11-17 本地接手。文档起点 `a6b8bee8c67985d592e17620f93f42bbba485f1c`，生产起点 `3623c00`，工作树与索引接手时干净。以下为开发证据，整包仍待验。
+2026-11-17 本地接手。文档起点 `a6b8bee8c67985d592e17620f93f42bbba485f1c`，生产起点 `3623c00`，工作树与索引接手时干净。待验实施检查点 `ee246bfa2d7984a5be07aa7724b5237c371a524f`。以下为同一检查点的定点证据，整包仍待验。
 
-- 原问归属由独立核验的本轮来源及原文绑定。M03 #0001 的拼接引文经正常 HTTP 还原为六个原来源。M06 #0005 的依赖登记和预览等待有效选择，#0008 的卡片答复不计入原文义务。唯一 C14 实际只核成本卡。Chrome 同会话五问及三原选项已验证，销售 120、账面 86／86／96，刷新及末答下载有原件。[M03 定点](../../../tmp/n2-chain-local-m03-render/result.json) · [M06 浏览器](../../../tmp/n2-chain-browser-confirmed/browser-receipt.json)
-- 可独立核定的必答产品接入正常草案。M05 #0006 漏选及只执行一项的正反例保留。改写选择、正式提交及 B 共享当前帧，普通改写只选一次并零分页、零重算。续问按实际产品及原答逐项承接，第三轮在压缩和冷启动后累计两个来源答复，核准确原答链接及导出。 [共享定点](../../../tmp/n2-chain-local-shared/result.json) · [改写](../../../tmp/n2-chain-local-fixed-readback/result.json) · [压缩冷读及累计](../../../tmp/n2-chain-local-compact-cold/result.json)
+- 原问归属由独立核验的本轮来源及原文绑定。M03 #0001 的拼接引文经正常 HTTP 还原为六个原来源，11 项定点回归通过，Chrome 从该批同一已保存答复冷读并渲染六图。M06 #0005 的依赖登记和预览等待有效选择，#0008 的卡片答复不计入原文义务。唯一 C14 实际只核成本卡。Chrome 同会话五问及三原选项已验证，销售 120、账面 86／86／96，刷新及末答下载有原件。 [M03 定点](../../../tmp/n2-chain-checkpoint-chart/result.json) · [M03 浏览器](../../../tmp/n2-chain-checkpoint-chart-ui/browser-receipt.json) · [M06 浏览器](../../../tmp/n2-chain-checkpoint-browser/browser-receipt.json)
+- 可独立核定的必答产品接入正常草案。M05 #0006 漏选及只执行一项的正反例保留。改写选择、正式提交及 B 共享当前帧，普通改写只选一次并零分页、零重算。续问按实际产品及原答逐项承接，第三轮在压缩和冷启动后累计两个来源答复，核准确原答链接及导出。共享批 45 项通过，2 项错源对照在长路径中止于 C14 原件写入。原请求文件路径长 261 字符，缩至 239 字符后在同一检查点单独复跑，两项均通过。 [共享定点](../../../tmp/n2-chain-checkpoint-shared/result.json) · [短路径复验](../../../tmp/ckn1/result.json)
 - M04 有界预览消费具名授权记录、规范原问、原票、原字节和同版绑定。一次预览先于同请求 C14，v1/v2 与原预览边界见固定传输结果。[M04 定点](../../../tmp/n2-chain-m04-scope/result.json)
-- M02 分轮的第一处偏离已具名。原题、原附件 `M02-retention` 已登记，`preview_data(name="M02-retention", n=3)` 唯一占用 C14 并实际执行。随后 `curve_fitting(name="M02-retention", x_col="day", y_col="retention", scenario_points=[30], value_scale="unknown")` 被拒，缺独立许可。两动作同批且各自已可核时，在同一 C14 各获一个槽并均执行。现有本地预览许可限 M04 v1。待裁范围为 M02 本轮原票、分析版、指定字段和最多三行的一次预览，唯一 C14 留给实际拟合。 [分轮原件](../../../tmp/n2-chain-m02-preview-False.json) · [同批对照](../../../tmp/n2-chain-m02-preview-True.json)
+- M02 分轮的第一处偏离已具名。原题、原附件 `M02-retention` 已登记，`preview_data(name="M02-retention", n=3)` 唯一占用 C14 并实际执行。随后 `curve_fitting(name="M02-retention", x_col="day", y_col="retention", scenario_points=[30], value_scale="unknown")` 被拒，缺独立许可。两动作同批且各自已可核时，在同一 C14 各获一个槽并均执行。现有本地预览许可限 M04 v1。待裁范围为 M02 本轮原票、分析版、指定字段和最多三行的一次预览，唯一 C14 留给实际拟合。 [分轮原件](../../../tmp/n2-chain-checkpoint-m02-False.json) · [同批对照](../../../tmp/n2-chain-checkpoint-m02-True.json)
 - 尚缺逐源制图和缺表下一步的旧判断退役，完整原矩阵及所有受影响消费者仍待同候选验收。较宽开发回归的 13 项失败已在 `3623c00` 对照复现。四项指定历史改写用例也在基线止于登记别名后的首答结算，远距及错答判据未到达。精确改写的直接消费者已按新入口迁移并复验。 [基线对照](../../../tmp/n2-chain-baseline-consumers.xml) · [较宽开发回归](../../../tmp/n2-chain-local-consumers/result.json) · [历史改写基线](../../../tmp/n2-chain-baseline-rewrite.xml) · [历史改写复验](../../../tmp/n2-chain-local-original-rewrite/result.json)
 
 1. **先接通原问、动作与真实确认。** 优先用 `3623c00 #0001/#0008` 核原问与附注／确认答复的精确分离，解决本轮义务归属。同包核 M02 预览后分析、M04 有界探索后检验、M06 确认后计算。收集和派发消费同一规范动作。原一次 C14 继续。独立合法才继续，确有依赖才等待。保原卡与恢复的真实选择。
