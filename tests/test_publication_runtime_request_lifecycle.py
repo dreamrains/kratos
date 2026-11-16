@@ -13,7 +13,7 @@ from data_agent.tools.interaction import ask_user_question
 from data_agent.tools.registry import registry
 
 from tests.support.execution_authorization import authorization_response, is_authorization_request
-from tests.support.publication_runtime import _NativeProductModel, _askq_events
+from tests.support.publication_runtime import _NativeProductModel, read_sse_events as _askq_events
 from tests.test_publication_runtime_extensions import _mcp_config_setup
 from tests.test_trusted_publication_semantics import engine
 

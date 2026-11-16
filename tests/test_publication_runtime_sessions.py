@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 from tests.support.publication_runtime import _NativeProductModel, draft, request
 from tests.support.execution_authorization import is_authorization_request, authorization_response
-from tests.support.publication_runtime import _askq_events
+from tests.support.publication_runtime import read_sse_events as _askq_events
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
 
 def _s3_original_authorization(model,messages,tools,*,permitted):

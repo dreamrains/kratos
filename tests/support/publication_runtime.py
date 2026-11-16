@@ -693,8 +693,8 @@ def upload_csv(http, data, filename):
     ).get_json()
 
 
-def _askq_events(response):
-    """Read the event stream returned by the question and session tests."""
+def read_sse_events(response):
+    """Read event names and JSON payloads from the Flask response in order."""
     import json
 
     return [
