@@ -809,10 +809,6 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             return None
 
         # Locate only required original request answers; do not open all answers.
-        references = {r['answer_id']: r for r in state.accepted_answers}
-        if len(references) != len(state.accepted_answers):
-            return None
-        answers_by_request = {source: {} for source in request_sources}
         def read_original_answer(ref):
             if Path(ref['path']).suffix != '.json':
                 raise ValueError('upload lineage accepted answer path is not a JSON original')
@@ -820,18 +816,18 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
 
         origins = CanonicalAnswerOrigins(state, read_original_answer,
             sessions_root=get_config().sessions_resolved)
-        for origin in origins.scan(expanded, request_sources=answers_by_request, strict=True):
-            answers_by_request[origin.request_id][origin.answer['answer_id']] = origin.answer
-        if any(len(candidates) != 1 for candidates in answers_by_request.values()):
+        if len(origins.references) != len(state.accepted_answers):
             return None
         answers = {}
-        for source, candidates in answers_by_request.items():
-            answer, = candidates.values()
-            if (answer.get('audit_status') != 'reviewed'
+        for association in origins.scan(expanded, request_sources=request_sources, strict=True):
+            answer, source = association.answer, association.request_id
+            if (source in answers or answer.get('audit_status') != 'reviewed'
                     or not any(r.get('business_context', {}).get('owner_id') == owner['id']
                                for r in answer['source_snapshot']['requirements'])):
                 return None
             answers[source] = answer
+        if answers.keys() != set(request_sources):
+            return None
 
         def root_for(source):
             matches = by_source.get(source, [])

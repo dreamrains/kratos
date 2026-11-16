@@ -42,10 +42,10 @@ def load_execution_plan(context,receipt):
         if entry.get('type') != 'analysis_plan' or not reference.startswith(prefix+'analysis_flow/') or not entry.get('sha256'):
             return None
         path = reference[len(prefix):]
-        _, raw = resolve_artifact(session_id=context.session_id, artifact_id=entry['id'], path=path,
+        resolve_artifact(session_id=context.session_id, artifact_id=entry['id'], path=path,
             kind='analysis_plan', description=entry.get('description', 'Original execution plan'),
-            expected_sha256=entry['sha256'], with_bytes=True)
-        return json.loads(raw)
+            expected_sha256=entry['sha256'])
+        return json.loads(read_artifact_bytes(context.session_id, path, entry['sha256']))
 
     artifacts = list_artifacts(context.session_id)
     locator = receipt.get('plan_artifact_locator')
