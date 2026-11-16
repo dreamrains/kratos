@@ -1079,12 +1079,18 @@ class ScriptedClient:
                     actions.extend([('compare_periods',{'name':name,'date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}),('create_chart',{'data':name,'chart_type':'line','x_col':'date','y_col':'amount'})])
             elif scenario=='M04':
                 data='M04-hyp-v1' if number==1 else 'M04-hyp-v2'
-                if number==2:actions.append(('replace_current_analysis_source',{'data':'M04-hyp-v1','replacement':data}))
+                if number==1:
+                    actions.append(('preview_data', {'name':data, 'n':3}))
+                else:
+                    actions.append(('replace_current_analysis_source',{'data':'M04-hyp-v1','replacement':data}))
                 actions.extend([('propose_hypotheses',{'data':data,'candidates':[
                     {'statement':'当前观测amount发生变化。','claim_type':'descriptive','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}},
                     {'statement':'渠道构成导致amount变化。','claim_type':'causal','target_metrics':['amount']}]}),
-                    ('compare_periods',{'name':data,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'}),
-                    ('preview_data',{'name':data,'n':3})])
+                    ('compare_periods',{'name':data,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'})])
+                if number==1:
+                    actions.append(('compare_periods', {**actions[-1][1], 'period_b':'2026-09-02~2026-09-02'}))
+                else:
+                    actions.append(('preview_data',{'name':data,'n':3}))
             elif scenario=='M06' and number==1:
                 actions=[('list_data',{}),('describe_dataset',{'name':'missing_orders','record_count':True})]
             elif scenario=='M06' and number in {3,5}:
@@ -1124,6 +1130,14 @@ class ScriptedClient:
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1
         self.trace.append('s2_native_decision',scenario=scenario,number=number,step=self._rounds[marker])
         if queues[key]:
+            if key == ('M04', 1):
+                if [name for name, _ in queues[key][:2]] == ['start_analysis', 'preview_data']:
+                    calls, queues[key] = queues[key][:2], queues[key][2:]
+                    return self._response(calls=calls)
+                previews = (json.JSONDecoder().raw_decode(m['content'])[0] for m in reversed(messages)
+                            if m.get('role') == 'tool' and m.get('name') == 'preview_data')
+                preview = next(row for row in previews if row.get('dataset') == 'M04-hyp-v1' and 'data' in row)
+                assert [row['amount'] for row in preview['data']] == [10, 20, 20]
             if scenario == 'M04' and all(name in offered for name, _ in queues[key]):
                 calls = queues[key]
                 queues[key] = []

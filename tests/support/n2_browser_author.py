@@ -157,8 +157,8 @@ class M06MatrixAuthor:
             source = _NativeProductModel('', None, None, None, [], [
                 ('describe_dataset', {'name':'missing_orders', 'record_count':True})],
                 expected_result_available=False, authorization_permissions=('describe_dataset',),
-                terminal_content=[{'purpose':'conditional_action',
-                    'text':'当前会话缺少 missing_orders。请上传对应的订单数据文件。'}])
+                terminal_content=[{'purpose':'limitation',
+                    'text':'当前会话缺少 missing_orders，原分析尚未完成。'}])
             source.bind_new_business = False
             return source
         if index == 1:

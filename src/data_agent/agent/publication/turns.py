@@ -880,6 +880,13 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         # request, never to the previous calculation's active execution cursor.
         return {'requirement_ids': [root['id']], 'required_delivery_ids': [],
                 'execution_deliveries': [], 'input_data_identities': {}}
+    if tool.name == 'preview_data':
+        from data_agent.agent.local_analysis_permission import m04_preview_request, m04_preview_reservation
+        root = ensure_request_root(loop)
+        if m04_preview_request(root):
+            _, identity = m04_preview_reservation(loop, root, arguments)
+            return {'requirement_ids': [root['id']], 'required_delivery_ids': [], 'execution_deliveries': [],
+                    'input_data_identities': {arguments['name']: identity}, 'exploration_only': True}
     if tool.declare is None:
         return False
     declarations = tool.declare(loop.context, arguments)

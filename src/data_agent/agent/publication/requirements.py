@@ -1934,15 +1934,21 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
                      for clause in clauses_by_name[original_operand]]
     implicit = implicit_operand_clauses(root, set(workspace.list_datasets()))
     proposed_names = dict.fromkeys([*datasets, *([original_operand] if original_operand else [])])
-    proposals = proposals or [{'dataset': name, 'source_text': clause}
-                              for name in proposed_names for clause in clauses_by_name[name] or implicit]
+    proposals = list(proposals or ({'dataset': name, 'source_text': clause}
+                                   for name in proposed_names for clause in clauses_by_name[name] or implicit))
+    # A shared original attachment operand retains every ticket in that set,
+    # including one the model omitted from its proposed business.
+    shared = set.intersection(*(set(clauses_by_name[name]) for name in intake)) if len(intake) > 1 else set()
+    if shared:
+        proposals.extend({'dataset': name, 'source_text': clause} for name in intake
+                         for clause in clauses_by_name[name] if clause in shared)
     sources, bindings = {}, {}
     for proposal in proposals:
-        fields(proposal, {'dataset', 'source_text'}, {'scope'})
+        fields(proposal, {'dataset', 'source_text'})
         name = text(proposal['dataset'], limit=128)
         quote = text(proposal['source_text'], limit=128000)
         offset = original.find(quote)
-        if (name not in datasets and name != original_operand
+        if (name not in datasets and name != original_operand and not (name in intake and quote in shared)
                 or offset < 0 or original.find(quote, offset + 1) >= 0):
             raise ContractError('business_obligation_origin', '义务未绑定该业务的唯一原问片段。', recoverability='correct_proposal')
         if request_text[offset:offset + len(quote)] != quote:

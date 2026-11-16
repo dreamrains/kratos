@@ -161,8 +161,7 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, new_m
     sid = 'm06_missing_next_' + tmp_path.name
     # The exact proposal shape C14 #0039 approved in the sealed batch.
     obligations = [{'dataset': 'missing_orders',
-                    'source_text': '请分析名为 missing_orders 的数据集',
-                    'scope': {'datasets': ['missing_orders'], 'quantity': 'rows'}}]
+                    'source_text': '请分析名为 missing_orders 的数据集'}]
     actions = [('start_analysis', {'datasets': ['missing_orders'], 'obligations': obligations}),
                ('describe_dataset', {'name': 'missing_orders', 'record_count': True,
                                      'sum_columns': []})]

@@ -729,25 +729,26 @@ def _inherit_completed_requirements(loop, origins, projected, *, request_id, can
                 break
 
 
-def source_lookups(loop, history, request_id):
+def source_lookups(loop, history, request_id, *, failure=None, messages=None):
     """Project current source existence from original call messages, never prose.
 
     This is available context for the one review, not another original duty or
     a failure ledger. Publication rechecks storage rather than trusting a reason.
     """
     from data_agent.agent.execution_scope import dataset_arguments_for_tool
+    from data_agent.session.history import request_message_owners
     from data_agent.tools.registry import registry
-    start = next((i for i in range(len(history.messages)-1, -1, -1)
-                  if history.messages[i].get('role') == 'user'
-                  and history.messages[i].get('request_id') == request_id), None)
-    if start is None:return []
     roots = {r['id'] for r in loop.context.analysis_state.answer_requirements
              if r.get('request_root') and r.get('source_message_ref') == request_id
              and r.get('lifecycle_status') == 'active'}
     from .requirements import selected_business_owners
     owners = roots | selected_business_owners(loop.context.analysis_state, roots).keys()
     calls, result = {}, []
-    for index, message in enumerate(history.messages[start+1:], start+1):
+    for index, (owner, message) in enumerate(request_message_owners(history.messages if messages is None else messages)):
+        if message.get('role') == 'user':
+            calls.clear()
+        if owner != request_id:
+            continue
         if message.get('role') == 'assistant':
             for call in message.get('tool_calls', []):
                 if call['id'] in calls:
@@ -757,13 +758,18 @@ def source_lookups(loop, history, request_id):
         if message.get('role') != 'tool':continue
         call_id = message.get('tool_call_id')
         original = calls.pop(call_id, None)
-        if (issue.get('fault_scope') != 'call' or issue.get('recoverability') != 'correct_proposal'
+        if (issue.get('request_id', request_id) != request_id
+                or issue.get('fault_scope') != 'call' or issue.get('recoverability') != 'correct_proposal'
                 or not owners.intersection(issue.get('requirement_ids', []))):continue
         call, call_index = original if original is not None else ({}, None)
         if not call or call.get('name') != issue.get('tool_name'):
             raise ContractError('call_gap_identity', '缺口没有本次原工具调用归属。')
         arguments = call.get('arguments', {})
         if isinstance(arguments, str):arguments = strict_loads(arguments)
+        if (failure is not None and (gap := issue.get('source_gap')) and gap['request_id'] == request_id
+                and roots.intersection(issue['requirement_ids'])):
+            failure.clear()
+            failure.update(gap)
         for name in dataset_arguments_for_tool(registry, call['name'], arguments):
             exists = loop.context.workspace._publication_dataset_exists(name)
             item = {'kind':'dataset_presence' if exists else 'dataset_absence','dataset':name,'source_request_id':request_id,
@@ -899,7 +905,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         confirmation_records=confirmation_records, amendment_ownership=amendment_ownership)
     confirmations = current_confirmation_refs(loop, records=confirmation_records, current_request=True)
     current = set(loop.context.turn_requirement_ids)
-    lookups = source_lookups(loop, history, last_request)
     current.update(r['id'] for r in state.answer_requirements
                    if r.get('source_message_ref') == last_request
                    or r.get('retired_by', {}).get('source_message_ref') == last_request
@@ -913,6 +918,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
 
     archive_errors = []
     expanded = _expanded_public_history(history.messages, loop.session_id, errors=archive_errors)
+    failure = {}
+    lookups = source_lookups(loop, history, last_request, failure=failure, messages=expanded)
     complete = complete_reads(loop, last_request)
     read_paths = {(path, sha) for path, sha, _, _ in complete}
     from data_agent.agent.execution_authorization import verified_rewrite_selection
@@ -1055,11 +1062,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         effects=effects, product_gaps=gaps, rows=rows, amendment_ownership=amendment_ownership)
     bindings = bind_requirements(scoped, claims, artifacts, effects=effects, source_answers=source_answers,
         product_gaps=gaps, catalogue_projection=(rows, delivery_projection), request_id=last_request)
-    failure = {}
-    if root:
-        failure = next((gap for message in reversed(expanded)
-                        if (gap := (issue := message.get('tool_issue', {})).get('source_gap'))
-                        and gap['request_id'] == last_request and root['id'] in issue['requirement_ids']), {})
     source_status = {}
     for req in scoped.answer_requirements:
         if req.get("lifecycle_status") != "active":
@@ -1120,10 +1122,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             baseline = baselines[aid]
             req['answer_baseline'] = {'answer_id': aid, 'answer_ref': headers[aid][2]['answer_ref'],
                 'requirement_outcomes': baseline['requirement_outcomes'], 'obligation_origins': baseline['obligation_origins']}
-    if rewrite:
-        # A selected answer restricts displayed evidence, while the settled
-        # denominator still comes from the original duties and actual receipts.
-        rows = _restrict_catalogue(rows, claims, artifacts, effects)
     from .requirements import project_current_uses
     current_use_views = []
     for use in project_current_uses(scoped, bindings, delivery_projection):
@@ -1443,45 +1441,17 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
     context['model_view_instruction'] += (
-        ' content优先用runs把自然文字与answer_references中的ref或有界expression交错；'
-        'content[].runs必须是数组，普通解释不要用program_arithmetic包装。'
-        'product_N只用于选择产品，runs.ref只用answer_references的实际槽键，两种目录不可互换。'
-        'text中避免重抄数值、日期和编号；需要准确数量时拆成ref节点，普通列举可用无序Markdown列表。'
-        '用本次实际提供的短槽键作为ref，宿主负责显示。不要使用claim_id或其他轮次的槽。日期或标识用默认显示；只有确需转换且目录允许时才填写display。'
-        '普通数值ref也可用decimals指定raw精度；不与display同时填写，不授予尺度转换。'
-        'rule引用仅表示有效规范，不授予数据事实或单位。明确局部示例可用example声明label、constants和runs；'
-        '仅解释坐标名称时可用coordinate_label声明D7等D加六位以内数字的标签；标签不证明观测、尺度或实际结果。'
-        '原程序的算术说明可用program_arithmetic.runs引用同一程序的输入叶及结果叶；'
-        '计算节点含calculation(op为difference/percentage_points/relative_percent、inputs为两个ref节点、result为原结果ref节点)和decimals，'
-        '值节点含ref和decimals。宿主会生成程序算术说明及源尺度/业务方法未核提示；此引用不授数据单位或结果完成权。'
-        '示例内数量用constant或calculation(op为sum/difference/product/ratio、inputs为两个本地常量键)、display；'
-        '日期/版本用label及kind=date/version，错误引文用denied_quote及同段denial。示例不能满足实际结果或操作。'
-        '不回填值/SHA/路径。完整标量引用实际接受后才算该结果的显式选择；'
-        '按同一claim的业务含义、path和单位选择已提供的引用。开放段中引用确有必要的已核数值时用本轮 runs 绑定；审核判断文字含义，不会替作者补造数字证明。'
-        '可独立交付的背景解释与建议分段，建议保留完整AND、触发和停止条件。'
-        '用户给出的未来行动规则按原条件交付，说明实际观察边界；尚未观察的条件不能当作已满足，也不登记为现在必做的新窗口计算。'
-        '如果歧义只影响后续行动是否触发，先交付可独立核定的结果并保留原条件，不把它升级成整问确认。'
-        'included_by_default=true的整表/图按原绑定交付；其他需展示产品用products或product节点明确选择，不从原问词语补选或自动全选。'
-        '数量省略display_styles表示仅raw；省略expression_operations表示raw、negate、abs。目录只说明编译器允许的显示和运算；'
-        '无percent时保原始值或合法无量纲比率，不能仅凭列名、0到1的范围或value_scale推断实际比例尺度。'
-        '假设显示必须用hypothetical及本段完整assumption，不得当实际单位或已验证预测。'
-        '自然text用于解释、限制和完整条件，不重复抄录已交付事实。审核只判断新增解释、建议和原问剩余义务。'
-        '若给出remaining_answer_obligations，它们是尚未闭合的原文；不能假定全是解释，按完整原问保留必要结果、操作及开放内容，'
-        '同一义务只交付一次。保留完整条件和反例边界，无需另写事实摘要。')
+        ' 正文引用数量时按本轮工具 schema 用实际 answer_references 槽，按业务含义、路径和单位核原值。'
+        '显示省略时用 raw，运算省略时限 raw、negate、abs。列名、观测范围和值尺度参数不能证成实际比例尺度。'
+        '规则引用不产生数据事实；坐标、示例、假设及程序算术保其证据边界，不能替代实际交付。'
+        '建议分段保完整 AND、触发和停止条件。未来条件仍待观察，先交付不依赖该条件的当前结果。'
+        'remaining_answer_obligations 是所有尚未闭合的原文义务。保完整结果、方法、操作和开放内容；正文连接本轮用途，避免重复已交付事实和共同限制。'
+        'answer_request.source_gap 有 next_step 时宿主会给出这一个动作，正文只补必要说明。')
     from .contracts import METHOD_SCOPE_GUIDANCE
-    context['model_view_instruction'] += (
-        '连续对话须分别处理原任务已交付内容、本轮明确的新解释或未完工作；'
-        '解释或改写旧结果时沿本轮已核原答材料；用户明确查阅时沿对应详情。'
-        '只有没有新要求且原任务确已完整完成的回读才可仅给精确回链。'
-        '宿主已呈现完整产品和共同限制；文字应连接结果与本轮问题，'
-        '不要机械重述每个单元格、重复共同限制或用自称已完成代替解释。'
-    )
     context['model_view_instruction'] += METHOD_SCOPE_GUIDANCE + (
         '正式图使用现有create_chart的purpose=evidence/insight及原证据合同；'
         'exploratory只供探索查看，不是正式答案产品，不补足正式图义务。'
-        '宿主仅在既有唯一来源/版本/结果绑定成立时承接证明，不从标题、同值或相近身份猜绑。')
-    context['model_view_instruction'] += (
-        ' start_analysis/continue_analysis只登记真实业务和来源；计算后显式选择本次实际需要的products。'
+        '只有无新要求且原任务确已完整完成的回读才可仅给精确回链。'
         '需要保原句时可用text配literal_references，每项含Unicode的start/end和value引用；不提交host_bindings。')
     quantity_example = next((key for key,row in context['answer_references'].items()
         if row['kind'] == 'quantity' and row.get('path') == []), None)
@@ -1551,6 +1521,8 @@ def model_publication_context(host, state, owner, *, rows, projection, completed
         context[key] = [p for p in host.get(key, []) if p['id'] not in completed_detail[kind]]
     context['answer_request'] = {'text':owner['source_request'],
                                 'claim_refs':[ref for ref in owner.get('context_claim_ids',owner['claim_ids']) if ref in visible]}
+    if owner.get('gap_context', {}).get('next_step'):
+        context['answer_request']['source_gap'] = deepcopy(owner['gap_context'])
     business = owner.get('business_context', {})
     if business:
         context['business_task'] = deepcopy(business)

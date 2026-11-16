@@ -69,8 +69,7 @@ class UnresolvedReferenceAuthor(ReturnAuthor):
     def __init__(self, original, other, *, independent=None, vote_describe=True):
         quote = '请计算本轮独立附件 independent.csv 的记录数。'
         actions = [('start_analysis', {'datasets':[independent], 'obligations':[{
-                        'dataset':independent,'source_text':quote,
-                        'scope':{'datasets':[independent],'quantity':'rows'}}]}),
+                        'dataset':independent,'source_text':quote}]}),
                    ('describe_dataset', {'name':independent, 'record_count':True})] if independent else []
         permissions = ('continue_analysis', *(('describe_dataset',) if vote_describe else ()))
         super().__init__(original, actions, permissions,
@@ -843,8 +842,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
 
         executes = position=='rewrite-then-independent'
         actions = [('start_analysis',{'datasets':['spare'],'obligations':[{
-                        'dataset':'spare','source_text':'请计算本轮独立附件 spare.csv 的记录数。',
-                        'scope':{'datasets':['spare'],'quantity':'rows'}}]}),
+                        'dataset':'spare','source_text':'请计算本轮独立附件 spare.csv 的记录数。'}]}),
                    ('describe_dataset',{'name':'spare','record_count':True})] if executes else []
         author = PrematureAuthor(question, actions, (), [{'purpose':'limitation','text':'历史原答尚未确定。'}],
                                  statistic='rows' if executes else None)
@@ -1101,8 +1099,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
         start = {'datasets':['independent']}
         if case in history_labels or new_business:
             start['obligations'] = [{'dataset':'independent',
-                'source_text':'请计算本轮独立附件 independent.csv 的记录数。',
-                'scope':{'datasets':['independent'],'quantity':'rows'}}]
+                'source_text':'请计算本轮独立附件 independent.csv 的记录数。'}]
         actions = [('start_analysis',start)]
         dataset = 'independent'
         if exact_window or case in {'wrong-day','wrong-inline-day'}:
@@ -1487,8 +1484,7 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
     business, = [req['id'] for req in loop.context.analysis_state.answer_requirements
                  if req.get('request_root') and req['original_text'] == original]
     local = [('start_analysis', {'datasets':['independent'], 'obligations':[{
-                'dataset':'independent','source_text':'请计算本轮独立附件 independent.csv 的记录数。',
-                'scope':{'datasets':['independent'],'quantity':'rows'}}]}),
+                'dataset':'independent','source_text':'请计算本轮独立附件 independent.csv 的记录数。'}]}),
              ('describe_dataset', {'name':'independent','record_count':True})]
     history = [('continue_analysis', {'task_id':business, 'obligations':[{
                    'dataset':'refund_current','source_text':continued,
@@ -1593,13 +1589,11 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
     elif case == 'standby-reference-only':
         question = '请计算另一个来源的 amount 合计。\n分析文件: independent.csv'
         start = {'datasets': [dataset], 'obligations': [{'dataset': dataset,
-            'source_text': '请计算另一个来源的 amount 合计。',
-            'scope': {'datasets': [dataset], 'quantity': 'sum', 'metrics': ['amount']}}]}
+            'source_text': '请计算另一个来源的 amount 合计。'}]}
     elif case.startswith('standby-equivalent'):
         question = '请计算当前 orders 的 amount 合计。independent.csv 只作备用，不要读取或计算。'
         start = {'datasets': [dataset], 'obligations': [{'dataset': dataset,
-            'source_text': 'independent.csv 只作备用，不要读取或计算。',
-            'scope': {'datasets': [dataset], 'quantity': 'sum', 'metrics': ['amount']}}]}
+            'source_text': 'independent.csv 只作备用，不要读取或计算。'}]}
     elif case.startswith('standby-'):
         original_uploads = loop._current_uploads['uploads']
         _single_business_upload(loop, 700, 'spare.csv', dated=True)
@@ -1612,8 +1606,7 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
                      'sibling-omitted': '另请给出同一附件的记录数。'}.get(case, '')
         question = base + remainder
         start = {'datasets': ['independent'], 'obligations': [{
-            'dataset': 'independent', 'source_text': base,
-            'scope': {'datasets': ['independent'], 'quantity': 'sum', 'metrics': ['amount']}}]}
+            'dataset': 'independent', 'source_text': base}]}
     actions = [
         ('start_analysis', start),
         ('describe_dataset', {'name': dataset, 'sum_columns': ['amount'], 'record_count': False}),

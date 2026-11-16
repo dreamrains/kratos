@@ -895,6 +895,12 @@ def _create_execution_authorization_owner():
         check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child)
         if isinstance(arguments, dict):
             check_unit_proposal(loop, name, arguments)
+            if name == 'describe_dataset' and isinstance(dataset := arguments.get('name'), str):
+                from .publication.requirements import missing_source_recovery
+                if (missing_source_recovery(root, [dataset])
+                        and not loop.context.workspace._publication_dataset_exists(dataset)):
+                    raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
+                                        path=['name'], fault_scope='call', recoverability='correct_proposal')
         return child
 
 
@@ -1232,7 +1238,7 @@ def _create_execution_authorization_owner():
     def require_tool_permission(loop, name, arguments=None):
         from data_agent.tools.registry import registry
         from .local_analysis_permission import (current_analysis_sources,
-            current_request_local_permission, deny_action)
+            current_request_local_permission, deny_action, m04_preview_completed, m04_preview_request)
         from .publication.requirements import analysis_obligation_sources
         canonical = _canonical(loop)
         _, root, source, _ = canonical
@@ -1253,6 +1259,9 @@ def _create_execution_authorization_owner():
             return
         if comparison_chart:
             return
+        if m04_preview_request(root) and not m04_preview_completed(loop, root):
+            raise ContractError('exploration_pending', '先完成本轮票据上的限定预览，再提出实际检验。',
+                                fault_scope='call', recoverability='correct_proposal')
         if record is not None:
             if tool is not None and isinstance(arguments, dict):
                 if _scoped_permitted(loop, root, tool, arguments, record):
@@ -1289,21 +1298,15 @@ def _create_execution_authorization_owner():
                     read_targets = ([value for value in dataset_arguments_for_tool(registry, name, arguments)
                                      if isinstance(value, str)]
                                     if name not in INPUT_OPERATIONS else [])
-                    if denied.intersection(read_targets):
-                        pass  # The dependent read waits for the corrected proposal.
-                    elif read_targets and inputs:
-                        # An approved slot reads only an input of this request
-                        # at its current verified version; a same-name object
-                        # from another turn is not that input.
-                        originals = original['source_identities_original']
-                        writes = {n for n, identity in before.items() if originals.get(n) != identity}
-                        expected = {target: inputs.get(target) or (before.get(target) if target in writes else None)
-                                    for target in read_targets}
-                        if all(identity and current.get(target) == identity
-                               for target, identity in expected.items()):
+                    if read_targets and not denied.intersection(read_targets):
+                        expected = before
+                        if inputs:
+                            originals = original['source_identities_original']
+                            writes = {n: identity for n, identity in before.items() if originals.get(n) != identity}
+                            expected = {**writes, **inputs}
+                        if all(expected.get(target) and current.get(target) == expected[target] for target in read_targets):
                             return
-                        if any(target in inputs and current.get(target) != inputs[target]
-                               for target in read_targets):
+                        if any(target in inputs and current.get(target) != inputs[target] for target in read_targets):
                             raise ContractError('stale_request_source',
                                 '本请求输入的当前来源版本已变化，不能按旧版本执行。',
                                 fault_scope='call', recoverability='correct_proposal')
@@ -1312,15 +1315,7 @@ def _create_execution_authorization_owner():
                                for target in read_targets):
                             raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
                                                 path=['name'], fault_scope='call', recoverability='correct_proposal')
-                    elif read_targets:
-                        if all(target in before and current.get(target) == before[target] for target in read_targets):
-                            return
-                        if all(target not in before and target not in current
-                               and not loop.context.workspace._publication_dataset_exists(target)
-                               for target in read_targets):
-                            raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
-                                                path=['name'], fault_scope='call', recoverability='correct_proposal')
-                    elif current == before:
+                    elif not read_targets and current == before:
                         return
         if name == 'start_analysis' and isinstance(arguments, dict):
             datasets = arguments.get('datasets')
@@ -1342,7 +1337,8 @@ def _create_execution_authorization_owner():
 
     def pending_action_proposals(loop, calls):
         from .execution_scope import dataset_arguments_for_tool
-        from .local_analysis_permission import current_analysis_sources, current_request_local_permission
+        from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
+                                                m04_preview_completed, m04_preview_request)
         from .publication.native import INPUT_OPERATIONS
         from .publication.requirements import analysis_obligation_sources
         from data_agent.tools.registry import registry
@@ -1351,6 +1347,8 @@ def _create_execution_authorization_owner():
         root = canonical[1]
         if _current_record(loop, canonical) is not None:
             return ()
+        if m04_preview_request(root) and not m04_preview_completed(loop, root):
+            return ()  # The real exploration receipt precedes this request's sole C14.
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         rejected = getattr(loop, '_registration_denied_datasets', frozenset()) - bound.keys()
         # An earlier operation or confirmation can still change the inputs
@@ -1370,11 +1368,11 @@ def _create_execution_authorization_owner():
                     continue
                 if call.name == 'continue_analysis':
                     _continuation_target(loop, root, arguments)
+                transition_pending |= call.name in transitions
+                if current_request_local_permission(loop, root, call.name, arguments, bound):
+                    continue
             except ContractError:
                 continue  # Dispatch will return the original scope or target fault.
-            transition_pending |= call.name in transitions
-            if current_request_local_permission(loop, root, call.name, arguments, bound):
-                continue
             if call.name not in INPUT_OPERATIONS and rejected.intersection(
                     dataset_arguments_for_tool(registry, call.name, arguments)):
                 continue  # Only a real binding or independent local permission can unblock it.
@@ -1417,8 +1415,13 @@ def _create_execution_authorization_owner():
 
 
     def prompt_hint(loop):
+        from .local_analysis_permission import m04_preview_completed, m04_preview_request
+
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
+        if m04_preview_request(canonical[1]) and not m04_preview_completed(loop, canonical[1]):
+            return ('本轮先登记已验票的 M04-hyp-v1，再用 preview_data(name="M04-hyp-v1", n=3) '
+                    '取得实际日期和金额。预览只用于探索。看到预览回执后才提出竞争假设及实际检验，用本轮唯一 C14 核准。')
         if bound_analysis_sources(canonical[1]):
             return ('当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。'
                     '必要结果由原回执直接交付。')

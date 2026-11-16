@@ -590,6 +590,7 @@ class ProviderLedger:
         self._fault: BaseException | None = None
         self._provider_fault = False
         self._pending: set[int] = set()
+        self._terminal_calls: set[int] = set()
         self.allow_closed_failures = allow_closed_failures
         self.allow_closed_stream_failures = allow_closed_stream_failures
         self._session_owners: dict[int, str] = {}
@@ -611,14 +612,18 @@ class ProviderLedger:
 
     def _finish(self, event: str, call_number: int, **payload: Any) -> None:
         with self._lock:
-            stream_proven = (event == "stream_failed" and self.allow_closed_stream_failures
+            if call_number not in self._pending or call_number in self._terminal_calls:
+                raise RuntimeError("P08 physical call already has a ledger terminal")
+            stream_proven = (event == "stream_failed"
                 and payload.get("transport_closed") is True and payload.get("reader_unwound") is True
                 and payload.get("stream_closed") is True and payload.get("response_complete") is False
                 and payload.get("session_id") == self._session_owners.get(call_number)
                 and bool(payload.get("session_id")) and payload.get("response_path") and payload.get("response_sha256")
                 and type(payload.get("received_chunks")) is int)
-            closed_failure = ((event == "failed" and self.allow_closed_failures
-                              and payload.get("transport_closed") is True) or stream_proven)
+            sync_proven = event == "failed" and payload.get("transport_closed") is True
+            closed_failure = ((sync_proven and self.allow_closed_failures) or
+                              (stream_proven and self.allow_closed_stream_failures))
+            complete = event in {"completed", "stream_exhausted"}
             if closed_failure:
                 error_type = payload["error_type"]
                 self._consecutive_closed_failures = (self._consecutive_closed_failures + 1
@@ -630,7 +635,7 @@ class ProviderLedger:
                 payload["recoverable"] = (not self._fatal_provider_fault and not self._deadline_calls
                                            and self._consecutive_closed_failures < 2)
                 self._provider_fault = not payload["recoverable"]
-            elif event in {"completed", "stream_exhausted"}:
+            elif complete:
                 if call_number in self._deadline_calls:
                     # A late success is not proof the timed-out caller consumed it.
                     self._fatal_provider_fault = self._provider_fault = True
@@ -639,7 +644,9 @@ class ProviderLedger:
             else:
                 self._fatal_provider_fault = self._provider_fault = True
             self._record_locked(event, call_number=call_number, **payload)
-            self._pending.discard(call_number)
+            self._terminal_calls.add(call_number)
+            if complete or sync_proven or stream_proven:
+                self._pending.remove(call_number)
 
     def _capture(self, call_number: int, kind: str, payload: Any) -> tuple[str, str]:
         directory = self.path.parent / "provider-requests"

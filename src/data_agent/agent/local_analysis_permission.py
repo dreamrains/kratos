@@ -4,6 +4,54 @@ from .publication.requirements import (analysis_obligation_sources, _restricted,
                                        _confirmed_restriction_deliveries, request_analysis_delivery_bindings,
                                        upload_input_requested)
 
+M04_PREVIEW_DATASET = 'M04-hyp-v1'
+_M04_PREVIEW_PROMPT = ('请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、'
+                       '反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。')
+_M04_FILE_SHA = 'sha256:f4e08a4807168b1c0adea09ed4caeaa31661571bc3baa6460a7ef7c4a87d29b4'
+M04_PREVIEW_COLUMNS = ('date', 'amount')
+
+
+def m04_preview_request(root):
+    return root['original_text'].strip().replace('\r\n', '\n') in {
+        _M04_PREVIEW_PROMPT, _M04_PREVIEW_PROMPT + '\n分析文件: M04-hyp-v1.csv'}
+
+
+def m04_preview_reservation(loop, root, arguments):
+    """Check the specific preview approved for the original M04 intake."""
+    from data_agent.session.history import _session_dir
+    from data_agent.web.blueprints.uploads import current_request_uploads
+
+    name = M04_PREVIEW_DATASET
+    request_id = root['source_message_ref']
+    uploads = current_request_uploads(loop, request_id).get('uploads', [])
+    ticket = root.get('request_upload_sources', {}).get(name, {})
+    identity = analysis_obligation_sources(root).get(name)
+    rows = arguments.get('n') if isinstance(arguments, dict) else None
+    if (type(rows) is not int or not 1 <= rows <= 3 or arguments.get('name') != name
+            or not identity or identity != ticket.get('identity') or identity.get('role') != 'analysis'
+            or len(uploads) != 1 or uploads[0].get('filename') != name + '.csv'
+            or uploads[0].get('sha256') != _M04_FILE_SHA or uploads[0].get('dataset') != name
+            or verified_upload_sources(loop, uploads).get(name) != identity
+            or set(loop.context.workspace._native_input_schema(name) or {}) != set(M04_PREVIEW_COLUMNS)):
+        deny_action()
+    if any(r.get('source_message_ref') != request_id
+           and r.get('request_upload_sources', {}).get(name, {}).get('identity', {}).get('source_origins')
+           == identity['source_origins'] for r in loop.context.analysis_state.answer_requirements):
+        deny_action()
+    token = digest(uploads[0]['upload_id']).removeprefix('sha256:')
+    marker = _session_dir(loop.session_id) / 'tool_outputs' / ('m04_preview_' + token + '.json')
+    if marker.exists():
+        deny_action()
+    return marker, identity
+
+
+def m04_preview_completed(loop, root):
+    identity = analysis_obligation_sources(root).get(M04_PREVIEW_DATASET)
+    return bool(identity and any(
+        receipt.get('request_requirement_id') == root['id'] and receipt['tool_name'] == 'preview_data'
+        and receipt.get('exploration_only') and receipt.get('data_identities') == {M04_PREVIEW_DATASET: identity}
+        for receipt in loop.context.analysis_state.tool_receipts))
+
 
 def verified_upload_sources(loop, uploads):
     """Verify request tickets against the actual current source objects."""
@@ -206,6 +254,9 @@ def current_request_local_permission(loop, root, name, arguments, sources):
     """The same named local rule for collecting proposals and dispatching them."""
     if name == 'tool_search':
         return True  # Registry discovery returns metadata without reading data.
+    if name == 'preview_data' and m04_preview_request(root):
+        m04_preview_reservation(loop, root, arguments)
+        return True
     replaced = replacement_analysis_sources(loop, root) if name in {
         'ask_user_question', 'compare_periods'} else {}
     return (bool(replaced) and name == 'ask_user_question'

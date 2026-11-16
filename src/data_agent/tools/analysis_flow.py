@@ -151,18 +151,18 @@ def _bind_business_request(loop,current,owner, *, continuation=False):
 
 
 def _business_obligations_schema(*, scope_required=False):
-    from data_agent.agent.publication.deliveries import business_scope_schema
     required = ['dataset', 'source_text']
+    properties = {'dataset': {'type':'string', 'minLength':1, 'maxLength':128},
+                  'source_text': {'type':'string', 'minLength':1, 'maxLength':128000}}
     if scope_required:
+        from data_agent.agent.publication.deliveries import business_scope_schema
         required.append('scope')
+        properties['scope'] = business_scope_schema(required=True, measurement=True)
     return {'type':'array', 'minItems':1, 'maxItems':32, 'items':{
-        'type':'object', 'additionalProperties':False, 'required':required, 'properties':{
-            'dataset':{'type':'string', 'minLength':1, 'maxLength':128},
-            'source_text':{'type':'string', 'minLength':1, 'maxLength':128000},
-            'scope':business_scope_schema(required=True, measurement=True)}}}
+        'type':'object', 'additionalProperties':False, 'required':required, 'properties':properties}}
 
 
-@registry.register(name='start_analysis',description='登记本次原问的独立新业务，datasets 使用当前已加载的对象名称。宿主用真实上传票据和原问识别对象与义务。必要时以 obligations 指向原问的准确片段，请省略 scope 并在实际分析工具中给方法和参数。上传附注只定位文件，不能用作义务引文。登记不确认必要范围、不授权执行、不缩小完整原问。',
+@registry.register(name='start_analysis',description='登记本次原问的独立新业务，datasets 使用当前已加载的对象名称。宿主用真实上传票据和原问识别对象与义务。必要时以 obligations 指向原问的准确片段。实际方法和参数由对应分析工具表达。上传附注只定位文件，不能用作义务引文。登记不确认必要范围、不授权执行、不缩小完整原问。',
     declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'start_analysis'),
     schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
                       'obligations':_business_obligations_schema()},

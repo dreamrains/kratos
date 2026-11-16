@@ -1039,22 +1039,13 @@ class AgentLoop:
         except Exception:
             pass
 
-        # P08-05：无数据时的最短可行动恢复——说明缺少数据＋一个明确入口，
-        # 不列未来路线菜单、不追问无关业务背景。
         from data_agent.agent.publication.runtime import current_request_uses_data
-        no_data_recovery = ""
         scope = self.context.workspace_scope or self.__context_operation("refresh")
-        # Synthesis/error deliberately hide raw datasets. That empty scoped
-        # view says nothing about source absence or already computed products.
-        if (not datasets and scope.phase not in {"synthesis", "error"}
-                and current_request_uses_data(self)):
-            no_data_recovery = (
-                "<no_data_recovery>\n"
-                "当前没有可分析的数据。回复保持最短：说明缺少数据，并给出一个明确的上传或选择数据集入口；"
-                "收到数据后可直接执行用户已描述的任务。"
-                "不要列举未来分析路线菜单，不要追问与当前请求无关的业务背景，也不要推测业务答案。\n"
-                "</no_data_recovery>"
-            )
+        no_data_recovery = ""
+        if not datasets and scope.phase not in {"synthesis", "error"} and current_request_uses_data(self):
+            no_data_recovery = ("<no_data_recovery>\n"
+                "当前没有可分析的数据。说明缺少数据并给一个具体上传或选择数据集入口。"
+                "避免推测业务答案或列举未来分析路线。\n</no_data_recovery>\n\n")
 
         project_rules, _, _ = get_knowledge_instances()
         self._effective_rule_context = project_rules.prompt_snapshot(session_id=sid)
@@ -1088,7 +1079,7 @@ class AgentLoop:
 
         return build_system_prompt(
             tool_list=tool_list,
-            project_rules=(no_data_recovery + "\n\n" + rules_prompt).strip(),
+            project_rules=no_data_recovery + rules_prompt,
             domain_knowledge=retrieved_context,
             experience_log="",
             session_context=session_ctx,
@@ -3395,12 +3386,16 @@ class AgentLoop:
                     "recoverability": data.get("recoverability", "stop"),
                     "path": data.get('path', []),
                     "requirement_ids": binding.get("requirement_ids") or list(self.context.turn_requirement_ids),
-                    "sources": binding.get("input_data_identities", {}), "tool_name": tc.name}
+                    "sources": binding.get("input_data_identities", {}), "tool_name": tc.name, "request_id": frame.request_id}
+                wanted = ()
                 if (tc.name == 'start_analysis' and data.get('code') == 'business_source_missing'
                         and data.get('phase') == 'execution' and data.get('path') == ['datasets']):
+                    wanted = args['datasets']
+                elif tc.name == 'describe_dataset' and data.get('code') == 'dataset_missing':
+                    wanted = (args['name'],)
+                if wanted:
                     from data_agent.agent.publication.requirements import missing_source_recovery
-                    absent = [name for name in args['datasets']
-                              if not self.context.workspace._publication_dataset_exists(name)]
+                    absent = [name for name in wanted if not self.context.workspace._publication_dataset_exists(name)]
                     recovery = missing_source_recovery(request, absent)
                     if recovery:
                         message['tool_issue']['source_gap'] = dict(recovery, request_id=frame.request_id)

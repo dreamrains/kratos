@@ -29,7 +29,15 @@ SEALED_M05_OBLIGATIONS = [
 
 
 def _author(actions, choose=None, content=()):
-    return ReceiptAuthor(actions, choose or (lambda row: False), content)
+    # Retain the original wire rows above. Current registration consumes only
+    # their exact object and source span; actual methods have their own tools.
+    prepared = [
+        (name, {**arguments, 'obligations': [{k: row[k] for k in ('dataset', 'source_text')}
+                                            for row in arguments['obligations']]})
+        if name == 'start_analysis' and 'obligations' in arguments else (name, arguments)
+        for name, arguments in actions
+    ]
+    return ReceiptAuthor(prepared, choose or (lambda row: False), content)
 
 
 def _upload(http, name):

@@ -574,13 +574,13 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
     assert restored.context.analysis_state.accepted_answers[0]==previous
 
 
-@pytest.mark.parametrize('bad_replacement', [False, True, 'stale-conflict'])
+@pytest.mark.parametrize('bad_replacement', [False, True, 'stale-conflict', 'preview-boundaries'])
 def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source(engine,tmp_path,bad_replacement):
     import io
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from data_agent.agent.publication.runtime import read_answer
-    from data_agent.llm.client import LLMClient
+    from data_agent.llm.client import LLMClient, ToolCall
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
@@ -596,12 +596,23 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             if '</accepted_answer_contract>\n' in system:
                 for message in reversed(messages):
                     if message['role'] == 'user' and (key := self._s2_key(message['content'])):
-                        return self._s2_next(key, messages, system, tools)
+                        response = self._s2_next(key, messages, system, tools)
+                        if bad_replacement == 'preview-boundaries' and key == ('M04', 1) and [
+                                call.name for call in response.tool_calls] == ['start_analysis', 'preview_data']:
+                            start, valid = response.tool_calls
+                            response.tool_calls = [
+                                start,
+                                ToolCall('oversize-preview', 'preview_data', {'name': 'M04-hyp-v1', 'n': 4}),
+                                ToolCall('raw-preview', 'preview_data', {'name': 'M04-hyp-v1__raw', 'n': 3}),
+                                valid,
+                                ToolCall('duplicate-preview', 'preview_data', {'name': 'M04-hyp-v1', 'n': 2}),
+                            ]
+                        return response
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             if bad_replacement == 'stale-conflict' and answers and system == INSTRUCTIONS:
                 request = json.loads(messages[-1]['content'])
                 if scenario['prompts'][1] in {p['text'] for p in request['parts'].values() if p['kind'] == 'request'}:
-                    claim, = [c for c in answers[0]['source_snapshot']['claims'] if c['label'] == 'amount：后期']
+                    claim = next(c for c in answers[0]['source_snapshot']['claims'] if c['label'] == 'amount：后期')
                     hypothesis, = [slot for slot,p in request['parts'].items()
                                    if p['kind'] == 'hypothesis' and p['text'] == '当前观测amount发生变化。']
                     assert claim['id'] not in {c['id'] for c in request['claims']}
@@ -662,11 +673,39 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             assert [row['amount'] for row in original['data']] == expected_amounts
             assert [str(row['date'])[:10] for row in original['data']] == [f'2026-09-0{i}' for i in range(1, 4)]
             trace_ids = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
-            rendered, = [c for c in answer['source_snapshot']['claims'] if c['id'] in trace_ids
-                         and c['target']['business_product'].get('parameters', {}).get('preview_output') == 'data'
-                         and c['target']['dataset'] == dataset]
-            assert rendered['value'] == original['data'] and rendered['unit'] is None
-            assert rendered['basis_refs'][0]['receipt_id'] == preview['id']
+            rendered = [c for c in answer['source_snapshot']['claims'] if c['id'] in trace_ids]
+            if index == 1:
+                assert preview['exploration_only'] is True
+                assert all(basis['receipt_id'] != preview['id'] for claim in rendered for basis in claim['basis_refs'])
+                comparisons = {r['id']:r for r in loop.context.analysis_state.tool_receipts
+                               if r['tool_name'] == 'compare_periods' and r['arguments']['name'] == dataset}
+                observed = {}
+                for claim in rendered:
+                    for basis in claim['basis_refs']:
+                        if basis['receipt_id'] in comparisons and basis['result_path'] == ['metrics']:
+                            periods = comparisons[basis['receipt_id']]['arguments']
+                            exact = claim['value']['amount']['exact_aggregates']
+                            for period in ('period_a', 'period_b'):
+                                observed[periods[period][:10]] = exact[period]
+                assert observed == dict(zip((f'2026-09-0{i}' for i in range(1, 4)), expected_amounts))
+                authorization, = [r for r in loop.context.analysis_state.answer_requirements
+                                  if r['id'] == preview['request_requirement_id']]
+                permission_path = authorization['execution_authorization']['request_ref']['path']
+                original_request = json.loads((engine[1].sessions_resolved / session_id / permission_path)
+                                              .read_text('utf-8'))['input']
+                assert [p['name'] for p in original_request['proposed_actions'].values()] == [
+                    'propose_hypotheses', 'compare_periods', 'compare_periods']
+                assert [v['name'] for e, v in events if e == 'tool_call'].index('preview_data') < [
+                    v['name'] for e, v in events if e == 'tool_call'].index('propose_hypotheses')
+                if bad_replacement == 'preview-boundaries':
+                    refused = {v['tool_call_id'] for e, v in events
+                               if e == 'tool_issue' and v['issue']['code'] == 'execution_not_authorized'}
+                    assert refused == {'oversize-preview', 'raw-preview', 'duplicate-preview'}
+            else:
+                from_preview, = [c for c in rendered if c['target']['business_product'].get('parameters', {}).get('preview_output') == 'data'
+                                 and c['target']['dataset'] == dataset]
+                assert from_preview['value'] == original['data'] and from_preview['unit'] is None
+                assert from_preview['basis_refs'][0]['receipt_id'] == preview['id']
     statuses=[[t for t in a['render_trace'] if t.get('kind')=='hypothesis'] for a in answers]
     old_id=statuses[0][0]['ref']
     stale_conflict = bad_replacement == 'stale-conflict'

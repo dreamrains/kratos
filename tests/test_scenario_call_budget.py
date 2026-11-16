@@ -70,3 +70,23 @@ def test_dispatch_window_blocks_the_next_call_and_preserves_closed_ledger(tmp_pa
     assert [row["call_number"] for row in rows if row["event"] == "completed"] == [1, 2]
     assert rows[-1]["event"] == "denied" and rows[-1]["reason"] == "dispatch_window_expired"
     assert not ledger._pending
+
+
+def test_unproven_stream_close_preserves_original_and_stops_the_batch(tmp_path):
+    import json
+    from scripts.testing.run_p08_real_matrix import ProviderLedger
+
+    ledger = ProviderLedger(tmp_path / 'provider-calls.jsonl', 3)
+    call = ledger.wrap(lambda **_: iter([{'choices': []}]))
+    stream = call(stream=True)
+    assert next(stream) == {'choices': []}
+    assert stream.close() is False
+    assert stream.close() is False
+    assert ledger._pending == {1}
+    with pytest.raises(RuntimeError, match='provider_failure_latched'):
+        call(stream=True)
+    rows = [json.loads(row) for row in ledger.path.read_text('utf-8').splitlines()]
+    terminal, = [row for row in rows if row['event'] == 'stream_closed']
+    assert terminal['received_chunks'] == 1 and terminal['response_complete'] is False
+    assert json.loads((tmp_path / terminal['response_path']).read_text('utf-8')) == [{'choices': []}]
+    assert ledger.count == 1
