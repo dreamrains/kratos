@@ -34,6 +34,7 @@ class _PublicationRead(NamedTuple):
     read_sources: list
     source_catalog: dict
     read_paths: set
+    rewrite_material: dict | None
     turn_receipt_ids: tuple
     receipt_ids: tuple
     admissions: dict
@@ -914,6 +915,11 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     expanded = _expanded_public_history(history.messages, loop.session_id, errors=archive_errors)
     complete = complete_reads(loop, last_request)
     read_paths = {(path, sha) for path, sha, _, _ in complete}
+    from data_agent.agent.execution_authorization import verified_rewrite_selection
+    rewrite_selection = verified_rewrite_selection(loop, root) if root else None
+    if rewrite_selection:
+        ref = rewrite_selection['answer_ref']
+        read_paths.add((ref['path'], ref['sha256'].removeprefix('sha256:')))
     offered = {ref['answer_id']: ref for ref in state.accepted_answers}
     pinned = rewrite_source[:2] if rewrite_source is not None else None
 
@@ -1233,8 +1239,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             req['prior_delivery'] = prior_deliveries[req['id']]
     # Explicit old-answer reads provide expression context, never new business
     # products, required scope or a completion vote.
-    read_sources, source_claims, source_catalog, read_paths = source_context(
-        loop, complete, canonical_products['claim'], read_relevant)
+    read_sources, source_claims, source_catalog, read_paths, rewrite_material = source_context(
+        loop, complete, canonical_products['claim'], read_relevant, rewrite=rewrite_selection)
     if any(row not in read_sources for row in verify_read_sources):
         raise ContractError('stale_answer_baseline', '准确原答的完整读取或原数量已经变化。')
     for row in verify_read_sources:
@@ -1267,7 +1273,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     loop._publication_runtime = _PublicationRead(
         delivery_projection, snapshot, history, gaps,
         _review_context(root, headers, prior_requests, read_relevant, read_sources), expanded,
-        (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources, source_catalog, read_paths,
+        (state.analysis_plan or {}).get('plan_sha256'), receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, formal_product_owners(admissions, recover=True), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
@@ -1284,7 +1290,7 @@ def publication_prompt(loop, *, base_prompt=""):
 def _publication_prompt(loop, snapshot, baselines, base_prompt):
     instruction = """<accepted_answer_contract>
 选择实际提供的业务工具并给出其真实参数；宿主在执行前登记正式步骤，返回真实结果、来源与限制。工具发现不授予执行权限。
-来源未通过明确原文绑定时，如需在本轮附件上拟合，先给出所选附件的 start_analysis 和同批实际 curve_fitting 参数，让本轮一次独立许可逐项核定。
+登记只提供实际对象及必要的原文片段。实际方法和参数由对应工具表达；能核定的动作逐项核准，仍缺前序结果的动作待其可核后提议。
 描述、比较、拟合和制图的正式结果由原问及有效修订确定展示范围，再用真实回执证明产出。研究备注只用于用户需要的记录或实际竞争假设；同一个计算结果无需另登记一次才能交付。
 完成计算后调用submit_answer提交终稿，解释、限制和条件建议放入content的原purpose/text项；直接散文不会进入审核、保存或正式答案。rewrite_answer选择本次answer_slots提供的source_answer、audience和scope。同一响应只提交一个终稿，不与执行工具混批。
 只有product_slots中included_by_default=true的产品由宿主按真实确认及实际回执直接交付；其他需要展示的合法产品须在submit_answer.products显式选择真实身份。类型、指标、窗口、单位与来源由宿主从该回执绑定，不重复描述以取得发表资格。原问词语不自动产生默认选择。槽位可见不等于已发表，content复述结果不能替代产品交付。额外完整产品保留工作台。纯咨询、合法未知或无合格产品仍可省略并给有用说明，原必需结果未取得仍保留缺口。不得造槽、自动全选或放宽来源/版本/方法/范围。rewrite_answer保留所选原答案实际交付的产品。
@@ -1342,7 +1348,11 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
     loop._publication_request_source = source
     from .products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in offered_tools})
-    context['reusable_answer_policy'] = '旧答候选先提供准确身份与原问。改写新增正文前用read_file显式view=accepted_answer、source_answer本次槽、scope及answer_details准确路径/SHA，完整读取公开来源视图；宿主核完整私有原件与证明，再在本轮answer_references提供原量值。部分页不授完整读取权，旧槽不能跨轮使用。content为空且仅重排宿主原产品时，仍由宿主完整核原件，不要求模型读取私有证明。默认raw仍可精确读原文件。未读值不可猜测，已完成义务无需重算。'
+    context['reusable_answer_policy'] = ('改写先用 rewrite_answer 选择本次准确原答槽、范围和受众，给 content=[] 与 prepare=true。'
+        '获准后从 rewrite_material 和本轮 answer_references 撰写，再用同一选择提交正文。只重排宿主原产品可省略 prepare。'
+        '用户明确查阅详情时使用 read_file，沿 answer_details 的路径、SHA 和范围分页。已完成义务无需重算。')
+    if read.rewrite_material is not None:
+        context['rewrite_material'] = read.rewrite_material
     if carried:
         context['prior_deliveries'] = {
             rid: {'answer_id': row['answer_id'],
@@ -1461,8 +1471,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
     from .contracts import METHOD_SCOPE_GUIDANCE
     context['model_view_instruction'] += (
         '连续对话须分别处理原任务已交付内容、本轮明确的新解释或未完工作；'
-        '旧任务完成不等于本轮新问题已回答。解释旧结果需要当前证据时，'
-        '先按answer_details准确读取accepted_answer公共来源视图，不猜来源、不重算。'
+        '解释或改写旧结果时沿本轮已核原答材料；用户明确查阅时沿对应详情。'
         '只有没有新要求且原任务确已完整完成的回读才可仅给精确回链。'
         '宿主已呈现完整产品和共同限制；文字应连接结果与本轮问题，'
         '不要机械重述每个单元格、重复共同限制或用自称已完成代替解释。'
@@ -1508,6 +1517,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
         context['answer_references']={}
         context.pop('reference_roles', None)
         context.pop('catalog_context',None)
+        context.pop('rewrite_material', None)
         context['model_view_instruction']='容量不足；可用product_slots选择原已核产品，开放解释本轮未核。原必要义务不变，不得宣称全部完成。request_source完整message_ref的span保text，其余span按start/end取同一完整原问；answer_request.source_ref指该完整原问。'
         compact_request_context(context, source)
     loop._publication_model_view_issue=context.get('model_view_issue')
@@ -1862,12 +1872,18 @@ def recheck_publication(loop, read, history, *, expanded=None, retain_gaps=False
     _verify_publication_origins(loop, host, expanded, read.read_sources)
     if read.read_sources:
         from .answer_source import complete_reads
+        from data_agent.agent.execution_authorization import verified_rewrite_selection
         root = _publication_root(loop, host)
         if root is None:
             raise ContractError('request_origin', '准确原答没有当前规范请求。')
         complete = complete_reads(loop, root['source_message_ref'])
         for row in read.read_sources:
             ref = row['answer_ref']
+            if row.get('authorization') == 'rewrite_selection':
+                selected = verified_rewrite_selection(loop, root)
+                if selected and selected['answer_ref'] == ref and selected['scope'] == row['scope']:
+                    continue
+                raise ContractError('stale_answer_baseline', '准确原答的改写许可或范围已经变化。')
             source = (ref['path'], ref['sha256'].removeprefix('sha256:'), row['scope'],
                       '' if row['scope'] == 'raw' else row['view_sha256'])
             if source not in complete:

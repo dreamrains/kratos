@@ -50,7 +50,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
                 view = http.get('/api/sessions/m05_current/trust').get_json()
                 early.append(view)
         Context().run(independent_get)
-    replay = M05Transport(before_final=observe, fault=proposal_fault)
+    replay = M05Transport(before_final=observe, fault=proposal_fault, hosted_rewrite=True)
     main = LLMClient(model_id="openai/glm-5.3" if actual_capacity else "private/m05-offline",
         max_tokens=65536 if actual_capacity else 4096, transport=replay, request_policy=ONE_SHOT)
     app.config['agent_manager'] = AgentManager(client_factory=lambda **_: main, auxiliary_client_factory=lambda: main.for_purpose())
@@ -87,13 +87,14 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         state2 = json.loads((cfg.sessions_resolved / sid / 'analysis_state.json').read_text('utf-8'))
         assert [r for r in state2['tool_receipts'] if r['tool_name'] == 'describe_dataset'] == [r for r in state1['tool_receipts'] if r['tool_name'] == 'describe_dataset']
         assert not any(r.get('source_binding', {}).get('status') == 'pending' for r in state2['answer_requirements'])
-        assert all(v['name'] == 'read_file' for e, v in second if e == 'tool_call')
+        assert not [v for e, v in second if e == 'tool_call']
         saved2 = load_session(sid)
         answer2 = read_answer(sid, next(m['answer_ref'] for m in reversed(saved2['messages']) if m.get('answer_ref')))
         assert '业务判断' in answer2['body'] and answer2['body'] != answer1['body']
         published = [t for t in answer2['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted']
         assert len(published) == 2 and published[0]['start'] == published[1]['start']
-        assert answer2['body'].count('来源与口径：') == 1
+        assert 'M01-sales' in published[0]['rendered_text']
+        assert not any(label in answer2['body'] for label in ('原工具计算粒度', '来源版本 M01-sales'))
         assert '12 条' in published[0]['rendered_text'] and '120（单位未知）' in published[1]['rendered_text']
         assert '新版来源' not in answer2['body']
         assert all(o['status'] == 'answered' for o in answer2['requirement_outcomes'])
@@ -184,8 +185,9 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     assert len([c for c in replay.calls if c['role']=='authorization'])==1
     assert 'describe_dataset' in next(c for c in replay.calls if c['role']=='main')['offered_tools']
     tools = [t for c in replay.calls if c['role']=='main' for t in c['tools']]
-    assert [t for t in tools if t != 'read_file'] == ['start_analysis'] + ['describe_dataset'] * (2 if proposal_fault else 1) + ['submit_answer', 'rewrite_answer']
-    assert 'read_file' in tools
+    assert tools == ['start_analysis'] + ['describe_dataset'] * (2 if proposal_fault else 1) + [
+        'submit_answer', 'rewrite_answer', 'rewrite_answer']
+    assert replay.authorization_requests[0]['proposed_rewrite']['answer_ref'] == original_ref
     assert len([c for c in replay.calls if c['role'] == 'audit']) == 2
     assert [[p['text'] for p in r['parts'] if p['kind'] == 'request']
             for r in host_reviews] == [[prompts[0]], [prompts[1]]]
@@ -218,7 +220,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     assets = tmp_path / 'original-inputs'
     assets.mkdir()
     _write_fixtures(assets)
-    author = M05Transport()
+    author = M05Transport(hosted_rewrite=True)
     client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=author, request_policy=ONE_SHOT)
     app = create_app()
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
@@ -254,8 +256,8 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
                 assert rewritten['answer_style']['style'] == styles[number]
                 assert rewritten['answer_baseline']['answer_id'] == original_ref['answer_id']
                 assert selected == original
-                assert receipts[:len(before)] == list(before)
-                assert {r['tool_name'] for r in receipts[len(before):]} == {'read_file'}
+                assert receipts == list(before)
+                assert not [v for e, v in events if e == 'tool_call']
                 assert original_bytes == (cfg.sessions_resolved / sid / original_ref['path']).read_bytes()
             else:
                 original_bytes = (cfg.sessions_resolved / sid / message['answer_ref']['path']).read_bytes()

@@ -84,6 +84,8 @@ def _create_execution_authorization_owner():
                              '备用附件、否定或来源不明确时不选；只有两项都符合原问才同时选择。')
         if request.get('proposed_rewrite'):
             instructions += ' 本次仅有指定原答和表达范围提议。仅当原问授权这份准确原答及范围时选其 history_answer_id。'
+        if request.get('rewrite_material_requested'):
+            instructions += ' 所选范围内的同一正式原答将用于本轮改写，不授权读取其他回复或数据。'
         if any('source_identities' in row for row in request.get('prior_business', ())):
             instructions += ' prior_business 行中的 source_identities 对应该条正式答复的来源版本。'
         if any('effective_source_identities' in row for row in request.get('prior_business', ())):
@@ -1014,7 +1016,7 @@ def _create_execution_authorization_owner():
                                 '同会话压缩归档不可核，未派发独立许可。') from exc
 
 
-    def authorize_once(loop, *, proposed=(), rewrite=None):
+    def authorize_once(loop, *, proposed=(), rewrite=None, rewrite_material_requested=False):
         """Exactly one independent closed response per canonical request."""
         existing = _current_record(loop)
         if existing is not None:
@@ -1053,6 +1055,8 @@ def _create_execution_authorization_owner():
         request['proposed_actions'] = actions
         if rewrite:
             request['proposed_rewrite'] = rewrite
+            if rewrite_material_requested:
+                request['rewrite_material_requested'] = True
         request['reason_sources'] = {'current_request': {
             'source_message_ref':binding['request_id'], 'source_sha256':binding['source_sha256']}}
         execution_state = loop.context.turn_state
@@ -1397,8 +1401,10 @@ def _create_execution_authorization_owner():
         if not baseline:
             return
         authorize_once(loop, rewrite={'answer_ref': baseline['answer_ref'],
-                                      'scope': arguments['scope'], 'audience': arguments['audience']})
+                                      'scope': arguments['scope'], 'audience': arguments['audience']},
+                       rewrite_material_requested=bool(arguments.get('prepare') or arguments['content']))
         _accept_authorization_frame(loop, frame)
+        return baseline['answer_ref']
 
     def _accept_authorization_frame(loop, frame):
         loop._late_authorization = (frame, _record_identity(_current_record(loop)))
@@ -1432,13 +1438,30 @@ def _create_execution_authorization_owner():
                                 fault_scope='call', recoverability='correct_proposal')
 
     def require_resolved_reference(loop, answer_ref, *, arguments=None):
-        from .publication.requirements import analysis_obligation_sources
+        canonical = _canonical(loop)
+        _require_resolved_reference(canonical[1], _current_record(loop, canonical), answer_ref, arguments)
+
+    def verified_rewrite_selection(loop, root):
+        """Project only the current C14 decision for the exact rewrite proposal."""
+        if root.get('execution_authorization', {}).get('status') != 'decided':
+            return None
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
+        request = record and record['request_original']['input']
+        proposal = request and request.get('rewrite_material_requested') and request.get('proposed_rewrite')
+        if proposal:
+            try:
+                _require_resolved_reference(canonical[1], record, proposal['answer_ref'], proposal)
+            except ContractError:
+                return None
+        return proposal or None
+
+    def _require_resolved_reference(root, record, answer_ref, arguments):
+        from .publication.requirements import analysis_obligation_sources
         if record is None:
             raise ContractError('execution_rewrite_scope',
                 '原答尚未获本轮精确许可。请先明确本轮业务提议或核实原答。')
-        if analysis_obligation_sources(canonical[1]):
+        if analysis_obligation_sources(root):
             # A single-source rewrite cannot settle an independent upload
             # obligation. The ordinary submission consumes those receipts.
             raise ContractError('execution_rewrite_scope',
@@ -1523,8 +1546,8 @@ def _create_execution_authorization_owner():
          _canonical, _current_record, _read_original, _tool_contract, _same_tool_contract,
          canonical_action_arguments, _action, _check_action_scope, _scoped_permitted, _advance_input_sources,
          _parse_decisions, _allowed, _request_input_identities, _record_identity))
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

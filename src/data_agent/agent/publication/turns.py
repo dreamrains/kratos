@@ -174,7 +174,8 @@ def terminal_tool_definition(loop=None, *, rewrite=False):
             'description':'选择本次product_slots实际需要的真实产品身份；宿主从回执绑定值、类型、指标、窗口、单位与来源。只有included_by_default=true的产品已按真实确认选定，可省略；其他需展示产品须显式选。选择不能缩小原问分母或改变方法、权限。'}
     if rewrite:
         properties.update(source_answer={'type':'string','pattern':r'^answer_[0-9]+$'}, audience={'enum':['business','analyst','manager','plain','technical']},
-                          scope={'enum':['turn','session']})
+                          scope={'enum':['turn','session']},
+                          prepare={'const':True,'description':'选择准确原答以取得改写材料，content 必须为空。材料到达后省略此字段再提交。'})
         required += ['source_answer','audience','scope']
     repair = getattr(loop, '_terminal_repair', None)
     if repair is not None and not rewrite:
@@ -183,9 +184,12 @@ def terminal_tool_definition(loop=None, *, rewrite=False):
         properties = {'repair_of': {'const': repair['token']},
             'replacements': _replacement_schema(repair_item, repair['parts'])}
         required = ['repair_of', 'replacements']
+    parameters = {'type':'object','additionalProperties':False,'required':required,'properties':properties}
+    if rewrite:
+        parameters.update({'if':{'required':['prepare']}, 'then':{'properties':{'content':{'maxItems':0}}}})
     return {'name':'rewrite_answer' if rewrite else TERMINAL_CHANNEL,
             'description':('同源改写明确提供的原接受答案，保留事实、范围与限制。' if rewrite else '提交解释、额外限制和条件建议。默认产品由宿主发布，可用products或{product:产品槽}附加需要展示的原产品。每个文字节点只有一个purpose和一种文字形态。') + '终稿独立提交，开放内容沿原一次审核。',
-            'parameters':{'type':'object','additionalProperties':False,'required':required,'properties':properties}}
+            'parameters':parameters}
 
 
 def terminal_tool_definitions(loop=None):
@@ -1090,17 +1094,21 @@ def _stage_rewrite(loop, frame, arguments):
         frame.validate(loop)
         state = loop.context.analysis_state
         import json
-        answer_id = json.loads(frame.view_json).get('answer_slots', {}).get(arguments['source_answer'])
+        view = json.loads(frame.view_json)
+        answer_id = view.get('answer_slots', {}).get(arguments['source_answer'])
         pinned = json.loads(frame.products_json).get('baseline_views', {}).get(answer_id)
         if pinned:
             require_resolved_reference(loop, pinned['answer_ref'], arguments=arguments)
         selection = frame._read_baseline(loop, arguments['source_answer'])
         _, _, baseline = selection
-        # Preserve the existing no-new-prose mechanical product re-presentation.
-        # Authored rewriting must read its own exact source/scope completely.
-        if arguments['content'] and not any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
-                                            for source in json.loads(frame.products_json).get('read_sources', [])):
-            raise ContractError('answer_source_read_required', '改写前须完整读取所选准确原答及对应范围，部分页或其他原答不能代替。')
+        material = view.get('rewrite_material', {})
+        material_matches = (material.get('answer_id') == baseline['answer_id']
+                            and all(material.get(key) == arguments[key] for key in ('scope', 'audience')))
+        explicit_read = any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
+                            and source.get('authorization') != 'rewrite_selection'
+                            for source in json.loads(frame.products_json).get('read_sources', []))
+        if arguments['content'] and not (material_matches or explicit_read):
+            raise ContractError('answer_source_read_required', '改写正文须依据本次提供的准确原答材料和范围。')
         from .runtime import rewrite_original_targets
         history = load_canonical_history(loop.session_id)
         roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
@@ -1194,7 +1202,7 @@ def _terminal_arguments(call):
 
 def _authorize_terminal_rewrite(loop, response):
     from jsonschema import Draft7Validator
-    from data_agent.agent.execution_authorization import authorize_rewrite
+    from data_agent.agent.execution_authorization import authorize_rewrite, require_resolved_reference
 
     calls = getattr(response, 'tool_calls', [])
     if len(calls) != 1 or calls[0].name != 'rewrite_answer':
@@ -1205,7 +1213,12 @@ def _authorize_terminal_rewrite(loop, response):
     except ContractError:
         return  # The existing terminal parser owns the actual diagnostic.
     if Draft7Validator(offered['parameters']).is_valid(arguments):
-        authorize_rewrite(loop, response.request_frame, arguments)
+        selected = authorize_rewrite(loop, response.request_frame, arguments)
+        if selected is not None and (arguments.get('prepare') or arguments['content']):
+            require_resolved_reference(loop, selected, arguments=arguments)
+            raise ContractError('rewrite_source_ready', '已核本轮准确原答及范围，交接改写材料。')
+        if arguments.get('prepare'):
+            raise ContractError('answer_source_read_required', '改写材料只能由本轮准确选择取得；已有材料时直接提交改写正文。')
 
 
 def _validate_terminal_origin(loop, frame):

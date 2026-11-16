@@ -112,11 +112,12 @@ OPTIONAL_REJECTED_TEXT = (
 
 
 class M05Transport:
-    def __init__(self, before_final=None, fault=None, trace=None):
+    def __init__(self, before_final=None, fault=None, trace=None, *, hosted_rewrite=False):
         self.calls = []
         self.before_final = before_final
         self.fault = fault
         self.trace = trace
+        self.hosted_rewrite = hosted_rewrite
         self.audit_requests = []
         self.main_views = []
         self.authorization_requests = []
@@ -228,26 +229,37 @@ class M05Transport:
                     old = json.loads(Path('tests/fixtures/s5-refactor-diag12/answer-2.json').read_text('utf-8'))
                     content[0]['text'] = next(n['text'] for n in json.loads(old['submission_trace']['raw_arguments'])['content'] if '可直接作为对账与汇报口径' in n['text'])
                 slot = next(slot for slot, aid in context['answer_slots'].items() if aid == baseline['answer_id'])
-                detail = context['answer_details'][slot]
-                page = None
-                for message in reversed(messages):
-                    if message['role'] == 'user':
-                        break
-                    if message['role'] == 'tool':
-                        try:
-                            result = json.JSONDecoder().raw_decode(message['content'])[0]
-                        except ValueError:
-                            continue
-                        if result.get('answer_id') == baseline['answer_id'] and result.get('schema_version') == 'accepted_answer_source_page.v1':
-                            page = result
-                            break
-                if page is None or page['next_offset'] is not None:
-                    offset = 0 if page is None else page['next_offset']
-                    calls = [('m05_read_' + str(offset), 'read_file', {
-                        'path': detail['path'], 'expected_sha256': detail['expected_sha256'],
-                        'source_answer': slot, 'view': 'accepted_answer', 'scope': 'turn', 'offset': offset})]
+                proposal = {'source_answer': slot, 'audience': audience, 'scope': 'turn', 'content': content}
+                if self.hosted_rewrite:
+                    material = context.get('rewrite_material')
+                    if material is None:
+                        proposal.update(prepare=True, content=[])
+                    else:
+                        assert material['answer_id'] == baseline['answer_id']
+                        assert material['scope'] == 'turn' and material['audience'] == audience
+                        assert '12 条' in material['body'] and '120（单位未知）' in material['body']
+                    calls = [('rewrite', 'rewrite_answer', proposal)]
                 else:
-                    calls = [('rewrite','rewrite_answer',{'source_answer':slot,'audience':audience,'scope':'turn','content':content})]
+                    detail = context['answer_details'][slot]
+                    page = None
+                    for message in reversed(messages):
+                        if message['role'] == 'user':
+                            break
+                        if message['role'] == 'tool':
+                            try:
+                                result = json.JSONDecoder().raw_decode(message['content'])[0]
+                            except ValueError:
+                                continue
+                            if result.get('answer_id') == baseline['answer_id'] and result.get('schema_version') == 'accepted_answer_source_page.v1':
+                                page = result
+                                break
+                    if page is None or page['next_offset'] is not None:
+                        offset = 0 if page is None else page['next_offset']
+                        calls = [('m05_read_' + str(offset), 'read_file', {
+                            'path': detail['path'], 'expected_sha256': detail['expected_sha256'],
+                            'source_answer': slot, 'view': 'accepted_answer', 'scope': 'turn', 'offset': offset})]
+                    else:
+                        calls = [('rewrite', 'rewrite_answer', proposal)]
             elif not context['claims']:
                 uploads = context['current_uploads'].get('uploads',[])
                 dataset = uploads[0]['dataset'] if uploads else 'orders'

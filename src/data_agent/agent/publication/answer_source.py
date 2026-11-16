@@ -304,11 +304,16 @@ def complete_reads(loop, request_id):
     return complete
 
 
-def source_context(loop, complete, canonical_claims, read):
-    """Presentation-only operands from deliberately and completely read AA."""
+def source_context(loop, complete, canonical_claims, read, *, rewrite=None):
+    """Use verified presentation operands from exact reads or a C14-selected rewrite."""
     from .runtime import _baseline_expected_views, answer_sources_current
     claims, catalogs, selections, read_paths = {}, {}, [], set()
-    for path, sha, scope, view_sha in sorted(complete):
+    sources = [(*source, False) for source in sorted(complete)]
+    material = None
+    if rewrite:
+        ref = rewrite['answer_ref']
+        sources.append((ref['path'], ref['sha256'].removeprefix('sha256:'), rewrite['scope'], '', True))
+    for path, sha, scope, view_sha, selected_rewrite in sources:
         refs = [r for r in loop.context.analysis_state.accepted_answers
                 if r['path'] == path and r['sha256'].removeprefix('sha256:') == sha]
         if len(refs) != 1:
@@ -320,7 +325,7 @@ def source_context(loop, complete, canonical_claims, read):
             raise ContractError('answer_source_changed', '完整读取所指的原答当前不可核。')
         view, catalog = build_view(answer, 'turn' if scope == 'raw' else scope)
         actual_sha = digest(encode(view))
-        if scope != 'raw' and actual_sha != view_sha:
+        if not selected_rewrite and scope != 'raw' and actual_sha != view_sha:
             raise ContractError('answer_source_changed', '来源视图与完整读取证明不一致。')
         if not answer_sources_current(loop, answer['source_snapshot']):
             continue  # The closed read is still historical; it offers no current operands.
@@ -336,6 +341,10 @@ def source_context(loop, complete, canonical_claims, read):
             catalogs[ref] = operand
         selections.append({'answer_id': answer['answer_id'], 'scope': scope,
                            'answer_ref': refs[0], 'view_sha256': actual_sha})
+        if selected_rewrite:
+            selections[-1]['authorization'] = 'rewrite_selection'
+            material = {'answer_id': answer['answer_id'], 'scope': scope, 'audience': rewrite['audience'],
+                        'body': view['body'], 'outcomes': deepcopy(answer['requirement_outcomes'])}
         if scope == 'raw':
             read_paths.add((path, sha))
-    return selections, claims, catalogs, read_paths
+    return selections, claims, catalogs, read_paths, material
