@@ -1847,7 +1847,7 @@ def comparison_chart_duties(root):
     return dict.fromkeys(sources, compare.groups()) if compare and compare[1] != compare[2] else {}
 
 
-def implicit_operand_clauses(root, known_names=()):
+def implicit_operand_clauses(root, known_names=(), *, request_text=None):
     """Positive action clauses of a sole-upload request that never names it.
 
     The verified ticket supplies the object identity; the clause anchors the
@@ -1858,7 +1858,7 @@ def implicit_operand_clauses(root, known_names=()):
     intake = root.get('request_upload_sources', {})
     if len(intake) != 1:
         return []
-    original = _without_upload_footer(root['original_text'], intake)
+    original = request_text if request_text is not None else _without_upload_footer(root['original_text'], intake)
     clauses = []
     for match in _CLAUSES.finditer(original):
         clause = match[0].strip()
@@ -1877,16 +1877,11 @@ def _clause_span(request_text, clause):
     return None if offset < 0 or request_text.find(clause, offset + 1) >= 0 else (offset, offset + len(clause))
 
 
-def _attributed_clause(clauses, request_text, quote, offset):
-    """The shortest recognized clause whose span carries this quote's start."""
-    best = None
-    for clause in clauses:
-        span = _clause_span(request_text, clause)
-        if span is None:
-            continue
-        if span[0] <= offset < span[1] and (best is None or len(clause) < len(best[0])):
-            best = (clause, span)
-    return best
+def _attributed_clause(clauses, spans, offset):
+    """Use the shortest uniquely located clause containing the original quote."""
+    return min(((clause, span) for clause in clauses
+                if (span := spans[clause]) and span[0] <= offset < span[1]),
+               key=lambda candidate: len(candidate[0]), default=None)
 
 
 def bind_proposed_analysis_obligations(loop, root, arguments):
@@ -1902,7 +1897,7 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
     # to that request if the proposed business drops it or adds a standby.
     # This only retains the original obligation. Actual start/read admission
     # still requires its own independently checked business and arguments.
-    clauses_by_name = {name: original_analysis_clauses(root, name)
+    clauses_by_name = {name: original_analysis_clauses(root, name, request_text=request_text)
                        for name in dict.fromkeys([*datasets, *intake])}
     workspace = loop.context.workspace
     # A current business operand resolves only if the order object is unique
@@ -1931,7 +1926,7 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
                              not any(p.get('dataset') == original_operand for p in proposals if isinstance(p, dict))):
         proposals = [{'dataset': original_operand, 'source_text': clause}
                      for clause in clauses_by_name[original_operand]]
-    implicit = implicit_operand_clauses(root, set(workspace.list_datasets()))
+    implicit = implicit_operand_clauses(root, set(workspace.list_datasets()), request_text=request_text)
     proposed_names = dict.fromkeys([*datasets, *([original_operand] if original_operand else [])])
     proposals = list(proposals or ({'dataset': name, 'source_text': clause}
                                    for name in proposed_names for clause in clauses_by_name[name] or implicit))
@@ -1941,16 +1936,19 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
     if shared:
         proposals.extend({'dataset': name, 'source_text': clause} for name in intake
                          for clause in clauses_by_name[name] if clause in shared)
+    clause_spans = {clause: _clause_span(request_text, clause)
+                    for clause in {*implicit, *(c for rows in clauses_by_name.values() for c in rows)}}
     sources, bindings = {}, {}
     for proposal in proposals:
         fields(proposal, {'dataset', 'source_text'})
         name = text(proposal['dataset'], limit=128)
         quote = text(proposal['source_text'], limit=128000)
-        offset = original.find(quote)
+        quote_span = _clause_span(original, quote)
         if (name not in datasets and name != original_operand and not (name in intake and quote in shared)
-                or offset < 0 or original.find(quote, offset + 1) >= 0):
+                or quote_span is None):
             raise ContractError('business_obligation_origin', '义务未绑定该业务的唯一原问片段。', recoverability='correct_proposal')
-        if request_text[offset:offset + len(quote)] != quote:
+        offset, end = quote_span
+        if request_text[offset:end] != quote:
             raise ContractError('business_obligation_origin', '上传附注不能充当原问义务。', recoverability='correct_proposal')
         upload = intake.get(name, {})
         identity = upload.get('identity') or workspace._publication_data_identity(name)
@@ -1960,9 +1958,9 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
         # when it covers only part of it; the sole-upload action clauses anchor
         # an operand the original never names. Quote length never drops an
         # established duty, and no other dataset's clause can carry it.
-        anchor = _attributed_clause(clauses_by_name.get(name, ()), request_text, quote, offset)
+        anchor = _attributed_clause(clauses_by_name.get(name, ()), clause_spans, offset)
         if anchor is None and name in intake:
-            anchor = _attributed_clause(implicit, request_text, quote, offset)
+            anchor = _attributed_clause(implicit, clause_spans, offset)
         if not identity or anchor is None:
             continue
         if not workspace._receipt_identity_matches(name, identity):
@@ -2042,20 +2040,22 @@ def _source_operand(name):
     return r'[`“「"]?' + re.escape(name) + r'[`”」"]?(?![A-Za-z0-9_.-])'
 
 
-def _positive_source_clause(clause, name, attachment):
-    subject = _source_operand(name)
+def _attachment_operand(subject, *, implicit=False):
     named = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + subject
-    if attachment:
-        named = r'(?:' + named + r'|(?:' + _ATTACHMENT + r')(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+))'
+    return (r'(?:' + named + r'|(?:' + _ATTACHMENT + r')(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+))' if implicit else named)
+
+
+def _positive_source_clause(clause, name, attachment):
+    named = _attachment_operand(_source_operand(name), implicit=attachment)
     return bool(re.match(_REQUEST + rf'(?:计算|统计|分析|读取|查看|{_REPORT}|对比|比较|汇总|calculate|compute|analyze)\s*'
                          r'(?:(?:现有|当前|已加载的)\s*)?' + named, clause.strip(), re.IGNORECASE))
 
 
-def original_analysis_clauses(root, name):
+def original_analysis_clauses(root, name, *, request_text=None):
     """Positive original actions whose grammatical operand is this object."""
     intake = root.get('request_upload_sources', {})
     upload = intake.get(name)
-    original = _without_upload_footer(root['original_text'], intake)
+    original = request_text if request_text is not None else _without_upload_footer(root['original_text'], intake)
     from ..request_language import literal_business_title
 
     def matches(clause):
@@ -2104,13 +2104,11 @@ def original_analysis_clauses(root, name):
 def upload_input_requested(root, name, action, target=None):
     """Verify the original attachment operand and, for a new alias, its name."""
     uploads = root.get('request_upload_sources', {})
-    filename = _source_operand(uploads[name]['filename'])
-    operand = r'(?:(?:' + _ATTACHMENT + r')\s*)?' + filename
-    if len(uploads) == 1:
-        operand = r'(?:' + operand + r'|(?:' + _ATTACHMENT + r')(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+))'
-    original = _without_upload_footer(root['original_text'], uploads)
+    filename = uploads[name]['filename']
     if action == 'read_file':
         return bool(original_analysis_clauses(root, name))
+    operand = _attachment_operand(_source_operand(filename), implicit=len(uploads) == 1)
+    original = _without_upload_footer(root['original_text'], uploads)
     change = r'(?:(?:把|将)\s*[^，,。；;]+?\s*)?改用\s*' + operand
     load = r'(?:加载|载入|导入)(?:为|到|至|成)?\s*'
     if action == 'load_data':

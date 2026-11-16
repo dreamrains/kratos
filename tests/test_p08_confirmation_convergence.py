@@ -21,7 +21,7 @@ from data_agent.agent.confirmation_policy import (
     retire_method_approval_confirmations,
 )
 from data_agent.agent.intent import TurnIntent
-from data_agent.agent.method_playbooks import apply_selection_to_state, choose_playbook
+from tests.support.legacy_analysis.method_playbooks import apply_selection_to_state, choose_playbook
 from tests.support.legacy_analysis.question_need_detector import detect_question_need, explicit_task_reason
 
 

@@ -9,7 +9,7 @@ without claiming failures that did not happen (O01/O02).
 from unittest.mock import patch
 
 from data_agent.agent.intent import TurnIntent
-from data_agent.agent.method_playbooks import choose_playbook
+from tests.support.legacy_analysis.method_playbooks import choose_playbook
 
 
 def _intent():
@@ -29,7 +29,7 @@ def _no_llm(**_kwargs):
 
 class TestNegationAndGoalPriority:
 
-    @patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm)
+    @patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm)
     def test_m03_negated_retention_does_not_hijack_revenue_goal(self):
         selection = choose_playbook(
             "不要分析留存，只分析省钱卡的收益构成", _intent(), has_data=True,
@@ -40,7 +40,7 @@ class TestNegationAndGoalPriority:
             "revenue_profitability", "product_feature_analysis", "effect_evaluation",
         }
 
-    @patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm)
+    @patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm)
     def test_m06_curve_fit_without_prediction_is_not_forecast(self):
         selection = choose_playbook(
             "拟合当前留存曲线，不预测 D30", _intent(), has_data=True,
@@ -48,7 +48,7 @@ class TestNegationAndGoalPriority:
 
         assert selection.primary_playbook_id != "forecast_decision_simulation"
 
-    @patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm)
+    @patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm)
     def test_m04_single_repurchase_request_keeps_concrete_playbook(self):
         selection = choose_playbook(
             "仅计算复购率，口径为购卡用户在 30 天内的再次购买占比", _intent(), has_data=True,
@@ -58,7 +58,7 @@ class TestNegationAndGoalPriority:
         assert selection.primary_playbook_id != "forecast_decision_simulation"
         assert selection.analysis_spec is not None or selection.primary_playbook_id
 
-    @patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm)
+    @patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm)
     def test_m01_composite_savings_card_goal_not_narrowed(self):
         selection = choose_playbook(
             "分析省钱卡的功能效果、收益、复购和付费行为", _intent(), has_data=True,
@@ -80,7 +80,7 @@ class TestSelectionProvenance:
         def fake_llm(**_kwargs):
             return {"primary": "revenue_profitability", "supporting": []}
 
-        with patch("data_agent.agent.llm_playbook.select_playbook_llm", fake_llm):
+        with patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", fake_llm):
             selection = choose_playbook(
                 "评估省钱卡的最终收益与复购情况", _intent(), has_data=True,
             )
@@ -90,7 +90,7 @@ class TestSelectionProvenance:
         assert selection.supporting_playbook_ids
         assert selection.supporting_source == "rule"
 
-    @patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm)
+    @patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm)
     def test_o02_keyword_fallback_does_not_claim_llm(self):
         selection = choose_playbook("分析收益", _intent(), has_data=True)
 

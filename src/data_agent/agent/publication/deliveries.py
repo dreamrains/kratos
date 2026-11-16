@@ -619,7 +619,7 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
                          for claim in deliveries[need]['claim_ids']} if parameters is None else set()
             delivery = None if parameters is None else {
                 'id': '', 'kind': 'measurement', 'scope': request_measurement_scope(name, measure)}
-            matching = []
+            matched = None
             for row in candidates:
                 if row.get('completion_gap') or row['kind']!='measurement':
                     continue
@@ -629,12 +629,13 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
                 if (delivery is not None and (scoped or not row['source_scope'])
                         and matches(delivery, row, {name: bound[name]}, explicit=True)
                         or refs and set(refs) <= confirmed):
-                    matching.append(refs)
+                    if matched is None:
+                        matched = refs
                     compatible.update(refs)
                 elif scoped:
                     incompatible.update(refs)
-            if matching:
-                required.extend(matching[0])
+            if matched is not None:
+                required.extend(matched)
                 settled_scope_spans.update(measure.get('unverified_scope', ()))
             else:
                 pending.append((name, measure))

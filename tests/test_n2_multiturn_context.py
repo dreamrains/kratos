@@ -1727,7 +1727,9 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
         assert '2026-01-01' in answer['body']
 
 
-@pytest.mark.parametrize('case', ['standby', 'other-source', 'one-slot', 'changed-arguments', 'changed-source'])
+@pytest.mark.parametrize('case', [
+    'standby', 'other-source', 'one-slot', 'changed-arguments', 'changed-source', 'changed-before-c14',
+])
 def test_fit_upload_requires_exact_registration_and_method_permission(engine, tmp_path, monkeypatch, case):
     from data_agent.llm.client import ToolCall
     from tests.support.execution_authorization import authorization_response, is_authorization_request
@@ -1779,13 +1781,28 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
 
         monkeypatch.setattr(loop, '_invoke_tool', replace_source_before_fit)
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
-    events = list(loop.stream_turn(question))
+    events = []
+    for event in loop.stream_turn(question):
+        events.append(event)
+        if (case == 'changed-before-c14' and event['type'] == 'llm_call_start'
+                and event.get('purpose') == 'execution_authorization'):
+            import pandas as pd
+
+            workspace = loop.context.workspace
+            original = workspace._publication_data_identity('independent')
+            workspace.add('independent', pd.DataFrame({'date':['2026-01-01','2026-01-02'], 'amount':[5,6]}))
+            assert workspace._publication_data_identity('independent') != original
     state = loop.context.analysis_state
     receipts = [r for r in state.tool_receipts if r['tool_name'] in {'start_analysis','curve_fitting'}]
     answer = loop._accepted_answer
     (tmp_path/'fit-action-boundary.json').write_text(json.dumps({
         'sdk':sdk, 'events':events, 'receipts':receipts, 'answer':answer,
     }, ensure_ascii=False), encoding='utf-8')
+    if case == 'changed-before-c14':
+        assert any(e.get('code') == 'stale_request_source' for e in events), events
+        assert not [r for r in sdk if r['purpose'] == 'execution_authorization']
+        assert not receipts and not any(r.get('execution_authorization') for r in state.answer_requirements)
+        return
     c14, = [r for r in sdk if r['purpose'] == 'execution_authorization']
     doc = json.loads(c14['messages'][-1]['content'])
     assert 'attachment_analysis' not in doc

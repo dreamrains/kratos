@@ -1720,12 +1720,12 @@ def test_original_i07_i08_normal_upload_producer_joint_dependency_and_independen
 
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
 def test_original_m03_negated_retention_actual_revenue_cross_interfaces(engine,tmp_path,monkeypatch,route):
-    from data_agent.agent.method_playbooks import choose_playbook
+    from tests.support.legacy_analysis.method_playbooks import choose_playbook
     from data_agent.agent.intent import TurnIntent
     from tests.test_trusted_publication_runtime import request,draft
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
-    monkeypatch.setattr("data_agent.agent.llm_playbook.select_playbook_llm",lambda **kw:None)
+    monkeypatch.setattr("tests.support.legacy_analysis.llm_playbook.select_playbook_llm",lambda **kw:None)
     loop,cfg=engine;_,names,frames,code,specs=_f1_card_case(cfg,"coupon")
     for name,frame in zip(names,frames):
         frame.to_csv(cfg.workspace_resolved/"inbox"/(name+".csv"),index=False);execute(loop,"load_data",{"source":name+".csv","name":name})
@@ -5724,7 +5724,7 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
 @pytest.mark.parametrize('entry',['select','choose'])
 @pytest.mark.parametrize('case',['valid_empty','valid_full','timeout','exception','empty','invalid_json','unknown_id','wrong_shape'])
 def test_original_o01_o02_sources_failure_reasons_and_one_auxiliary_attempt(tmp_path,caplog,entry,case):
-    from data_agent.agent.method_playbooks import select_playbooks,choose_playbook
+    from tests.support.legacy_analysis.method_playbooks import select_playbooks,choose_playbook
     from data_agent.agent.intent import TurnIntent
     from data_agent.llm.client import Response
     from data_agent.utils.logging import JSONFormatter

@@ -1049,27 +1049,35 @@ def _create_execution_authorization_owner():
 
 
     def authorize_once(loop, *, proposed=(), rewrite=None, rewrite_material_requested=False):
-        """Exactly one independent closed response per canonical request."""
         canonical = _canonical(loop)
         existing = _current_record(loop, canonical)
         if existing is not None:
             _apply_budget(loop, existing, initial=True)
             return
-        from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
-        from data_agent.llm.request_policy import ONE_SHOT
-        history, root, source, binding = canonical
         if not proposed and rewrite is None:
             return
-        expanded, archive_digests = _authorization_history(loop, history)
+        history, root, _, _ = canonical
+        projection = _authorization_history(loop, history)
+        actions = {
+            f'tool_{index}':_proposal(loop, root, call.name, canonical_action_arguments(loop, call.name, call.arguments),
+                history=history, verified_history=projection[0])[0]
+            for index, call in enumerate(proposed)
+        }
+        for _ in _authorize(loop, canonical, actions, projection, rewrite=rewrite,
+                            rewrite_material_requested=rewrite_material_requested):
+            pass
+
+
+    def _authorize(loop, canonical, actions, projection, *, rewrite=None, rewrite_material_requested=False,
+                   response_frame=None, round_num=None):
+        """Seal and dispatch the one exact C14 request for this original."""
+        from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
+        from data_agent.llm.request_policy import ONE_SHOT
+
+        history, root, source, binding = canonical
+        expanded, archive_digests = projection if projection is not None else _authorization_history(loop, history)
         sources = loop.context.workspace._publication_source_identities()
-        catalog = _catalog([call.name for call in proposed])
-        actions = {}
-        if proposed:
-            for index, call in enumerate(proposed):
-                slot = 'tool_' + str(index)
-                arguments = canonical_action_arguments(loop, call.name, call.arguments)
-                actions[slot], _ = _proposal(loop, root, call.name, arguments,
-                                             history=history, verified_history=expanded)
+        catalog = _catalog([row['name'] for row in actions.values()])
         from data_agent.web.blueprints.uploads import current_request_uploads
         schema = SCOPED_SCHEMA
         request = {'schema': schema, 'binding': binding,
@@ -1104,13 +1112,27 @@ def _create_execution_authorization_owner():
             policy = _new_budget_policy(loop, binding)
             if policy is not None:
                 request['budget_policy'] = policy
-                execution_state._authorization_pending_binding = (loop.session_id, binding['request_id'])
         client = loop.auxiliary_llm_client or loop.client
         if isinstance(client, LLMClient):
             client = client.for_purpose(request_policy=ONE_SHOT)
         tools = [tool_definition(request)]
         folder = 'authorization_' + digest(encode([binding, 'C14'])).removeprefix('sha256:')[:24]
         instructions = _request_instructions(request)
+        state = loop.context.analysis_state
+        frame = AuthorizationFrame(loop.session_id, loop._publication_turn_id, source['request_id'],
+                                   encode(request), encode(sources), encode(root), state.requirement_revision,
+                                   _budget_fence(execution_state), execution_state, archive_digests)
+        if response_frame is not None:
+            yield {"type": "llm_call_start", "round": round_num, "purpose": "execution_authorization"}
+            if loop._interrupt_event.is_set():
+                raise ContractError('cancelled', '前置请求已取消，未派发新的授权调用。')
+            from data_agent.tools.registry import registry
+            response_frame.validate_admission(loop)
+            for action in actions.values():
+                response_frame.require_offered_tool(loop, registry, action['name'])
+            frame.validate(loop)
+        if 'budget_policy' in request:
+            execution_state._authorization_pending_binding = (loop.session_id, binding['request_id'])
         request_ref = _write_original(loop, folder, 'request.json',
             {'input': request, 'system': instructions, 'tools': tools,
              'tool_catalog_original': catalog, 'source_identities_original': sources,
@@ -1119,10 +1141,7 @@ def _create_execution_authorization_owner():
                   'input_digest': digest(encode(request)), 'request_ref': request_ref,
                   'allowed_contracts': {}}
         _save_root(loop, root, record)
-        frame = AuthorizationFrame(loop.session_id, loop._publication_turn_id, source['request_id'],
-                                   encode(request), encode(sources), encode(root),
-                                   loop.context.analysis_state.requirement_revision,
-                                   _budget_fence(execution_state), execution_state, archive_digests)
+        frame = replace(frame, root_json=encode(root), requirement_revision=state.requirement_revision)
         loop._execution_authorization_client = client
         try:
             if loop._interrupt_event.is_set():
@@ -1360,7 +1379,7 @@ def _create_execution_authorization_owner():
         deny_action()
 
 
-    def pending_action_proposals(loop, calls):
+    def authorize_proposed_actions(loop, frame, calls, round_num):
         from .execution_scope import dataset_arguments_for_tool
         from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
             m04_preview_completed, m04_preview_request)
@@ -1368,12 +1387,11 @@ def _create_execution_authorization_owner():
         from .publication.requirements import analysis_obligation_sources
         from data_agent.tools.registry import registry
         canonical = _canonical(loop)
-        source = canonical[2]
-        root = canonical[1]
+        history, root, source, _ = canonical
         if _current_record(loop, canonical) is not None:
-            return ()
+            return
         if m04_preview_request(root) and not m04_preview_completed(loop, root):
-            return ()  # The real exploration receipt precedes this request's sole C14.
+            return  # The real exploration receipt precedes this request's sole C14.
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         rejected = getattr(loop, '_registration_denied_datasets', frozenset()) - bound.keys()
         # An earlier operation or confirmation can still change the inputs
@@ -1381,8 +1399,8 @@ def _create_execution_authorization_owner():
         transitions = INPUT_OPERATIONS | {'continue_analysis', 'replace_current_analysis_source', 'ask_user_question'}
         transition_pending = False
         pending_registration = set()
-        proposed = []
-        expanded = None
+        actions = {}
+        projection = None
         for call in calls:
             tool = registry.get(call.name)
             arguments = canonical_action_arguments(loop, call.name, call.arguments)
@@ -1396,9 +1414,9 @@ def _create_execution_authorization_owner():
                 if child:
                     continue
                 if call.name == 'continue_analysis':
-                    if expanded is None:
-                        expanded, _ = _authorization_history(loop, canonical[0])
-                    _continuation_target(loop, root, arguments, history=canonical[0], verified_history=expanded)
+                    if projection is None:
+                        projection = _authorization_history(loop, history)
+                    target, _ = _continuation_target(loop, root, arguments, history=history, verified_history=projection[0])
                 transition_pending |= call.name in transitions
                 if call.name == 'start_analysis':
                     pending_registration.update(arguments['datasets'])
@@ -1409,17 +1427,14 @@ def _create_execution_authorization_owner():
             if call.name not in INPUT_OPERATIONS and (rejected - pending_registration).intersection(
                     dataset_arguments_for_tool(registry, call.name, arguments)):
                 continue  # Only a real binding or independent local permission can unblock it.
-            proposed.append(call)
-        return tuple(proposed)
+            action = {'name': call.name, 'action': _action(call.name, arguments, canonical=True)}
+            if call.name == 'continue_analysis':
+                action['business_target'] = target
+            actions[f'tool_{len(actions)}'] = action
+        if actions:
+            yield from _authorize(loop, canonical, actions, projection, response_frame=frame, round_num=round_num)
+            _accept_authorization_frame(loop, frame)
 
-
-    def authorize_proposed_actions(loop, frame, calls):
-        from data_agent.tools.registry import registry
-        frame.validate_admission(loop)
-        for call in calls:
-            frame.require_offered_tool(loop, registry, call.name)
-        authorize_once(loop, proposed=calls)
-        _accept_authorization_frame(loop, frame)
 
     def authorize_rewrite(loop, frame, arguments):
         canonical = _canonical(loop)
@@ -1580,8 +1595,8 @@ def _create_execution_authorization_owner():
          _canonical, _current_record, _read_original, _tool_contract, _same_tool_contract,
          canonical_action_arguments, _action, _check_action_scope, _scoped_permitted, _advance_input_sources,
          _parse_decisions, _allowed, _request_input_identities, _record_identity))
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

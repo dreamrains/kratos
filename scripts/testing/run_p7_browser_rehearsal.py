@@ -2505,14 +2505,10 @@ def main() -> None:
 
     AgentLoop.stream_turn = p7_observe_stream_turn
 
-    # These helpers construct module-global LLM clients lazily.  Bind them to
-    # the same scripted transport so a local rehearsal has a true zero-call
-    # Provider preflight rather than merely catching accidental fallbacks.
-    import data_agent.agent.llm_playbook as llm_playbook
+    # Bind the remaining lazy quality judge to the same fixed transport.
     import data_agent.agent.quality_judge as quality_judge
 
     # Explicit fixed-input authors in both actual service modes.
-    llm_playbook._client = ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE)
     quality_judge._judge_client = ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE)
     app = create_app()
     if args.model_replay == "m05-prefix":

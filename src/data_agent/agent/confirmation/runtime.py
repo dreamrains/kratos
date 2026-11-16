@@ -1147,25 +1147,16 @@ def host_curve_sensitivity_without_window(context=None, scope=None):
 
 
 def bind_confirmation_candidate(candidate, *, context, scope, request_id):
-    if candidate.source == 'host_upload_object_binding.v1':
+    errors = {
+        'host_upload_object_binding.v1': 'Original upload object binding changed before confirmation.',
+        'host_necessary_scope_amendment.v1': 'Original named scope amendment changed before confirmation.',
+        'host_necessary_scope.v1': 'Original necessary scope changed before confirmation.',
+        'native_business': 'Business task selection changed before confirmation.',
+    }
+    if candidate.source in errors:
         if not confirmation_binding_is_current(candidate, context=context, scope=scope, request_id=request_id):
-            raise ConfirmationContractError('Original upload object binding changed before confirmation.')
+            raise ConfirmationContractError(errors[candidate.source])
         return candidate
-    if candidate.source=='host_necessary_scope_amendment.v1':
-        if not scope_amendment_is_current(candidate,context=context,scope=scope):
-            raise ConfirmationContractError('Original named scope amendment changed before confirmation.')
-        return candidate
-    if candidate.source=='host_necessary_scope.v1':
-        if not confirmation_binding_is_current(candidate,context=context,scope=scope,request_id=request_id):
-            raise ConfirmationContractError('Original necessary scope changed before confirmation.')
-        return candidate
-    if candidate.source=='native_business':
-        from data_agent.agent.publication.requirements import business_task_binding
-        original=candidate.resolution_params.get('business_task_binding',{})
-        current=business_task_binding(context,unfinished=original.get('unfinished',False),data=original.get('data'))
-        if original!=current:raise ConfirmationContractError('Business task selection changed before confirmation.')
-        return candidate
-    """One host adapter for direct, automatic, and grouped business questions."""
     from dataclasses import replace
     if candidate.source == "host_measurement_mapping.v1":
         return candidate  # This producer already validates exact source/version/permission.
@@ -1184,43 +1175,37 @@ def bind_confirmation_candidate(candidate, *, context, scope, request_id):
     version = _confirmation_binding_version(binding)
     params["host_binding"] = binding
     params.pop("host_nonblocking_reason", None)
-    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
-    from data_agent.agent.publication.turns import current_request_root
-    from data_agent.session.history import load_canonical_history
-    state=context.analysis_state
-    history=(load_canonical_history(context.session_id) if state is not None
-             and any(r.get('request_root') for r in state.answer_requirements) else None)
-    root=current_request_root(state,history.messages) if history is not None else None
-    if root is not None:
-        effective=load_confirmed_scope_requirements(context.analysis_state,history)
-        confirmed=next(r for r in effective if r['id']==root['id'])
-    else:confirmed=None
-    # Decision 94: the original source/permission proof must establish a
-    # full-table count. A model's field or dependency label is not evidence.
     from data_agent.agent.confirmation.decision import decision_context_from_candidate
-    if (binding["status"] == "host_bound" and candidate.source == "ask_user_question"
-            and candidate.resolution_action == "record_confirmation_answer"
-            and not params.get("question_bindings")
-            and decision_context_from_candidate(candidate)["decision_kind"] == "time_window"):
-        ids = {r["id"] for r in binding["requirements"]}
-        required = [r for r in context.analysis_state.answer_requirements if r.get("id") in ids]
-        if _full_table_count_requirements(required):
-            params["host_nonblocking_reason"] = (
-                "当前原需求与交付只计算已核定数据的全表记录数，不依赖时间窗口；"
-                "请继续原任务，不据模型自报依赖暂停。")
-    if (binding["status"]=="host_bound" and candidate.resolution_action=="record_confirmation_answer"
-            and not params.get("question_bindings")
-            and decision_context_from_candidate(candidate)["decision_kind"]=="time_window"
-            and host_curve_sensitivity_without_window(context,scope)):
-        params["host_nonblocking_reason"]="当前已核原需求的全部原生曲线敏感性交付不依赖日期窗口；保留真实混合时段缺口。"
-    if (confirmed and confirmed.get('confirmed_necessary_scope') and candidate.source=='ask_user_question'
-            and candidate.resolution_action=='record_confirmation_answer' and not params.get('question_bindings')
-            and decision_context_from_candidate(candidate)['decision_kind']=='time_window'
-            and _full_table_count_requirements([confirmed],confirmed=True)
-            and scope.phase!='error'
-            and (scope.phase=='legacy' or set(confirmed['source_data_identities']).issubset(scope.allowed_datasets))
-            and all(context.workspace._receipt_identity_matches(n,i) for n,i in confirmed['source_data_identities'].items())):
-        params['host_nonblocking_reason']='用户已确认的完整必要范围仅为当前来源全表记录数，不依赖时间窗口；继续原请求。'
+    time_window = (candidate.resolution_action == 'record_confirmation_answer'
+        and not params.get('question_bindings')
+        and decision_context_from_candidate(candidate)['decision_kind'] == 'time_window')
+    if time_window:
+        if binding['status'] == 'host_bound':
+            # Decision 94 uses the original bound requirements and declared deliveries.
+            ids = {r['id'] for r in binding['requirements']}
+            required = [r for r in context.analysis_state.answer_requirements if r.get('id') in ids]
+            if candidate.source == 'ask_user_question' and _full_table_count_requirements(required):
+                params['host_nonblocking_reason'] = (
+                    '当前原需求与交付只计算已核定数据的全表记录数，不依赖时间窗口；'
+                    '请继续原任务，不据模型自报依赖暂停。')
+            if host_curve_sensitivity_without_window(context, scope):
+                params['host_nonblocking_reason'] = '当前已核原需求的全部原生曲线敏感性交付不依赖日期窗口；保留真实混合时段缺口。'
+        if candidate.source == 'ask_user_question' and scope is not None and scope.phase != 'error':
+            from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+            from data_agent.agent.publication.turns import current_request_root
+            from data_agent.session.history import load_canonical_history
+
+            state = context.analysis_state
+            if state is not None and any(r.get('request_root') for r in state.answer_requirements):
+                history = load_canonical_history(context.session_id)
+                root = current_request_root(state, history.messages)
+                if root is not None:
+                    confirmed = next(r for r in load_confirmed_scope_requirements(state, history) if r['id'] == root['id'])
+                    if (confirmed.get('confirmed_necessary_scope') and _full_table_count_requirements([confirmed], confirmed=True)
+                            and (scope.phase == 'legacy' or confirmed['source_data_identities'].keys() <= scope.allowed_datasets)
+                            and all(context.workspace._receipt_identity_matches(n, i)
+                                    for n, i in confirmed['source_data_identities'].items())):
+                        params['host_nonblocking_reason'] = '用户已确认的完整必要范围仅为当前来源全表记录数，不依赖时间窗口；继续原请求。'
     if params.get("question_bindings"):
         members = []
         for original in params["question_bindings"]:

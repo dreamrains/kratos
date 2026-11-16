@@ -3465,24 +3465,22 @@ class AgentLoop:
         # Same-batch dependent reads wait for a corrected, actually bound
         # registration; the dispatch side re-admits on a later bound obligation.
         self._registration_denied_datasets = frozenset(denied_registrations)
-        from data_agent.agent.execution_authorization import pending_action_proposals, authorize_proposed_actions
-        proposed = pending_action_proposals(self, [call for call in calls if call.id not in proposal_errors])
-        if proposed:
-            yield {"type": "llm_call_start", "round": round_num, "purpose": "execution_authorization"}
-            try:
-                authorize_proposed_actions(self, response.request_frame, proposed)
-            except Exception as exc:
-                self._fill_remaining_tool_responses(calls, 0, 'Independent action authorization did not close.')
-                if not self._interrupt_event.is_set():
-                    from data_agent.agent.publication.runtime import retain_verified_results
-                    body = retain_verified_results(self, '受控动作的独立许可未完成，该动作没有执行。')
-                    if body is not None:
-                        yield {"type": "text_delta", "text": body, "turn_id": None}
-                        yield {"type": "finalized"}
-                        return
-                yield {"type": "error", "code": getattr(exc, 'code', None) or 'execution_authorization_failed',
-                       "message": _provider_failure_detail(exc)}
-                return
+        from data_agent.agent.execution_authorization import authorize_proposed_actions
+        try:
+            yield from authorize_proposed_actions(self, response.request_frame,
+                [call for call in calls if call.id not in proposal_errors], round_num)
+        except Exception as exc:
+            self._fill_remaining_tool_responses(calls, 0, 'Independent action authorization did not close.')
+            if not self._interrupt_event.is_set():
+                from data_agent.agent.publication.runtime import retain_verified_results
+                body = retain_verified_results(self, '受控动作的独立许可未完成，该动作没有执行。')
+                if body is not None:
+                    yield {"type": "text_delta", "text": body, "turn_id": None}
+                    yield {"type": "finalized"}
+                    return
+            yield {"type": "error", "code": getattr(exc, 'code', None) or 'execution_authorization_failed',
+                   "message": _provider_failure_detail(exc)}
+            return
         # Admission mutates the original domain state even for read-only data tools.
         parallel = not proposal_errors and len(calls) > 1 and all(tc.name in get_read_only_tools(registry,for_parallel=True) for tc in calls)
         if parallel:

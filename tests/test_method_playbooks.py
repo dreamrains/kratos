@@ -7,7 +7,7 @@ import pandas as pd
 from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
 from data_agent.agent.analysis_state import AnalysisSessionState, STAGES
 from data_agent.agent.intent import TurnIntent
-from data_agent.agent.method_playbooks import (
+from tests.support.legacy_analysis.method_playbooks import (
     PLAYBOOKS,
     apply_selection_to_state,
     choose_playbook,
@@ -60,7 +60,7 @@ def test_injected_playbook_client_is_called_once_before_deterministic_fallback()
     assert selection.primary_playbook_id == "data_understanding"
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_exact_plan_continuation_keeps_prior_goal_and_scope():
     state = AnalysisSessionState(session_id="same_goal", data_state="data_loaded")
     intent = TurnIntent(
@@ -130,7 +130,7 @@ def test_method_playbooks_are_complete():
         assert PLAYBOOKS[high_risk].confirmation_policy["requires_confirmation"] is True
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_p08_method_selection_no_longer_creates_confirmation():
     """P08-01 契约更新：原断言方法模板会创建可回答的 method pending；
     新原则下方法运行不需要通用审批——选择只写 spec/路径/数据要求，
@@ -158,7 +158,7 @@ def test_p08_method_selection_no_longer_creates_confirmation():
     assert state.last_recommended_paths
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_method_confirmation_uses_new_selection_spec_when_existing_state_has_stale_spec():
     state = AnalysisSessionState(session_id="method_stale_spec", data_state="data_loaded")
     state.set_analysis_spec({
@@ -193,7 +193,7 @@ def test_method_confirmation_uses_new_selection_spec_when_existing_state_has_sta
     ]
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_method_confirmation_state_updates_are_safe_for_resolution_options():
     intent = TurnIntent(
         intent_type="directed_analysis",
@@ -240,7 +240,7 @@ def test_method_confirmation_state_updates_are_safe_for_resolution_options():
         assert state.active_scope["active_mode"] in {"consulting", "data_loaded", "analysis", "artifact_review"}
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_p08_forecast_capability_not_blocked_by_method_state():
     """P08-01/Q07 契约更新：原断言 forecast 能力在方法确认前被封锁；
     新原则下能力名称不是确认理由——方法状态（无论已选/待澄清）不封锁；
@@ -275,7 +275,7 @@ def test_p08_forecast_capability_not_blocked_by_method_state():
     assert controller.is_capability_blocked_by_confirmation(state, "analysis.causal") is False
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_changed_high_risk_request_replaces_spec_and_requires_new_confirmation():
     state = AnalysisSessionState(session_id="method_changed_request", data_state="data_loaded")
     intent = TurnIntent(
@@ -315,13 +315,13 @@ def test_changed_high_risk_request_replaces_spec_and_requires_new_confirmation()
     ]
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_selector_maps_common_questions_to_playbooks(engine,monkeypatch):
     from tests.support.publication_runtime import prepare_original_request
     loop,_=engine;called=[]
     def forbidden(*a,**kw):called.append(True);raise AssertionError('No eager intent/playbook model owns the original request.')
     monkeypatch.setattr('data_agent.agent.intent.plan_turn_intent',forbidden)
-    monkeypatch.setattr('data_agent.agent.method_playbooks.select_playbooks',forbidden)
+    monkeypatch.setattr('tests.support.legacy_analysis.method_playbooks.select_playbooks',forbidden)
     cases=['review dataset structure and suggest useful analysis paths','why did revenue decline',
         'analyze where the conversion funnel loses the most users','will users keep purchasing after the first order',
         'forecast next month revenue and estimate ROI','evaluate whether the savings card is worth long-term operation; include retention and cost']
@@ -332,7 +332,7 @@ def test_selector_maps_common_questions_to_playbooks(engine,monkeypatch):
     assert not called and not loop.context.analysis_state.pending_confirmations
 
 def test_business_playbook_analysis_spec_contains_visualization_strategy_and_stats():
-    from data_agent.agent.method_playbooks import _build_analysis_spec
+    from tests.support.legacy_analysis.method_playbooks import _build_analysis_spec
     # Library metadata is not a normal method/goal/permission authority.
     spec=_build_analysis_spec(PLAYBOOKS['effect_evaluation'],'分析功能效果和收益',[])
 
@@ -345,7 +345,7 @@ def test_business_playbook_analysis_spec_contains_visualization_strategy_and_sta
 
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_directed_analysis_keeps_goal_identity_while_data_is_pending():
     prompt = "请评估促销净收益，并在确认成本口径后继续分析。"
     intent = TurnIntent(
@@ -374,7 +374,7 @@ def test_controller_writes_playbook_selection_to_state_and_activates_capability(
 
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_independent_operation_after_analysis_gets_its_own_current_plan(tmp_path):
     state = AnalysisSessionState(session_id="operation_after_analysis")
     analysis = TurnIntent(
@@ -401,7 +401,7 @@ def test_independent_operation_after_analysis_gets_its_own_current_plan(tmp_path
 
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_no_data_method_requirements_from_explicit_author_input(no_retired_intent_decision):
     from tests.support.method_author_input import method_author_input
     user_input = "I want to evaluate whether a savings card is worth long term operation. What data do I need?"
@@ -417,7 +417,7 @@ def test_no_data_method_requirements_from_explicit_author_input(no_retired_inten
         assert term in text
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_english_method_templates_from_explicit_author_input(no_retired_intent_decision):
     from tests.support.method_author_input import method_author_input
     context = _loaded_context("date, revenue, cost, user_id, funnel_step")
@@ -436,7 +436,7 @@ def test_english_method_templates_from_explicit_author_input(no_retired_intent_d
             assert selection.primary_playbook_id == expected_playbook
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_controller_display_only_from_explicit_author_input(tmp_path, no_retired_intent_decision):
     from tests.support.method_author_input import method_author_input
     old_task_dir = task_manager._dir
@@ -470,7 +470,7 @@ def test_controller_display_only_from_explicit_author_input(tmp_path, no_retired
         task_manager._next_id_val = old_next_id
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_legacy_spec_display_only_from_explicit_author_input(tmp_path, no_retired_intent_decision):
     from tests.support.method_author_input import method_author_input
     old_task_dir = task_manager._dir

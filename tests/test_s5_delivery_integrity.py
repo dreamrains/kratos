@@ -222,7 +222,7 @@ def test_auxiliary_transport_failure_stops_intent_without_silent_fallback(purpos
             else:
                 plan_turn_intent("Compute original result", "Original loaded data")
         return
-    from data_agent.agent.method_playbooks import select_playbooks
+    from tests.support.legacy_analysis.method_playbooks import select_playbooks
     with pytest.raises(RuntimeError, match="closed SDK failure"):
         select_playbooks("Compute original result", SimpleNamespace(data_state="data_loaded"), llm_client=Client())
 

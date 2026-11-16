@@ -212,7 +212,7 @@ def test_p08_causal_capability_not_blocked_and_no_confirmation_task(tmp_path):
         )
 
         controller = AnalysisFlowController("gate_savings")
-        from data_agent.agent.method_playbooks import apply_selection_to_state, select_playbooks
+        from tests.support.legacy_analysis.method_playbooks import apply_selection_to_state, select_playbooks
         user_input = "evaluate whether the savings card is worth long-term operation"
         apply_selection_to_state(state, select_playbooks(
             user_input, intent, state, _loaded_context(), llm_client=_OfflineNullClient()))
@@ -724,7 +724,7 @@ def test_p08_structured_loop_no_longer_suspends_on_playbook_method_selection(tmp
         ambiguities=[],
     )
     monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", lambda user_input, session_context, **kwargs: intent)
-    monkeypatch.setattr("data_agent.agent.llm_playbook.select_playbook_llm", lambda **kwargs: None)
+    monkeypatch.setattr("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", lambda **kwargs: None)
 
     class AnsweringClient:
         def __init__(self):

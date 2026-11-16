@@ -19,7 +19,7 @@ import pandas as pd
 from data_agent.agent.context import use_agent_context
 from data_agent.agent.loop import AgentLoop
 from data_agent.agent.analysis_state import AnalysisSessionState, load_analysis_state
-from data_agent.agent.method_playbooks import select_playbooks
+from tests.support.legacy_analysis.method_playbooks import select_playbooks
 from data_agent.llm.client import Response, ToolCall
 from data_agent.session.task_manager import task_manager
 from data_agent.session.workspace import workspace
@@ -348,10 +348,10 @@ def funnel_case() -> ScenarioCase:
 
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", lambda *a, **k: None)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", lambda *a, **k: None)
 def test_feature_effect_method_templates_from_explicit_author_input(no_retired_intent_decision):
     from tests.support.method_author_input import method_author_input
-    from data_agent.agent.method_playbooks import select_playbooks
+    from tests.support.legacy_analysis.method_playbooks import select_playbooks
 
     ctx = (
         "- orders: 7206 rows x 8 cols, columns: user_id, payment, pay_time, user_type\n"
@@ -368,10 +368,10 @@ def test_feature_effect_method_templates_from_explicit_author_input(no_retired_i
     assert "user_behavior_analysis" in ids
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm", lambda *a, **k: None)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", lambda *a, **k: None)
 def test_campaign_method_templates_from_explicit_author_input(no_retired_intent_decision):
     from tests.support.method_author_input import method_author_input
-    from data_agent.agent.method_playbooks import select_playbooks
+    from tests.support.legacy_analysis.method_playbooks import select_playbooks
 
     ctx = "- campaign_orders: 5000 rows x 9 cols, columns: user_id, campaign_id, revenue, cost, order_time, channel, is_exposed"
     user_input = "分析这次营销活动是否有效，包含收入、成本、用户行为变化，并给出还能继续分析的方向"
@@ -386,7 +386,7 @@ def test_campaign_method_templates_from_explicit_author_input(no_retired_intent_
     assert "growth_opportunity" in ids
 
 
-@patch("data_agent.agent.llm_playbook.select_playbook_llm",lambda *a,**kw: None)
+@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm",lambda *a,**kw: None)
 def assert_method_templates(case: ScenarioCase):
     # Display-only library selection receives an explicit author input. The
     # real AgentLoop below retains the original question and its own authority.
