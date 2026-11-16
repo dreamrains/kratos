@@ -141,15 +141,13 @@ def _bind_business_request(loop,current,owner, *, continuation=False):
     current['uses_data'] = True
     if not continuation:
         current['business_requirement_id'] = owner['id']
-        for child in loop.context.analysis_state.answer_requirements:
-            if child.get('parent_request_id')==current['id']:child['business_requirement_id']=owner['id']
     reference={k:deepcopy(current[k]) for k in ('source_message_ref','source_start','source_end','original_text','source_history_revision','source_history_digest')}
     if current['id']!=owner['id'] and reference not in owner.setdefault('continuation_refs',[]):owner['continuation_refs'].append(reference)
     loop.context.analysis_state.active_business_requirement_id=owner['id']
     prior = loop.context.turn_requirement_ids if continuation or current.get('business_continuation') else []
     loop.context.turn_requirement_ids=list(dict.fromkeys([current['id'],owner['id'],*prior]+[
         r['id'] for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status')=='active'
-        and r.get('business_requirement_id')==owner['id']]))
+        and r.get('request_root') and r.get('business_requirement_id')==owner['id']]))
 
 
 def _business_obligations_schema(*, scope_required=False):
@@ -234,7 +232,7 @@ def _withdrawal(loop,frame,owner,scope):
     roots=loop.context.analysis_state.answer_requirements
     current=next(r for r in roots if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
     selected=[r for r in roots if r.get('business_requirement_id')==owner['id'] and r.get('lifecycle_status')=='active'
-        and r['id']!=current['id'] and r.get('parent_request_id')!=current['id']]
+        and r.get('request_root') and r['id']!=current['id']]
     source_request=None
     if scope is not None:
         if isinstance(scope,dict) and set(scope)=={'source_request'}:
@@ -247,9 +245,8 @@ def _withdrawal(loop,frame,owner,scope):
             effective=load_confirmed_scope_requirements(loop.context.analysis_state,load_canonical_history(loop.session_id))
             approved={r['id']:r['confirmed_necessary_scope'] for r in effective
                 if r.get('confirmed_necessary_scope') and r.get('business_requirement_id')==owner['id']}
-            selected=[r for r in selected if
-                (r['id'] in approved and subtract_necessary_results(approved[r['id']]['results'],wanted)[1])
-                or (not r.get('request_root') and any(d['scope']==wanted for d in r.get('necessary_deliveries',[])))]
+            selected = [r for r in selected if r['id'] in approved
+                        and subtract_necessary_results(approved[r['id']]['results'], wanted)[1]]
             if not selected and owner.get('request_root') and not approved:
                 from data_agent.agent.publication.requirements import target_datasets
                 names=set(wanted.get('datasets',[]))
@@ -262,7 +259,7 @@ def _withdrawal(loop,frame,owner,scope):
     if not selected:
         raise ContractError('business_scope_missing','原业务没有该有效原请求或义务。',recoverability='correct_proposal')
     full=scope is None or source_request is not None
-    fully={r['id'] for r in selected if full or (not r.get('request_root') and all(d['scope']==scope for d in r.get('necessary_deliveries',[])))}
+    fully = {r['id'] for r in selected} if full else set()
     change={'scope':deepcopy(scope),'requirement_ids':sorted(fully),
         'withdrawn_deliveries':{r['id']:[deepcopy(d) for d in r.get('necessary_deliveries',[])
             if full or d['scope']==scope] for r in selected}}
@@ -283,7 +280,6 @@ def withdraw_current_analysis(scope: dict | None = None) -> str:
         owner.setdefault('business_changes',[]).append(change)
         for req in selected:
             if req['id'] in fully:req.update(lifecycle_status='withdrawn',retired_by={'source_message_ref':current['source_message_ref']})
-            elif not req.get('request_root'):req['necessary_deliveries']=[d for d in req['necessary_deliveries'] if d['scope']!=scope]
         for task in task_manager.list_active_for_scope(session_id=loop.session_id,project_name=loop.context.project_name or ''):
             if ids.intersection(task.get('requirement_ids',[])):task_manager.update(task['id'],status='superseded')
         task_manager.release_idle_execution_cursor(loop.session_id,loop.context.project_name or '')
@@ -301,9 +297,8 @@ def withdraw_current_analysis(scope: dict | None = None) -> str:
     capability={'capability_id':'business.replace_source','category':'analysis_control'})
 def replace_current_analysis_source(data: str, replacement: str) -> str:
     from copy import deepcopy
-    from data_agent.agent.publication.contracts import ContractError,digest,encode
+    from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.publication.requirements import target_datasets
-    from data_agent.agent.analysis_plan_contracts import normalize_delivery
     from data_agent.session.task_manager import task_manager
     loop,frame,owner=_business_owner(data=data)
     from data_agent.web.blueprints.uploads import guard_upload_object_business_replacement
@@ -331,63 +326,22 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
                 break
         if reload_receipt_id is None:
             raise ContractError('business_source_unverified', '同名换版须先有本请求真实加载新版本的原回执；不能由对象名或当前值代签。', recoverability='correct_proposal')
-    members=[r for r in state.answer_requirements if r.get('lifecycle_status')=='active' and not r.get('request_root')
-        and r.get('business_requirement_id')==owner['id'] and data in target_datasets(r)]
-    if not members and data not in target_datasets(owner):raise ContractError('business_source_scope','原分析没有该来源的有效义务。',recoverability='correct_proposal')
+    if data not in target_datasets(owner):
+        raise ContractError('business_source_scope','原分析没有该来源的有效义务。',recoverability='correct_proposal')
     identities={n:loop.context.workspace._publication_data_identity(n) for n in loop.context.workspace._bound_upload_inventory()}
     replaced_versions={current_identity['version_id']};descendants=set()
     while True:
         found={n for n,i in identities.items() if n!=data and set(i.get('parent_version_ids',[]))&replaced_versions}
         if found<=descendants:break
         descendants.update(found);replaced_versions.update(identities[n]['version_id'] for n in found)
-    dependent=[r for r in state.answer_requirements if r.get('lifecycle_status')=='active' and not r.get('request_root')
-        and r.get('business_requirement_id')==owner['id'] and descendants.intersection(target_datasets(r))]
-    if descendants.intersection(target_datasets(owner)):
-        dependent.append(owner)
+    affected = sorted(descendants.intersection(target_datasets(owner)))
     def mutate(current):
-        replaced=[]
         from data_agent.agent.hypotheses import rebind_candidate_source
         hypothesis_ids=rebind_candidate_source(loop.context,owner,data,replacement)
-        for req in members:
-            affected=[d for d in req.get('necessary_deliveries',[]) if data in d['scope'].get('datasets',[])]
-            retained=[d for d in req.get('necessary_deliveries',[]) if data not in d['scope'].get('datasets',[])]
-            if not affected:continue
-            clone=deepcopy(req)
-            clone['id']='rq_'+digest(encode([req['id'],current['source_message_ref'],replacement_identity]))[-20:]
-            clone['business_scope']['datasets']=[replacement if n==data else n for n in clone['business_scope'].get('datasets',[])]
-            clone.setdefault('source_data_identities',{}).pop(data,None)
-            clone['source_data_identities'][replacement]=deepcopy(replacement_identity)
-            clone.get('source_binding',{}).pop('stale_source_dependencies',None)
-            clone['necessary_deliveries']=[]
-            for old in affected:
-                d=deepcopy(old);d.pop('id',None);d['requirement_id']=clone['id']
-                d['scope']['datasets']=[replacement if n==data else n for n in d['scope'].get('datasets',[])]
-                if 'hypothesis_ids' in d['scope']:
-                    d['scope']['hypothesis_ids']=[hypothesis_ids.get(h,h) for h in d['scope']['hypothesis_ids']]
-                operation=d['scope'].get('operation')
-                if operation:
-                    from data_agent.agent.publication.native import operation_sources,operation_spec
-                    if data in operation_sources(operation['action'],operation['arguments']):
-                        args=deepcopy(operation['arguments'])
-                        for key in ('name','data','other_name'):
-                            if args.get(key)==data:args[key]=replacement
-                        if isinstance(args.get('datasets'),str):args['datasets']=','.join(replacement if n.strip()==data else n.strip() for n in args['datasets'].split(','))
-                        operation=operation_spec(operation['action'],args)
-                        d['scope']['operation']=operation
-                clone['necessary_deliveries'].append(normalize_delivery(d))
-            clone['replaces_requirement_id']=req['id']
-            if retained:
-                req['necessary_deliveries']=retained
-                names={n for d in retained for n in d['scope'].get('datasets',[])}
-                req['business_scope']={'datasets':sorted(names)} if names else {}
-                req['source_data_identities']={n:i for n,i in req.get('source_data_identities',{}).items() if n in names}
-            else:req.update(lifecycle_status='withdrawn',retired_by={'source_message_ref':current['source_message_ref']})
-            state.answer_requirements.append(clone);replaced.append(req['id'])
-        for req in dependent:
-            if req['id'] in replaced:continue
-            req.setdefault('source_binding',{}).update(status='pending',stale_source_dependencies={
+        if affected:
+            owner.setdefault('source_binding', {}).update(status='pending', stale_source_dependencies={
                 'source':data,'old_identity':deepcopy(current_identity),'replacement':replacement,
-                'new_identity':deepcopy(replacement_identity),'datasets':sorted(descendants.intersection(target_datasets(req)))})
+                'new_identity':deepcopy(replacement_identity),'datasets':affected})
         owner.setdefault('source_data_identities',{}).pop(data,None)
         owner['source_data_identities'][replacement]=deepcopy(replacement_identity)
         owner['business_scope']['datasets']=[replacement if n==data else n for n in owner['business_scope'].get('datasets',[])]
@@ -396,11 +350,13 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
             **({'reload_receipt_id':reload_receipt_id} if reload_receipt_id else {}),
             'hypothesis_rebindings':hypothesis_ids,
             'invalidated_products':sorted({n for receipt in state.tool_receipts
-                if any(r['id'] in receipt.get('requirement_ids',[]) and r.get('business_requirement_id')==owner['id']
+                if any(r.get('request_root') and r['id'] in receipt.get('requirement_ids',[])
+                       and r.get('business_requirement_id')==owner['id']
                     for r in state.answer_requirements) for n in receipt.get('data_identities',{}) if n in descendants}),
-            'invalidated_requirement_ids':[r['id'] for r in dependent if r['id'] not in replaced]})
+            'invalidated_requirement_ids':[owner['id']] if affected else []})
         for task in task_manager.list_active_for_scope(session_id=loop.session_id,project_name=loop.context.project_name or ''):
-            if (set(replaced)|{r['id'] for r in dependent}).intersection(task.get('requirement_ids',[])):task_manager.update(task['id'],status='superseded')
+            if affected and owner['id'] in task.get('requirement_ids', []):
+                task_manager.update(task['id'], status='superseded')
         task_manager.release_idle_execution_cursor(loop.session_id,loop.context.project_name or '')
         _bind_business_request(loop,current,owner)
         return {'status':'source_replaced','data':data,'replacement':replacement,'original_request':owner['original_text'],'business_requirement_id':owner['id']}

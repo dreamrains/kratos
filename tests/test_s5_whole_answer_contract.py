@@ -378,7 +378,7 @@ def test_original_misaccepted_sentences_reach_same_audit_with_actual_method_auth
 def test_style_purposes_are_not_four_independent_content_obligations(engine):
     from tests.test_s5_typed_terminal import _computed
     from tests.support.publication_runtime import snapshot_for_turn
-    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     loop,_=engine; _computed(loop)
     claims=snapshot_for_turn(loop).as_dict()['claims']
     source=deepcopy(loop.context.analysis_state.answer_requirements[0])

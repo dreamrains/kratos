@@ -121,6 +121,7 @@ def _decision_fields(part, disposition):
 def scoped_request(request):
     """Freeze actual request membership; no words or labels classify duties."""
     from .review_sources import mechanical_source_refs
+    from .review_contract import literal_identity, scoped_literal_evidence
     from .contracts import digest
     active = deepcopy(request)
     active['wire_protocol'] = PROTOCOL
@@ -133,7 +134,11 @@ def scoped_request(request):
         refs = part['review_claim_refs'] = [ref for ref in part['claim_refs'] if ref in claims]
         anchors = retained
         if part['kind'] == 'text':
-            bound = mechanical_source_refs(active, part, [], part.get('host_bindings', []))
+            evidence = scoped_literal_evidence(active, part)
+            bound = mechanical_source_refs(evidence[0])
+            if not set(bound['claims']).issubset(refs):
+                raise ContractError('audit_evidence', '机械来源不属于当前片段。')
+            active.setdefault('_text_evidence', {})[literal_identity(part)] = evidence
             anchors = retained.union(bound['claims'])
             if bound['rules']:
                 part['review_rule_ids'] = bound['rules']

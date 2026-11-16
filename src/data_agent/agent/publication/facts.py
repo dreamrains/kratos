@@ -21,7 +21,6 @@ def load_execution_plan(context,receipt):
     """Read the original plan through its existing registered immutable artifact."""
     from data_agent.agent.analysis_plan_contracts import validate_analysis_plan_contract
     from data_agent.session.history import list_artifacts
-    from data_agent.config import get_config
     import json
     def validate(plan,requirements=None):
         if not isinstance(plan,dict):return None
@@ -34,82 +33,59 @@ def load_execution_plan(context,receipt):
             return checked
         # A real business operation can retire its owner. The registered exact
         # pre-operation artifact remains the execution authority, not live goals.
-    own=get_config().sessions_resolved/context.session_id;prefix='sessions/'+context.session_id+'/'
-    def registered_candidate(artifact):
-        if not isinstance(artifact,dict):return None
-        reference=str(artifact.get('path','')).replace('\\','/')
-        if artifact.get('type')!='analysis_plan' or not reference.startswith(prefix+'analysis_flow/') or not artifact.get('sha256'):return None
-        reference=reference[len(prefix):]
-        resolve_artifact(session_id=context.session_id,artifact_id=artifact['id'],path=reference,kind='analysis_plan',description=artifact.get('description','Original execution plan'),expected_sha256=artifact['sha256'])
-        raw=(own/reference).read_bytes()
-        if len(raw)>MAX_RESULT_BYTES:
-            raise ContractError('artifact_size','产物超过本次有界读取上限。')
-        if 'sha256:'+hashlib.sha256(raw).hexdigest()!=artifact['sha256']:
-            raise ContractError('artifact_digest','解析的原计划字节与登记摘要不一致。')
-        return json.loads(raw)
-    def hinted_artifact(artifacts):
-        # Locator metadata only; never catches target I/O/validator exceptions.
-        try:
-            locator = receipt.get("plan_artifact_locator")
-            if (type(artifacts) is not list or type(locator) is not dict
-                    or set(locator) != {"id", "path", "type", "sha256"}
-                    or any(type(locator[key]) is not str for key in locator)
-                    or locator["type"] != "analysis_plan"
-                    or not locator["id"].startswith("artifact_") or len(locator["id"]) != 33
-                    or any(c not in "0123456789abcdef" for c in locator["id"][9:])):
-                return None
-            start = prefix + "analysis_flow/af_"
-            if (not locator["path"].startswith(start) or not locator["path"].endswith(".json")
-                    or len(locator["path"][len(start):-5]) != 40
-                    or any(c not in "0123456789abcdef" for c in locator["path"][len(start):-5])
-                    or not locator["sha256"].startswith("sha256:") or len(locator["sha256"]) != 71
-                    or any(c not in "0123456789abcdef" for c in locator["sha256"][7:])
-                    or any(type(row) is not dict or type(row.get("id")) is not str
-                           or type(row.get("path")) is not str for row in artifacts)):
-                return None
-            matches = [row for row in artifacts
-                       if all(row.get(key) == value for key, value in locator.items())]
-            if (len(matches) != 1
-                    or sum(row["id"] == locator["id"] for row in artifacts) != 1
-                    or sum(row["path"].replace("\\", "/") == locator["path"] for row in artifacts) != 1):
-                return None
-            return matches[0]
-        except Exception:
-            # Failure of this optional metadata observation means legacy search.
-            # Never swallow original manifest/target errors or BaseException.
+    import re
+    prefix = f'sessions/{context.session_id}/'
+    seen_plan = (receipt.get('plan_id'), receipt.get('plan_sha256'))
+
+    def registered_candidate(entry):
+        reference = str(entry.get('path', '')).replace('\\', '/')
+        if entry.get('type') != 'analysis_plan' or not reference.startswith(prefix+'analysis_flow/') or not entry.get('sha256'):
             return None
+        path = reference[len(prefix):]
+        resolve_artifact(session_id=context.session_id, artifact_id=entry['id'], path=path,
+            kind='analysis_plan', description=entry.get('description', 'Original execution plan'),
+            expected_sha256=entry['sha256'])
+        return json.loads(read_artifact_bytes(context.session_id, path, entry['sha256']))
+
     artifacts = list_artifacts(context.session_id)
-    hinted = hinted_artifact(artifacts)
-    if hinted is not None:
+    locator = receipt.get('plan_artifact_locator')
+    if (type(artifacts) is list and type(locator) is dict and set(locator) == {'id','path','type','sha256'}
+            and all(type(value) is str for value in locator.values()) and locator['type'] == 'analysis_plan'
+            and re.fullmatch(r'artifact_[0-9a-f]{24}', locator['id'])
+            and re.fullmatch(re.escape(prefix) + r'analysis_flow/af_[0-9a-f]{40}\.json', locator['path'])
+            and re.fullmatch(r'sha256:[0-9a-f]{64}', locator['sha256'])
+            and all(type(row) is dict and type(row.get('id')) is str and type(row.get('path')) is str
+                    for row in artifacts)):
+        matching = [row for row in artifacts
+                    if row['id'] == locator['id'] or row['path'].replace('\\','/') == locator['path']]
+        if len(matching) == 1 and all(matching[0].get(k) == v for k, v in locator.items()):
+            try:
+                if plan := validate(registered_candidate(matching[0])):
+                    return plan
+            except (ValueError, OSError, KeyError, TypeError):
+                pass
+
+    deferred = []
+    for entry in artifacts:
+        if not isinstance(entry, dict):
+            continue
         try:
-            plan = validate(registered_candidate(hinted))
-            if plan:
+            candidate = registered_candidate(entry)
+            if not isinstance(candidate, dict):
+                continue
+            if (candidate.get('id'), candidate.get('plan_sha256')) == seen_plan:
+                if plan := validate(candidate):
+                    return plan
+            else:
+                deferred.append(entry)
+        except (ValueError, OSError, KeyError, TypeError):
+            continue
+    for entry in deferred:
+        try:
+            if plan := validate(registered_candidate(entry)):
                 return plan
         except (ValueError, OSError, KeyError, TypeError):
-            pass
-    deferred=[]
-    for artifact in artifacts:
-        try:
-            candidate=registered_candidate(artifact)
-            if candidate is None:continue
-            # Stored identities order the search only. The original complete
-            # validator must independently reconstruct the receipt identity.
-            if isinstance(candidate,dict) and candidate.get('id')==receipt.get('plan_id') and candidate.get('plan_sha256')==receipt.get('plan_sha256'):
-                plan=validate(candidate)
-                if plan:return plan
-            else:
-                deferred.append(artifact)
-        except (ValueError,OSError,KeyError,TypeError):continue
-    # Missing, stale or noncanonical headers retain the original complete
-    # fallback. Recheck the listed entry, actual bytes and permissions; no positive
-    # proof survives into another attempt, call, snapshot, publish or commit.
-    for artifact in deferred:
-        try:
-            candidate=registered_candidate(artifact)
-            if candidate is None:continue
-            plan=validate(candidate)
-            if plan:return plan
-        except (ValueError,OSError,KeyError,TypeError):continue
+            continue
     return {}
 
 

@@ -71,6 +71,11 @@ def canonical_request_sources(snapshot, refs, session_id, *, verified_history=No
     return sources
 
 
+def current_publication_requirement(requirement):
+    return bool(requirement.get('request_root')
+                or requirement.get('presentation_role') == 'style' and requirement.get('source_answer_id'))
+
+
 def presentation_applies(requirement, current_request_id):
     return not (requirement.get("presentation_role") == "style"
         and requirement.get("presentation_scope") == "turn"
@@ -1025,27 +1030,28 @@ def resolve_confirmation(current_request, *, records=None):
 def business_task_binding(context, *, unfinished=False, data=None, history=None, verified_history=None):
     """Fresh original task/versions for host-produced business choice cards."""
     from data_agent.session.history import load_canonical_history
-    from .runtime import read_answer
     state=context.analysis_state
     history = history if history is not None else load_canonical_history(context.session_id)
-    outcomes={}
+    members = [r for r in state.answer_requirements
+               if r.get('request_root') and r.get('lifecycle_status') == 'active']
+    outcomes = {}
     if unfinished:
-        for reference in state.accepted_answers:
-            answer=read_answer(context.session_id,reference)
-            outcomes.update({r['requirement_id']:r['status'] for r in answer['requirement_outcomes']})
-    def has_unfinished_member(business):
-        # The original root may remain completed while a real continuation
-        # adds an unfulfilled duty. Never downgrade that original outcome or
-        # mix an unbound new request into another business's choice card.
-        members=[r for r in state.answer_requirements if r.get('lifecycle_status')=='active'
-            and (r['id']==business['id'] or r.get('business_requirement_id')==business['id'])]
-        return any(outcomes.get(r['id']) not in {'answered','withdrawn'} for r in members)
-    roots=[r for r in state.answer_requirements if r.get('request_root') and r.get('lifecycle_status')=='active'
-        and r.get('business_requirement_id')==r['id'] and (not unfinished or has_unfinished_member(r))]
-    if data is not None:
-        roots=[r for r in roots if any(m.get('lifecycle_status')=='active'
-            and m.get('business_requirement_id')==r['id']
-            and data in target_datasets(m) for m in state.answer_requirements)]
+        from data_agent.config import get_config
+        from data_agent.session.public_messages import _expanded_public_history
+        from .history_origins import CanonicalAnswerOrigins
+        from .runtime import read_answer
+
+        query = CanonicalAnswerOrigins(state, lambda ref: read_answer(context.session_id, ref),
+                                       sessions_root=get_config().sessions_resolved)
+        messages = verified_history if verified_history is not None else _expanded_public_history(
+            history.messages, context.session_id, strict=True)
+        for origin in query.scan(messages, request_sources={row['source_message_ref'] for row in members}):
+            outcomes.update((row['requirement_id'], row['status']) for row in origin.answer['requirement_outcomes'])
+    roots = [r for r in members if r.get('business_requirement_id') == r['id']
+             and (not unfinished or any(outcomes.get(m['id']) not in {'answered','withdrawn'}
+                 for m in members if m.get('business_requirement_id') == r['id']))
+             and (data is None or any(data in target_datasets(m)
+                 for m in members if m.get('business_requirement_id') == r['id']))]
     originals = canonical_request_sources(history, {r['source_message_ref'] for r in roots},
                                           context.session_id, verified_history=verified_history)
     for root in roots:
@@ -1081,20 +1087,6 @@ def selected_business_task(root, binding, task_id=None):
         and r.resolution_action=='record_confirmation_answer'
         and r.resolution_params.get('business_task_binding')==binding and r.response in tasks}
     return (next(iter(choices)), True) if len(choices)==1 else (None, False)
-
-
-def _context_claim_ids(requirement, claims, owned):
-    scope=set(target_datasets(requirement)); allowed=[]
-    for claim in claims:
-        if claim["id"] in owned:
-            allowed.append(claim["id"]);continue
-        if requirement.get('request_root'): continue
-        sources={n for p in claim["basis_refs"] for n in p["data_identities"]}
-        if not sources or not sources.issubset(scope): continue
-        parameters=claim.get("target",{}).get("parameters",{})
-        if all(parameters.get(k)==v for k,v in requirement.get("business_scope",{}).get("parameters",{}).items()):
-            allowed.append(claim["id"])
-    return allowed
 
 
 def receipt_input_identities(receipt):
@@ -1198,12 +1190,15 @@ def business_receipt_current(state, receipt, _seen=frozenset(), *, business_id=N
     seen=_seen | {receipt.get('id')}
     by_id = {r['id']: r for r in getattr(state, 'business_roots', state.answer_requirements)}
     original=receipt.get('request_requirement_id')
+    if business_id is not None and not original:
+        return False
     if original:
         request=by_id.get(original)
         if (request is None or not request.get('request_root') or request.get('lifecycle_status')!='active'
                 or original not in receipt.get('requirement_ids',[])):
             return False
-    owners = [by_id[rid] for rid in receipt.get('requirement_ids', []) if rid in by_id]
+    owners = [by_id[rid] for rid in receipt.get('requirement_ids', []) if rid in by_id
+              and (business_id is None or by_id[rid].get('request_root'))]
     if original and request.get('business_continuation') and receipt_input_identities(receipt):
         declared = {d['requirement_id'] for d in receipt.get('execution_deliveries', [])}
         owners = [owner for owner in owners if owner['id'] in declared]
@@ -1385,108 +1380,41 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             if dependency:
                 binding['gap'] = {'status': 'evidence_insufficient', 'reason': '原业务所需派生对象仍依赖旧版来源，须在新来源重建。'}
             continue
-        pending = req.get("source_binding", {})
-        if pending.get('stale_source_dependencies'):
-            binding['gap']={'status':'evidence_insufficient','reason':'当前分析已换源；旧派生对象仍依赖原版本，须在新来源上重建并显式绑定，历史结果不代替当前义务。'}
-            continue
-        load_failures = [v for name, v in pending.get("load_failures", {}).items() if name in target_datasets(req)]
-        if load_failures:
-            binding["gap"] = {"status": "failed", "reason": "；".join(dict.fromkeys(v["reason"] for v in load_failures))}
-            continue
-        if pending.get("status") == "pending" and any(not pending.get("verified_load_receipts", {}).get(n) for n in pending.get("required_load_datasets", [])):
-            binding["gap"] = {"status": "evidence_insufficient", "reason": "新版来源尚未成功加载核验；旧版数据与已接受答案保留，不能代替新版目标。"}
-            continue
-        if req.get("source_answer_id"):
-            published = rendered.get(req['source_answer_id'])
-            if published is None:
-                binding["gap"]={"status":"evidence_insufficient","reason":"指定原接受答案无法核实，不能猜测最新结果。"};continue
-            prior_ids, prior_artifacts, prior_effects = published.values()
-            binding["claim_ids"]=[c["id"] for c in claims if c["id"] in prior_ids]
-            binding['artifact_ids'] = [a['id'] for a in artifacts if a['id'] in prior_artifacts]
-            if prior_artifacts - set(binding['artifact_ids']):
-                binding['gap'] = {'status': 'evidence_insufficient', 'reason': '原答案的精确产物已不可用，不能以其他图表代替。'}
-            binding["effect_ids"]=[e["id"] for e in effects if e["id"] in prior_effects]
-            effect_gaps=[e["completion_gap"] for e in effects if e["id"] in prior_effects and e.get("completion_gap")]
-            if effect_gaps:binding["gap"]={"status":"evidence_insufficient","reason":"；".join(dict.fromkeys(g["reason"] for g in effect_gaps))}
-            if prior_effects-set(binding["effect_ids"]):binding["gap"]={"status":"evidence_insufficient","reason":"原答案的操作对象或效果已变化，不能复用旧完成凭据。"}
-            if prior_ids and not binding["claim_ids"]:
-                binding["gap"]={"status":"evidence_insufficient","reason":"原答案没有同版本当前可核结果。"}
-        deliveries=req.get("necessary_deliveries",[])
-        owned=[];produced=[];operated=[];missing=[]
-        for delivery in deliveries:
-            if delivery["kind"] in OPEN_KINDS: continue
-            result=projection[delivery["id"]]
-            owned.extend(result["claim_ids"]);produced.extend(result["artifact_ids"]);operated.extend(result["effect_ids"])
-            if result["gap"]: missing.append(result["gap"])
-        if owned: binding["claim_ids"]=list(dict.fromkeys(owned))
-        if produced: binding["artifact_ids"]=list(dict.fromkeys(produced))
-        if operated: binding["effect_ids"]=list(dict.fromkeys(operated))
-        if missing: binding["gap"]={"status":"failed" if any(g["status"]=="failed" for g in missing) else "evidence_insufficient" if any(g["status"]=="evidence_insufficient" for g in missing) else "not_computed","reason":"；".join(dict.fromkeys(g["reason"] for g in missing))}
-        if req["semantic_kind"]=="result" and not deliveries:
-            binding["gap"]={"status":"not_computed","reason":"原业务目标尚未在执行前声明必要交付；成功工具调用不自动代表目标完成。"}
-        purposes=list(req.get("purposes",[]))
-        purposes.extend(d["kind"] for d in deliveries if d["kind"] in OPEN_KINDS)
-        if not purposes and req["semantic_kind"] in {"knowledge","presentation","conditional_action"}:
-            purposes=[{"knowledge":"knowledge","presentation":"interpretation","conditional_action":"conditional_action"}[req["semantic_kind"]]]
-        if purposes: binding["open_purposes"]=list(dict.fromkeys(purposes))
-        contextual=_context_claim_ids(req,claims,binding.get("claim_ids",[]))
-        if contextual: binding["context_claim_ids"]=contextual
-        if req.get('presentation_role')=='style':
-            # Style describes the whole answer. Explicit extra content belongs
-            # to its original separate goal, never four synthetic deliveries.
-            binding['open_purposes']=[]
-            binding['claim_ids']=[]
-            binding['artifact_ids']=[]
-            binding['effect_ids']=[]
-    # Presentation context follows explicit accepted reuse, not whichever
-    # answer/receipt happens to be newest. Rebuild from current verified source
-    # bindings and the same exact execution proofs; no old prose is inherited.
-    requirements={r['id']:r for r in state.answer_requirements}
-    by_id={c['id']:c for c in claims}
+    # A rewrite can reuse only the exact products of the staged accepted
+    # answer. Its style shares the root's verified context and adds no duty.
+    by_id = {r['id']: r for r in state.answer_requirements
+             if r.get('request_root') and r.get('lifecycle_status') == 'active'}
     for req in state.answer_requirements:
-        sources=req.get('context_sources')
-        if not sources or req.get('lifecycle_status')!='active': continue
-        binding=bindings[req['id']]
-        inherited=[]; has_context=False; matched_sources=set()
-        for relation in sources:
-            source=requirements.get(relation['requirement_id'])
-            if (not source or source.get('lifecycle_status')!='active'
-                    or not (source.get('semantic_kind')=='result' or source.get('request_root'))
-                    or any(source.get(k,{})!=relation.get(k,{}) for k in ('source_message_ref','business_scope','source_data_identities'))):
-                continue
-            origin=bindings.get(source['id'],{})
-            if origin.get('gap') and req.get('source_answer_id') not in source_answers:continue
-            matched_sources.add(source['id'])
-            has_context = has_context or bool(origin.get('context_claim_ids') or origin.get('claim_ids')
-                or origin.get('artifact_ids') or origin.get('effect_ids')
-                or origin.get('product_artifact_ids') or origin.get('product_effect_ids'))
-            inherited.extend(cid for cid in origin.get('context_claim_ids', origin.get('claim_ids', []))
-                             if cid in by_id and by_id[cid]['basis_refs'])
-        if req.get('source_answer_id'):
-            # Exact accepted reuse carries only products actually published by
-            # that selected answer. Current business receipts may include later
-            # or unselected facts; they are not a new answer context authority.
-            selected_answer = source_answers.get(req['source_answer_id'])
-            published = rendered.get(req['source_answer_id'], {})
-            claim_refs = published.get('claim', set())
-            inherited = [cid for cid in inherited if cid in claim_refs]
-            # An exact selected accepted body is also presentation context when
-            # it published no products. Existing source/fresh qualification and
-            # the once review still apply; this grants no computational proof.
-            source_ids={r['id'] for r in selected_answer['source_snapshot']['requirements']
-                if not r['withdrawn']} if selected_answer else set()
-            if (selected_answer and selected_answer.get('body') and matched_sources
-                    and matched_sources=={s['requirement_id'] for s in sources}
-                    and matched_sources.issubset(source_ids)
-                    and not any(published.values())):
-                has_context=True
-        allowed=list(dict.fromkeys(inherited))
-        binding['context_claim_ids']=allowed
-        # A prior multi-goal answer cannot import unrelated mandatory facts.
-        binding['claim_ids']=[cid for cid in binding.get('claim_ids',[]) if cid in allowed]
-        if not (allowed or binding.get('artifact_ids') or binding.get('effect_ids') or has_context):
-            binding['gap']={'status':'evidence_insufficient','reason':'明确复用的原目标尚无当前同来源、范围和执行身份的核验上下文。'}
-    # Tool steps and auxiliary gaps never manufacture parent obligations.
+        aid = req.get('source_answer_id')
+        if req.get('lifecycle_status') != 'active' or not aid or not current_publication_requirement(req):
+            continue
+        binding = bindings[req['id']]
+        answer = source_answers.get(aid)
+        relations = req.get('context_sources', ())
+        matched = [origin for relation in relations
+                   if (origin := by_id.get(relation['requirement_id'])) is not None
+                   and all(origin.get(k, {}) == relation.get(k, {}) for k in
+                           ('source_message_ref', 'business_scope', 'source_data_identities'))]
+        if not answer or not matched:
+            binding['gap'] = {'status': 'evidence_insufficient', 'reason': '本次改写没有可核的准确原答及原目标。'}
+            continue
+        published = rendered[aid]
+        selectable_claims = {cid for origin in matched for cid in bindings[origin['id']].get(
+            'context_claim_ids', bindings[origin['id']].get('claim_ids', ()))}
+        context = [c['id'] for c in claims if c['basis_refs']
+                   and c['id'] in published['claim'] and c['id'] in selectable_claims]
+        binding['context_claim_ids'] = context
+        if req.get('request_root'):
+            binding.update(claim_ids=context,
+                artifact_ids=[a['id'] for a in artifacts if a['id'] in published['artifact']],
+                effect_ids=[e['id'] for e in effects if e['id'] in published['effect']])
+            if any(published[kind] - set(binding[kind + '_ids']) for kind in ('artifact', 'effect')):
+                binding['gap'] = {'status': 'evidence_insufficient', 'reason': '原答案的准确图表或操作效果已不可用。'}
+        source_ids = {r['id'] for r in answer['source_snapshot']['requirements'] if not r['withdrawn']}
+        has_body = (answer.get('body') and not any(published.values()) and len(matched) == len(relations)
+                    and all(origin['id'] in source_ids for origin in matched))
+        if not (context or binding.get('artifact_ids') or binding.get('effect_ids') or has_body):
+            binding['gap'] = {'status': 'evidence_insufficient', 'reason': '明确复用的原目标尚无当前同来源、范围和执行身份的核验上下文。'}
     return bindings
 
 

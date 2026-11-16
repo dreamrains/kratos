@@ -901,7 +901,7 @@ def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(engine, tmp_p
 @pytest.mark.parametrize("other_failed", [False, True])
 def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine, other_failed):
     from data_agent.tools.registry import registry
-    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     loop, _ = engine
     request(loop, "载入指定SQL来源并报告记录数")
     req = loop.context.analysis_state.answer_requirements[-1]

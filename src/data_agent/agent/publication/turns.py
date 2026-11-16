@@ -59,9 +59,7 @@ def current_baseline_metadata_owner(context=None):
     a new request and the active-business cursor cannot inherit this right.
     """
     from data_agent.agent.context import get_current_context
-    from data_agent.session.public_messages import _expanded_public_history
     from .runtime import _selected_rewrite_basis
-    from .requirements import _source
     from types import SimpleNamespace
     ctx = context or get_current_context()
     if ctx is None or ctx.analysis_state is None:
@@ -71,39 +69,15 @@ def current_baseline_metadata_owner(context=None):
         return selected
     state = ctx.analysis_state
     history = load_canonical_history(ctx.session_id)
-    root = current_request_root(state, history.messages)
-    if root is None or not root.get('source_answer_id'):
-        return None
     proxy = SimpleNamespace(session_id=ctx.session_id, context=ctx)
     selection = _selected_rewrite_basis(proxy, history, state.answer_requirements)
     if selection is None:
         return None
-    ref, answer = selection
-    owners = [m for m in _expanded_public_history(list(history.messages), ctx.session_id)
-              if m.get('answer_ref') == ref]
-    if len(owners) != 1 or owners[0].get('content') != answer['body']:
-        raise ContractError('answer_baseline', '本次已选原答案没有唯一规范正文归属。')
-    if root.get('source_data_identities') != answer['source_snapshot']['data_identities']:
-        raise ContractError('answer_baseline', '本次已选原答案来源身份登记不一致。')
-    by_id = {r['id']: r for r in state.answer_requirements}
-    source_ids = {r['id'] for r in answer['source_snapshot']['requirements'] if not r['withdrawn']}
-    root_ids = []
-    for source in root.get('context_sources', []):
-        prior = by_id.get(source.get('requirement_id'))
-        if (prior is None or prior['id'] not in source_ids or prior.get('lifecycle_status') != 'active'
-                or not (prior.get('request_root') or prior.get('semantic_kind') == 'result')
-                or any(prior.get(key, {}) != source.get(key) for key in
-                       ('source_message_ref', 'business_scope', 'source_data_identities'))):
-            raise ContractError('answer_baseline', '本次已选原目标已撤回或来源范围变化。')
-        original = _source(history, prior['source_message_ref'])
-        if original[prior['source_start']:prior['source_end']] != prior['original_text']:
-            raise ContractError('answer_baseline', '本次已选原目标的规范原文不可核。')
-        root_ids.append(prior['id'])
-    if not root_ids or len(root_ids) != len(set(root_ids)):
-        raise ContractError('answer_baseline', '本次已选原目标没有唯一有界来源关联。')
+    ref, answer, roots = selection
+    root = current_request_root(state, history.messages)
     return {'selection_kind': 'registered', 'session_id': ctx.session_id,
             'request_id': root['source_message_ref'], 'answer_ref': deepcopy(ref),
-            'root_ids': root_ids, 'data_identities': deepcopy(answer['source_snapshot']['data_identities']),
+            'root_ids': [r['id'] for r in roots], 'data_identities': deepcopy(answer['source_snapshot']['data_identities']),
             'history_digest': history.sha256, 'requirement_revision': state.requirement_revision}
 
 
@@ -118,16 +92,8 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref):
     if not pinned or pinned['answer_ref'] != answer_ref:
         raise ContractError('stale_answer_baseline', '选择的原答案期望与冻结原件不一致。')
     state = loop.context.analysis_state
-    roots = [r for r in state.answer_requirements if r['id'] in baseline['source_requirement_ids']
-             and r.get('lifecycle_status') == 'active' and (r.get('request_root') or r['semantic_kind'] == 'result')]
-    if not roots:
-        raise ContractError('answer_baseline', '准确原接受对象没有可核活动原目标。')
-    from .requirements import _source
-    history = load_canonical_history(loop.session_id)
-    for root in roots:
-        original = _source(history, root['source_message_ref'])
-        if original[root['source_start']:root['source_end']] != root['original_text']:
-            raise ContractError('answer_baseline', '原答案关联的规范原目标不可核。')
+    from .runtime import rewrite_original_targets
+    roots = rewrite_original_targets(loop, load_canonical_history(loop.session_id), baseline['source_requirement_ids'])
     try:
         task = asyncio.current_task()
     except RuntimeError:
@@ -1132,10 +1098,9 @@ def _stage_rewrite(loop, frame, arguments):
         if arguments['content'] and not any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
                                             for source in json.loads(frame.products_json).get('read_sources', [])):
             raise ContractError('answer_source_read_required', '改写前须完整读取所选准确原答及对应范围，部分页或其他原答不能代替。')
-        roots = [r for r in state.answer_requirements if r['id'] in baseline['source_requirement_ids']
-                 and r.get('lifecycle_status') == 'active' and (r.get('request_root') or r['semantic_kind'] == 'result')]
-        if not roots:
-            raise ContractError('answer_baseline', '原答案没有当前有效的原目标。')
+        from .runtime import rewrite_original_targets
+        history = load_canonical_history(loop.session_id)
+        roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
         staged = copy(state)
         staged.answer_requirements = deepcopy(state.answer_requirements)
         root = next((r for r in staged.answer_requirements if r.get('request_root')
@@ -1146,7 +1111,7 @@ def _stage_rewrite(loop, frame, arguments):
             source_data_identities=deepcopy(baseline['data_identities']),
             context_sources=[{'requirement_id':r['id'], **{k:deepcopy(r.get(k,{})) for k in
                 ('source_message_ref','business_scope','source_data_identities')}} for r in roots])
-        style_id = register_rewrite_style(staged, load_canonical_history(loop.session_id), root,
+        style_id = register_rewrite_style(staged, history, root,
                                           arguments['audience'], arguments['scope'])
         new_ids = list(dict.fromkeys([root['id'], *(r['id'] for r in roots), style_id]))
         if staged.answer_requirements != state.answer_requirements:

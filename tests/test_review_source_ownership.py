@@ -194,6 +194,8 @@ def test_duplicate_or_other_part_semantic_handle_is_not_silently_filtered():
 def test_mechanical_projection_uses_validated_binding_without_reexecuting_compiler(monkeypatch):
     q = request()
     bindings = compiled(q)
+    q['parts'][0]['host_bindings'] = bindings
+    bindings = validate_host_bindings(q, q['parts'][0])
     import data_agent.agent.publication.answer_references as compiler
 
     def forbidden(*args, **kwargs):
@@ -201,8 +203,7 @@ def test_mechanical_projection_uses_validated_binding_without_reexecuting_compil
 
     monkeypatch.setattr(compiler, 'compile_runs', forbidden)
     monkeypatch.setattr(compiler, 'validate_host_bindings', forbidden)
-    wrapper = {'kind': 'numeric_literal', 'role': 'quantity', 'status': 'literal_bound', 'binding': bindings[0]}
-    assert mechanical_source_refs(q, q['parts'][0], [wrapper], bindings) == {
+    assert mechanical_source_refs(bindings) == {
         'claims': ['owned'], 'requirements': [], 'rules': []}
 
 
@@ -218,8 +219,9 @@ def test_canonical_proof_cannot_be_borrowed_across_current_identity_or_part(faul
         bindings[0]['source']['start'] = 0
     elif fault == 'hash':
         bindings[0]['proof']['claim_sha256'] = digest('foreign')
+    q['parts'][0]['host_bindings'] = bindings
     with pytest.raises(ContractError):
-        mechanical_source_refs(q, q['parts'][0], [], bindings)
+        validate_host_bindings(q, q['parts'][0])
 
 
 def test_hypothetical_expression_has_real_input_sources_but_no_delivery_grant():
@@ -235,7 +237,8 @@ def test_hypothetical_expression_has_real_input_sources_but_no_delivery_grant():
     q['parts'][0]['text'] = result['text']
     assert result['host_bindings'][0]['proof']['authority'] == 'hypothetical_only'
     assert result['selected_claim_refs'] == []
-    assert mechanical_source_refs(q, q['parts'][0], [], result['host_bindings']) == {
+    q['parts'][0]['host_bindings'] = result['host_bindings']
+    assert mechanical_source_refs(validate_host_bindings(q, q['parts'][0])) == {
         'claims': ['owned'], 'requirements': [], 'rules': []}
     assert q['claims'][0]['unit'] is None
 
@@ -250,11 +253,12 @@ def test_original_threshold_proof_exposes_value_and_rule_origins_separately():
                            {'ref':value},{'text':'条。'}], catalog)
     part.update(text=result['text'], host_bindings=result['host_bindings'])
     bindings = validate_host_bindings(q, part)
-    assert mechanical_source_refs(q, part, [], bindings) == {'claims':['owned'], 'requirements':['r'], 'rules':[]}
+    assert mechanical_source_refs(bindings) == {'claims':['owned'], 'requirements':['r'], 'rules':[]}
     assert bindings[0]['proof']['authority']=='original_user_literal_only_not_result_or_data_unit'
     broken = deepcopy(bindings)
     broken[0]['proof'].pop('source_sha256')
-    with pytest.raises(ContractError): mechanical_source_refs(q, part, [], broken)
+    part['host_bindings'] = broken
+    with pytest.raises(ContractError): validate_host_bindings(q, part)
 
 
 def test_rules_keep_the_actual_selected_key_instead_of_matching_same_numbers():
@@ -265,11 +269,12 @@ def test_rules_keep_the_actual_selected_key_instead_of_matching_same_numbers():
     result = compile_runs([{'text':'方法要求'}, {'ref':ref}, {'text':'组。'}], catalog)
     part.update(text=result['text'], host_bindings=result['host_bindings'])
     proofs = validate_host_bindings(q, part)
-    assert mechanical_source_refs(q, part, [], proofs) == {
+    assert mechanical_source_refs(proofs) == {
         'claims': [], 'requirements': [], 'rules': ['comparison_multiple_groups']}
     proofs[0]['proof'].pop('rule_id')
+    part['host_bindings'] = proofs
     with pytest.raises(ContractError):
-        mechanical_source_refs(q, q['parts'][0], [], proofs)
+        validate_host_bindings(q, part)
 
 
 def test_examples_labels_and_failed_checks_never_become_fact_sources():
@@ -280,14 +285,11 @@ def test_examples_labels_and_failed_checks_never_become_fact_sources():
     assert result['text']==part['text'] and result['claim_refs']==result['selected_claim_refs']==[]
     part['host_bindings']=result['host_bindings']
     bindings = validate_host_bindings(q, part)
-    proofs = [{'kind': 'action_threshold', 'status': 'unassessed',
-                'binding': {'claim_id': 'owned'}},
-               {'kind': 'coordinate_label', 'status': 'literal_bound', 'proof': {'claim_id': 'owned'}}]
-    assert mechanical_source_refs(q, part, proofs, bindings) == {'claims': [], 'requirements': [], 'rules': []}
-    # The current owner ignores unassessed evidence; it does not revive a
-    # model-authored verdict when the old duplicate field is supplied.
-    retired = deepcopy(proofs)
-    retired[-2]['review_verdict'] = 'unassessed'
-    with pytest.raises(ContractError) as error:
-        mechanical_source_refs(q, part, retired, [])
-    assert error.value.code == 'audit_source'
+    assert mechanical_source_refs(bindings) == {'claims': [], 'requirements': [], 'rules': []}
+    from tests.support.audit_return import bind, review_parts
+    retired = [{'kind': 'action_threshold', 'status': 'unassessed',
+                'review_verdict': 'unassessed', 'binding': {'claim_id': 'owned'}}]
+    verdicts, status = review_parts(q, lambda actual: bind(actual, {'command': 'submit_review',
+        'decisions': {'part_0': {'disposition': 'accept', 'professional_proofs': retired}}}))
+    assert status != 'reviewed' and verdicts['p']['disposition'] == 'unassessed'
+    assert 'mechanical_sources' not in verdicts['p']

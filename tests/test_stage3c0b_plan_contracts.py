@@ -465,7 +465,7 @@ def test_plan_preserves_consultation_and_style_goal_roles(bound_goal_plan, kind)
 
 
 def test_required_delivery_declaration_cannot_inherit_completion_from_old_selectors(bound_goal_plan):
-    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     state, plan = bound_goal_plan
     result = _validate_bound(state, plan)
     assert result.ok

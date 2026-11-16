@@ -1,6 +1,7 @@
 """One bounded semantic request; it cannot change the host manifest."""
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import cached_property
 
 from .contracts import ContractError, digest, encode, fields, strict_loads, text
 
@@ -46,6 +47,16 @@ class AuditSubmission:
     request_digest: str
     arguments: str
 
+    @cached_property
+    def decisions(self):
+        value = strict_loads(self.arguments, max_bytes=MAX_AUDIT_BYTES)
+        fields(value, RETURN_FIELDS)
+        if value['command'] != AUDIT_CHANNEL:
+            raise ContractError('invalid_fields', '审核命令不符合预先声明。')
+        if not isinstance(value['decisions'], dict):
+            raise ContractError('audit_decisions', '审核须按本次宿主槽位分别返回裁决。')
+        return value['decisions']
+
 
 def decision_slots(request):
     return {'part_'+str(i):p for i,p in enumerate(request['parts'])}
@@ -59,43 +70,15 @@ def reference_slots(request):
 
 
 def require_obligation_checks(request, part, decision, parts, decisions):
-    checks = decision['obligation_checks']
-    anchors = part.get('retained_obligations', [])
-    if anchors:
-        # A style audit checks the retained old task, not a new denominator.
-        # Outcome and current support still pass all original checks below.
-        expected = [encode({k: anchor[k] for k in ('source', 'kind')}) for anchor in anchors]
-        actual = [encode({k:check[k] for k in ('source','kind')}) for check in checks]
-        if len(actual) != len(expected) or sorted(actual) != sorted(expected):
-            raise ContractError('audit_obligation_origin','纯改写不能重分类、遗漏或增添原接受对象的必要义务。')
     if decision['disposition'] != 'accept':
         return
+    checks = decision['obligation_checks']
     if not checks:
         raise ContractError('audit_obligations', '原请求覆盖缺少原义务核对。')
-    remaining = part.get('unsettled_ranges', [])
-    if remaining:
-        # A successful check for one span cannot hide an untouched duty.
-        intervals = sorted((row['source']['start'], row['source']['end']) for row in checks)
-        for span in remaining:
-            start, end = span['source']['start'], span['source']['end']
-            cursor = start
-            for a, b in intervals:
-                if start <= a <= cursor and cursor < b <= end:
-                    cursor = b
-            if cursor != end:
-                raise ContractError('audit_obligation_missing', '原请求仍有未核定的剩余原文区间。')
-            if span.get('kind') == 'explanation':
-                scoped = [row for row in checks if start <= row['source']['start']
-                          < row['source']['end'] <= end]
-                if any(row['kind'] != 'explanation' for row in scoped):
-                    raise ContractError('audit_obligation_origin', '原解释或建议不能重分类为计算或执行。')
     for check in checks:
-        if check['source']['start'] >= check['source']['end']:
+        start, end = check['source']['start'], check['source']['end']
+        if not 0 <= start < end <= len(part['text']):
             raise ContractError('audit_obligation_source', '原义务必须定位非空原文区间。')
-        if 'unsettled_ranges' in part and not any(
-                span['source']['start'] <= check['source']['start'] < check['source']['end'] <= span['source']['end']
-                for span in part['unsettled_ranges']):
-            raise ContractError('audit_obligation_source', '语义审核只能核本次未决原文，不重判宿主已核交付。')
         support = check['support_refs']
         if check['outcome'] == 'missing' or not support:
             raise ContractError('audit_obligation_missing', '原必要义务仍有缺失或没有保留交付支持。')
@@ -158,10 +141,7 @@ def admit_review(request, response, *, expected_frame=None):
     from .live_review import PROTOCOL
     if request.get('wire_protocol') != PROTOCOL:
         raise ContractError('audit_request_version', '正式审核仅接收当前段裁决请求。')
-    return _bind_review_return(request, response, expected_frame, RETURN_FIELDS)
-
-
-def _bind_review_return(request, response, frame, envelope_fields):
+    frame = expected_frame
     if request.get('schema') != AUDIT_REQUEST_SCHEMA:
         raise ContractError('audit_request_version', '当前审核入口不接受历史请求版本。')
     if (type(frame) is not ReviewFrame or frame.purpose != 'publication_review'
@@ -171,12 +151,9 @@ def _bind_review_return(request, response, frame, envelope_fields):
         raise ContractError('audit_identity', '审核响应未绑定本次实际宿主请求帧。')
     if getattr(response, 'tool_calls', []) or getattr(response, 'finish_reason', 'stop') != 'stop':
         raise ContractError('typed_audit_required', '本次审核只接受预先声明的JSON命令对象。')
-    raw = getattr(response, 'text', None)
-    value = strict_loads(raw, max_bytes=MAX_AUDIT_BYTES)
-    fields(value, envelope_fields)
-    if value['command'] != AUDIT_CHANNEL:
-        raise ContractError('invalid_fields', '审核命令不符合预先声明。')
-    return AuditSubmission(frame.request_digest, raw)
+    submission = AuditSubmission(frame.request_digest, getattr(response, 'text', None))
+    submission.decisions
+    return submission
 
 
 def review_parts(request, auditor):
@@ -198,17 +175,10 @@ def review_parts(request, auditor):
             raise ContractError('typed_audit_required', '审核返回不是本次通道的宿主绑定。')
         if response.request_digest != digest(encode(request)):
             raise ContractError('audit_identity', '审核快照或草案身份不一致。')
-        document = strict_loads(response.arguments, max_bytes=MAX_AUDIT_BYTES)
-        fields(document, RETURN_FIELDS)
-        if document['command'] != AUDIT_CHANNEL:
-            raise ContractError('audit_identity', '返回的命令不是本次审核。')
-        decisions = document['decisions']
-        if not isinstance(decisions, dict):
-            raise ContractError('audit_decisions', '审核须按本次宿主槽位分别返回裁决。')
+        decisions = response.decisions
     except Exception as exc:
         return {pid: _failed(row, exc, getattr(exc, 'path', [])) for pid, row in fallback.items()}, 'unavailable'
 
-    parts = {part['part_id']: part for part in request['parts']}
     result, seen = dict(fallback), set()
     slots = decision_slots(request)
     malformed = []
@@ -283,7 +253,7 @@ def _text_trace(request, part, decision, bindings, roles):
     proofs = [dict(deepcopy(b), status='host_bound') for b in bindings]
     proofs.extend(dict(deepcopy(r), status='literal_bound', authority=r['proof']['authority']) for r in roles)
     evidence = decision['evidence_refs']
-    mechanical = mechanical_source_refs(request, part, proofs, bindings) if decision['disposition'] == 'accept' else {
+    mechanical = mechanical_source_refs(bindings) if decision['disposition'] == 'accept' else {
         'claims': [], 'requirements': [], 'rules': []}
     combined = list(dict.fromkeys(evidence + mechanical['claims'] + mechanical['requirements']))
     if not set(combined).issubset(review_evidence_refs(request, part)):

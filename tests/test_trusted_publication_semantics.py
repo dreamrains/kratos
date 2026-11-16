@@ -263,7 +263,7 @@ def test_style_replacement_preserves_unfinished_facts_and_chart_delivery():
 
 def test_targets_complete_original_question_without_minting_facts(engine):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history
@@ -289,7 +289,7 @@ def test_targets_complete_original_question_without_minting_facts(engine):
 @pytest.mark.parametrize("timing", ["before_plan", "other_delivery"])
 def test_explicit_target_adopts_verified_existing_native_fact_without_reexecuting(engine, timing):
     from tests.support.publication_runtime import request, draft
-    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     from tests.support.publication_runtime import record_execution_targets
     from tests.support.publication_runtime import model_publication_context
     from data_agent.agent.publication.runtime import collect_products
@@ -453,7 +453,7 @@ def test_equivalent_continuation_reuses_canonical_business_goal_atomically(fault
 
 def test_independent_goals_keep_individual_coverage_without_text_conflict(engine):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     from data_agent.agent.publication.runtime import collect_products
     loop,_=engine;state=loop.context.analysis_state
     for content,q in [("报告金额均值","mean"),("解释金额均值用于评估哪个范围","mean"),("报告最大值","max")]:
@@ -469,7 +469,7 @@ def test_independent_goals_keep_individual_coverage_without_text_conflict(engine
 @pytest.mark.parametrize("fault", [None, "changed_statistic", "changed_window", "unrelated_dataset"])
 def test_execution_refines_technical_candidate_without_changing_business_bounds(engine,fault):
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     from tests.support.publication_runtime import record_execution_targets
     from data_agent.agent.publication.runtime import collect_products
     from data_agent.session.history import load_canonical_history

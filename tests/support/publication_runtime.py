@@ -962,6 +962,145 @@ def publication_prompt(loop, *, base_prompt=""):
     return _publication_prompt(loop, snapshot, baselines, base_prompt)
 
 
+def _context_claim_ids(requirement, claims, owned):
+    from data_agent.agent.publication.requirements import target_datasets
+    scope=set(target_datasets(requirement)); allowed=[]
+    for claim in claims:
+        if claim["id"] in owned:
+            allowed.append(claim["id"]);continue
+        if requirement.get('request_root'): continue
+        sources={n for p in claim["basis_refs"] for n in p["data_identities"]}
+        if not sources or not sources.issubset(scope): continue
+        parameters=claim.get("target",{}).get("parameters",{})
+        if all(parameters.get(k)==v for k,v in requirement.get("business_scope",{}).get("parameters",{}).items()):
+            allowed.append(claim["id"])
+    return allowed
+
+
+def bind_pre_root_requirements(state, claims, artifacts=(), *, effects=(), source_answers=None,
+                               product_gaps=(), catalogue_projection=None, request_id=None):
+    """Evaluate the pre-root shapes used by the original component fixtures."""
+    from data_agent.agent.publication.contracts import rendered_product_refs
+    from data_agent.agent.publication.deliveries import OPEN_KINDS, project_deliveries
+    from data_agent.agent.publication.requirements import bind_requirements, target_datasets
+    if catalogue_projection is None:
+        catalogue_projection = project_deliveries(state.answer_requirements, claims, artifacts,
+            effects=effects, product_gaps=product_gaps, state=state)
+    _, projection = catalogue_projection
+    source_answers = source_answers or {}
+    rendered = {aid: rendered_product_refs(answer) for aid, answer in source_answers.items()}
+    bindings = bind_requirements(state, claims, artifacts, effects=effects, source_answers=source_answers,
+        product_gaps=product_gaps, catalogue_projection=catalogue_projection, request_id=request_id)
+    for req in state.answer_requirements:
+        if (req.get('lifecycle_status') != 'active' or req.get('request_root')
+                or req.get('presentation_role') == 'constraint'):
+            continue
+        binding = {}
+        bindings[req['id']] = binding
+        pending = req.get("source_binding", {})
+        if pending.get('stale_source_dependencies'):
+            binding['gap']={'status':'evidence_insufficient','reason':'当前分析已换源；旧派生对象仍依赖原版本，须在新来源上重建并显式绑定，历史结果不代替当前义务。'}
+            continue
+        load_failures = [v for name, v in pending.get("load_failures", {}).items() if name in target_datasets(req)]
+        if load_failures:
+            binding["gap"] = {"status": "failed", "reason": "；".join(dict.fromkeys(v["reason"] for v in load_failures))}
+            continue
+        if pending.get("status") == "pending" and any(not pending.get("verified_load_receipts", {}).get(n) for n in pending.get("required_load_datasets", [])):
+            binding["gap"] = {"status": "evidence_insufficient", "reason": "新版来源尚未成功加载核验；旧版数据与已接受答案保留，不能代替新版目标。"}
+            continue
+        if req.get("source_answer_id"):
+            published = rendered.get(req['source_answer_id'])
+            if published is None:
+                binding["gap"]={"status":"evidence_insufficient","reason":"指定原接受答案无法核实，不能猜测最新结果。"};continue
+            prior_ids, prior_artifacts, prior_effects = published.values()
+            binding["claim_ids"]=[c["id"] for c in claims if c["id"] in prior_ids]
+            binding['artifact_ids'] = [a['id'] for a in artifacts if a['id'] in prior_artifacts]
+            if prior_artifacts - set(binding['artifact_ids']):
+                binding['gap'] = {'status': 'evidence_insufficient', 'reason': '原答案的精确产物已不可用，不能以其他图表代替。'}
+            binding["effect_ids"]=[e["id"] for e in effects if e["id"] in prior_effects]
+            effect_gaps=[e["completion_gap"] for e in effects if e["id"] in prior_effects and e.get("completion_gap")]
+            if effect_gaps:binding["gap"]={"status":"evidence_insufficient","reason":"；".join(dict.fromkeys(g["reason"] for g in effect_gaps))}
+            if prior_effects-set(binding["effect_ids"]):binding["gap"]={"status":"evidence_insufficient","reason":"原答案的操作对象或效果已变化，不能复用旧完成凭据。"}
+            if prior_ids and not binding["claim_ids"]:
+                binding["gap"]={"status":"evidence_insufficient","reason":"原答案没有同版本当前可核结果。"}
+        deliveries=req.get("necessary_deliveries",[])
+        owned=[];produced=[];operated=[];missing=[]
+        for delivery in deliveries:
+            if delivery["kind"] in OPEN_KINDS: continue
+            result=projection[delivery["id"]]
+            owned.extend(result["claim_ids"]);produced.extend(result["artifact_ids"]);operated.extend(result["effect_ids"])
+            if result["gap"]: missing.append(result["gap"])
+        if owned: binding["claim_ids"]=list(dict.fromkeys(owned))
+        if produced: binding["artifact_ids"]=list(dict.fromkeys(produced))
+        if operated: binding["effect_ids"]=list(dict.fromkeys(operated))
+        if missing: binding["gap"]={"status":"failed" if any(g["status"]=="failed" for g in missing) else "evidence_insufficient" if any(g["status"]=="evidence_insufficient" for g in missing) else "not_computed","reason":"；".join(dict.fromkeys(g["reason"] for g in missing))}
+        if req["semantic_kind"]=="result" and not deliveries:
+            binding["gap"]={"status":"not_computed","reason":"原业务目标尚未在执行前声明必要交付；成功工具调用不自动代表目标完成。"}
+        purposes=list(req.get("purposes",[]))
+        purposes.extend(d["kind"] for d in deliveries if d["kind"] in OPEN_KINDS)
+        if not purposes and req["semantic_kind"] in {"knowledge","presentation","conditional_action"}:
+            purposes=[{"knowledge":"knowledge","presentation":"interpretation","conditional_action":"conditional_action"}[req["semantic_kind"]]]
+        if purposes: binding["open_purposes"]=list(dict.fromkeys(purposes))
+        contextual=_context_claim_ids(req,claims,binding.get("claim_ids",[]))
+        if contextual: binding["context_claim_ids"]=contextual
+        if req.get('presentation_role')=='style':
+            # Style describes the whole answer. Explicit extra content belongs
+            # to its original separate goal, never four synthetic deliveries.
+            binding['open_purposes']=[]
+            binding['claim_ids']=[]
+            binding['artifact_ids']=[]
+            binding['effect_ids']=[]
+    # Presentation context follows explicit accepted reuse, not whichever
+    # answer/receipt happens to be newest. Rebuild from current verified source
+    # bindings and the same exact execution proofs; no old prose is inherited.
+    requirements={r['id']:r for r in state.answer_requirements}
+    by_id={c['id']:c for c in claims}
+    for req in state.answer_requirements:
+        sources=req.get('context_sources')
+        if not sources or req.get('lifecycle_status')!='active': continue
+        binding=bindings[req['id']]
+        inherited=[]; has_context=False; matched_sources=set()
+        for relation in sources:
+            source=requirements.get(relation['requirement_id'])
+            if (not source or source.get('lifecycle_status')!='active'
+                    or not (source.get('semantic_kind')=='result' or source.get('request_root'))
+                    or any(source.get(k,{})!=relation.get(k,{}) for k in ('source_message_ref','business_scope','source_data_identities'))):
+                continue
+            origin=bindings.get(source['id'],{})
+            if origin.get('gap') and req.get('source_answer_id') not in source_answers:continue
+            matched_sources.add(source['id'])
+            has_context = has_context or bool(origin.get('context_claim_ids') or origin.get('claim_ids')
+                or origin.get('artifact_ids') or origin.get('effect_ids')
+                or origin.get('product_artifact_ids') or origin.get('product_effect_ids'))
+            inherited.extend(cid for cid in origin.get('context_claim_ids', origin.get('claim_ids', []))
+                             if cid in by_id and by_id[cid]['basis_refs'])
+        if req.get('source_answer_id'):
+            # Exact accepted reuse carries only products actually published by
+            # that selected answer. Current business receipts may include later
+            # or unselected facts; they are not a new answer context authority.
+            selected_answer = source_answers.get(req['source_answer_id'])
+            published = rendered.get(req['source_answer_id'], {})
+            claim_refs = published.get('claim', set())
+            inherited = [cid for cid in inherited if cid in claim_refs]
+            # An exact selected accepted body is also presentation context when
+            # it published no products. Existing source/fresh qualification and
+            # the once review still apply; this grants no computational proof.
+            source_ids={r['id'] for r in selected_answer['source_snapshot']['requirements']
+                if not r['withdrawn']} if selected_answer else set()
+            if (selected_answer and selected_answer.get('body') and matched_sources
+                    and matched_sources=={s['requirement_id'] for s in sources}
+                    and matched_sources.issubset(source_ids)
+                    and not any(published.values())):
+                has_context=True
+        allowed=list(dict.fromkeys(inherited))
+        binding['context_claim_ids']=allowed
+        # A prior multi-goal answer cannot import unrelated mandatory facts.
+        binding['claim_ids']=[cid for cid in binding.get('claim_ids',[]) if cid in allowed]
+        if not (allowed or binding.get('artifact_ids') or binding.get('effect_ids') or has_context):
+            binding['gap']={'status':'evidence_insufficient','reason':'明确复用的原目标尚无当前同来源、范围和执行身份的核验上下文。'}
+    return bindings
+
+
 def snapshot_for_turn(loop, *, _save=True, **kwargs):
     """Interpret the original pre-root section-author fixture offline."""
     from unittest.mock import patch
@@ -1012,11 +1151,18 @@ def snapshot_for_turn(loop, *, _save=True, **kwargs):
                                           if item not in req['verified_limits'])
         return freeze(**payload)
 
-    if not legacy:
-        return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
-    with patch.object(runtime, 'collect_products', collect), patch.object(HostSnapshot, 'freeze', freeze_legacy), \
-            patch.object(deliveries, 'project_deliveries', lambda *args, **kw: _project_pre_root(project, *args, **kw)):
-        return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
+    def recorded_analysis_shape(loop):
+        return any(r['id'] in loop.context.turn_requirement_ids and r.get('lifecycle_status') == 'active'
+                   and r.get('semantic_kind') != 'knowledge' for r in state.answer_requirements)
+
+    with patch.object(runtime, 'current_request_uses_data', recorded_analysis_shape), \
+            patch.object(runtime, 'current_publication_requirement', lambda req: True), \
+            patch.object(runtime, 'bind_requirements', bind_pre_root_requirements):
+        if not legacy:
+            return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
+        with patch.object(runtime, 'collect_products', collect), patch.object(HostSnapshot, 'freeze', freeze_legacy), \
+                patch.object(deliveries, 'project_deliveries', lambda *args, **kw: _project_pre_root(project, *args, **kw)):
+            return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
 
 
 def _project_pre_root(project, requirements, claims, artifacts, *, effects=(), rows=None, qualified=None, **kwargs):

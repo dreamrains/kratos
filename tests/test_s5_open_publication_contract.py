@@ -154,7 +154,7 @@ def test_diag10_purpose_and_scope_rejection_are_still_explicit():
 
 @pytest.mark.parametrize('relation',[True,False])
 def test_explicit_presentation_reuse_inherits_only_original_verified_execution_context(relation):
-    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     from tests.test_trusted_publication_pipeline import claim
     source={'id':'r1','semantic_kind':'result','lifecycle_status':'active','business_scope':{'datasets':['orders']},
             'source_message_ref':'u1','source_data_identities':{},'necessary_deliveries':[]}
@@ -173,7 +173,7 @@ def test_explicit_presentation_reuse_inherits_only_original_verified_execution_c
 def test_current_native_product_context_requires_explicit_unchanged_original_target(engine,fault):
     from tests.test_s5_typed_terminal import _computed
     from tests.support.publication_runtime import snapshot_for_turn
-    from data_agent.agent.publication.requirements import bind_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
     loop,_=engine
     _computed(loop)
     claims=snapshot_for_turn(loop).as_dict()['claims']

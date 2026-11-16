@@ -357,8 +357,23 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
     from tests.support.publication_runtime import published_refs
     loop, _ = engine
     seed(loop)
+    from tests.support.publication_runtime import request
+    old_text = '旧分段要求只计算 orders 的 amount 合计。'
+    request(loop, old_text)
+    old = deepcopy(loop.context.analysis_state.answer_requirements[-1])
+    old_id = old['id']
+    assert not old.get('request_root')
     author, reviewer = RepairMain('fixed'), RemainingReview()
     loop.client, loop.auxiliary_llm_client = author, reviewer
+    from data_agent.agent.publication.turns import ensure_request_root
+    def keep_old_in_resumed_membership(*args, **kwargs):
+        root = ensure_request_root(*args, **kwargs)
+        if old_id not in loop.context.turn_requirement_ids:
+            loop.context.turn_requirement_ids.append(old_id)
+        return root
+
+    from data_agent.agent.publication import turns
+    monkeypatch.setattr(turns, 'ensure_request_root', keep_old_in_resumed_membership)
     original = loop._prepare_provider_request
     snapshot = runtime.snapshot_for_turn
     refusals, rebuilt = [], []
@@ -383,11 +398,14 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
         return original()
     monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
+    assert next(r for r in loop.context.analysis_state.answer_requirements if r['id'] == old_id) == old
     assert refusals == [fault] and not author.repairs and not reviewer.wire
     answer = loop._accepted_answer
     if fault == 'capacity':
         assert not rebuilt
         assert answer and answer['audit_status'] == 'unavailable'
+        assert {r['source_request'] for r in answer['source_snapshot']['requirements']} == {
+            '报告orders记录数，并说明解释和边界。'}
         facts = {row['id']: row for row in answer['source_snapshot']['claims']}
         assert {facts[ref]['value'] for ref in published_refs(answer, 'claim')} == {12}
         assert GOOD not in answer['body'], 'Unreviewed prose is retained as original input, not accepted meaning.'

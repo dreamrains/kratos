@@ -1,170 +1,20 @@
-"""Request-local source selection and projection of already validated proofs.
-
-This module does not validate arithmetic, grant publication or decide coverage.
-Mechanical inputs must be the original validators' canonical outputs, never
-model-returned checks, offers or arbitrary dictionaries with source-like keys.
-"""
-from .contracts import ContractError, digest, encode
+"""Dependencies of a segment already checked by the host reference compiler."""
 
 
-def _fail(message):
-    raise ContractError('audit_source', message)
-
-
-def _indexed(rows):
-    result = {}
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get('id'), str) or not row['id'] or row['id'] in result:
-            _fail('来源目录身份必须非空且唯一。')
-        result[row['id']] = row
-    return result
-
-
-def _allowed(request, part):
-    from .audit import review_evidence_refs
-    allowed = set(review_evidence_refs(request, part))
-    claims = {key: row for key, row in _indexed(request['claims']).items() if key in allowed}
-    requirements = {key: row for key, row in _indexed(request['requirements']).items()
-                    if key in part['requirement_ids'] and not row.get('withdrawn')}
-    if set(claims) & set(requirements):
-        _fail('产品与需求不能共用来源身份。')
-    return claims, requirements
-
-
-def _span(part, source, expected_digest):
-    if (not isinstance(source, dict) or set(source) != {'start', 'end'}
-            or type(source['start']) is not int or type(source['end']) is not int
-            or not 0 <= source['start'] < source['end'] <= len(part['text'])):
-        _fail('已核来源证明没有定位本片段的原文。')
-    literal = part['text'][source['start']:source['end']]
-    if expected_digest != digest(literal):
-        _fail('已核来源证明与本片段原文身份不一致。')
-    return literal
-
-
-def _value(value, path):
-    if not isinstance(path, list) or len(path) > 16:
-        _fail('已核来源值路径无效。')
-    for key in path:
-        if isinstance(value, dict) and isinstance(key, str) and key in value:
-            value = value[key]
-        elif isinstance(value, list) and type(key) is int and 0 <= key < len(value):
-            value = value[key]
-        else:
-            _fail('已核来源路径不属于当前原对象。')
-    return value
-
-
-def mechanical_source_refs(request, part, professional_proofs, host_bindings):
-    """Project identities after validation; do not rerun scope proofs or maths.
-
-    Local identity/span checks prevent a current part from borrowing another
-    part's canonical output. Authority and publication remain with the original
-    validators and disposition. Returned lists are dependencies, not deliveries.
-    """
-    if not isinstance(professional_proofs, list) or not isinstance(host_bindings, list):
-        _fail('来源投影只接受宿主已核证明清单。')
-    claims, requirements = _allowed(request, part)
-    result = {'claims': [], 'requirements': [], 'rules': []}
-    rule_cache = None
-    identity_hashes = {}
-    scope_json = {ref: encode(claim.get('scope', {})) for ref, claim in claims.items()}
-    part_sha256 = digest(part['text'])
-
-    def add(kind, ref):
-        if ref not in result[kind]:
-            result[kind].append(ref)
-
-    def claim_source(binding, *, coordinate=False):
-        if not isinstance(binding, dict):
-            _fail('已核产品来源证明无效。')
-        ref = binding.get('claim_id')
-        if not isinstance(ref, str):
-            _fail('已核产品来源缺少原身份。')
-        claim = claims.get(ref)
-        from .answer_references import literal_source_available
-        if claim is None or not literal_source_available(claim):
-            _fail('机械来源不是该片段允许的当前可读原值。')
-        if ref not in identity_hashes:
-            from .answer_references import _public_claim
-            identity_hashes[ref] = digest(encode(_public_claim(claim)))
-        if (binding.get('claim_sha256', binding.get('public_claim_sha256')) != identity_hashes[ref]
-                or encode(binding.get('scope')) != scope_json[ref]):
-            _fail('机械来源的当前产品或作用范围身份不一致。')
-        path = binding.get('path', binding.get('value_path'))
-        value = _value(claim['value'], path)
-        if coordinate:
-            row = _value(claim['value'], path[:-1])
-            if not isinstance(row, dict) or encode(binding.get('coordinate')) != encode(row):
-                _fail('坐标来源不属于当前原产品行。')
-            value = row.get('x')
-        if 'value' in binding and encode(binding['value']) != encode(value):
-            _fail('机械来源值不是当前原对象的值。')
-        add('claims', ref)
-
-    def rule_source(rule_id, rule):
-        nonlocal rule_cache
-        if rule_cache is None:
-            from .review_rules import rule_catalog
-            rule_cache = rule_catalog(request)
-        if not isinstance(rule_id, str) or rule_id not in rule_cache or encode(rule) != encode(rule_cache[rule_id]):
-            _fail('机械规则来源没有对应本次实际具名规则。')
-        add('rules', rule_id)
-
-    cursor = 0
-    for binding in host_bindings:
-        if not isinstance(binding, dict):
-            _fail('宿主引用来源证明无效。')
-        kind = binding.get('kind')
-        if kind in {'identifier', 'date', 'version', 'coordinate_label', 'example'}:
-            continue  # Literal identity is not a data fact.
-        if not isinstance(binding.get('literal'), str) or not isinstance(binding.get('proof'), dict):
-            _fail('宿主引用来源缺少规范字面或证明。')
-        literal = _span(part, binding.get('source'), digest(binding['literal']))
-        if (binding.get('text_sha256') != part_sha256 or literal != binding.get('literal')
-                or binding['source']['start'] < cursor):
-            _fail('宿主引用不是本片段的有序精确绑定。')
-        cursor = binding['source']['end']
-        proof = binding.get('proof', {})
-        if kind=='program_arithmetic':
-            from .program_arithmetic import AUTHORITY
-            if proof.get('authority')!=AUTHORITY or not proof.get('origins'):
-                _fail('程序算术引用缺少受限原始来源。')
-            for origin in proof['origins']:
-                claim_source(origin)
-        elif kind == 'request_literal' and proof.get('kind') == 'request_literal':
-            ref = proof.get('requirement_id')
-            requirement = requirements.get(ref)
-            if (not requirement or ref not in part['requirement_ids']
-                    or requirement.get('source_turn') != proof.get('source_turn')
-                    or requirement.get('source_request', '') != proof.get('source_text')
-                    or digest(proof['source_text']) != proof.get('source_sha256')):
-                _fail('原用户数量不属于本次准确原请求。')
-            _span({'text': proof['source_text']}, proof.get('source'), digest(literal))
-            add('requirements', ref)
-        elif kind == 'rule' and proof.get('kind') == 'rule':
-            rule_source(proof.get('rule_id'), proof.get('rule'))
-        elif kind in {'quantity', 'coordinate'} and proof.get('kind') == kind:
-            claim_source(proof, coordinate=kind == 'coordinate')
-        elif kind in {'quantity', 'expression'} and proof.get('status') in {'arithmetic_supported', 'illustrative'}:
-            bindings = proof.get('bindings')
-            if not isinstance(bindings, list) or not bindings:
-                _fail('已核运算没有规范输入来源。')
-            for operand in bindings:
-                claim_source(operand)
-        else:
-            _fail('宿主引用没有实际通过的数量或坐标证明。')
-
-    for proof in professional_proofs:
-        if not isinstance(proof, dict):
-            _fail('专业来源证明无效。')
-        if proof.get('kind') in {'window_arithmetic', 'action_threshold', 'numeric_literal'}:
-            if ('review_verdict' in proof or proof.get('status') in {
-                    'arithmetic_supported', 'checked_value', 'source_bound_semantic'} or proof.get('role') == 'rule'):
-                _fail('历史专业证明只随原答可读，当前来源须由有类型引用核定。')
-        elif proof.get('kind') not in {
-                'quantity', 'coordinate', 'expression', 'identifier', 'date', 'version',
-                'rule', 'example', 'request_literal', 'program_arithmetic',
-                'coordinate_label', 'list_marker', 'other_content'}:
-            _fail('未知专业证明不能自动授予机械来源。')
-    return result
+def mechanical_source_refs(bindings):
+    """Project sources from canonical host bindings after original validation."""
+    claims, requests, rules = {}, {}, {}
+    for binding in bindings:
+        kind, proof = binding['kind'], binding['proof']
+        if kind == 'rule':
+            rules[proof['rule_id']] = None
+        elif kind == 'request_literal':
+            requests[proof['requirement_id']] = None
+        elif kind == 'program_arithmetic':
+            claims.update(dict.fromkeys(row['claim_id'] for row in proof['origins']))
+        elif kind in {'quantity', 'coordinate', 'expression'}:
+            if 'claim_id' in proof:
+                claims[proof['claim_id']] = None
+            else:
+                claims.update(dict.fromkeys(row['claim_id'] for row in proof['bindings']))
+    return {'claims': list(claims), 'requirements': list(requests), 'rules': list(rules)}

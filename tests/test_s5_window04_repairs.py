@@ -112,7 +112,8 @@ def test_audit_accepts_only_one_whole_json_envelope(envelope):
 @pytest.mark.parametrize('support_case',['same_request','rejected_action','foreign_request'])
 def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,support_case):
     from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.publication.requirements import bind_requirements, project_requirements
+    from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements
+    from data_agent.agent.publication.requirements import project_requirements
     from tests.support.publication_runtime import update_requirements
     from data_agent.agent.publication.contracts import HostSnapshot, encode
     from tests.support.publication_runtime import PublicationService

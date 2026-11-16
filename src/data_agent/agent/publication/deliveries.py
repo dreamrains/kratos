@@ -356,12 +356,16 @@ def matches_withdrawn_scope(business, row, *, include_request_withdrawals=False,
                and (include_request_withdrawals or not change.get('source_request')))
 
 
-def formal_product_owners(admissions, *, selected=None, recover=False):
+def formal_product_owners(admissions, *, selected=None, recover=False, retained=None):
     """Project products eligible for formal presentation under the current owners.
 
     A model can select an eligible optional product. The same projection, with
     no selections, determines what the host can publish independently.
     """
+    if retained is not None:
+        return {key: eligible for key, owners in retained.items() if (eligible := [
+            rid for rid in admissions.get(key, {}) if rid in owners and
+            ('default' in (roles := admissions[key][rid]) or {'candidate', 'selected', 'declared'} <= roles)])}
     selected = selected or {}
     return {key: eligible for key, owners in admissions.items()
             if (eligible := [rid for rid, roles in owners.items()
