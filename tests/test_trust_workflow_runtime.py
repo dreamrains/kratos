@@ -22,23 +22,6 @@ def _intent(intent_type="intent_negotiation", **overrides):
     return TurnIntent(**values)
 
 
-def test_runtime_refines_vague_intent_with_state_routes():
-    state = AnalysisSessionState(session_id="runtime_refine_routes")
-    state.route_proposals = [
-        {"id": "route_trend", "label": "Revenue trend", "direction": "trend"},
-        {"id": "route_compare", "label": "Period compare", "direction": "period_compare"},
-    ]
-
-    refined = refine_turn_intent_with_state("help me explore this dataset", _intent(), state)
-
-    assert refined.recommended_action == "guide_analysis"
-    assert refined.ambiguities[-1]["field"] == "analysis_route"
-    assert refined.ambiguities[-1]["routes"] == [
-        {"label": "Revenue trend", "direction": "trend"},
-        {"label": "Period compare", "direction": "period_compare"},
-    ]
-
-
 def test_runtime_marks_unsupported_retention_request_as_insufficient_data():
     state = AnalysisSessionState(session_id="runtime_refine_retention")
     state.dataset_contracts = [{

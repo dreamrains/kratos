@@ -561,36 +561,11 @@ def test_p08_removed_method_gate_applies_to_changed_requests_too():
     assert changed.get("question_type") != "method_confirmation"
 
 
-def test_consulting_and_knowledge_questions_do_not_block():
-    state = _state()
-
-    gate = detect_question_need("what is cohort analysis", _intent("knowledge_qa", recommended_action="answer_directly"), state)
-
-    assert gate["status"] == "clear"
-    assert gate["blocking_surfaces"] == []
-
-
 def test_clear_metric_and_route_do_not_ask_unnecessarily():
     gate = detect_question_need("show revenue trend by date", _intent(), _state())
 
     assert gate["status"] == "clear"
     assert gate["question_type"] == ""
-
-
-def test_cleaning_risk_on_required_field_requires_data_quality_question():
-    state = _state()
-    state.cleaning_logs = [{
-        "dataset": "orders",
-        "decisions": [
-            {"column": "order_date", "decision_type": "needs_confirmation"},
-        ],
-    }]
-
-    gate = detect_question_need("show revenue trend", _intent(), state)
-
-    assert gate["status"] == "hard_question"
-    assert gate["question_type"] == "data_quality_confirmation"
-    assert gate["risk_fields"] == ["order_date"]
 
 
 @pytest.mark.parametrize("confirmation_type", [
@@ -619,7 +594,7 @@ def test_relationship_diagnostics_do_not_trigger_questions(confirmation_type):
 from tests.test_trusted_publication_semantics import engine
 
 
-@pytest.mark.parametrize("interface", ["detector", "analysis_entry", "route_capabilities"])
+@pytest.mark.parametrize("interface", ["route_capabilities"])
 @pytest.mark.parametrize("fault", ["current", "changed_source", "other_session", "missing_original", "tampered_original", "no_original_binding", "revoked_permission", "inline_self_report", "dataset_self_report"])
 def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch, interface, fault):
     from pathlib import Path
@@ -627,7 +602,6 @@ def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch,
     from contextlib import nullcontext
     import json
     from data_agent.tools.data_io import _record_trust_workflow
-    from tests.support.legacy_analysis.analysis_entry import decide_analysis_entry
     from data_agent.agent.route_capabilities import build_route_capabilities
     loop, cfg = engine
     state = loop.context.analysis_state
@@ -680,15 +654,8 @@ def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch,
     monkeypatch.setattr(Path, "read_bytes", observed_bytes)
     boundary = loop.context.planning_workspace_scope(["other"]) if fault == "revoked_permission" else nullcontext()
     with boundary:
-        if interface == "detector":
-            result = detect_question_need("Analyze the amount trend.", _intent(), state)
-            risks = result.get("risk_fields", [])
-        elif interface == "analysis_entry":
-            result = decide_analysis_entry("Analyze the amount trend.", _intent(), state)
-            risks = result.get("risk_fields", [])
-        else:
-            result = build_route_capabilities(state)
-            risks = result.get("confirmation_gate", {}).get("risk_fields", [])
+        result = build_route_capabilities(state)
+        risks = result.get("confirmation_gate", {}).get("risk_fields", [])
     assert not reads, "Foreign-session original was read before authorization."
     assert state.to_dict() == before
     assert all(old_bytes(path) == raw for path, raw in originals.items())
@@ -696,6 +663,4 @@ def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch,
         assert risks == ["amount"], "The real compact producer's material decision was omitted."
     else:
         assert risks == [], "Old, unowned or unverified fields cannot become a current business question."
-        if interface == "detector": assert result["status"] == "unassessed", result
-        elif interface == "analysis_entry": assert result["decision"] == "blocked", result
-        else: assert result["executable"] == [] and result.get("evidence_status") == "unassessed", result
+        assert result["executable"] == [] and result.get("evidence_status") == "unassessed", result

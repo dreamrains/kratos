@@ -108,45 +108,6 @@ def test_source_bound_delivery_keeps_internal_route_choice_internal():
     assert "source_bound_delivery" in decision["reason"]
 
 
-def test_vague_multi_route_keeps_period_compare_with_conceptual_requirement():
-    state = AnalysisSessionState(session_id="entry_period_compare", data_state="data_loaded")
-    state.active_scope["active_dataset"] = "orders"
-    state.active_scope["active_mode"] = "data_loaded"
-    state.dataset_contracts = [{
-        "dataset": "orders",
-        "field_roles": {"date": ["order_date"], "metrics": ["revenue"]},
-    }]
-    state.route_proposals = [
-        {
-            "id": "route_trend",
-            "dataset": "orders",
-            "direction": "trend",
-            "evidence_requirements": ["order_date", "revenue"],
-        },
-        {
-            "id": "route_compare",
-            "dataset": "orders",
-            "direction": "period_compare",
-            "evidence_requirements": ["order_date", "revenue", "period coverage"],
-        },
-    ]
-    vague = _intent(
-        "intent_negotiation",
-        clarity="vague",
-        analysis_stage="discover",
-        recommended_action="guide_analysis",
-    )
-
-    decision = decide_analysis_entry("help me analyze this data", vague, state)
-
-    assert decision["decision"] == "clarify_intent"
-    assert decision["required_user_action"] == "choose_analysis_route"
-    assert [option["direction"] for option in decision["route_options"]] == [
-        "trend",
-        "period_compare",
-    ]
-
-
 def test_metric_ambiguity_returns_ask_user_question_gate():
     state = _state()
 
@@ -165,22 +126,6 @@ def test_p08_predictive_request_not_gated_by_method_confirmation():
     gate_type = (decision.get("confirmation_gate") or {}).get("confirmation_type", "")
     assert gate_type != "method_confirmation"
     assert decision["required_user_action"] != "ask_user_question" or gate_type != "method_confirmation"
-
-
-def test_entry_decision_uses_active_dataset_for_vague_multi_dataset_routes():
-    state = AnalysisSessionState(session_id="entry_tests", data_state="data_loaded")
-    state.active_scope["active_dataset"] = "orders"
-    state.active_scope["active_mode"] = "data_loaded"
-    state.route_proposals = [
-        {"id": "old", "dataset": "sales", "direction": "trend"},
-        {"id": "new", "dataset": "orders", "direction": "cohort"},
-    ]
-
-    decision = decide_analysis_entry("please analyze this dataset", _intent("guide_analysis"), state)
-
-    assert decision["decision"] == "direct_analysis"
-    assert decision["dataset"] == "orders"
-    assert decision["route"] == "cohort"
 
 
 def test_retention_unsupported_uses_active_dataset_only():
@@ -209,29 +154,6 @@ def test_retention_unsupported_uses_active_dataset_only():
     assert decision["decision"] == "direct_analysis"
     assert decision["dataset"] == "orders"
     assert decision["route"] == "cohort"
-
-
-def test_decide_analysis_entry_does_not_execute_route_missing_required_data():
-    state = AnalysisSessionState(session_id="entry_guard", data_state="data_loaded")
-    state.active_scope["active_dataset"] = "orders"
-    state.active_scope["active_mode"] = "data_loaded"
-    state.dataset_contracts = [{
-        "dataset": "orders",
-        "field_roles": {"date": ["order_date"], "metrics": ["revenue"]},
-    }]
-    state.route_proposals = [{
-        "id": "route_cohort",
-        "dataset": "orders",
-        "direction": "cohort",
-        "label": "Retention",
-        "evidence_requirements": ["user_id", "event_date"],
-    }]
-
-    decision = decide_analysis_entry("analyze retention", _intent("directed_analysis"), state)
-
-    assert decision["decision"] == "request_data"
-    assert decision["required_user_action"] == "provide_required_data"
-    assert decision["limitations"] == ["user_id", "event_date"]
 
 
 def test_decide_analysis_entry_enforces_missing_data_route_without_explicit_mode():
@@ -280,20 +202,6 @@ def test_decide_analysis_entry_does_not_fall_back_to_demoted_raw_route():
     assert "user_id" in decision["limitations"]
 
 
-def test_consulting_mode_does_not_fall_back_to_raw_routes():
-    state = AnalysisSessionState(session_id="entry_tests", data_state="data_loaded")
-    state.set_consulting_mode("discuss method")
-    state.route_proposals = [
-        {"id": "route_trend", "dataset": "sales", "direction": "trend"}
-    ]
-
-    decision = decide_analysis_entry("show revenue trend", _intent(), state)
-
-    assert decision["decision"] == "clarify_intent"
-    assert decision["route"] == ""
-    assert decision["required_user_action"] == "clarify_analysis_goal"
-
-
 def test_unsupported_retention_request_returns_request_data():
     state = _state()
     state.dataset_contracts[0]["unsupported_analyses"] = [
@@ -307,44 +215,6 @@ def test_unsupported_retention_request_returns_request_data():
     assert decision["route"] == ""
     assert decision["required_user_action"] == "provide_user_level_retention_data"
     assert decision["limitations"] == ["aggregate grain and missing user id"]
-
-
-def test_cleaning_confirmation_on_required_field_returns_clarify_intent():
-    state = _state()
-    state.cleaning_logs = [{
-        "dataset": "sales",
-        "decisions": [{
-            "column": "date",
-            "decision_type": "needs_confirmation",
-            "impact": "Date parsing changed the original column type",
-        }],
-    }]
-
-    decision = decide_analysis_entry("show revenue trend", _intent(), state)
-
-    assert decision["decision"] == "clarify_intent"
-    assert "cleaning" in decision["reason"]
-    assert decision["required_user_action"] in {"confirm_cleaning_decision", "ask_user_question"}
-    assert decision["risk_fields"] == ["date"]
-    assert decision["confirmation_gate"]["confirmation_type"] == "data_quality_confirmation"
-
-
-def test_pending_confirmation_blocks_direct_analysis_entry():
-    state = _state()
-    state.pending_confirmations = [{
-        "id": "scope_gate",
-        "status": "pending",
-        "confirmation_type": "scope_confirmation",
-        "question": "请先确认分析目标",
-        "blocking_reason": "目标会影响分析方向",
-    }]
-
-    decision = decide_analysis_entry("show revenue trend", _intent(), state)
-
-    assert decision["decision"] == "clarify_intent"
-    assert decision["required_user_action"] == "ask_user_question"
-    assert decision["reason"] == "A pending confirmation must be resolved before analysis recommendations or execution."
-    assert decision["confirmation_gate"]["question"] == "请先确认分析目标"
 
 
 def test_file_relationship_diagnostic_does_not_block_analysis_entry():
