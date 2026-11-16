@@ -1371,7 +1371,7 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
  from tests.support.publication_runtime import snapshot_for_turn
  from tests.support.publication_runtime import publish
  from tests.test_source_unit_boundary import _ac25_unit_plan
- from tests.test_slice3_method_integrity import _p1_original_call
+ from tests.support.slice3_publication import _p1_original_call
  loop,cfg=engine;frame=_chart_aggregation_frame('count_empty')
  if fault=='sum':frame['amount']=[1]*len(frame)
  path=tmp_path/'source.csv';frame.to_csv(path,index=False);load_data(str(path),'sales');p=_chart_aggregation_args('count_empty','sales');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group',aggregation='sum' if fault=='sum' else 'count')

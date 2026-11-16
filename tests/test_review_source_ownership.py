@@ -51,7 +51,7 @@ def _review_current_scope(engine, tmp_path, *, cite):
     import pandas as pd
 
     from tests.test_n2_multiturn_context import ReturnAuthor
-    from tests.test_slice3_method_integrity import _joint_http_answer
+    from tests.support.slice3_publication import _joint_http_answer
 
     original = '加载附件，将其命名为current和将其命名为other；分别核对两份来源，说明 current 的原值与边界。至少7条才能继续。'
 

@@ -6,7 +6,8 @@ import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.support.publication_runtime import _NativeProductModel,request,draft,is_publication_review
-from tests.test_slice3_method_integrity import _joint_http_answer,_n_audit_response,_n_retention_input
+from tests.support.slice3_original_inputs import _n_audit_response, _n_retention_input
+from tests.support.slice3_publication import _joint_http_answer
 from data_agent.agent.publication.contracts import encode
 
 
@@ -145,7 +146,7 @@ def test_original_c04_large_selected_sample_never_grants_population_authority(en
     from data_agent.llm.client import Response
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
-    from tests.test_slice3_method_integrity import _p1_original_call
+    from tests.support.slice3_publication import _p1_original_call
     loop,_=engine;loop.context.workspace.add('selected',pd.DataFrame(dict(amount=[10.]*600,channel=['only_channel_A']*600)))
     spec=dict(kind='measurement',scope=dict(datasets=['selected'],metrics=['amount'],quantity='sum'))
     request(loop,'描述当前600条单一渠道记录，不因样本大而断言已经排除选择偏差或代表市场总体。',spec,purposes=['interpretation'])

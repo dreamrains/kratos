@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import request,draft,_NativeProductModel
-from tests.test_slice3_method_integrity import _p1_original_call,_joint_http_answer
+from tests.support.slice3_publication import _p1_original_call,_joint_http_answer
 
 
 @pytest.mark.parametrize('route',['direct','registry','executor'])
@@ -17,7 +17,7 @@ def test_ac25_current_raw_unit_column_never_grants_verified_currency(engine,tmp_
     frame=pd.DataFrame(dict(amount=[10.,20.],currency=units))
     content='保留sales原记录的amount合计和currency原值，不能把声明币种当作已核源单位。'
     if route=='executor':
-        from tests.test_slice3_method_integrity import _joint_trust_original
+        from tests.support.slice3_publication import _joint_trust_original
         from tests.test_native_business_contracts import run
         from data_agent.agent.publication.runtime import read_answer
         _joint_trust_original(loop,'sales',frame)
@@ -188,7 +188,7 @@ def test_ac25_original_unit_delivery_survives_same_scope_plan_replacement(engine
     from tests.support.publication_runtime import update_requirements
     from data_agent.session.history import save_session,load_canonical_history
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));
-    from tests.test_slice3_method_integrity import _joint_trust_original
+    from tests.support.slice3_publication import _joint_trust_original
     _joint_trust_original(loop,'sales',frame)
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
     request(loop,'amount原币种来自currency，交付同币总额。',spec);rid=loop.context.turn_requirement_ids[0]
@@ -264,7 +264,7 @@ def test_ac25_old_plan_reuse_requires_original_registration_scope_and_goal(engin
     import hashlib
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
-    from tests.test_slice3_method_integrity import _joint_trust_original
+    from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;_joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'],other_currency=['USD','USD'])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
     request(loop,'amount源单位绑定currency，保留原目标。',spec);original_goal=loop.context.turn_requirement_ids[0]
@@ -322,7 +322,7 @@ def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(eng
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
     from data_agent.agent.publication.native import resolve_native_products
-    from tests.test_slice3_method_integrity import _joint_trust_original
+    from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;_joint_trust_original(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
     request(loop,'在同一sales范围逐步交付amount统计，币种字段为currency。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
     scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))
@@ -347,7 +347,7 @@ def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(eng
 def test_ac25_multisource_units_preserve_each_original_delivery(engine,tmp_path,route,case):
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
-    from tests.test_slice3_method_integrity import _joint_trust_original
+    from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;col='currency' if case=='same_field' else 'unit_b'
     _joint_trust_original(loop,'sales_a',pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY'])))
     _joint_trust_original(loop,'sales_b',pd.DataFrame({'amount':[1.,3.],col:['USD','CNY' if case=='second_mixed' else 'USD']}))
@@ -481,7 +481,7 @@ def _ac25_assert_window_proofs(answer,receipts,mixed=False):
 def test_ac25_compare_multisource_windows_replan_keeps_exact_original_proofs(engine,tmp_path,route,case):
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
-    from tests.test_slice3_method_integrity import _joint_trust_original
+    from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;names,frames,args,specs=_ac25_window_inputs(case)
     for n,f in zip(names,frames):_joint_trust_original(loop,n,f)
     request(loop,'分别比较两个来源各自明确日期窗口，按各自原单位列核同币金额，不合并来源或借窗口外币种。');state=loop.context.analysis_state;rid=loop.context.turn_requirement_ids[0]
@@ -562,7 +562,7 @@ def test_ac25_real_derived_lineage_and_composite_unit_scope_do_not_borrow_parent
 
 
 def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(engine,tmp_path):
-    from tests.test_slice3_method_integrity import _joint_http_answer
+    from tests.support.slice3_publication import _joint_http_answer
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from data_agent.web.app import create_app
@@ -606,7 +606,7 @@ def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(e
 def test_ac25_single_parent_derived_snapshot_is_atomic_before_success_receipt(engine,tmp_path,monkeypatch,route,fault):
     from data_agent.tools.registry import registry
     import data_agent.session.workspace as storage_module
-    from tests.test_slice3_method_integrity import _joint_trust_original
+    from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame);loop.context.workspace.persist_dataset(loop.session_id,'sales');loop.context.workspace.save_meta(loop.session_id)
     root=cfg.sessions_resolved/loop.session_id;before={p:p.read_bytes() for p in root.rglob('*') if p.is_file()};read=storage_module._read_persisted_snapshot;observed=[]
     def verify(sid,name):
@@ -632,7 +632,7 @@ def test_ac25_single_parent_derived_snapshot_is_atomic_before_success_receipt(en
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['current','missing_receipt','changed_parent','missing_child_snapshot','contract_failure'])
 def test_ac25_topn_current_contract_requires_owned_originals_and_never_inherits_method_roles(engine,tmp_path,monkeypatch,route,case):
-    from tests.test_slice3_method_integrity import _joint_trust_original
+    from tests.support.slice3_publication import _joint_trust_original
     from data_agent.agent.artifact_refs import hydrate_refs
     from data_agent.tools import data_io
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame);loop.context.workspace.persist_dataset(loop.session_id,'sales');loop.context.workspace.save_meta(loop.session_id)
@@ -712,7 +712,7 @@ def test_ac25_normal_multi_parent_merge_keeps_operation_rows_and_composite_unit_
 
 
 def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_cold_restore(engine,tmp_path):
-    from tests.test_slice3_method_integrity import _joint_http_answer
+    from tests.support.slice3_publication import _joint_http_answer
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from data_agent.web.app import create_app
@@ -752,7 +752,7 @@ def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_co
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['current','missing_receipt','changed_parent','missing_child_snapshot','contract_failure'])
 def test_ac25_select_current_contract_requires_owned_originals_and_independent_quality(engine,tmp_path,monkeypatch,route,case):
-    from tests.test_slice3_method_integrity import _joint_trust_original
+    from tests.support.slice3_publication import _joint_trust_original
     from data_agent.agent.artifact_refs import hydrate_refs
     from data_agent.tools import data_io
     loop,cfg=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']));_joint_trust_original(loop,'sales',frame);loop.context.workspace.persist_dataset(loop.session_id,'sales');loop.context.workspace.save_meta(loop.session_id)

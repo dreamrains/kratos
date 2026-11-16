@@ -13,7 +13,7 @@ import pytest
 
 from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import native_operation_request, native_tool_receipt
-from tests.test_slice3_method_integrity import (
+from tests.support.slice3_original_inputs import (
     _f1_card_case, _native_accounting_actions, _native_payment_profile_actions,
 )
 

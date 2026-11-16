@@ -36,7 +36,7 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import _NativeProductModel, published_refs
-    from tests.test_slice3_method_integrity import _joint_http_answer
+    from tests.support.slice3_publication import _joint_http_answer
     _, cfg = engine
     sid = 'catalog_fresh_recovery'
     saves, restored = [], []

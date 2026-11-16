@@ -19,6 +19,8 @@ NON_TEST_SUPPORT_MODULES = {
     "tests/conftest.py",
     "tests/support/__init__.py",
     "tests/support/real_data_manifest.py",
+    "tests/support/slice3_original_inputs.py",
+    "tests/support/slice3_publication.py",
     "tests/support/publication_runtime.py",  # Extracted shared models/fixtures;no tests are hidden here.
     "tests/support/audit_return.py",  # Typed fixed review transport; no semantic oracle.
     "tests/support/canonical_plan.py",  # Shared original internal plan fixture.
