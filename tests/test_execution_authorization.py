@@ -24,19 +24,28 @@ LIMIT='尚未获得本次数据执行许可，未计算当前记录数，不能�
     ('检验orders的amount是否变化；同时保留竞争原因的未决边界。',True),
     ('检验orders的竞争性解释，证据不足时保留未知。',True),
     ('Test competing causes in orders; retain unresolved alternatives.',True),
+    ('请用 orders 的数据比较两个可能的成因，逐个说明哪些证据支持或推翻它。',True),
     ('描述orders的amount变化。',False),
     ('描述orders；不要登记竞争假设，也不要检验竞争原因。',False),
     ('Describe orders; do not test competing explanations.',False),
 ])
 def test_original_competing_reason_synonyms_preserve_independent_permission_boundary(engine,content,allowed):
     from tests.support.publication_runtime import kernel_request_frame
-    from data_agent.agent.execution_authorization import require_tool_permission
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from data_agent.agent.execution_authorization import authorize_once, require_tool_permission
     from data_agent.agent.publication.contracts import ContractError
-    loop,_=engine
-    frame=kernel_request_frame(loop,['propose_hypotheses'],content)
-    assert frame.request_id==loop.messages[-1]['request_id']
+    from data_agent.llm.client import ToolCall
+
+    loop, _ = engine
     arguments={'data':'orders','candidates':[{'statement':'amount发生变化。',
         'claim_type':'descriptive','target_metrics':['amount']}]}
+    # A fixed vote supplies the original semantic decision. Explicit
+    # prohibitions must still reject when that decision selects the slot.
+    permitted = allowed or '不要登记' in content or 'do not test' in content
+    loop.auxiliary_llm_client = FixedAuthorizationClient(permitted=('propose_hypotheses',) if permitted else ())
+    frame = kernel_request_frame(loop, ['propose_hypotheses'], content)
+    assert frame.request_id == loop.messages[-1]['request_id']
+    authorize_once(loop, proposed=(ToolCall('hypothesis-original', 'propose_hypotheses', arguments),))
     if allowed:
         require_tool_permission(loop,'propose_hypotheses',arguments)
     else:

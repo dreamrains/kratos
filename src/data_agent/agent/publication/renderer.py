@@ -374,13 +374,10 @@ def _observed_date_caption(scope):
 
 def _scope_caption(claim, context, *, include_time=True):
     scope = claim["scope"]
-    details = [scope["dataset"], scope["population"], scope["grain"]]
-    versions = dict.fromkeys((name, identity['version_id'])
-        for basis in claim.get('basis_refs', [])
-        for name, identity in basis.get('data_identities', {}).items()
-        if identity.get('version_id'))
-    if versions:
-        details.append('来源版本 ' + '、'.join(f'{name} {version}' for name, version in versions))
+    details = [scope["dataset"]]
+    for label in (scope["population"], scope["grain"]):
+        if label and label not in {"当前回执读取范围", "原工具计算粒度"}:
+            details.append(label)
     time_scope = scope["time_scope"]
     if claim.get("target", {}).get("tool") == "compare_periods":
         time_scope = _period_heading(claim, context, dates_only=True) or time_scope

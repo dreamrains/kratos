@@ -138,8 +138,9 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
         # A's legal registration is preserved and executed.
         assert set(root['local_analysis_sources']) == {'M01-sales'}
         assert 'business_request' in root
-        # B is not dispatched and produces zero read receipts even though its
-        # slot was approved and the old object is present in the workspace.
+        # B's presence in the workspace does not qualify it for a C14 slot
+        # or dispatch in A's bound request.
+        assert not review.authorization_requests
         assert _turn_receipts(state, root['id'], 'preview_data') == []
         reads_of_b = [r for r in state.tool_receipts if r['request_requirement_id'] == root['id']
                       and 'M03-source-1' in json.dumps(r.get('data_identities', {}))]
@@ -177,6 +178,7 @@ def test_failed_registration_does_not_preview_same_name_old_object(tmp_path):
         state = loop.context.analysis_state
         root = _current_root(state, _last_request_id(loop))
         assert not root.get('local_analysis_sources')
+        assert not review.authorization_requests
         assert _turn_receipts(state, root['id'], 'preview_data') == []
         assert _turn_receipts(state, root['id'], 'describe_dataset') == []
         errors = ' '.join(str(m.get('content', '')) for m in loop.messages if m.get('role') == 'tool')

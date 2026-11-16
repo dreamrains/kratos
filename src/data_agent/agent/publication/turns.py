@@ -178,8 +178,10 @@ def terminal_tool_definition(loop=None, *, rewrite=False):
         required += ['source_answer','audience','scope']
     repair = getattr(loop, '_terminal_repair', None)
     if repair is not None and not rewrite:
+        repair_item = (terminal_tool_definition(rewrite=True)['parameters']['properties']['content']['items']
+                       if repair['channel'] == 'rewrite_answer' else content_item)
         properties = {'repair_of': {'const': repair['token']},
-            'replacements': _replacement_schema(content_item, repair['parts'])}
+            'replacements': _replacement_schema(repair_item, repair['parts'])}
         required = ['repair_of', 'replacements']
     return {'name':'rewrite_answer' if rewrite else TERMINAL_CHANNEL,
             'description':('同源改写明确提供的原接受答案，保留事实、范围与限制。' if rewrite else '提交解释、额外限制和条件建议。默认产品由宿主发布，可用products或{product:产品槽}附加需要展示的原产品。每个文字节点只有一个purpose和一种文字形态。') + '终稿独立提交，开放内容沿原一次审核。',
@@ -250,7 +252,6 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
          'errors': [{key: issue[key] for key in ('code', 'reason', 'path')}
                     for issue in issues if issue['part_id'] == part_id]} for part_id in parts],
         'instruction': '只替换具名坏部件；其余正文、产品、原问及顺序由宿主保留。使用本次实际提供的引用。',
-        'return_contract': terminal_tool_definition(loop)['parameters'],
         'available_products': list(__import__('json').loads(frame.view_json).get('product_slots', {})),
         'available_references': list(__import__('json').loads(frame.view_json).get('answer_references', {}))}
     raise exc

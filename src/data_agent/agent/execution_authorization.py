@@ -870,45 +870,30 @@ def _create_execution_authorization_owner():
         return True
 
 
-    def _research_allowed(source, name, loop=None, *, root=None, replacements=()):
-        if name not in {'record_evidence_record', 'propose_hypotheses'}:
-            return True
-        from .request_language import QUOTED_HISTORY_NAME, keyword_group_state
-        terms = ('竞争假设', '竞争性假设', 'competing hypotheses',
-                 '竞争原因', '竞争性原因', '竞争解释', '竞争性解释',
-                 'competing causes', 'competing explanations')
-        if name == 'propose_hypotheses':
-            terms += ('未排除的原因', '区分性检验')
-        if name == 'record_evidence_record':
-            terms += ('研究备注', '记录证据', '登记证据', 'evidence note')
-        if keyword_group_state(source['text'].casefold(), terms) == 'affirmative':
-            return True
-        if name == 'propose_hypotheses' and loop is not None:
-            # An explicit original proposition to test is a hypothesis even
-            # when the user asks to reconcile competing evidence for one claim.
-            if re.search(r'(?:^|[，。；！？\n])\s*(?:请\s*)?检验\s*(?:' + QUOTED_HISTORY_NAME + ')',
-                         source['text']):
-                return True
-            # Re-judging the already-registered hypothesis business after a
-            # version change stays inside that business's own scope. A fresh
-            # registration on any other business keeps the original terms.
-            from .publication.turns import current_business_owner
-            owner = current_business_owner(loop)
-            state = loop.context.analysis_state
-            research = {r.get('business_requirement_id') for r in state.hypothesis_sets}
-            if owner and owner['id'] in research:
-                return True
-            if root is None:
-                return False
-            from .publication.requirements import upload_input_requested
-            uploads = root.get('request_upload_sources', {})
-            return any(
-                root_req['id'] in research and root_req.get('business_requirement_id') == root_req['id']
-                and root_req.get('lifecycle_status') == 'active'
-                and old_name in root_req.get('source_data_identities', {})
-                and new_name in uploads and upload_input_requested(root, new_name, 'reload_data', old_name)
-                for root_req in state.answer_requirements for old_name, new_name in replacements)
-        return False
+    def _check_action_scope(loop, root, source, name, arguments, *, check_sources=True):
+        from .local_analysis_permission import (check_scoped_analysis_proposal,
+            check_unit_proposal, deny_action, scoped_child_permission)
+        from .request_language import keyword_group_state
+
+        # Keep explicit prohibitions at execution admission. C14 judges the
+        # meaning of the actual proposal, including requests in other wording.
+        prohibited_terms = {
+            'propose_hypotheses': ('竞争假设', '竞争性假设', '竞争原因', '竞争性原因', '竞争解释',
+                                   '竞争性解释', '区分性检验', 'competing hypotheses', 'competing causes',
+                                   'competing explanations'),
+            'record_evidence_record': ('研究备注', '记录证据', '登记证据', 'evidence note'),
+        }
+        if name in prohibited_terms and keyword_group_state(source['text'], prohibited_terms[name]) == 'negated':
+            deny_action()
+        if not check_sources:
+            return None
+        child = scoped_child_permission(loop, root, name, arguments)
+        if child is False:
+            deny_action()
+        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child)
+        if isinstance(arguments, dict):
+            check_unit_proposal(loop, name, arguments)
+        return child
 
 
     def _action(name, arguments, *, canonical=False):
@@ -1176,21 +1161,6 @@ def _create_execution_authorization_owner():
         return all(operation in (proposed[slot] for slot in allowed) for operation in operations)
 
 
-    def discoverable_tool_names(loop):
-        """Registry metadata remains separate from permission to execute a proposal."""
-        from data_agent.tools.registry import registry
-        _, root, source, _ = _canonical(loop)
-        # Discover a hypothesis proposal before the actual replacement only
-        # where the original names a current uploaded replacement.
-        uploads = root.get('request_upload_sources', {})
-        replacements = [(name, uploaded) for req in loop.context.analysis_state.answer_requirements
-                        if req.get('request_root') and req.get('business_requirement_id') == req['id']
-                        for name in req.get('source_data_identities', {})
-                        for uploaded in uploads] if uploads else ()
-        return frozenset(name for name in registry.tool_names
-                         if _research_allowed(source, name, loop, root=root, replacements=replacements))
-
-
     def _advance_input_sources(loop, root, record, current):
         from .publication.native import INPUT_OPERATIONS, resolve_operation_effect
 
@@ -1246,17 +1216,19 @@ def _create_execution_authorization_owner():
             deny_action()
         if not comparison_chart_duties(root) or arguments.get('purpose') != 'evidence':
             return False
+        if not record or record['status'] != 'decided':
+            deny_action()
         bound = comparison_chart_input(loop.context, root, arguments)
-        if (not bound or not record or record['status'] != 'decided'
-                or not _scoped_permitted(loop, root, registry.get('compare_periods'), bound[3]['arguments'], record)):
+        if not bound or not _scoped_permitted(
+                loop, root, registry.get('compare_periods'), bound[3]['arguments'], record):
             deny_action()
         return True
 
 
     def require_tool_permission(loop, name, arguments=None):
         from data_agent.tools.registry import registry
-        from .local_analysis_permission import (check_scoped_analysis_proposal, check_unit_proposal,
-            current_analysis_sources, current_request_local_permission, deny_action, scoped_child_permission)
+        from .local_analysis_permission import (current_analysis_sources,
+            current_request_local_permission, deny_action)
         from .publication.requirements import analysis_obligation_sources
         canonical = _canonical(loop)
         _, root, source, _ = canonical
@@ -1264,22 +1236,16 @@ def _create_execution_authorization_owner():
         if isinstance(arguments, dict):
             arguments = canonical_action_arguments(loop, name, arguments)
         _apply_budget(loop, record)
-        if not _research_allowed(source, name, loop):
-            deny_action()
-        child_permission = scoped_child_permission(loop, root, name, arguments)
-        if child_permission is False:
-            deny_action()
         tool = registry.get(name)
         comparison_chart = name == 'create_chart' and isinstance(arguments, dict) and _bounded_chart_license(
             loop, root, arguments, record)
-        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child_permission)
+        child_permission = _check_action_scope(loop, root, source, name, arguments)
         if name == 'read_file' and record and record['status'] == 'decided':
             from .publication.answer_source import inherited_source_read
             if inherited_source_read(loop, getattr(loop, '_active_request_frame', None), root, arguments):
                 return
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         if child_permission or current_request_local_permission(loop, root, name, arguments, bound):
-            check_unit_proposal(loop, name, arguments)
             return
         if comparison_chart:
             return
@@ -1319,8 +1285,7 @@ def _create_execution_authorization_owner():
                     read_targets = ([value for value in dataset_arguments_for_tool(registry, name, arguments)
                                      if isinstance(value, str)]
                                     if name not in INPUT_OPERATIONS else [])
-                    dataset = read_targets[0] if read_targets else None
-                    if isinstance(dataset, str) and dataset in denied:
+                    if denied.intersection(read_targets):
                         pass  # The dependent read waits for the corrected proposal.
                     elif read_targets and inputs:
                         # An approved slot reads only an input of this request
@@ -1343,11 +1308,12 @@ def _create_execution_authorization_owner():
                                for target in read_targets):
                             raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
                                                 path=['name'], fault_scope='call', recoverability='correct_proposal')
-                    elif isinstance(dataset, str):
-                        if dataset in before and current.get(dataset) == before[dataset]:
+                    elif read_targets:
+                        if all(target in before and current.get(target) == before[target] for target in read_targets):
                             return
-                        if (dataset not in before and dataset not in current
-                                and not loop.context.workspace._publication_dataset_exists(dataset)):
+                        if all(target not in before and target not in current
+                               and not loop.context.workspace._publication_dataset_exists(target)
+                               for target in read_targets):
                             raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
                                                 path=['name'], fault_scope='call', recoverability='correct_proposal')
                     elif current == before:
@@ -1371,8 +1337,9 @@ def _create_execution_authorization_owner():
 
 
     def pending_action_proposals(loop, calls):
-        from .local_analysis_permission import (current_analysis_sources,
-                                                current_request_local_permission, scoped_child_permission)
+        from .execution_scope import dataset_arguments_for_tool
+        from .local_analysis_permission import current_analysis_sources, current_request_local_permission
+        from .publication.native import INPUT_OPERATIONS
         from .publication.requirements import analysis_obligation_sources
         from data_agent.tools.registry import registry
         canonical = _canonical(loop)
@@ -1380,34 +1347,33 @@ def _create_execution_authorization_owner():
         root = canonical[1]
         if _current_record(loop, canonical) is not None:
             return ()
-        replacements = [(call.arguments['data'], call.arguments['replacement']) for call in calls
-                        if call.name == 'replace_current_analysis_source'
-                        and not registry.get(call.name).argument_errors(call.arguments)]
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
+        rejected = getattr(loop, '_registration_denied_datasets', frozenset()) - bound.keys()
+        # An earlier operation or confirmation can still change the inputs
+        # within this batch. Keep those checks at dispatch after the effect.
+        transitions = INPUT_OPERATIONS | {'continue_analysis', 'replace_current_analysis_source', 'ask_user_question'}
+        transition_pending = False
         proposed = []
         for call in calls:
             tool = registry.get(call.name)
-            if tool is None or tool.argument_errors(call.arguments):
+            arguments = canonical_action_arguments(loop, call.name, call.arguments)
+            if tool is None or tool.argument_errors(arguments):
                 continue
-            candidates = [pair for pair in replacements if pair[1] == call.arguments.get('data')]
-            if not _research_allowed(source, call.name, loop, root=root, replacements=candidates):
+            try:
+                if call.name == 'create_chart':
+                    _bounded_chart_license(loop, root, arguments, None)
+                if _check_action_scope(loop, root, source, call.name, arguments, check_sources=not transition_pending):
+                    continue
+                if call.name == 'continue_analysis':
+                    _continuation_target(loop, root, arguments)
+            except ContractError:
+                continue  # Dispatch will return the original scope or target fault.
+            transition_pending |= call.name in transitions
+            if current_request_local_permission(loop, root, call.name, arguments, bound):
                 continue
-            if (current_request_local_permission(loop, root, call.name, call.arguments, bound)
-                    or scoped_child_permission(loop, root, call.name, call.arguments) is True):
-                continue
-            if (call.name == 'describe_dataset' and call.arguments['name'] in bound_analysis_sources(root)
-                    and not call.arguments.get('source_unit_columns')):
-                # The original closed measurement owns denial of wrong args.
-                # A semantic vote cannot expand this known scope.
-                continue
-            if call.name == 'continue_analysis':
-                try:
-                    _continuation_target(loop, root, call.arguments)
-                except ContractError:
-                    continue  # Dispatch returns the original target fault.
-            # Catalog visibility is not authorization. Every well-formed
-            # proposal of this response stays visible to the one SDK decision;
-            # the dispatch-side guards own each precise rejection.
+            if call.name not in INPUT_OPERATIONS and rejected.intersection(
+                    dataset_arguments_for_tool(registry, call.name, arguments)):
+                continue  # Only a real binding or independent local permission can unblock it.
             proposed.append(call)
         return tuple(proposed)
 
@@ -1451,7 +1417,8 @@ def _create_execution_authorization_owner():
             return ('当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。'
                     '必要结果由原回执直接交付。')
         return ('本轮受控动作逐个核原问、对象版本及参数。目录、附件与业务登记均不授予计算权限。'
-                + ('已明确的相关动作可在同批逐项提议。' if record is None
+                + ('已明确的相关动作可在同批逐项提议。用户要求先选影响结果的业务口径时，'
+                   '先用 ask_user_question 及其结构化范围合同提交原卡，再提议依赖该选择的动作。' if record is None
                    else '本轮独立许可已使用。仅能派发获准的精确动作或宿主可独立核定的动作。'))
 
 
@@ -1554,10 +1521,10 @@ def _create_execution_authorization_owner():
     permission_owner_codes = tuple((fn, fn.__code__) for fn in
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
          _canonical, _current_record, _read_original, _tool_contract, _same_tool_contract,
-         canonical_action_arguments, _action, _scoped_permitted, _advance_input_sources,
+         canonical_action_arguments, _action, _check_action_scope, _scoped_permitted, _advance_input_sources,
          _parse_decisions, _allowed, _request_input_identities, _record_identity))
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, discoverable_tool_names, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, pending_action_proposals, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner

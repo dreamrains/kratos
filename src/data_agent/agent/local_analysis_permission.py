@@ -205,15 +205,11 @@ def current_analysis_sources(loop, bound):
 def current_request_local_permission(loop, root, name, arguments, sources):
     """The same named local rule for collecting proposals and dispatching them."""
     if name == 'tool_search':
-        from data_agent.tools.registry import registry
-
-        keyword = arguments.get('keyword') if isinstance(arguments, dict) else None
-        if not root.get('request_upload_sources') or isinstance(keyword, str) and keyword.strip() in registry.tool_names:
-            return True  # Exact Registry metadata cannot read data or consume C14.
+        return True  # Registry discovery returns metadata without reading data.
     replaced = replacement_analysis_sources(loop, root) if name in {
-        'ask_user_question', 'tool_search', 'compare_periods'} else {}
-    return (bool(replaced) and (name == 'tool_search' or name == 'ask_user_question'
-            and isinstance(arguments, dict) and bool(arguments.get('necessary_scope')))
+        'ask_user_question', 'compare_periods'} else {}
+    return (bool(replaced) and name == 'ask_user_question'
+            and isinstance(arguments, dict) and bool(arguments.get('necessary_scope'))
         or local_registration_allowed(root, name, arguments, sources)
         or local_action_allowed(loop, root, name, arguments, sources, replaced=replaced))
 
@@ -360,8 +356,6 @@ def _confirmed_comparison_scope(loop, dataset, args):
 
 def local_registration_allowed(root, name, arguments, sources):
     """Register source metadata or invoke the existing host-owned object card."""
-    if name == 'tool_search' and sources:
-        return True
     if (name == 'ask_user_question' and (not root.get('request_upload_sources') or analysis_obligation_sources(root))
             and isinstance(arguments, dict) and arguments.get('necessary_scope')):
         return True

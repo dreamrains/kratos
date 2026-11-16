@@ -162,7 +162,7 @@ def _business_obligations_schema(*, scope_required=False):
             'scope':business_scope_schema(required=True, measurement=True)}}}
 
 
-@registry.register(name='start_analysis',description='登记本次原问的独立新业务，绑定已加载来源。obligations 逐项提供原问精确片段和所提议的指标、范围。原问也要求续用其他业务时，分别登记并按各自来源计算。登记不确认必要范围、不授权执行、不缩小完整原问。',
+@registry.register(name='start_analysis',description='登记本次原问的独立新业务，datasets 使用当前已加载的对象名称。宿主用真实上传票据和原问识别对象与义务。必要时以 obligations 指向原问的准确片段，请省略 scope 并在实际分析工具中给方法和参数。上传附注只定位文件，不能用作义务引文。登记不确认必要范围、不授权执行、不缩小完整原问。',
     declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'start_analysis'),
     schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
                       'obligations':_business_obligations_schema()},

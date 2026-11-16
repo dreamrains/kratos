@@ -28,7 +28,7 @@ INSTRUCTIONS = (
     'purpose只是表达元数据，词语和D标签出现不证明完整性。未知尺度不变百分比，拟合情景不是验证预测。'
     '观测不产生行动规则，硬门槛须有原用户规则或明确适用的规范。'
     + METHOD_SCOPE_GUIDANCE +
-    'hypothesis沿原relation/limitations合同裁决。constraint只判真实既定约束，不选择或删除产品。'
+    'hypothesis沿本槽合同裁决。constraint只判真实既定约束，不选择或删除产品。'
     'products是宿主已固定的产品身份；rendered_candidate是同一编译器形成的实际拟发布全文，segments定位本轮开放文字。'
     'claims只是必要辅助证据；unselected_evidence中的事实未发表，不能据目录值给原问完成。'
     '本轮候选current_candidate、适用历史正式交付historical_delivery、未发表辅助证据unselected_evidence分开提供；'
@@ -291,8 +291,6 @@ def review_view(request):
                        if item['kind'] == 'example' else {}),
                     **({'operations':[row['op'] for row in item['proof']['calculations']]}
                        if item['kind']=='program_arithmetic' else {})} for key, item in retained.items()}
-        elif part['kind'] == 'hypothesis':
-            row['decision_fields'] = ['relation', 'limitations']
         parts[slot] = row
 
     by_id = {part['part_id']: slot for slot, part in decisions.items()}

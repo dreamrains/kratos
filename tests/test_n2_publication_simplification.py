@@ -709,7 +709,8 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
             feedback = json.loads(messages[-1]['content'])
             self.repairs.append(feedback)
             assert [d['name'] for d in tools] == ['submit_answer']
-            assert feedback['repair']['return_contract'] == definition['parameters']
+            schema = definition['parameters']['properties']
+            assert schema['repair_of']['const'] == feedback['repair']['repair_of']
             assert feedback['repair']['available_products']
             paths = [err['path'] for p in feedback['repair']['parts'] for err in p['errors']]
             assert ['content', 1, 'runs'] in paths and ['content', 1, 'foreign'] in paths
@@ -753,6 +754,33 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
         accepted = [t for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
         assert len(accepted)==1
     (tmp_path/'b-receipt.json').write_text(json.dumps({'feedback':main.repairs,'answer':answer},ensure_ascii=False),encoding='utf-8')
+
+
+def test_rewrite_repair_wire_admits_only_parts_that_can_merge_into_the_original():
+    from types import SimpleNamespace
+
+    from jsonschema import Draft7Validator
+
+    from data_agent.agent.publication.turns import _assemble_part_repair, terminal_tool_definitions
+
+    original = {'source_answer': 'answer_0', 'audience': 'business', 'scope': 'turn', 'content': [
+        {'purpose': 'interpretation', 'text': '原有效段保留。'},
+        {'purpose': 'limitation', 'runs': []},
+    ]}
+    repair = {'token': 'same-draft', 'channel': 'rewrite_answer', 'parts': ['content:1'], 'arguments': original}
+    repair_schema = terminal_tool_definitions(SimpleNamespace(_terminal_repair=repair))[0]['parameters']
+    replacement = {'repair_of': repair['token'], 'replacements': [
+        {'part_id': 'content:1', 'content': {'purpose': 'limitation', 'text': '仅覆盖当前快照。'}},
+    ]}
+    assert not Draft7Validator(repair_schema).is_valid({**replacement, 'replacements': [
+        {'part_id': 'content:1', 'content': original['content'][1]},
+    ]})
+    Draft7Validator(repair_schema).validate(replacement)
+    merged, channel = _assemble_part_repair(repair, replacement)
+    terminal = next(tool for tool in terminal_tool_definitions() if tool['name'] == channel)
+    Draft7Validator(terminal['parameters']).validate(merged)
+    assert merged['content'][0] == original['content'][0]
+    assert merged['content'][1] == replacement['replacements'][0]['content']
 
 
 def test_current_phase_offers_no_raw_contract_but_retains_explicit_resume(engine):

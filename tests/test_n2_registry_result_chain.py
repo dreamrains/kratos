@@ -69,7 +69,7 @@ def test_sealed_search_and_named_near_misses_do_not_hide_identity_detail(engine,
     assert not main.errors,main.errors
     returned=[json.loads(m['content']) for m in loop.messages if m.get('name')=='tool_search' and m['role']=='tool']
     search,detail=returned
-    catalogue = registry.catalogue(loop._discoverable_tool_names())
+    catalogue = registry.catalogue()
     comparison, = [row for row in catalogue if row['name']=='compare_periods']
     assert 'ratio_of_sums' in comparison['description'] and '窗口' in comparison['description']
     assert detail['details']==loop._project_tool_definitions({'compare_periods'})

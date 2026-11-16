@@ -982,9 +982,8 @@ def tool_search(keyword: str) -> str:
     # amputates those capabilities, so discovery belongs to the search contract.
     registry._ensure_discovered()
 
-    # In a normal invocation the request owner supplies the same permission
-    # domain and phase projection used by the SDK. Standalone inspection keeps
-    # its existing registry-only behavior; it never grants execution.
+    # Metadata comes from the same Registry as the SDK. Exact details use
+    # its phase projection; neither discovery route grants execution.
     from data_agent.agent.publication.turns import current_turn_owner
     from data_agent.agent.publication.contracts import ContractError
     try:
@@ -993,8 +992,6 @@ def tool_search(keyword: str) -> str:
         if exc.code != 'request_frame':
             raise
         loop = None
-    visible = loop._discoverable_tool_names() if loop is not None else set(registry.tool_names)
-
     kw = keyword.lower().strip()
     # A query contains independent search terms, not conjunctive execution
     # requirements. Rank exact names and token coverage; one missing synonym
@@ -1004,8 +1001,6 @@ def tool_search(keyword: str) -> str:
     tokens = [token.replace('_',' ') for token in re.split(r"[\s,;/]+", kw) if token]
     matches = []
     for tool in registry._tools.values():
-        if tool.name not in visible:
-            continue
         haystack = _tool_search_haystack(tool)
         if not haystack:
             continue
@@ -1038,7 +1033,7 @@ def tool_search(keyword: str) -> str:
         "tools": matches,
     }
     # An exact stable identity is a detail request, not another keyword game.
-    if keyword.strip() in visible:
+    if registry.get(keyword.strip()) is not None:
         name = keyword.strip()
         definitions = (loop._project_tool_definitions({name}, detail_names={name}) if loop is not None
                        else [registry.get(name).to_llm_schema()])

@@ -18,7 +18,6 @@ from data_agent.config import get_config
 from data_agent.llm.client import LLMClient
 from data_agent.agent.execution_authorization import (
     authorization_needed as _authorization_needed,
-    discoverable_tool_names as _discoverable_tool_names,
     require_tool_permission as _require_execution_permission,
     prompt_hint as _execution_permission_hint,
     validate_execution_budget as _validate_execution_budget,
@@ -1129,7 +1128,7 @@ class AgentLoop:
             if hint:
                 prompt += f"\n\n<execution_control>\n{hint}\n</execution_control>"
             prompt += "\n\n<execution_permission>\n" + _permission_hint(self) + "\n</execution_permission>"
-            prompt += '\n\n<tool_catalogue>\n' + json.dumps(registry.catalogue(self._discoverable_tool_names()), ensure_ascii=False) + (
+            prompt += '\n\n<tool_catalogue>\n' + json.dumps(registry.catalogue(), ensure_ascii=False) + (
                 '\n仅为当前权限域的能力目录，不授执行权。搜索零命中时按目录中的精确名称调用tool_search取详情；'
                 '实际SDK合同以当前阶段工具面为准，继续执行仍走原许可/来源/方法/预算。\n</tool_catalogue>')
             return prompt + "\n\n" + publication_prompt(self, base_prompt=prompt)
@@ -1405,7 +1404,7 @@ class AgentLoop:
         with use_agent_context(self.context):
             return compact_history(self.session_id, client, messages, state, **kwargs)
 
-    def _tools_for_current_round(self, _visible_tools=_discoverable_tool_names):
+    def _tools_for_current_round(self):
         from data_agent.agent.publication.turns import current_request_root, terminal_tool_definitions
         terminal = terminal_tool_definitions(self)
         if getattr(self, '_turn_finalization_mode', False):
@@ -1431,11 +1430,7 @@ class AgentLoop:
         state = self.context.analysis_state
         if state.accepted_answers or any(r.get('detail_ref') for r in state.tool_receipts):
             names.add('read_file')
-        return self._project_tool_definitions(names.intersection(_visible_tools(self))) + terminal
-
-    def _discoverable_tool_names(self):
-        from data_agent.agent.execution_authorization import discoverable_tool_names
-        return discoverable_tool_names(self)
+        return self._project_tool_definitions(names) + terminal
 
     def _project_tool_definitions(self, names, *, detail_names=()):
         """One Registry/phase view shared by detail discovery and actual SDK."""
@@ -1460,7 +1455,7 @@ class AgentLoop:
         from data_agent.agent.local_analysis_permission import project_analysis_tools
         turn = self.context.turn_state
         expanded = set(detail_names).union(turn.detailed_tools if turn is not None else ())
-        if root is not None and not pending_scope and 'ask_user_question' not in expanded:
+        if root is not None and not (pending_scope or root.get('request_upload_sources')) and 'ask_user_question' not in expanded:
             ask = next((t for t in tools if t['name'] == 'ask_user_question'), None)
             if ask is not None:
                 ask['parameters']['properties']['necessary_scope'] = {
@@ -4002,6 +3997,6 @@ del _protected_scope_guard, _scope_guard_dispatch
 del _create_loop_context_dispatch_descriptor, _create_streaming_context_methods
 
 # Captured entries keep metadata aliases from becoming dispatch authority.
-del _authorization_needed, _discoverable_tool_names
+del _authorization_needed
 del _require_execution_permission, _execution_permission_hint
 del _frame_guard_identity
