@@ -198,9 +198,9 @@ def review_parts(request, auditor):
         if part['kind'] not in {'style', 'constraint'} or result[pid]['disposition'] != 'accept':
             continue
         result[pid]['evidence_refs'] = [ref for ref in result[pid]['evidence_refs']
-            if ref not in parts or result[ref]['disposition'] == 'accept']
+            if ref not in parts or (result[ref]['disposition'] == 'accept' and not result[ref].get('coverage_excluded'))]
         support = set(result[pid]['evidence_refs']) & set(part.get('support_refs', []))
-        if not support or any(ref in parts and result[ref]['disposition'] != 'accept' for ref in support):
+        if not support:
             result[pid] = _failed(fallback[pid], ContractError('audit_support', '整体约束缺少实际保留的正文或产品。'), ['decisions', pid])
     result.update(settle_reviewed_duties(request, result, parts, intended, malformed))
     if malformed and result:

@@ -377,7 +377,6 @@ def test_controller_writes_playbook_selection_to_state_and_activates_capability(
 @patch("data_agent.agent.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_independent_operation_after_analysis_gets_its_own_current_plan(tmp_path):
     state = AnalysisSessionState(session_id="operation_after_analysis")
-    controller = AnalysisFlowController(state.session_id)
     analysis = TurnIntent(
         intent_type="directed_analysis", clarity="clear", data_state="data_loaded",
         analysis_stage="execute", recommended_action="run_analysis",
@@ -389,13 +388,11 @@ def test_independent_operation_after_analysis_gets_its_own_current_plan(tmp_path
         execution_readiness="ready", reason="test",
     )
     with patch("data_agent.agent.analysis_state._state_path", return_value=tmp_path / "analysis_state.json"):
-        controller.prepare_turn(state, analysis, user_input="why did revenue decline",
-                                dataset_profile=_loaded_context())
+        apply_selection_to_state(state, select_playbooks("why did revenue decline", analysis, state, _loaded_context()))
         old_plan = state.analysis_spec["id"]
         state.add_evidence_record({"claim": "old conclusion", "plan_id": old_plan})
-        controller.prepare_turn(state, operation,
-                                user_input="Calculate order count and amount total for sales data",
-                                dataset_profile=_loaded_context("order_id, amount, channel"))
+        apply_selection_to_state(state, select_playbooks("Calculate order count and amount total for sales data",
+                                 operation, state, _loaded_context("order_id, amount, channel")))
     assert state.analysis_spec["id"] != old_plan
     assert state.analysis_plan is None
     assert state.analysis_spec["goal"] == "Calculate order count and amount total for sales data"
@@ -453,9 +450,10 @@ def test_controller_display_only_from_explicit_author_input(tmp_path, no_retired
         intent.data_state = "data_loaded"
 
         controller = AnalysisFlowController("controller_workflow")
-        controller.prepare_turn(state, intent, user_input="why did revenue decline", dataset_profile=_loaded_context())
+        apply_selection_to_state(state, select_playbooks("why did revenue decline", intent, state, _loaded_context()))
+        assert controller.ensure_workflow_tasks(state)['display_only']
         first_tasks = task_manager.list_for_scope(session_id="controller_workflow")
-        controller.prepare_turn(state, intent, user_input="why did revenue decline", dataset_profile=_loaded_context())
+        assert controller.ensure_workflow_tasks(state)['created'] == 0
         second_tasks = task_manager.list_for_scope(session_id="controller_workflow")
 
         assert state.analysis_spec is not None
@@ -463,6 +461,10 @@ def test_controller_display_only_from_explicit_author_input(tmp_path, no_retired
         assert state.analysis_spec.get("workflow_id") is None
         assert first_tasks == []
         assert second_tasks == []
+        from data_agent.agent.analysis_plan_contracts import STAGE3C0B_CONTRACT_VERSION
+        state.analysis_plan = dict(state.analysis_spec, contract_version=STAGE3C0B_CONTRACT_VERSION)
+        assert controller.ensure_workflow_tasks(state)['display_only']
+        assert task_manager.list_for_scope(session_id="controller_workflow") == []
     finally:
         task_manager._dir = old_task_dir
         task_manager._next_id_val = old_next_id

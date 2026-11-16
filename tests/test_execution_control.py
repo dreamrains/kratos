@@ -215,13 +215,10 @@ def test_p08_causal_capability_not_blocked_and_no_confirmation_task(tmp_path):
         )
 
         controller = AnalysisFlowController("gate_savings")
-        controller.prepare_turn(
-            state,
-            intent,
-            user_input="evaluate whether the savings card is worth long-term operation",
-            dataset_profile=_loaded_context(),
-            llm_client=_OfflineNullClient(),
-        )
+        from data_agent.agent.method_playbooks import apply_selection_to_state, select_playbooks
+        user_input = "evaluate whether the savings card is worth long-term operation"
+        apply_selection_to_state(state, select_playbooks(
+            user_input, intent, state, _loaded_context(), llm_client=_OfflineNullClient()))
 
         assert controller.is_capability_blocked_by_confirmation(state, "analysis.causal") is False
         assert controller.is_capability_blocked_by_confirmation(state, "data.profile") is False
@@ -595,7 +592,6 @@ def test_unregistered_method_confirmation_cannot_mutate_state_or_task(tmp_path, 
     from data_agent.session.task_manager import TaskManager
 
     manager = TaskManager(tasks_dir=tmp_path / "tasks")
-    monkeypatch.setattr(flow_module, "task_manager", manager)
     monkeypatch.setattr(task_module, "task_manager", manager)
 
     session_id = "linked_method_confirmation"
@@ -630,11 +626,14 @@ def test_unregistered_method_confirmation_cannot_mutate_state_or_task(tmp_path, 
     ctx.analysis_state = state
 
     controller = flow_module.AnalysisFlowController(session_id)
-    task = controller.ensure_confirmation_task(state)
-
-    assert task is not None
-    assert state.pending_confirmations[0]["related_task_id"] == task["id"]
-    assert state.pending_confirmations[0]["related_spec_id"] == spec_id
+    original = state.to_dict()
+    with pytest.raises(RuntimeError, match="Automatic confirmation tasks were retired"):
+        controller.ensure_confirmation_task(state)
+    assert state.to_dict() == original and not manager.list_all()
+    # A previously stored legacy task remains visible but grants no approval.
+    task = manager.create("Confirm analysis method and metric scope", session_id=session_id,
+                          node_type="confirmation", analysis_spec_id=spec_id, confirmation_ids=[pending_id])
+    state.pending_confirmations[0].update(related_task_id=task["id"], related_spec_id=spec_id)
 
     loop = AgentLoop(client=None, session_id=session_id)
     loop.context = ctx

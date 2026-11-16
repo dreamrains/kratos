@@ -6,7 +6,10 @@ not be bounced to internal route selection), plus the legacy retirement
 contract L01–L03.
 """
 
+from copy import deepcopy
 import json
+
+import pytest
 from tests.test_trusted_publication_semantics import engine
 
 from data_agent.agent.analysis_entry import decide_analysis_entry
@@ -254,16 +257,14 @@ class TestLegacyRetirement:
 
         client = _FixedRetentionSelector()
         controller = AnalysisFlowController("p08_l01_prepare")
-        controller.prepare_turn(
-            state,
-            _intent(),
-            user_input="analyze retention",
-            dataset_profile="- retention: 7 rows x 2 cols",
-            llm_client=client,
-        )
+        before = deepcopy(state.to_dict())
+        with pytest.raises(RuntimeError, match="Turn planning was retired"):
+            controller.prepare_turn(state, _intent(), user_input="analyze retention",
+                                    dataset_profile="- retention: 7 rows x 2 cols", llm_client=client)
+        assert state.to_dict() == before and not client.calls
+        assert retire_method_approval_confirmations(state) == 1
 
         assert state.pending_confirmations[0]["status"] == "retired"
-        assert len(client.calls)==1
         assert state.pending_confirmations[0]["status"]!="approved"
 
 

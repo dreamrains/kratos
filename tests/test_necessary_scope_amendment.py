@@ -364,6 +364,13 @@ def _selected_amendment_native_mean(engine):
     return loop,cfg,selected,owner,delivery,mean,effect,pending_events
 
 
+def _read_amendment_ownership(state, history):
+    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+    ownership = {}
+    load_confirmed_scope_requirements(state, history, amendment_ownership=ownership)
+    return ownership
+
+
 def _observe_amendment_projection(monkeypatch,state,requirement,mean,*,use_scope=True):
     """Project the actual Store once and observe what reaches the matcher."""
     from data_agent.agent.publication import deliveries,requirements
@@ -372,8 +379,7 @@ def _observe_amendment_projection(monkeypatch,state,requirement,mean,*,use_scope
     calls=[];proof_reads=[]
     ownership = {}
     if use_scope:
-        requirements.load_confirmed_scope_requirements(state,load_canonical_history(state.session_id),
-            amendment_ownership=ownership)
+        ownership = _read_amendment_ownership(state, load_canonical_history(state.session_id))
         proof_reads.append([{'owner_id':key[0],'need_id':key[1],**deepcopy(value)} for key,value in ownership.items()])
     def reopened(*args,**kwargs):
         pytest.fail('The matcher must consume the provided proof without replaying the Store.')
@@ -385,7 +391,6 @@ def _observe_amendment_projection(monkeypatch,state,requirement,mean,*,use_scope
             'explicit':explicit,'matched':result})
         return result
     with monkeypatch.context() as patch:
-        patch.setattr(requirements,'selected_amendment_delivery_ownership',reopened)
         patch.setattr(requirements,'load_confirmed_scope_requirements',reopened)
         patch.setattr(deliveries,'matches',match)
         rows,projection=deliveries.project_deliveries([requirement],[mean],state=state,amendment_ownership=ownership)
@@ -395,16 +400,15 @@ def _observe_amendment_projection(monkeypatch,state,requirement,mean,*,use_scope
 def test_selected_amendment_need_ownership_comes_from_real_store_not_cached_scope(engine,monkeypatch,tmp_path):
     from contextvars import Context
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.publication.requirements import selected_amendment_delivery_ownership
     from data_agent.session.history import load_canonical_history
     loop,cfg,selected,owner,delivery,mean,_,pending_events=_selected_amendment_native_mean(engine)
     state=loop.context.analysis_state;history=load_canonical_history(loop.session_id)
-    proof=selected_amendment_delivery_ownership(state,history)
+    proof=_read_amendment_ownership(state,history)
     key=(owner['id'],delivery['id']);assert set(proof)=={key}
     assert proof[key]['delivery']==delivery
     assert proof[key]['source_data_identities']==owner['source_data_identities']
     assert proof[key]['confirmation_id']==selected.confirmation_id and proof[key]['response_id']==selected.response_id
-    cold=Context().run(lambda:selected_amendment_delivery_ownership(load_analysis_state(loop.session_id),load_canonical_history(loop.session_id)))
+    cold=Context().run(lambda:_read_amendment_ownership(load_analysis_state(loop.session_id),load_canonical_history(loop.session_id)))
     assert cold==proof  # Own-session Store replay only, not a cold-frame grant.
     store=loop._confirmation_runtime()._store(loop.session_id)
     before_events=store.events_path.read_bytes();before_snapshot=store.snapshot_path.read_bytes()
@@ -427,7 +431,7 @@ def test_selected_amendment_need_ownership_comes_from_real_store_not_cached_scop
             if fault=='unselected':
                 assert loaded.records and all(r.status.value!='resolved' for r in loaded.records.values())
             else:assert not loaded.records
-            assert selected_amendment_delivery_ownership(state,history)=={}
+            assert _read_amendment_ownership(state,history)=={}
             forged=deepcopy(owner)
             forged['_scope_amendment_subjects']=[{'claimed_selected_need':deepcopy(delivery)}]
             missing=_observe_amendment_projection(monkeypatch,state,forged,mean)
@@ -440,18 +444,17 @@ def test_selected_amendment_need_ownership_comes_from_real_store_not_cached_scop
         finally:
             if fault=='unselected':store.events_path.write_bytes(before_events)
             else:absent.rename(store.events_path)
-    assert selected_amendment_delivery_ownership(state,history)==proof
+    assert _read_amendment_ownership(state,history)==proof
     assert store.events_path.read_bytes()==before_events and store.snapshot_path.read_bytes()==before_snapshot
     assert state.answer_requirements==before_requirements and state.tool_receipts==before_receipts and state.analysis_plan==before_plan
 
 
 def test_selected_amendment_need_does_not_authorize_unselected_sibling_or_other_subject(engine,monkeypatch,tmp_path):
     from data_agent.agent.publication.deliveries import catalogue,matches
-    from data_agent.agent.publication.requirements import selected_amendment_delivery_ownership
     from data_agent.session.history import load_canonical_history
     loop,_,selected,owner,delivery,mean,effect,_=_selected_amendment_native_mean(engine)
     state=loop.context.analysis_state
-    proof=selected_amendment_delivery_ownership(state,load_canonical_history(loop.session_id))
+    proof=_read_amendment_ownership(state,load_canonical_history(loop.session_id))
     assert proof[(owner['id'],delivery['id'])]['delivery']==delivery
     original_row,=catalogue([mean],state=state)
     expected=owner['source_data_identities']
@@ -517,6 +520,6 @@ def test_selected_amendment_need_does_not_authorize_unselected_sibling_or_other_
         'operation_requires_original_declaration':operation_accepted,'scope':'Pure original matches declaration gate only; no native method claim'}
     (tmp_path/'selected-amendment-boundaries.json').write_text(json.dumps(evidence,ensure_ascii=False,indent=2),encoding='utf-8')
     assert not python_accepted and not operation_accepted
-    assert selected_amendment_delivery_ownership(state,load_canonical_history(loop.session_id))==proof
+    assert _read_amendment_ownership(state,load_canonical_history(loop.session_id))==proof
     assert store.events_path.read_bytes()==before_events and store.snapshot_path.read_bytes()==before_snapshot
     assert state.answer_requirements==before_requirements and state.tool_receipts==before_receipts and state.analysis_plan==before_plan

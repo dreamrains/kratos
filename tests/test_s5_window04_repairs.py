@@ -147,12 +147,20 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
                 row['obligation_checks']=[{'source':{'start':0,'end':len(part['text'])},'kind':'explanation',
                     'outcome':'satisfied','support_refs':part.get('support_refs') or part['requirement_ids'],'reason':'The original request asks for an explained gap and an unexecuted next step.'}]
         wire = document(req,rows)
+        from data_agent.agent.publication.audit import decision_slots
+        slots = decision_slots(req)
+        constraint_slot, = [key for key, p in slots.items() if p['kind']=='constraint']
+        if support_case == 'rejected_action':
+            # Keep the truthful limitation visible. It cannot stand in for
+            # the missing action when the whole-answer constraint is settled.
+            limitation_slot, = [key for key, p in slots.items() if p.get('purpose')=='limitation']
+            wire['decisions'][limitation_slot] = {'disposition':'gap', 'fixed_text': '当前缺少原始文件。'}
         if support_case == 'foreign_request':
-            from data_agent.agent.publication.audit import decision_slots
-            slot, = [key for key, p in decision_slots(req).items() if p['kind']=='constraint']
             # Explicit current-wire fault: retired model source selection
             # must be rejected, never silently discarded by the test author.
-            wire['decisions'][slot]['evidence_refs'] = ['s1p0']
+            wire['decisions'][constraint_slot]['evidence_refs'] = ['s1p0']
+        elif decision == 'unassessed':
+            wire['decisions'].pop(constraint_slot)
         return bind(req,wire)
     service = PublicationService(snap, auditor=audit)
     answer = service.publish(draft).as_dict(); service.publish(draft)
@@ -160,7 +168,11 @@ def test_constraint_and_explicit_action_use_one_whole_answer_review(decision,sup
     assert ("请上传该原始文件后再计算" in answer["body"])==(support_case!='rejected_action')
     assert not any(line.startswith("不要编造已完成结果：") for line in answer["body"].splitlines())
     outcomes = {r["requirement_id"]:r for r in answer["requirement_outcomes"]}
-    assert outcomes[ids[0]]["status"] == "evidence_insufficient"
+    original_gap = next(r['gap'] for r in answer['source_snapshot']['requirements'] if r['id'] == ids[0])
+    assert original_gap['status'] == "evidence_insufficient"
+    assert "当前缺少原始文件。" in answer["body"]
+    assert outcomes[ids[0]]["status"] == "partial"
+    assert not answer['source_snapshot']['claims']
     assert outcomes[ids[1]]["status"] == ('answered' if support_case!='rejected_action' else 'failed')
     assert outcomes[ids[2]]["status"] == ("answered" if decision == "accept" and support_case=='same_request' else "failed")
     constraint=next(p for p in calls[0]['parts'] if p['kind']=='constraint')

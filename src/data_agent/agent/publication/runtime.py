@@ -778,8 +778,8 @@ def source_lookups(loop, history, request_id, *, failure=None, messages=None):
     return result
 
 
-def _completed_source_change_requests(root, state, projected, origins):
-    """Keep proved, superseded transitions in their own accepted answers."""
+def _completed_source_change_requests(root, state, scoped, projected, origins):
+    """Keep completed, version-bound work in the accepted answer for that version."""
     from .requirements import selected_business_owners
     owners = selected_business_owners(state, [root['id']]) if root else {}
     if not owners:
@@ -800,8 +800,15 @@ def _completed_source_change_requests(root, state, projected, origins):
         consumed.add((change['data'], encode(change['old_identity'])))
     changes = {rid: rows for rid, rows in superseded.items() if rid not in active_requests}
     current_id = root['source_message_ref']
+    continuations = {
+        req['id']: sources for req in scoped
+        if req.get('business_requirement_id') == owner_id
+        and req.get('business_request', {}).get('action') == 'continue_analysis'
+        and (sources := req.get('source_data_identities'))
+        and all((name, encode(identity)) in consumed for name, identity in sources.items())
+    }
     older = {r['source_turn']: r for r in projected if r.get('request_root') and not r['withdrawn']
-             and r['source_turn'] != current_id and r['source_turn'] in changes}
+             and r['source_turn'] != current_id and (r['source_turn'] in changes or r['id'] in continuations)}
     if not older:
         return set()
     closed = set()
@@ -813,12 +820,16 @@ def _completed_source_change_requests(root, state, projected, origins):
             continue
         answer = origin.answer
         snapshot = answer['source_snapshot']
-        if not any(r['id'] == original['id'] and r['source_turn'] == origin.request_id
-                   and all(r.get(key) == original.get(key) for key in duty_fields)
-                   for r in snapshot['requirements']):
+        prior = next((r for r in snapshot['requirements']
+                      if r['id'] == original['id'] and r['source_turn'] == origin.request_id), None)
+        if prior is None or any(prior.get(key) != original.get(key) for key in duty_fields):
             continue
         if not any(o['requirement_id'] == original['id'] and o['status'] == 'answered'
                    and o['source_turn'] == origin.request_id for o in answer['requirement_outcomes']):
+            continue
+        if original['id'] in continuations:
+            if prior.get('business_context', {}).get('source_data_identities') == continuations[original['id']]:
+                closed.add(original['id'])
             continue
         proved = {e['object']['identity'].get('change_sha256') for e in snapshot['effects']
                   if e.get('action') == 'replace_current_analysis_source'
@@ -1103,7 +1114,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     reused = {rewrite_source[2]['answer_id']: rewrite_source[2]} if rewrite_source is not None else {}
     baselines = {b['answer_id']: b for b in answer_baselines(loop, answers=related, settlement=settled, reused=reused)}
 
-    completed_changes = _completed_source_change_requests(root, state, projected, inherited_origins)
+    completed_changes = _completed_source_change_requests(root, state, scoped.answer_requirements,
+                                                           projected, inherited_origins)
     if completed_changes:
         projected = [r for r in projected if r['id'] not in completed_changes]
         scoped.answer_requirements = [r for r in scoped.answer_requirements if r['id'] not in completed_changes]

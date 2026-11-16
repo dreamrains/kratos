@@ -396,9 +396,11 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
     params={'name':alias,'date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-07','period_b':'2026-09-01~2026-09-30'}
     first_text='【INTENT-05】'+P4_REQUESTS['INTENT-05'][0]
     first_client=_NativeProductModel(first_text,alias,'compare_periods',params,[],
-        [('load_data',{'source':'F-SALES.csv','name':alias})],expected_result_available=False,
+        [('load_data',{'source':'F-SALES.csv','name':alias}),('start_analysis',{'datasets':[alias]})],
+        expected_result_available=False, batch_actions=True,
         authorization_permissions=('tool_search','load_data','start_analysis','compare_periods'),
         terminal_content=[{'purpose':'limitation','text':'原数据不能给出所需复购率；七日原记录金额保持，缺口不补零。'}])
+    first_client.coalesce_tools = {'load_data','start_analysis','compare_periods'}
     loop.client=first_client;loop.auxiliary_llm_client=first_client
     events=observed_events(loop,'stream_turn',first_text);assert not [e for e in events if e['type'] in {'error','suspended'}],events
     state=loop.context.analysis_state
@@ -409,7 +411,9 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
     withdrawn={'datasets':[alias],'metrics':['income7','repurchase_rate'],'parameters':{'window_days':7}}
     second_client=_NativeProductModel(second_text,alias,'compare_periods',params,[],
         [('continue_analysis',{}),('withdraw_current_analysis',{'scope':withdrawn})],
+        batch_actions=True,
         authorization_permissions=('tool_search','continue_analysis','withdraw_current_analysis','compare_periods'))
+    second_client.coalesce_tools = {'continue_analysis','withdraw_current_analysis','compare_periods'}
     loop.client=second_client;loop.auxiliary_llm_client=second_client
     events=observed_events(loop,'stream_turn',second_text);assert not [e for e in events if e['type'] in {'error','suspended'}],events
     second_ref=load_session(loop.session_id)['messages'][-1]['answer_ref'];accepted=read_answer(loop.session_id,second_ref)
@@ -430,8 +434,14 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools) or is_publication_review(system):
+            from tests.support.execution_authorization import authorization_response, is_authorization_request
+            if is_authorization_request(tools):
+                permission = json.loads(messages[-1]['content'])
+                offered = {r['answer_ref']['answer_id'] for key in ('prior_business', 'prior_requests')
+                           for r in permission.get(key, ()) if 'answer_ref' in r}
+                assert second_ref['answer_id'] in offered
+                return authorization_response(permission, permitted=(), history_answer_id=second_ref['answer_id'])
+            if is_publication_review(system):
                 return super().chat(messages,system=system,tools=tools,**kwargs)
             from data_agent.llm.client import Response,ToolCall
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -933,6 +943,19 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                 assert selected, facts
                 assert {(c['value'], c['unit'], c['derivation']['confirmation_id']) for c in selected} == {
                     ('96' if number == 5 else '86', None, origin.confirmation_id)}
+                if number == 5:
+                    prior_message, prior_answer = answers[3]
+                    old_root, = [r for r in prior_answer['source_snapshot']['requirements']
+                                 if r.get('request_root') and r['source_request'] == sent_requests[3]]
+                    assert any(o['requirement_id'] == old_root['id'] and o['status'] == 'answered'
+                               for o in prior_answer['requirement_outcomes'])
+                    assert old_root['id'] not in {r['id'] for r in answer['source_snapshot']['requirements']}
+                    current_root, = [r for r in answer['source_snapshot']['requirements']
+                                     if r.get('request_root') and r['source_request'] == sent]
+                    assert any(o['requirement_id'] == current_root['id'] and o['status'] == 'answered'
+                               for o in answer['requirement_outcomes'])
+                    assert '来源版本已变化' not in answer['body']
+                    assert read_answer(sid, prior_message['answer_ref']) == prior_answer
     assert cards[3].data_version != cards[5].data_version
     assert len({card.confirmation_id for card in cards.values()}) == 3
     authorized = [json.loads(row['messages'][-1]['content'])['current_request']['text']
@@ -1142,7 +1165,9 @@ def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monk
             response.text=json.dumps(doc,ensure_ascii=False)
             return response
 
-    loop.client=MissingExplanation('', 'orders', 'describe_dataset', {'name':'orders','record_count':True}, [],
+    loop.client=MissingExplanation('', 'orders', 'describe_dataset', {
+        'name':'orders','record_count':False,'sum_columns':['amount']}, [],
+        [('start_analysis', {'datasets':['orders']})], batch_actions=True,
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'mean','metric':'amount'}],
         authorization_permissions=_DESCRIBE_PERMIT)
     loop.auxiliary_llm_client=loop.client;observed_turn(loop,first)
@@ -1155,7 +1180,12 @@ def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monk
     loop.prepare_for_bound_upload()
     loop.context.workspace.add("orders",pd.DataFrame({"amount":[999]}))
     current="计算新版记录数"
-    loop.client=AppClient(loop,"describe_dataset",{"name":"orders"},authorization_permissions=_DESCRIBE_PERMIT);loop.auxiliary_llm_client=loop.client
+    loop.client=_NativeProductModel('', 'orders', 'describe_dataset', {
+        'name':'orders','record_count':True,'sum_columns':[]}, [],
+        [('start_analysis', {'datasets':['orders']})], batch_actions=True,
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}],
+        authorization_permissions=_DESCRIBE_PERMIT)
+    loop.auxiliary_llm_client=loop.client
     loop.run_turn_structured(current)
     latest=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     retained=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==old_req['id'])

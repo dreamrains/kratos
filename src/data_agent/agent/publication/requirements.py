@@ -1573,18 +1573,6 @@ def _scope_amendment_need_id(entry,index,original):
         original,entry['before']])).removeprefix('sha256:')[:24]
 
 
-def selected_amendment_delivery_ownership(state,history):
-    """Read historical v1 ownership from its Store without a turn or a grant."""
-    from data_agent.agent.context import get_current_context
-    ctx=get_current_context()
-    if (not getattr(state,'session_id',None) or ctx is not None and
-            (ctx.session_id!=state.session_id or ctx.analysis_state is not state)):
-        raise ContractError('scope_amendment_owner','具名必要项须由实际同会话原所有者读取。')
-    ownership = {}
-    load_confirmed_scope_requirements(state, history, amendment_ownership=ownership)
-    return ownership
-
-
 def _project_scope_amendments(state, history, requirements, records, order, *, ownership=None):
     """Pure replay of actual selected deltas; never close the whole old scope."""
     from data_agent.agent.confirmation.models import ConfirmationStatus

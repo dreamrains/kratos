@@ -411,14 +411,14 @@ def compact_history(
     output = getattr(client, 'max_tokens', None)
     policy = resolve_request_budget(model, cfg, output if type(output) is int else cfg.max_tokens)
     split_idx = _compact_boundary(messages, policy, token_threshold)
+    if not focus and split_idx <= 1 and messages and messages[0].get('canonical_transcript'):
+        from data_agent.session.history import read_canonical_prefix
+        read_canonical_prefix(session_id, messages[0]['canonical_transcript'], messages[0])
+        return messages
     if not split_idx:
         return messages
     early, recent = messages[:split_idx], messages[split_idx:]
     if validate_tool_message_sequence(early) or validate_tool_message_sequence(recent):
-        return messages
-    if not focus and len(early) == 1 and early[0].get('canonical_transcript'):
-        from data_agent.session.history import read_canonical_prefix
-        read_canonical_prefix(session_id, early[0]['canonical_transcript'], early[0])
         return messages
 
     transcript_meta = dict(history_identity or {})
