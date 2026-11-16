@@ -1757,8 +1757,8 @@ _DAY_CLAUSE = (r'(?:请\s*)?(?:仅|只)(?:统计|计算)\s*(\d{4}-\d{2}-\d{2})'
                r'\s*(?:(?:当天|当日)\s*)?(?:的记录)?')
 _DAY_SCOPE = re.compile(_DAY_CLAUSE)
 _EXPLANATION = re.compile(r'(?:[，,。；;]\s*|(?:并|并且|以及)\s*)(?:请\s*)?(?:解释|说明)')
-_UNIT_PRESENTATION = re.compile(
-    r'[，,]\s*(?:保持|保留)(?:原始数值及|源)?(?:未知单位|单位未知)边界[。！？!?]?\s*$')
+_MEASUREMENT_PRESENTATION = re.compile(
+    r'[，,]\s*(?:并\s*)?(?:保持|保留)(?:(?:原始数值及|源)?(?:未知单位|单位未知)边界|原(?:始)?(?:数据)?来源(?:信息)?)[。！？!?]?\s*$')
 _INLINE_DAY = re.compile(r'在\s*(\d{4}-\d{2}-\d{2})\s*(?:当天|当日)\s*的\s*')
 _SCOPE_CLAUSE = re.compile(r'(?:^|[，,。；;\n])\s*(?P<scope>(?:请\s*)?'
                            r'(?:(?:仅|只)(?:统计|计算|取|保留|纳入|包含)|仅限(?:于)?|(?:统计|计算)范围(?:为|是)|'
@@ -2188,7 +2188,7 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
                       + source + r'\s*', quote, re.IGNORECASE)
     if not prefix:
         return []
-    measurement_text = _UNIT_PRESENTATION.sub('', _EXPLANATION.split(quote, maxsplit=1)[0])
+    measurement_text = _MEASUREMENT_PRESENTATION.sub('', _EXPLANATION.split(quote, maxsplit=1)[0])
     tail = re.sub(r'^\s*(?:表|数据集)?\s*(?:的\s*)?(?:实际\s*)?', '', measurement_text[prefix.end():])
     tail = tail.strip().rstrip('。！？!?；;，,').strip()
     day = _INLINE_DAY.match(tail)

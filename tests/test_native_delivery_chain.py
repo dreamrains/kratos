@@ -10,8 +10,6 @@ import pytest
 from jsonschema import Draft7Validator
 from tests.test_trusted_publication_semantics import engine
 
-from tests.test_publication_audit_view import host_reviews
-
 ART = Path('artifacts/s5-native-diagnostic19-r1')
 
 def original(name):
@@ -75,20 +73,17 @@ def test_core_domain_operations_are_in_actual_first_sdk_view(engine,research):
     }[research]
     loop.messages.append(dict(role='user',content=content,request_id='native-first-view'))
     loop._prepare_analysis_turn(content)
-    required={'preview_data','propose_hypotheses','record_evidence_record',
-              'continue_analysis','replace_current_analysis_source','withdraw_current_analysis'}
+    required = {'preview_data', 'propose_hypotheses', 'record_evidence_record',
+                'replace_current_analysis_source', 'tool_search'}
     prepared = loop._prepare_provider_request()
     assert any(m['role'] == 'user' and m['content'] == content for m in loop.messages)
     definitions={t['name']:t for t in prepared['tools']}
-    if research is not True:
-        assert 'record_evidence_record' not in definitions
-        required.remove('record_evidence_record')
-    if research not in (True, 'quoted'):
-        assert 'propose_hypotheses' not in definitions
-        required.remove('propose_hypotheses')
     assert required<=definitions.keys()
+    assert not {'continue_analysis', 'withdraw_current_analysis'} & definitions.keys()
     from data_agent.tools.registry import registry
     assert all(definitions[n]['parameters']==registry.get(n).argument_schema() for n in required)
+    assert not loop.context.analysis_state.tool_receipts
+    assert not loop.context.analysis_state.hypothesis_sets
 
 
 @pytest.mark.parametrize('ref',['foreign-session-fact','other-business-fact'])
@@ -179,15 +174,32 @@ def test_original_repeated_gap_is_host_body_and_new_publish_has_one_original_req
     for t in gaps:assert answer['body'][t['start']:t['end']]==t['rendered_text']
     assert {o['requirement_id'] for o in answer['requirement_outcomes']}=={r['id'] for r in old['source_snapshot']['requirements']}
 
-def test_original_domain_records_are_visible_to_main_and_original_once_review(engine,host_reviews):
-    from tests.test_native_business_contracts import run,seed
+def test_original_domain_records_are_visible_to_main_and_original_once_review(engine, monkeypatch):
+    from data_agent.agent.publication import runtime
+    from tests.test_native_business_contracts import PublicModel, seed
+
+    actual_review = runtime._review_once
+    host_reviews = []
+
+    def observe(loop, request):
+        host_reviews.append(deepcopy(request))
+        return actual_review(loop, request)
+
+    monkeypatch.setattr(runtime, '_review_once', observe)
     loop,_=engine;seed(loop)
     candidates=[dict(statement='amount存在变化',claim_type='descriptive',target_metrics=['amount'],decision_rule={'predicate':'changed'}),
                 dict(statement='渠道造成变化',claim_type='causal',target_metrics=['amount'])]
-    model,_=run(loop,'检验两种竞争假设，保留原版本关系。',[
+    actions = [('start_analysis', {'datasets': ['orders']}),
         ('propose_hypotheses',dict(data='orders',candidates=candidates)),
-        ('compare_periods',dict(name='orders',date_col='day',period_a='2026-09-01~2026-09-06',period_b='2026-09-07~2026-09-12',metrics='amount'))])
-    req=next(r for r in host_reviews[-1]['requirements'] if r.get('request_root'))
+        ('compare_periods',dict(name='orders',date_col='day',period_a='2026-09-01~2026-09-06',period_b='2026-09-07~2026-09-12',metrics='amount'))]
+    model = PublicModel(actions, batch_actions=True)
+    model.coalesce_tools = {name for name, _ in actions}
+    loop.client = loop.auxiliary_llm_client = model
+    loop.run_turn_structured('检验两种竞争假设，保留原版本关系。')
+    proposal, = model.authorization_requests
+    assert [row['name'] for row in proposal['proposed_actions'].values()] == [name for name, _ in actions]
+    host_review, = host_reviews
+    req=next(r for r in host_review['requirements'] if r.get('request_root'))
     registered=loop.context.analysis_state.hypothesis_sets
     assert registered and req['business_context']['hypothesis_sets']==[
         {k:v[k] for k in ('id','dataset','sha256','source_data_identity')} for v in registered]

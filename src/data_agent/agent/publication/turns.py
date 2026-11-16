@@ -647,7 +647,8 @@ class RequestFrame:
             raise ContractError('tool_contract_changed', '本帧钉扎的工具派发前提已变化。')
         offered = next((t for t in json.loads(self.tools_json) if t["name"] == name), None)
         if offered is None:
-            raise ContractError("tool_not_offered", "该工具未在本次实际请求中提供；不能执行或自动扩组。")
+            raise ContractError("tool_not_offered", "该工具未在本次实际请求中提供；不能执行或自动扩组。",
+                                fault_scope="call", recoverability="correct_proposal")
         current_view = next((t for t in loop._tools_for_current_round() if t['name'] == name), None)
         if current is None or encode(current_view) != encode(offered):
             raise ContractError('tool_contract_changed', '本次提供的工具合同已变化。')

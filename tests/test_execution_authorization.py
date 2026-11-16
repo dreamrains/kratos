@@ -292,20 +292,25 @@ def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(eng
     assert dispatched==[] and not loop.context.analysis_state.tool_receipts
     assert not loop.context.analysis_state.analysis_plan and not loop.context.analysis_state.active_business_requirement_id
     assert loop.context.workspace.get('orders').equals(original)
-    assert len(author.authorizations)==1 and len(author.review.audit_requests)==1
+    first_offered = bad[0] in author.offered_views[0]
+    assert first_offered == (bad[0] == 'describe_dataset')
+    assert len(author.authorizations) == int(first_offered) and len(author.review.audit_requests) == 1
     assert author.bad_requests and len(author.main_views)==2
-    assert not author.offered_views[0].intersection({bad[0],'tool_search','start_analysis'})
+    if first_offered:
+        proposal, = author.authorizations[0]['proposed_actions'].values()
+        assert proposal['name'] == bad[0] and proposal['action']['arguments']['name'] == 'orders'
     answer=accepted(loop)
     assert body==answer['body'] and EXPLANATION in body
     assert answer['audit_status']=='reviewed' and not answer['source_snapshot']['claims']
     assert answer['requirement_outcomes'][0]['status']=='answered'
     errors=[m['tool_issue'] for m in loop.messages if m.get('role')=='tool' and m.get('name')==bad[0]]
-    assert len(errors)==1 and errors[0]['code']=='execution_not_authorized'
+    assert len(errors) == 1 and errors[0]['code'] == (
+        'execution_not_authorized' if first_offered else 'tool_not_offered')
     if streaming:
         assert not [e for e in events if e['type'] in {'error','suspended'}]
         assert [(e['name'],e['arguments']) for e in events if e['type']=='tool_call']==[bad]
     if route=='sdk':
-        assert author.purposes.count('execution_authorization')==1
+        assert author.purposes.count('execution_authorization') == int(first_offered)
         assert author.purposes.count('publication_review')==1
 
 
@@ -318,11 +323,14 @@ def test_authorized_original_normal_count_still_runs_native_method_and_once_revi
     install(loop,author,route)
     body,events=run(loop,ANALYSIS,streaming)
     answer=accepted(loop)
-    assert len(author.authorizations)==1 and answer['audit_status']=='reviewed'
+    assert not author.authorizations and answer['audit_status'] == 'reviewed'
     assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['start_analysis','describe_dataset']
     assert body==answer['body'] and answer['requirement_outcomes'][0]['status']=='answered'
     values=[c['value'] for c in answer['source_snapshot']['claims'] if c['label']=='记录数']
     assert values==[12] and len(main.native.audit_requests)==1
+    owner, = [r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
+    assert owner['original_text'] == ANALYSIS
+    assert owner['local_analysis_sources']['orders'] == loop.context.workspace._publication_data_identity('orders')
 
 
 @pytest.mark.parametrize('tamper', [False, True])

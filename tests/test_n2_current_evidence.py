@@ -453,12 +453,16 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
 @pytest.mark.parametrize('chart_purpose', ['exploratory', 'evidence'])
 def test_original_m03_six_sources_survive_discovery_compaction_and_short_followup(engine, monkeypatch, tmp_path, chart_purpose):
     import hashlib
+    from io import BytesIO
     from pathlib import Path
     from zipfile import ZipFile
     from data_agent.agent.compact import micro_compact
+    from data_agent.agent.publication.answer_source import provided_outputs
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
+    from data_agent.web.app import create_app
+    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
     from plotly.graph_objects import Figure
     loop, cfg = engine
     def png_unavailable(*args, **kwargs):
@@ -467,17 +471,19 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     sealed = Path('artifacts/n2-convergence-20261104-r1')
     manifest = {r['path']: r for r in json.loads((sealed/'real-originals-manifest.json').read_text('utf-8'))}
     matrix = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M03']
-    inbox = cfg.workspace_resolved/'inbox'
-    inbox.mkdir(parents=True, exist_ok=True)
-    with ZipFile(sealed/'real-originals.zip') as archive:
+    uploads = []
+    with ZipFile(sealed/'real-originals.zip') as archive, create_app().test_client() as http:
         for filename in matrix['fixtures']:
             member = 'fixtures/'+filename
             raw = archive.read(member)
             assert hashlib.sha256(raw).hexdigest() == manifest[member]['sha256']
-            (inbox/filename).write_bytes(raw)
+            ticket = http.post('/api/upload', data={'file': (BytesIO(raw), filename)})
+            assert ticket.status_code == 200
+            assert ticket.get_json()['sha256'] == 'sha256:' + manifest[member]['sha256']
+            uploads.append(ticket.get_json())
+    turn_context = ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, uploads))
     names = [Path(f).stem for f in matrix['fixtures']]
-    actions = [('tool_search', {'keyword':'create_chart'})]
-    actions += [('load_data', {'source':name+'.csv','name':name}) for name in names]
+    actions = [('tool_search', {'keyword':'create_chart'}), ('tool_search', {'keyword':'compare_periods'})]
     actions += [('start_analysis', {'datasets':names})]
     actions += [('compare_periods', {'name':name,'date_col':'date','metrics':['amount'],
         'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02',
@@ -489,7 +495,8 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             # Separate native calculation and chart batches so the normal
             # between-response compaction boundary is actually exercised.
             charts = []
-            if '</accepted_answer_contract>\n' in system and self.actions and self.actions[0][0]!='create_chart':
+            if (chart_purpose == 'evidence' and '</accepted_answer_contract>\n' in system
+                    and self.actions and self.actions[0][0] != 'create_chart'):
                 start = next((i for i, (name, _) in enumerate(self.actions) if name=='create_chart'), None)
                 if start is not None:
                     charts, self.actions = self.actions[start:], self.actions[:start]
@@ -514,23 +521,43 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
                         if row.get('members') or row['kind']=='artifact']
             self.actions.extend(charts)
             return response
+    permitted = ('start_analysis', 'compare_periods')
+    if chart_purpose == 'exploratory':
+        permitted += ('create_chart',)
     first = SixSourceMain('', None, None, None, [], actions, terminal_content=[],
         product_filters=[], expected_root_kind='result', batch_actions=True,
-        authorization_permissions=('tool_search','load_data','start_analysis','compare_periods','create_chart'))
+        authorization_permissions=permitted)
+    first.coalesce_tools = {'start_analysis', 'compare_periods', 'create_chart'}
     first.bind_new_business = False
     loop.client = loop.auxiliary_llm_client = first
     original_prepare = loop._prepare_provider_request
     compacted_search = []
     running_charts = []
-    def prepare():
-        receipts = loop.context.analysis_state.tool_receipts
+    def compact_discovery(receipts):
         if not compacted_search and sum(r['tool_name']=='compare_periods' for r in receipts)==6:
             assert not any(r['tool_name']=='create_chart' for r in receipts)
-            micro_compact(loop.session_id, loop.messages)
+            micro_compact(loop.session_id, loop.messages, provided=provided_outputs(loop))
             compacted_search.extend(deepcopy(m) for m in loop.messages if m.get('name')=='tool_search'
                 and m.get('content','').startswith('[Compacted:'))
             assert compacted_search
             assert 'create_chart' in loop.context.turn_state.discovered_tools
+
+    if chart_purpose == 'exploratory':
+        # Its concrete chart slots travel with the comparisons in the sole
+        # C14. The scheduler still reaches each chart after those receipts.
+        invoke = loop._invoke_tool
+
+        def observe_invoke(call, *args, **kwargs):
+            if call.name == 'create_chart':
+                compact_discovery(loop.context.analysis_state.tool_receipts)
+            return invoke(call, *args, **kwargs)
+
+        monkeypatch.setattr(loop, '_invoke_tool', observe_invoke)
+
+    def prepare():
+        receipts = loop.context.analysis_state.tool_receipts
+        if chart_purpose == 'evidence':
+            compact_discovery(receipts)
         if not running_charts and sum(r['tool_name']=='create_chart' for r in receipts)==6:
             from data_agent.agent.workbench_view import build_workbench_view
             from data_agent.agent.publication.turns import current_request_root
@@ -543,7 +570,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             assert len(running_charts)==6 and not state.accepted_answers
         return original_prepare()
     monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
-    events = list(loop.stream_turn(matrix['prompts'][0]))
+    events = list(loop.stream_turn(matrix['prompts'][0], turn_context=turn_context))
     assert not [e for e in events if e['type'] in {'error','suspended'}], events
     state = loop.context.analysis_state
     reference = deepcopy(state.accepted_answers[-1])
@@ -581,7 +608,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
         metric = complete_comparison_metrics(table, old['source_snapshot']['claims'])['amount']
         assert [metric[k] for k in ('period_a','period_b','diff','change_pct')] == [number*10.,number*11.,number*1.,10.]
         assert [metric['observation'][k]['source_rows'] for k in ('period_a','period_b')] == [1,1]
-        assert old['body'].count('来源与口径：M03-source-' + str(number) + '；') == 1
+        assert sum(line.startswith(f'来源与口径：M03-source-{number}') for line in old['body'].splitlines()) == 1
     session = cfg.sessions_resolved/loop.session_id
     originals = {p.relative_to(session).as_posix():p.read_bytes() for p in session.joinpath('charts').iterdir() if p.is_file()}
     assert len([n for n in originals if n.endswith('.html')])==6

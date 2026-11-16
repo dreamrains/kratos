@@ -1446,8 +1446,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
     context['model_view_instruction'] += METHOD_SCOPE_GUIDANCE + (
         '正式图使用现有create_chart的purpose=evidence/insight及原证据合同；'
         'exploratory只供探索查看，不是正式答案产品，不补足正式图义务。'
-        '只有无新要求且原任务确已完整完成的回读才可仅给精确回链。'
-        '需要保原句时可用text配literal_references，每项含Unicode的start/end和value引用；不提交host_bindings。')
+        '只有无新要求且原任务确已完整完成的回读才可仅给精确回链。')
     quantity_example = next((key for key,row in context['answer_references'].items()
         if row['kind'] == 'quantity' and row.get('path') == []), None)
     if quantity_example is not None:

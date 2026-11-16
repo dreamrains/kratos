@@ -10,8 +10,8 @@ from tests.test_trusted_publication_semantics import engine
 @pytest.mark.parametrize('loaded', [False, True])
 def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decision(
         engine, loaded, no_retired_intent_decision):
-    from data_agent.llm.client import Response
     from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import _NativeProductModel, public_request_original
 
     loop, _ = engine
     if not loaded:
@@ -20,26 +20,25 @@ def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decisi
     assert bool(before) == loaded
     calls = []
 
-    class Greeting:
+    class Greeting(_NativeProductModel):
         model_id = 'private/o01-greeting'
         max_tokens = 4096
 
-        def for_purpose(self, **kwargs):
-            return self
+        def chat(self, messages, system='', tools=None, **kwargs):
+            marker = '</accepted_answer_contract>\n'
+            if marker in system:
+                _, original = public_request_original(json.loads(system.split(marker, 1)[1]))
+                calls.append(original)
+                assert [m['content'] for m in messages if m['role'] == 'user'] == ['你好']
+            return super().chat(messages, system, tools, **kwargs)
 
-        def chat_once(self, messages, system='', response_format=None, **kwargs):
-            calls.append((messages, system, response_format))
-            assert messages == [{'role': 'user', 'content': '你好'}]
-            assert response_format == {'type': 'json_object'}
-            return Response(text=json.dumps({'answer': '你好。请说明你的分析目标。',
-                                             'needs_analysis': False}, ensure_ascii=False))
-
-        def chat(self, *args, **kwargs):
-            raise AssertionError('A verified greeting needs no controlled fallback or review.')
-
-    loop.client = loop.auxiliary_llm_client = Greeting()
+    author = Greeting('你好。请说明你的分析目标。', None, None, None, [])
+    loop.client = loop.auxiliary_llm_client = author
     result = loop.run_turn_structured('你好')
-    assert len(calls) == 1 and result.content == '你好。请说明你的分析目标。'
+    assert calls == ['你好'] and result.content == '你好。请说明你的分析目标。'
+    assert not author.authorization_requests
+    review, = author.audit_requests
+    assert not review['claims'] and not review['products']
     assert loop.context.workspace.list_datasets() == before
     assert not loop.context.analysis_state.tool_receipts
     assert not loop.context.analysis_state.analysis_plan
@@ -60,6 +59,12 @@ def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(
 
     loop, _ = engine
     main = AppClient(loop, 'describe_dataset', {'name': 'orders', 'sum_columns': ['amount']})
+    main.native.actions = [
+        ('start_analysis', {'datasets': ['orders']}),
+        ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}),
+    ]
+    main.native.bind_new_business = False
+    main.native.batch_actions = True
     author = PermissionClient(request=question,
                               permitted=('start_analysis', 'describe_dataset'), main=main)
     install(loop, author, 'direct')
@@ -91,6 +96,11 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
     monkeypatch.setattr(loop_module, '_interaction_mode', 'web')
     loop, _ = engine
     author = _confirmation_author(loop)
+    native = author.main.native
+    native.actions.insert(1, ('start_analysis', {'datasets': ['orders']}))
+    native.bind_new_business = False
+    native.batch_actions = True
+    native.coalesce_tools = {'start_analysis', 'describe_dataset'}
     question = CHOICE_REQUEST
     install(loop, author, 'direct')
     first = loop.run_turn_structured(question)
@@ -98,11 +108,12 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
     record = loop._confirmation_runtime().get(loop.session_id, first.confirmation_id)
     assert record.spec_version == 'necessary_scope.v2' and record.options[0].value == 'rows'
     root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
-    original = deepcopy(root['execution_authorization'])
+    assert not root.get('execution_authorization') and not author.authorizations
+    original_owner = root['source_message_ref']
     manager = AgentManager(client_factory=lambda **kw: author, auxiliary_client_factory=lambda: author)
     cold = manager.get_or_create(loop.session_id)
     assert cold._last_jsonl_idx == len(cold.messages)
-    assert len([m for m in cold.messages if m.get('request_id') == original['binding']['request_id']]) == 1
+    assert len([m for m in cold.messages if m.get('request_id') == original_owner]) == 1
     if streaming:
         events = list(cold.resume_turn_streaming(record.confirmation_id, 'rows',
             expected_version=record.version, idempotency_key='o01_cold_resume'))
@@ -111,8 +122,11 @@ def test_cold_confirmed_scope_preserves_original_permission_and_review_boundary(
         assert cold.resume_turn(record.confirmation_id, 'rows', expected_version=record.version,
             idempotency_key='o01_cold_resume').content
     current = next(r for r in cold.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert current['original_text'] == question and current['execution_authorization'] == original
-    assert len(author.authorizations) == 1
+    assert current['original_text'] == question and current['source_message_ref'] == original_owner
+    if author.authorizations:
+        authorization, = author.authorizations
+        assert authorization['binding']['request_id'] == original_owner
+        assert {item['name'] for item in authorization['proposed_actions'].values()} <= native.coalesce_tools
     answer = accepted(cold)
     assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
     assert any(c['value'] == 12 and c['target'].get('statistic') == 'rows'

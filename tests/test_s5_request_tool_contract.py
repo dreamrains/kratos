@@ -10,24 +10,34 @@ from tests.test_trusted_publication_semantics import engine
 
 
 def _original_plan(loop):
+    from io import BytesIO
     from data_agent.agent.publication.turns import admit_native_call
     from data_agent.tools.registry import registry
+    from data_agent.web.app import create_app
+    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+
     original = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
-    from data_agent.tools.data_io import _record_trust_workflow
-    data = pd.read_csv('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
-    loop.context.workspace.add('M01-sales', data)
-    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='M01-sales',
-        df=data, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+    asset = Path('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
+    with create_app().test_client() as http:
+        upload = http.post('/api/upload', data={'file': (BytesIO(asset.read_bytes()), asset.name)})
+    assert upload.status_code == 200
+    turn_context = ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [upload.get_json()]))
     loop._reset_turn_tracking()
-    loop.messages.append({'role': 'user', 'content': original, 'request_id': 'original_diag02'})
+    loop._begin_turn_input(original, turn_context=turn_context)
     loop._prepare_analysis_turn(original)
     from tests.test_s5_method_parameters import _actual_frame
     frame = _actual_frame(loop)
-    from data_agent.llm.client import ToolCall
-    events = loop._invoke_tool(ToolCall('start-business','start_analysis',{'datasets':['M01-sales']}),0,frame)
+    from data_agent.llm.client import Response, ToolCall
+    start = ToolCall('start-business', 'start_analysis', {'datasets': ['M01-sales']})
+    loop.messages.append({'role': 'assistant', 'content': '', 'tool_calls': [{
+        'id': start.id, 'type': 'function',
+        'function': {'name': start.name, 'arguments': json.dumps(start.arguments)},
+    }]})
+    response = Response(tool_calls=[start])
+    response.request_frame = frame
+    events = list(loop._process_tool_calls(response, 0))
     assert not any(e['type']=='error' for e in events), events
     frame = _actual_frame(loop)
-    from data_agent.llm.client import ToolCall
     arguments={'name':'M01-sales','record_count':True,'sum_columns':['amount']}
     call=ToolCall(id='native-plan-registration',name='describe_dataset',arguments=arguments)
     assert admit_native_call(loop,frame,call,registry.get(call.name),arguments)
@@ -125,7 +135,9 @@ def test_actual_request_admission_rejects_before_hooks_budget_and_group_expansio
         assert original_guard.value.code=='tool_contract_changed'
     events = loop._invoke_tool(ToolCall(id='unoffered', name='describe_dataset', arguments={'name': 'M01-sales'}), 2, response.request_frame)
     if mode == 'unoffered':
-        assert [e['code'] for e in events if e.get('type')=='error']==['tool_not_offered'],events
+        issue, = [e['issue'] for e in events if e.get('type') == 'tool_issue']
+        assert (issue['code'], issue['phase'], issue['fault_scope'], issue['recoverability']) == (
+            'tool_not_offered', 'admission', 'call', 'correct_proposal')
     else:
         issues=[e['issue'] for e in events if e.get('type')=='tool_issue']
         assert len(issues)==1 and issues[0]['code']=='tool_contract_changed',events
@@ -147,15 +159,18 @@ def test_discovery_offers_new_contract_only_in_next_request_and_keeps_schema_gua
         transport=lambda **_: NS(choices=[NS(message=NS(content='', tool_calls=[]), finish_reason='stop')]), request_policy=ONE_SHOT)
     frame = next(e['response'].request_frame for e in loop._model_round(1, streaming=False) if e['type'] == '_response')
     assert not any(t['name'] == 'top_n' for t in json.loads(frame.tools_json))
+    proposed_too_soon = {'name': 'M01-sales', 'sort_by': 'amount'}
     loop.messages.append({'role': 'assistant', 'content': '', 'tool_calls': [
         {'id': 'search', 'type': 'function', 'function': {'name': 'tool_search',
-         'arguments': json.dumps({'keyword': 'top_n'})}}]})
+         'arguments': json.dumps({'keyword': 'top_n'})}},
+        {'id': 'too_soon', 'type': 'function', 'function': {'name': 'top_n',
+         'arguments': json.dumps(proposed_too_soon)}}]})
     search = loop._invoke_tool(ToolCall(id='search', name='tool_search', arguments={'keyword': 'top_n'}), 1, frame)
     assert not any(e['type'] == 'error' for e in search), search
     seen = []
     monkeypatch.setattr(registry, '_before_hooks', [lambda *args: seen.append(args)])
-    old = loop._invoke_tool(ToolCall(id='too_soon', name='top_n', arguments={'name': 'M01-sales', 'sort_by': 'amount'}), 1, frame)
-    assert any(e.get('code') == 'tool_not_offered' for e in old) and not seen
+    old = loop._invoke_tool(ToolCall(id='too_soon', name='top_n', arguments=proposed_too_soon), 1, frame)
+    assert any(e.get('issue', {}).get('code') == 'tool_not_offered' for e in old) and not seen
     # In M03, twelve later tool results pushed the search result out of the
     # uncompressed tail before the model could call the discovered tool.
     from data_agent.agent.compact import micro_compact

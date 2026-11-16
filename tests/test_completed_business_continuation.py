@@ -149,7 +149,9 @@ def completed_original(loop, cfg):
     from data_agent.agent.publication.runtime import read_answer
     seed(loop)
     original = '请报告 orders 的 amount 合计，并保留原来源。'
-    run(loop, original, [('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})])
+    run(loop, original, [('start_analysis', {'datasets': ['orders']}),
+                         ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})],
+        batch_actions=True)
     reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     answer = read_answer(loop.session_id, reference)
     owner = loop.context.analysis_state.active_business_requirement_id

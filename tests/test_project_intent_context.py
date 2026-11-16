@@ -47,13 +47,12 @@ def test_tool_groups_are_isolated_by_agent_context():
 
 
 def test_turn_intent_planner_core_cases(engine,monkeypatch):
-    from data_agent.agent.intent import _REPORT_KEYWORDS
     from tests.support.publication_runtime import prepare_original_request
     loop,_=engine;calls=[]
     def forbidden(*a,**kw):calls.append(True);raise AssertionError('Retired classifier must not decide a normal request.')
     monkeypatch.setattr('data_agent.agent.intent.plan_turn_intent',forbidden)
     for original in ['I want to evaluate whether a savings card should keep operating. What data do I need?',
-            'filter revenue',_REPORT_KEYWORDS[0],'review dataset structure and suggest useful analysis paths']:
+            'filter revenue','报告','review dataset structure and suggest useful analysis paths']:
         root=prepare_original_request(loop,original)
         assert root['original_text']==original and not root.get('necessary_deliveries')
         assert not loop.context.analysis_state.analysis_spec and not loop.context.analysis_state.analysis_plan

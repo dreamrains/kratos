@@ -2508,12 +2508,10 @@ def main() -> None:
     # These helpers construct module-global LLM clients lazily.  Bind them to
     # the same scripted transport so a local rehearsal has a true zero-call
     # Provider preflight rather than merely catching accidental fallbacks.
-    import data_agent.agent.llm_intent as llm_intent
     import data_agent.agent.llm_playbook as llm_playbook
     import data_agent.agent.quality_judge as quality_judge
 
     # Explicit fixed-input authors in both actual service modes.
-    llm_intent._client = ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE)
     llm_playbook._client = ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE)
     quality_judge._judge_client = ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE)
     app = create_app()

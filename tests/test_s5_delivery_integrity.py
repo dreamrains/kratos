@@ -210,14 +210,19 @@ def test_auxiliary_transport_failure_stops_intent_without_silent_fallback(purpos
         manages_request_timeout = True
         def chat(self, *args, **kwargs):
             raise RuntimeError("closed SDK failure")
+    if purpose == "default_intent":
+        from data_agent.agent.intent import plan_turn_intent
+        from data_agent.llm import client
+
+        monkeypatch.setattr(client, "LLMClient", lambda *_a, **_kw: pytest.fail("Retired intent dispatch reached Provider"))
+        with pytest.raises(RuntimeError, match="classification was retired"):
+            plan_turn_intent("Compute original result", "Original loaded data")
+        assert _try_llm_classify("Compute original result", "Original loaded data") is None
+        return
     with pytest.raises(RuntimeError, match="closed SDK failure"):
         if purpose == "method":
             from data_agent.agent.method_playbooks import select_playbooks
             select_playbooks("Compute original result", SimpleNamespace(data_state="data_loaded"), llm_client=Client())
-        elif purpose == "default_intent":
-            import data_agent.agent.llm_intent as intent
-            monkeypatch.setattr(intent, "_client", Client())
-            _try_llm_classify("Compute original result", "Original loaded data")
         else:
             _try_llm_classify("Compute original result", "Original loaded data", client=Client())
 

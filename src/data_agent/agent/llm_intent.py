@@ -143,9 +143,6 @@ current_uploads是服务器验票并加载的本轮附件，prior_objects是上�
 请返回 JSON:
 {"intent_type": "...", "reason": "...", "ambiguities": [{"field": "...", "issue": "..."}], "continuation_of_plan_id": "", "requested_outputs": [{"exact_span": "用户原文片段", "kind": "result"}]}"""
 
-_client: Optional[object] = None
-
-
 def _business_scope_fields():
     from data_agent.agent.publication.deliveries import business_scope_schema
     properties = business_scope_schema()["properties"]
@@ -153,14 +150,6 @@ def _business_scope_fields():
         return {k: v for k, v in schema.items() if k in {"type", "enum", "const", "minimum", "maximum"}}
     return json.dumps({"fields": {k: shape(v) for k, v in properties.items() if k != "parameters"},
         "parameters": {k: shape(v) for k, v in properties["parameters"]["properties"].items()}}, ensure_ascii=False, separators=(",", ":"))
-
-
-def _get_client():
-    global _client
-    if _client is None:
-        from data_agent.llm.client import LLMClient
-        _client = LLMClient()
-    return _client
 
 
 class _TimeoutException(Exception):
@@ -212,8 +201,9 @@ def classify_intent_llm(
     session_context: str,
     client=None,
 ) -> Optional[dict]:
+    """Decode archived decisions from a caller-supplied replay transport."""
     if client is None:
-        client = _get_client()
+        return None
 
     prompt = _CLASSIFICATION_PROMPT_TEMPLATE.replace("__USER_INPUT__", user_input).replace(
         "__SESSION_CONTEXT__", session_context or "无上下文",
