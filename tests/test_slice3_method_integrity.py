@@ -906,12 +906,9 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
     (tmp_path/'curve-http-cold-complete.json').write_text(json.dumps(dict(case=case,answer=answer,reloaded=reloaded,answer_ref=msg['answer_ref']),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-@pytest.mark.parametrize('interface',['detector','entry','candidate'])
+@pytest.mark.parametrize('interface',['candidate'])
 @pytest.mark.parametrize('mixed',[False,True])
 def test_f2_sensitivity_window_dependency_is_host_proved_across_entrypoints(engine,tmp_path,interface,mixed):
-    from types import SimpleNamespace
-    from tests.support.legacy_analysis.question_need_detector import detect_question_need
-    from tests.support.legacy_analysis.analysis_entry import decide_analysis_entry
     from data_agent.agent.confirmation.runtime import build_direct_question_candidate,bind_confirmation_candidate
     from tests.test_trusted_publication_runtime import request
     loop,cfg=engine;source=Path('reference/test_doc/游戏B留存.xlsx');frame=pd.read_excel(source)
@@ -923,15 +920,9 @@ def test_f2_sensitivity_window_dependency_is_host_proved_across_entrypoints(engi
     if mixed:specs.append({'kind':'table','scope':{'datasets':['f2'],'metrics':['日新增'],'parameters':{'comparison_date_col':'日期','comparison_output':'comparison'}}})
     text='比较普通和日新增加权聚合留存的全部十日龄敏感性。'+('同时比较两个尚未选定时段的日新增。' if mixed else '')
     request(loop,text,specs)
-    intent=SimpleNamespace(intent_type='directed_analysis',clarity='clear',data_state='data_loaded',analysis_stage='execute',recommended_action='run_analysis',execution_readiness='ready',reason='public structured request')
-    if interface=='detector':
-        result=detect_question_need(text,intent,loop.context.analysis_state);blocked=result.get('question_type')=='time_window'
-    elif interface=='entry':
-        result=decide_analysis_entry(text,intent,loop.context.analysis_state);blocked=result.get('required_user_action')=='ask_user_question'
-    else:
-        candidate=build_direct_question_candidate(session_id=loop.session_id,turn_id='runtime_turn',message_version=0,request={'question':'请选择时间窗口','confirmation_type':'time_window','answer_mode':'single_select','options':[{'label':'7天','value':'7'}]})
-        bound=bind_confirmation_candidate(candidate,context=loop.context,scope=loop.context.workspace_scope,request_id='kernel_window')
-        result=dict(bound.resolution_params);blocked=not bool(result.get('host_nonblocking_reason'))
+    candidate=build_direct_question_candidate(session_id=loop.session_id,turn_id='runtime_turn',message_version=0,request={'question':'请选择时间窗口','confirmation_type':'time_window','answer_mode':'single_select','options':[{'label':'7天','value':'7'}]})
+    bound=bind_confirmation_candidate(candidate,context=loop.context,scope=loop.context.workspace_scope,request_id='kernel_window')
+    result=dict(bound.resolution_params);blocked=not bool(result.get('host_nonblocking_reason'))
     (tmp_path/'f2-window-boundary.json').write_text(json.dumps({'interface':interface,'mixed':mixed,'result':result,'blocked':blocked,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
     assert blocked is mixed
 

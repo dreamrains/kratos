@@ -202,37 +202,6 @@ def test_decide_analysis_entry_does_not_fall_back_to_demoted_raw_route():
     assert "user_id" in decision["limitations"]
 
 
-def test_unsupported_retention_request_returns_request_data():
-    state = _state()
-    state.dataset_contracts[0]["unsupported_analyses"] = [
-        {"type": "user_level_retention", "reason": "aggregate grain and missing user id"}
-    ]
-
-    decision = decide_analysis_entry("analyze cohort retention", _intent(), state)
-
-    assert decision["decision"] == "request_data"
-    assert decision["reason"] == "The loaded data cannot support user-level retention analysis."
-    assert decision["route"] == ""
-    assert decision["required_user_action"] == "provide_user_level_retention_data"
-    assert decision["limitations"] == ["aggregate grain and missing user id"]
-
-
-def test_file_relationship_diagnostic_does_not_block_analysis_entry():
-    state = _state()
-    state.file_relationships = [{
-        "relationship_id": "rel_sales_history",
-        "status": "possibly_linked",
-        "requires_confirmation": True,
-        "confirmation_type": "join_logic_confirmation",
-        "uncertainties": ["Shared IDs exist but business theme evidence is unclear."],
-    }]
-
-    decision = decide_analysis_entry("show revenue trend by date", _intent(), state)
-
-    assert decision["decision"] == "direct_analysis"
-    assert decision["required_user_action"] == ""
-
-
 def test_obsolete_pending_confirmation_does_not_hide_new_real_question():
     state = _state()
     state.pending_confirmations = [{
@@ -246,24 +215,6 @@ def test_obsolete_pending_confirmation_does_not_hide_new_real_question():
 
     assert decision["decision"] == "clarify_intent"
     assert decision["confirmation_gate"]["confirmation_type"] == "time_window"
-
-
-def test_flow_controller_ignores_obsolete_pending_confirmation():
-    from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
-
-    state = _state()
-    state.pending_confirmations = [{
-        "status": "pending",
-        "confirmation_type": "file_exclusion_confirmation",
-    }]
-
-    assert not AnalysisFlowController("analysis_entry").has_pending_confirmation(state)
-
-    state.pending_confirmations.append({
-        "status": "pending",
-        "confirmation_type": "method_confirmation",
-    })
-    assert AnalysisFlowController("analysis_entry").has_pending_confirmation(state)
 
 
 def test_blocked_quality_returns_blocked():

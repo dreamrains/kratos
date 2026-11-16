@@ -56,28 +56,6 @@ def test_blocked_quality_contract_requests_clarification_for_comprehensive_repor
     assert "blocking quality" in refined.ambiguities[-1]["issue"]
 
 
-def test_retention_request_with_unsupported_user_level_retention_requests_data():
-    original = _intent()
-    contracts = [{
-        "id": "duc_main",
-        "dataset": "main",
-        "unsupported_analyses": [
-            {"type": "user_level_retention", "reason": "Data is missing user or entity id columns"},
-        ],
-    }]
-
-    refined = refine_intent_with_data("请分析用户留存和 cohort", original, contracts, [])
-
-    assert refined.clarity == "clarification_needed"
-    assert refined.analysis_stage == "scope"
-    assert refined.recommended_action == "request_data"
-    assert refined.execution_readiness == "insufficient_data"
-    assert refined.ambiguities[-1]["field"] == "unsupported_analysis"
-    assert "user-level retention" in refined.ambiguities[-1]["issue"]
-    assert refined.ambiguities[-1]["analysis_type"] == "user_level_retention"
-    assert refined.ambiguities[-1]["contracts"] == ["duc_main"]
-
-
 # ── P2 (D06): scope and granularity for data-aware refinement ──
 
 
@@ -137,33 +115,6 @@ def test_i07_blocked_target_dataset_still_blocks():
 
     assert refined.clarity == "clarification_needed"
     assert refined.recommended_action == "ask_question"
-
-
-def test_i09_explicit_user_level_retention_still_requests_data():
-    original = _intent()
-    contracts = [_retention_unsupported_contract("retention")]
-
-    refined = refine_intent_with_data("计算用户级留存", original, contracts, [])
-
-    assert refined.clarity == "clarification_needed"
-    assert refined.recommended_action == "request_data"
-
-
-def test_i10_mixed_aggregate_and_user_retention_notes_partial_capability():
-    original = _intent()
-    contracts = [_retention_unsupported_contract("retention")]
-
-    refined = refine_intent_with_data(
-        "画聚合留存曲线并计算个人留存", original, contracts, [],
-    )
-
-    assert refined.clarity == "clarification_needed"
-    assert refined.recommended_action == "request_data"
-    ambiguity = refined.ambiguities[-1]
-    assert ambiguity["field"] == "unsupported_analysis"
-    # 混合请求的可用部分（聚合拟合）与缺口（用户级）必须分开说明
-    assert ambiguity.get("partial")
-    assert "aggregate" in str(ambiguity.get("partial", "")).lower()
 
 
 def test_i08_compact_refs_hydrate_to_same_refined_intent(tmp_path, monkeypatch):

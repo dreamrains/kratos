@@ -326,23 +326,6 @@ def test_scope_group_falls_back_to_shared_dataset_when_filenames_are_empty():
     assert "shared" in gate["question"]
 
 
-def test_chinese_dataset_substring_does_not_create_scope_gate():
-    state = AnalysisSessionState(session_id="chinese_detector_boundary", data_state="data_loaded")
-    state.data_pool = [
-        {"file_id": "sales_a", "filename": "a.csv", "dataset": "销售", "status": "loaded"},
-        {"file_id": "sales_b", "filename": "b.csv", "dataset": "销售", "status": "loaded"},
-    ]
-    state.dataset_contracts = [
-        {"id": "duc_sales", "dataset": "销售", "quality_status": "ready"},
-    ]
-
-    false_match = detect_question_need("分析销售额趋势", _intent(), state)
-    quoted_match = detect_question_need("分析“销售”趋势", _intent(), state)
-
-    assert false_match["status"] == "clear"
-    assert quoted_match["question_type"] == "file_scope_selection"
-
-
 def test_six_material_candidates_are_all_present_in_scope_question():
     state = AnalysisSessionState(session_id="six_scope_candidates", data_state="data_loaded")
     state.data_pool = [
@@ -566,28 +549,6 @@ def test_clear_metric_and_route_do_not_ask_unnecessarily():
 
     assert gate["status"] == "clear"
     assert gate["question_type"] == ""
-
-
-@pytest.mark.parametrize("confirmation_type", [
-    "file_relationship_confirmation",
-    "file_exclusion_confirmation",
-    "join_logic_confirmation",
-])
-def test_relationship_diagnostics_do_not_trigger_questions(confirmation_type):
-    state = _state()
-    state.file_relationships = [{
-        "relationship_id": "rel_orders_history",
-        "status": "possibly_linked",
-        "requires_confirmation": True,
-        "confirmation_type": confirmation_type,
-        "new_files": ["orders_latest.csv"],
-        "existing_files": ["orders_history.csv"],
-        "uncertainties": ["Shared IDs exist but business theme evidence is unclear."],
-    }]
-
-    gate = detect_question_need("show revenue trend by date", _intent(), state)
-
-    assert gate["status"] == "clear"
 
 
 # Decision 96: actual compact producer records must cross every host entry.

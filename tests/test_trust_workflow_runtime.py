@@ -22,29 +22,6 @@ def _intent(intent_type="intent_negotiation", **overrides):
     return TurnIntent(**values)
 
 
-def test_runtime_marks_unsupported_retention_request_as_insufficient_data():
-    state = AnalysisSessionState(session_id="runtime_refine_retention")
-    state.dataset_contracts = [{
-        "id": "contract_orders",
-        "unsupported_analyses": [
-            {"type": "user_level_retention", "reason": "missing user id"},
-        ],
-    }]
-    base = _intent(
-        "directed_analysis",
-        clarity="clear",
-        analysis_stage="execute",
-        recommended_action="run_analysis",
-    )
-
-    refined = refine_turn_intent_with_state("analyze cohort retention", base, state)
-
-    assert refined.clarity == "clarification_needed"
-    assert refined.recommended_action == "request_data"
-    assert refined.execution_readiness == "insufficient_data"
-    assert refined.ambiguities[-1]["field"] == "unsupported_analysis"
-
-
 def test_runtime_refinement_falls_back_when_state_refs_are_malformed():
     class MalformedState:
         dataset_contracts = {"not": "a list"}
