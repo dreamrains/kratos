@@ -693,6 +693,17 @@ def upload_csv(http, data, filename):
     ).get_json()
 
 
+def _askq_events(response):
+    """Read the event stream returned by the question and session tests."""
+    import json
+
+    return [
+        (block.split('\n', 1)[0][7:], json.loads(block.split('\ndata: ', 1)[1]))
+        for block in response.get_data(as_text=True).split('\n\n')
+        if block.startswith('event:')
+    ]
+
+
 def native_http_turn(model, session_id, content):
     """One fixed-model turn through the real upload-free Flask/SSE endpoint."""
     from data_agent.web.app import create_app

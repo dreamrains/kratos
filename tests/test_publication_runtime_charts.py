@@ -19,7 +19,8 @@ import pandas as pd
 import pytest
 import struct
 from tests.support.publication_runtime import _NativeProductModel, request
-from tests.test_publication_runtime_records import E
+E = Path(os.environ.get('DATA_AGENT_S3_CHART_BINDING_EVIDENCE', 'tmp/s3-chart-binding-20261014-r2/evidence'))
+E.mkdir(exist_ok=True)
 
 def _save_chart_binding_probe(n,d): (E/n).write_bytes(json.dumps(d,ensure_ascii=False,indent=2,default=str).encode())
 
