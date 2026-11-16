@@ -484,7 +484,7 @@ def record_chart_delivery_failure(context, binding, arguments, structured_data, 
 
 
 def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=(),
-                       state=None, _trust_read_proof=None, historical_selections=None, rows=None, kinds=None, qualified=None):
+                       state=None, _trust_read_proof=None, rows=None, kinds=None, qualified=None):
     if rows is None:
         rows = catalogue(claims, artifacts, effects, state=state)
     result = {}
@@ -509,7 +509,6 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
     for req in requirements:
         if req.get("lifecycle_status")!="active": continue
         expected=req.get("source_data_identities",{})
-        selected = (historical_selections or {}).get(req['id'], {})
         scope_owned=set()
         if req.get('confirmed_necessary_scope') and req.get('business_requirement_id'):
             scope_owned = current_receipts(req['business_requirement_id'])
@@ -541,8 +540,8 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                             for n in delivery['scope']['datasets']}):
                     delivery_scope_owned = current_receipts(proof['business_requirement_id'])
             if cached is None:
-                candidates=[r for r in rows if matches(delivery,r,expected,explicit=delivery["id"] in selected
-                    or bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
+                candidates=[r for r in rows if matches(delivery,r,expected,
+                    explicit=bool(r['receipt_ids']) and set(r['receipt_ids']).issubset(delivery_scope_owned))
                     and (not r.get("source_message_ref") or r["source_message_ref"]==req["source_message_ref"])]
                 from data_agent.agent.artifact_refs import trust_delivery_gap
                 trust_gap = trust_delivery_gap(getattr(ctx, "analysis_state", None), delivery, **trust_options) if ctx else None
@@ -551,14 +550,11 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             else:
                 eligible, trust_gap, delivery_scope_owned = cached
                 candidates = [row for row in rows if row['id'] in eligible]
-            if delivery["id"] not in selected:
-                # Whole products cover their internal cells; retain a specific
-                # child only when its business type/scope excludes the parent.
-                candidates=[r for r in candidates if not any(other["id"]!=r["id"] and other["receipt_ids"]==r["receipt_ids"]
-                    and other["id"] in paths and r["id"] in paths and len(paths[other["id"]])<len(paths[r["id"]])
-                    and paths[r["id"]][:len(paths[other["id"]])]==paths[other["id"]] for other in candidates)]
-            if delivery["id"] in selected:
-                candidates=[r for r in candidates if r["id"] in selected[delivery["id"]]]
+            # Whole products cover their internal cells; retain a specific
+            # child only when its business type/scope excludes the parent.
+            candidates=[r for r in candidates if not any(other["id"]!=r["id"] and other["receipt_ids"]==r["receipt_ids"]
+                and other["id"] in paths and r["id"] in paths and len(paths[other["id"]])<len(paths[r["id"]])
+                and paths[r["id"]][:len(paths[other["id"]])]==paths[other["id"]] for other in candidates)]
             if trust_gap:
                 candidates = []
             gaps=[r["completion_gap"] for r in candidates if r["completion_gap"]]

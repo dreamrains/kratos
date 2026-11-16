@@ -22,8 +22,7 @@ def build_view(answer, scope):
     rendered = set()
     quantities = set()
     parts = []
-    traces = list(accepted_render_rows(answer, visible=True))
-    for trace in traces:
+    for trace in accepted_render_rows(answer, visible=True):
         if trace['kind'] == 'claim':
             rendered.add(trace['ref'])
         bindings = trace.get('host_bindings', [])
@@ -44,7 +43,8 @@ def build_view(answer, scope):
             'claims': [{k: public_claim_target(c[k]) if k == 'target' else deepcopy(c[k])
                         for k in ('id', 'label', 'value', 'unit', 'scope', 'target', 'limitations')}
                        for cid, c in claims.items() if cid in ids],
-            'products': [{'kind': t['kind'], 'ref': t['ref']} for t in traces if t['kind'] in {'claim', 'artifact', 'effect'}]}
+            'products': [{k: row[k] for k in ('kind', 'ref')} for row in parts
+                         if row['kind'] in {'claim', 'artifact', 'effect'}]}
     return view, catalog
 
 
@@ -324,7 +324,8 @@ def source_context(loop, request_id, canonical_products, *, complete=None, read=
         if answer is None:
             raise ContractError('answer_source_changed', '完整读取所指的原答当前不可核。')
         view, catalog = build_view(answer, 'turn' if scope == 'raw' else scope)
-        if scope != 'raw' and digest(encode(view)) != view_sha:
+        actual_sha = digest(encode(view))
+        if scope != 'raw' and actual_sha != view_sha:
             raise ContractError('answer_source_changed', '来源视图与完整读取证明不一致。')
         if not answer_sources_current(loop, answer['source_snapshot']):
             continue  # The closed read is still historical; it offers no current operands.
@@ -339,7 +340,7 @@ def source_context(loop, request_id, canonical_products, *, complete=None, read=
                 raise ContractError('answer_source_conflict', '所选原答的同一数量身份发生冲突。')
             catalogs[ref] = operand
         selections.append({'answer_id': answer['answer_id'], 'scope': scope,
-                           'answer_ref': refs[0], 'view_sha256': digest(encode(view))})
+                           'answer_ref': refs[0], 'view_sha256': actual_sha})
         if scope == 'raw':
             read_paths.add((path, sha))
     return selections, products, catalogs, read_paths

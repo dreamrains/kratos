@@ -50,6 +50,7 @@ class PreparedDraft:
     snapshot: 'HostSnapshot | None' = None
     product_admissions: dict | None = None
     product_owners: dict | None = None
+    literal_evidence: str | None = None
 
     def as_dict(self):
         return strict_loads(self.encoded)
@@ -1101,6 +1102,14 @@ def accepted_render_rows(answer, kinds=None, *, visible=False):
             if row.get('disposition') == 'accepted'
             and (kinds is None or row.get('kind') in kinds)
             and (not visible or row.get('rendered_text')))
+
+
+def rendered_product_refs(answer):
+    products = {kind: set() for kind in ('claim', 'artifact', 'effect')}
+    for row in accepted_render_rows(answer, products):
+        if row.get('ref'):
+            products[row['kind']].add(row['ref'])
+    return products
 
 
 def continuation_requirement_identity(requirement):

@@ -8,7 +8,7 @@ import hashlib
 import re
 
 from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
-from .contracts import ContractError, accepted_render_rows, fields, text, encode, digest
+from .contracts import ContractError, rendered_product_refs, fields, text, encode, digest
 
 KINDS = {"result", "knowledge", "presentation", "conditional_action", "gap", "request"}
 ORIGIN = "canonical_requirement.v4"
@@ -1288,6 +1288,8 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
         catalogue_projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,
                                                product_gaps=product_gaps,state=state)
     catalogue_rows, projection = catalogue_projection
+    source_answers = source_answers or {}
+    rendered = {aid: rendered_product_refs(answer) for aid, answer in source_answers.items()}
     bindings={}
     for req in state.answer_requirements:
         if req.get("lifecycle_status")!="active": continue
@@ -1395,12 +1397,9 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             binding["gap"] = {"status": "evidence_insufficient", "reason": "新版来源尚未成功加载核验；旧版数据与已接受答案保留，不能代替新版目标。"}
             continue
         if req.get("source_answer_id"):
-            prior=(source_answers or {}).get(req["source_answer_id"])
-            if prior is None:
+            published = rendered.get(req['source_answer_id'])
+            if published is None:
                 binding["gap"]={"status":"evidence_insufficient","reason":"指定原接受答案无法核实，不能猜测最新结果。"};continue
-            published = {kind: set() for kind in ('claim', 'artifact', 'effect')}
-            for row in accepted_render_rows(prior, published):
-                published[row['kind']].add(row['ref'])
             prior_ids, prior_artifacts, prior_effects = published.values()
             binding["claim_ids"]=[c["id"] for c in claims if c["id"] in prior_ids]
             binding['artifact_ids'] = [a['id'] for a in artifacts if a['id'] in prior_artifacts]
@@ -1456,7 +1455,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                     or any(source.get(k,{})!=relation.get(k,{}) for k in ('source_message_ref','business_scope','source_data_identities'))):
                 continue
             origin=bindings.get(source['id'],{})
-            if origin.get('gap') and req.get('source_answer_id') not in (source_answers or {}):continue
+            if origin.get('gap') and req.get('source_answer_id') not in source_answers:continue
             matched_sources.add(source['id'])
             has_context = has_context or bool(origin.get('context_claim_ids') or origin.get('claim_ids')
                 or origin.get('artifact_ids') or origin.get('effect_ids')
@@ -1467,9 +1466,9 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             # Exact accepted reuse carries only products actually published by
             # that selected answer. Current business receipts may include later
             # or unselected facts; they are not a new answer context authority.
-            selected_answer=(source_answers or {}).get(req['source_answer_id'])
-            published = list(accepted_render_rows(selected_answer or {}, {'claim', 'artifact', 'effect'}))
-            claim_refs = {row['ref'] for row in published if row['kind'] == 'claim'}
+            selected_answer = source_answers.get(req['source_answer_id'])
+            published = rendered.get(req['source_answer_id'], {})
+            claim_refs = published.get('claim', set())
             inherited = [cid for cid in inherited if cid in claim_refs]
             # An exact selected accepted body is also presentation context when
             # it published no products. Existing source/fresh qualification and
@@ -1479,7 +1478,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             if (selected_answer and selected_answer.get('body') and matched_sources
                     and matched_sources=={s['requirement_id'] for s in sources}
                     and matched_sources.issubset(source_ids)
-                    and not published):
+                    and not any(published.values())):
                 has_context=True
         allowed=list(dict.fromkeys(inherited))
         binding['context_claim_ids']=allowed

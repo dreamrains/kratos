@@ -1,7 +1,7 @@
 """Host literal and correction validation shared by current and historical readers."""
 from copy import deepcopy
 
-from .contracts import ContractError, digest, fields
+from .contracts import ContractError, digest, encode, fields
 from .numeric_literals import numeric_atoms
 
 
@@ -47,6 +47,20 @@ def literal_evidence(request, part):
     """Only recompiled host references and original typed roles cover digits."""
     from .answer_references import validate_host_bindings
     return validate_host_bindings(request, part), _source_literal_roles(request, part)
+
+
+def analyze_literals(request, part):
+    evidence = literal_evidence(request, part)
+    return (*evidence, quantity_atoms(request, part, evidence=evidence))
+
+
+def literal_identity(part):
+    return digest(encode([part.get(key) for key in (
+        'purpose', 'text', 'requirement_ids', 'claim_refs', 'host_bindings', 'text_origin')]))
+
+
+def scoped_literal_evidence(request, part):
+    return request.get('_text_evidence', {}).get(literal_identity(part)) or analyze_literals(request, part)
 
 
 def part_numeric_atoms(request, part):
@@ -99,10 +113,11 @@ def compile_correction(request, part, runs, *, retained=None, knowledge_review=F
         raise ContractError('audit_correction', '纠偏须给出实际变化的非空正文。')
     corrected = {**part, 'text': compiled['text'], 'host_bindings': compiled['host_bindings']}
     corrected.pop('text_origin', None)
-    unbound = quantity_atoms(request, corrected)
+    evidence = analyze_literals(request, corrected)
+    unbound = evidence[2]
     if unbound:
         from collections import Counter
-        original_literals=Counter(a['literal'] for a in quantity_atoms(request,part))
+        original_literals=Counter(a['literal'] for a in scoped_literal_evidence(request, part)[2])
         retained_literals=Counter(a['literal'] for a in unbound)
         if (not knowledge_review or not unmeasured_knowledge_candidate(request,part)
                 or retained_literals-original_literals):
@@ -113,4 +128,4 @@ def compile_correction(request, part, runs, *, retained=None, knowledge_review=F
                  if row['kind'] == 'claim' and set(part['requirement_ids']).intersection(row.get('requirement_ids', ()))}
     if not original <= corrected_products <= original | published:
         raise ContractError('audit_correction_products', '审核纠偏不得移除或新增终稿选择的产品。')
-    return corrected
+    return corrected, evidence

@@ -925,8 +925,8 @@ def model_publication_context(snapshot, state, *, budget=None, measure=None, sof
     host_ids = {r['id'] for r in host['requirements']}
     original = [r for r in state.answer_requirements
                 if r['id'] in host_ids and r.get('lifecycle_status') == 'active' and not r.get('request_root')]
-    rows, projection = project_deliveries(original, host['claims'], host['artifacts'],
-        effects=host.get('effects', []), historical_selections=_historical_selections(original))
+    rows, projection = _project_pre_root(project_deliveries, original, host['claims'], host['artifacts'],
+        effects=host.get('effects', []))
     reusable, visible = [], set()
     for row in rows:
         ids = [d['id'] for req in original for d in req.get('necessary_deliveries', [])
@@ -964,7 +964,9 @@ def publication_prompt(loop, *, base_prompt=""):
 
 def snapshot_for_turn(loop, *, _save=True, **kwargs):
     """Interpret the original pre-root section-author fixture offline."""
-    from data_agent.agent.publication import runtime
+    from unittest.mock import patch
+    from data_agent.agent.publication import deliveries, runtime
+    from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.deliveries import matches
     from data_agent.agent.publication.turns import current_request_message, current_request_root
     from data_agent.session.history import load_canonical_history
@@ -978,47 +980,66 @@ def snapshot_for_turn(loop, *, _save=True, **kwargs):
     request = current_request_message(loop.session_id, history.messages)
     last_request = request.get('request_id')
 
-    def legacy_requirements(scoped):
-        return [req for req in scoped.answer_requirements if req.get('lifecycle_status') == 'active'
+    selected = [r for r in state.answer_requirements if r['id'] in loop.context.turn_requirement_ids
+                or r.get('source_message_ref') == last_request
+                or r.get('retired_by', {}).get('source_message_ref') == last_request
+                or any(ref['source_message_ref'] == last_request for ref in r.get('continuation_refs', []))]
+    legacy = [req for req in selected if req.get('lifecycle_status') == 'active'
                 and not req.get('request_root') and req.get('necessary_deliveries')]
+    collect_original, project, freeze = runtime.collect_products, deliveries.project_deliveries, HostSnapshot.freeze
+    gaps = []
 
-    def collect(scoped, relevant, hypotheses):
-        requirements = legacy_requirements(scoped)
-        if requirements:
-            hypotheses = hypotheses + [ref for ref in state.hypothesis_sets if not ref.get('business_requirement_id')]
-        products = runtime.collect_products(state, loop.session_id, receipt_ids=None if requirements else relevant,
-                                             hypothesis_refs=hypotheses, _with_rows=True)
+    def collect(*args, receipt_ids, hypothesis_refs=(), **options):
+        hypotheses = [ref for ref in state.hypothesis_sets if not ref.get('business_requirement_id')]
+        products = collect_original(*args, receipt_ids=None,
+                                    hypothesis_refs=[*hypothesis_refs, *hypotheses], **options)
         for row in products[-2]:
             if any(matches(d, row, req.get('source_data_identities', {}), explicit=True)
                    and row.get('source_message_ref') in {None, req['source_message_ref']}
-                   for req in requirements for d in req['necessary_deliveries']):
-                relevant.update(row['receipt_ids'])
+                   for req in legacy for d in req['necessary_deliveries']):
+                receipt_ids.update(row['receipt_ids'])
+        gaps[:] = [g for g in products[2] if g.get('receipt_id') in receipt_ids or g.get('hypothesis_id')]
         return products
 
-    def legacy_limits(scoped, journal, gaps):
-        if not legacy_requirements(scoped):
-            return {}
+    def freeze_legacy(**payload):
         plan = encode(state.analysis_plan or {})
-        pending = _legacy_hypothesis_pending(loop, scoped.answer_requirements, gaps, journal)
+        pending = _legacy_hypothesis_pending(loop, payload['current_use_requirements'], gaps, history)
         if pending and plan != encode(state.analysis_plan or {}):
             from data_agent.agent.publication.contracts import ContractError
             raise ContractError('hypothesis_pending_context', 'Original pending-role plan changed before snapshot freeze.')
-        return pending
-
-    def restore_limits(scoped, history, gaps, projected):
-        limits = legacy_limits(scoped, history, gaps)
-        for req in projected:
-            req['verified_limits'].extend(item for item in limits.get(req['id'], ())
+        for req in payload['requirements']:
+            req['verified_limits'].extend(item for item in pending.get(req['id'], ())
                                           if item not in req['verified_limits'])
+        return freeze(**payload)
 
-    fixture = SimpleNamespace(collect=collect,
-        selections=_historical_selections(state.answer_requirements), restore_limits=restore_limits)
-    return runtime._snapshot_for_request(loop, history, None, last_request, fixture=fixture, **kwargs)
+    if not legacy:
+        return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
+    with patch.object(runtime, 'collect_products', collect), patch.object(HostSnapshot, 'freeze', freeze_legacy), \
+            patch.object(deliveries, 'project_deliveries', lambda *args, **kw: _project_pre_root(project, *args, **kw)):
+        return runtime._snapshot_for_request(loop, history, None, last_request, **kwargs)
 
 
-def _historical_selections(requirements):
-    return {req['id']: req['catalogue_bindings'] for req in requirements
-            if not req.get('request_root') and req.get('catalogue_bindings')}
+def _project_pre_root(project, requirements, claims, artifacts, *, effects=(), rows=None, qualified=None, **kwargs):
+    """Exercise saved fixture selections using only prequalified test rows."""
+    from data_agent.agent.artifact_refs import trust_delivery_gap
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.publication.deliveries import catalogue, matches
+
+    chosen = [(req, need, req['catalogue_bindings'][need['id']]) for req in requirements
+              if not req.get('request_root') and req.get('catalogue_bindings')
+              for need in req['necessary_deliveries'] if need['id'] in req['catalogue_bindings']]
+    if chosen:
+        if rows is None:
+            rows = catalogue(claims, artifacts, effects)
+        qualified = {} if qualified is None else qualified
+        context = get_current_context()
+        for req, need, refs in chosen:
+            eligible = {row['id'] for row in rows if row['id'] in refs
+                        and row.get('source_message_ref') in {None, req['source_message_ref']}
+                        and matches(need, row, req.get('source_data_identities', {}), explicit=True)}
+            gap = trust_delivery_gap(context.analysis_state, need) if context else None
+            qualified[need['id']] = (eligible, gap, set())
+    return project(requirements, claims, artifacts, effects=effects, rows=rows, qualified=qualified, **kwargs)
 
 
 def _legacy_hypothesis_pending(loop, requirements, gaps, history):

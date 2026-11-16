@@ -47,8 +47,8 @@ INSTRUCTIONS = (
 
 
 def _retained_bindings(request, part):
-    from .answer_references import validate_host_bindings
-    return {f'b{i}': row for i, row in enumerate(validate_host_bindings(request, part))}
+    from .review_contract import scoped_literal_evidence
+    return {f'b{i}': row for i, row in enumerate(scoped_literal_evidence(request, part)[0])}
 
 
 def output_reserve(view, client):
@@ -381,27 +381,29 @@ def prepare_decision(request, part, authored):
     """Check and compile one returned slot before it enters the composition."""
     from .audit import MAX_REASON_CHARS
     from .contracts import text
-    from .review_contract import quantity_atoms
+    from .review_contract import scoped_literal_evidence
 
     row = dict(authored)
     disposition = row.get('disposition')
     fields(row, *_decision_fields(part, disposition))
     if 'reason' in row:
         text(row['reason'], limit=MAX_REASON_CHARS)
-    corrected = None
+    corrected = evidence = None
     if disposition == 'fix':
         if part['kind'] != 'text':
             raise ContractError('audit_disposition', '只有正文段可以纠偏，不能改写原问或选择产品。')
-        corrected = _rewrite(request, part, row.pop('fixed_text'))
+        corrected, evidence = _rewrite(request, part, row.pop('fixed_text'))
         row['disposition'] = 'accept'
     elif disposition == 'gap':
         replacement = row.pop('fixed_text', None)
         row['disposition'] = 'reject'
         if replacement is not None:
             if replacement != part['text']:
-                corrected = _rewrite(request, part, replacement)
-            elif quantity_atoms(request, part):
-                raise ContractError('audit_numeric_coverage', '缺口说明含未绑定数量。')
+                corrected, evidence = _rewrite(request, part, replacement)
+            else:
+                evidence = scoped_literal_evidence(request, part)
+                if evidence[2]:
+                    raise ContractError('audit_numeric_coverage', '缺口说明含未绑定数量。')
             row.update(disposition='accept', coverage_excluded=True)
     elif disposition != 'accept':
         raise ContractError('audit_disposition', '开放段须返回保留、纠偏或缺口。')
@@ -413,7 +415,7 @@ def prepare_decision(request, part, authored):
         owned.update(part.get('support_refs', ()))
     row['evidence_refs'] = sorted(owned)
     row.setdefault('reason', '本段通过语义审核。' if row['disposition'] == 'accept' else '本段语义未核定。')
-    return row, corrected
+    return row, corrected, evidence
 
 
 def settle_reviewed_duties(request, verdicts, parts, intended, malformed):

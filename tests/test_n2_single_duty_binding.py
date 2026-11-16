@@ -1,12 +1,15 @@
 """Duty bindings are computed once at dispatch and consumed post-return."""
 from copy import deepcopy
+import io
+import json
 import pytest
 
 from data_agent.agent.publication import live_review
 from data_agent.agent.publication.audit import review_parts
-from data_agent.agent.publication.contracts import encode
+from data_agent.agent.publication.contracts import digest, encode
 from tests.support.audit_return import bind
 from tests.test_single_review_v8 import request
+from tests.test_trusted_publication_semantics import engine
 
 
 def _wire(q):
@@ -31,39 +34,105 @@ def test_duty_bindings_derive_once_per_review(monkeypatch):
     assert q['_request_units'] == frozen
 
 
-def test_scoped_request_freezes_the_binding_rows():
-    q = _wire(request('完整解释原问题并保留限制。', curve=True, root=True))
-    stored = q.get('_request_units')
-    assert isinstance(stored, list)
-    ids = {row['part_id'] for row in stored}
-    assert ids and all(pid in {p['part_id'] for p in q['parts']} for pid in ids)
-    for row in stored:
-        assert isinstance(row['members'], list)
-        assert set(row['members']) <= {p['part_id'] for p in q['parts']}
-        assert all(row[key].startswith('sha256:') for key in ('root_sha256','members_sha256','presentations_sha256'))
+@pytest.fixture
+def curve_review(engine, monkeypatch):
+    from data_agent.agent.publication.audit import decision_slots
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.test_n2_publication_simplification import ReceiptAuthor, sealed_file, MATRIX
+    from tests.test_n2_request_delivery import RemainingReview
+    from tests.test_shared_contract_normal_chains import _app, _answer, _events
+
+    original = '说明D1至D7原值及D30边界，保留合法解释。'
+    scoped, settled = live_review.scoped_request, live_review.settle_reviewed_duties
+
+    def run(content, *, changed_range=False):
+        frozen, outcomes, sent = [], [], []
+        def observe_scope(request):
+            actual = scoped(request)
+            frozen.append(deepcopy(actual))
+            if changed_range:
+                unit, = actual['_request_units']
+                root = next(part for part in actual['parts'] if part['part_id'] == unit['part_id'])
+                assert root['unsettled_ranges'][0]['source']['end'] > 1
+                root['unsettled_ranges'][0]['source']['end'] = 1
+            return actual
+
+        def observe_settlement(*args):
+            result = settled(*args)
+            outcomes.append(deepcopy(result))
+            return result
+
+        monkeypatch.setattr(live_review, 'scoped_request', observe_scope)
+        monkeypatch.setattr(live_review, 'settle_reviewed_duties', observe_settlement)
+        scenario = json.loads(MATRIX.read_bytes())['scenario_inputs']['M02']
+        filename, = scenario['fixtures']
+        from pathlib import Path
+        filename = Path(filename).name
+        name = Path(filename).stem
+        author = ReceiptAuthor([('start_analysis', {'datasets': [name]}),
+            ('curve_fitting', {'name': name, 'x_col': 'day', 'y_col': 'retention',
+                               'scenario_points': [30], 'value_scale': 'unknown'})],
+            lambda row: row.get('target', {}).get('business_product', {}).get('kind') == 'series',
+            [{'purpose': 'limitation', 'text': content}])
+        reviewer = RemainingReview()
+        reviewer.authorization_permissions = ('tool_search', 'load_data', 'start_analysis', 'curve_fitting')
+        app, manager = _app(fixed_client(author, sent), fixed_client(reviewer, sent))
+        sid = 'curve_duty_review'
+        with app.test_client() as http:
+            upload = http.post('/api/upload', data={'file': (io.BytesIO(sealed_file(filename)), filename)})
+            assert upload.status_code == 200
+            author.tickets = {name: upload.get_json()}
+            events = _events(http.post('/api/chat', json={'session_id': sid,
+                                                         'message': scenario['prompts'][0] + '\n' + original,
+                                                         'uploads': list(author.tickets.values())}))
+            _, _, answer = _answer(http, manager, sid, events,
+                                   audit_status='incomplete' if changed_range else 'reviewed')
+        assert not author.errors
+        request, = frozen
+        decision, = outcomes
+        wire, = reviewer.wire
+        dispatched, = [row for row in sent if any(m.get('role') == 'system'
+            and m.get('content') == live_review.INSTRUCTIONS for m in row['messages'])]
+        assert json.loads(dispatched['messages'][-1]['content']) == wire
+        slots = {part['part_id']: slot for slot, part in decision_slots(request).items()}
+        return request, wire, decision, slots, answer
+    return run
+
+
+def test_scoped_request_freezes_the_binding_rows(curve_review):
+    request, wire, _, slots, _ = curve_review('完整解释原问题并保留限制。')
+    by_id = {part['part_id']: part for part in request['parts']}
+    unit, = request['_request_units']
+    root = by_id[unit['part_id']]
+    assert root['kind'] == 'request' and root['text'].splitlines()[-1] == '说明D1至D7原值及D30边界，保留合法解释。'
+    members = [by_id[pid] for pid in unit['members']]
+    assert [part['text'] for part in members] == ['完整解释原问题并保留限制。']
+    assert unit['root_sha256'] == digest(encode(root))
+    assert unit['members_sha256'] == digest(encode(members))
+    disclosed = wire['parts'][slots[unit['part_id']]]
+    assert disclosed['membership_sha256'] == unit['members_sha256']
+    assert disclosed['segments'] == [slots[part['part_id']] for part in members]
 
 
 @pytest.mark.parametrize('changed_range', [False, True])
-def test_duty_only_vote_uses_actual_products_and_a_failed_settlement_is_not_reviewed(changed_range):
-    q = request('保留原观测限制。', curve=True, root=True)
-    root = q['parts'][-1]
-    root.update(text='保留原观测限制。', claim_refs=['curve'], support_refs=['curve'], _duty_review=True,
-                unsettled_ranges=[{'source':{'start':0,'end':len('保留原观测限制。')},
-                                   'kind':'explanation', 'purposes':['limitation']}])
-    q['parts'] = [root]
-    q = live_review.scoped_request(q)
+def test_duty_only_vote_uses_actual_products_and_a_failed_settlement_is_not_reviewed(curve_review, changed_range):
+    request, wire, decisions, _, answer = curve_review('保留原观测限制。', changed_range=changed_range)
+    unit, = request['_request_units']
+    decision = decisions[unit['part_id']]
+    actual = {row['ref'] for row in answer['render_trace']
+              if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
+    selected = [c for c in request['claims'] if c['id'] in actual]
+    sources = {c['id']: c for c in wire['claims']}
+    assert sorted(sources[row['source']]['label'] for row in wire['products'].values()) == sorted(c['label'] for c in selected)
+    series, = [c for c in selected if c['target']['business_product']['kind'] == 'series']
+    assert [row['y'] for row in series['value']] == [.55, .42, .31, .24, .18, .13, .1]
     if changed_range:
-        q['parts'][0]['unsettled_ranges'][0]['source']['end'] = 1
-    decisions, status = review_parts(q, lambda actual: bind(actual, {
-        'command':'submit_review', 'decisions':{'part_0':{
-            'disposition':'accept', 'reason':'固定作者核原观测限制；不创造数据事实。'}}}))
-    decision = decisions[root['part_id']]
-    if changed_range:
-        assert status != 'reviewed' and decision['disposition'] == 'unassessed'
+        assert decision['disposition'] == 'unassessed'
         assert decision['issue']['code'] == 'audit_unit_identity'
+        assert any(row['status'] != 'answered' for row in answer['requirement_outcomes'])
     else:
-        assert status == 'reviewed' and decision['disposition'] == 'accept'
-        assert decision['obligation_checks'][0]['support_refs'] == ['curve']
+        assert decision['disposition'] == 'accept' and '保留原观测限制。' in answer['body']
+        assert set(decision['obligation_checks'][0]['support_refs']) == set(unit['members']) | actual
 
 
 @pytest.mark.parametrize('field', ['obligation_checks','professional_checks','evidence_refs'])

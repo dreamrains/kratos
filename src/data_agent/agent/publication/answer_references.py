@@ -635,6 +635,8 @@ def validate_host_bindings(request, part):
     bindings = part.get('host_bindings', [])
     if not isinstance(bindings, list) or len(bindings) > 256:
         _fail('bindings', '宿主绑定清单无效。')
+    if not bindings:
+        return []
     catalog, text = part_reference_catalog(request, part), part['text']
     cursor, proofs = 0, []
     for binding in bindings:

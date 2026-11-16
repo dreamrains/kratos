@@ -392,8 +392,12 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         answer = read_answer(loop.session_id, registered_answer_ref)
     expected = _product_maps(answer['source_snapshot']['claims'], answer['source_snapshot']['artifacts'],
                              answer['source_snapshot'].get('effects', []))
-    rendered = {(t['kind'], t['ref']) for t in accepted_render_rows(answer, expected)}
-    supported = {('claim', ref) for t in accepted_render_rows(answer) for ref in t.get('claim_refs', [])}
+    rendered = set()
+    supported = set()
+    for trace in accepted_render_rows(answer):
+        if trace['kind'] in expected:
+            rendered.add((trace['kind'], trace['ref']))
+        supported.update(('claim', ref) for ref in trace.get('claim_refs', ()))
     # Existing accepted snapshot context references are retained support; this
     # is not the union of every unrendered product in its native receipt.
     supported.update(('claim', ref) for req in answer['source_snapshot']['requirements'] if not req['withdrawn']
@@ -540,21 +544,26 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_id
             baseline['requirements'] = [{k: v for k, v in r.items() if k not in {'answer_baseline', 'business_answer_baselines'}}
                                         for r in source['requirements']]
             products = _product_maps(source['claims'], source['artifacts'], source.get('effects', []))
+            accepted = list(accepted_render_rows(answer))
             published = []
-            for trace in accepted_render_rows(answer, products):
+            published_refs = {rid: set() for rid in ids}
+            for trace in accepted:
                 kind, ref = trace['kind'], trace['ref']
+                if kind not in products:
+                    continue
                 row = _product_manifest_entry(kind, products[kind][ref], digest_key='product_sha256')
                 if trace.get('rendered_text'):
                     row['requirement_ids'] = trace['requirement_ids']
+                    for rid in trace['requirement_ids']:
+                        if rid in published_refs:
+                            published_refs[rid].add(ref)
                 else:
                     del row['product_sha256']
                 published.append(row)
             origins = []
-            published_refs = {rid: {row['ref'] for row in published if rid in row.get('requirement_ids', ())}
-                              for rid in ids}
             source_requirements = {r['id']:r for r in source['requirements']}
-            for trace in accepted_render_rows(answer, {'request'}):
-                if trace.get('semantic_reviewed') is not True and not any(
+            for trace in accepted:
+                if trace['kind'] != 'request' or trace.get('semantic_reviewed') is not True and not any(
                         settlement(source_requirements[rid], answer, trace) for rid in trace['requirement_ids']
                         if rid in source_requirements):
                     continue
@@ -572,8 +581,8 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answer_id
                             origins.append(row)
             result.append(dict(baseline, body=answer['body'], published_products=published,
                 obligation_origins=origins, claims=deepcopy(source['claims']),
-                published_text=[deepcopy(t) for t in accepted_render_rows(answer, {'text'}, visible=True)
-                                if t.get('semantic_reviewed') is True]))
+                published_text=[deepcopy(t) for t in accepted
+                                if t['kind'] == 'text' and t.get('rendered_text') and t.get('semantic_reviewed') is True]))
         except (ValueError, OSError, KeyError, TypeError):
             continue
     return result
@@ -876,7 +885,7 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
 
 def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=False,
                           offer_rewrites=False, verify_read_sources=(), previous_read=None,
-                          rewrite_source=None, fixture=None, issued_receipts=None):
+                          rewrite_source=None, issued_receipts=None):
     from .turns import prior_request_context
     from .requirements import load_confirmed_scope_requirements, request_business_owners
 
@@ -950,13 +959,9 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                         or current_deliveries.intersection(r.get('required_delivery_ids', [])))
     from .deliveries import catalogue, formal_product_owners, product_admissions, project_deliveries
     hypotheses = [ref for ref in state.hypothesis_sets if ref.get('business_requirement_id') in owners]
-    if fixture is None:
-        products = collect_products(state, loop.session_id, receipt_ids=relevant,
-            hypothesis_refs=hypotheses, _with_rows=True,
-            previous_checks=previous_read.native_checks if previous_read is not None else None)
-    else:
-        products = fixture.collect(scoped, relevant, hypotheses)
-    all_claims, all_artifacts, all_gaps, _, all_effects, collected_rows, native_checks = products
+    all_claims, all_artifacts, all_gaps, _, all_effects, collected_rows, native_checks = collect_products(
+        state, loop.session_id, receipt_ids=relevant, hypothesis_refs=hypotheses, _with_rows=True,
+        previous_checks=previous_read.native_checks if previous_read is not None else None)
     claims=[c for c in all_claims if all(p["receipt_id"] in relevant for p in c["basis_refs"])]
     canonical_products = _product_maps(all_claims, all_artifacts, all_effects)
     selection = _selected_rewrite_basis(loop, history, effective_requirements, read_relevant)
@@ -1009,9 +1014,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         rows = [replacements.get(row['id'], row) for row in rows]
     qualified_deliveries = {} if rewrite else None
     rows, delivery_projection = project_deliveries(scoped.answer_requirements, claims, artifacts,
-        effects=effects, product_gaps=gaps, rows=rows,
-        historical_selections=fixture.selections if fixture else None,
-        qualified=qualified_deliveries)
+        effects=effects, product_gaps=gaps, rows=rows, qualified=qualified_deliveries)
     bindings = bind_requirements(scoped, claims, artifacts, effects=effects, source_answers=source_answers,
         product_gaps=gaps, catalogue_projection=(rows, delivery_projection), request_id=last_request)
     failure = {}
@@ -1175,8 +1178,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                     and item["dataset"] in d["scope"].get("datasets",[])
                     and (not d["scope"].get("hypothesis_ids") or item["hypothesis_id"] in d["scope"]["hypothesis_ids"]))
                 if (unit or hypothesis) and item not in req["verified_limits"]:req["verified_limits"].append(deepcopy(item))
-    if fixture is not None:
-        fixture.restore_limits(scoped, history, gaps, projected)
     # Only final retained, currently authorized host claims can enter the
     # candidate's execution projection. Technical source-trust filtering has
     # completed; numerical products remain independently unchanged.
@@ -1955,7 +1956,8 @@ def retain_repair_draft(loop, code):
     admissions = saved.product_admissions if saved else read.admissions
     owners = saved.product_owners if saved else read.default_owners
     body, _ = publish(loop, PreparedDraft(encode(document), fresh.digest, snapshot=fresh,
-        product_admissions=admissions, product_owners=owners))
+        product_admissions=admissions, product_owners=owners,
+        literal_evidence=saved.literal_evidence if saved else None))
     return body
 
 
@@ -2051,14 +2053,11 @@ def _without_invalid_artifacts(read, host, invalid, root):
 
 def _published_product_refs(answer):
     """The accepted rows of a prior answer, by product kind."""
-    published = {'claim': [], 'artifact': [], 'effect': []}
-    for row in accepted_render_rows(answer, published):
-        if row.get('ref'):
-            published[row['kind']].append(row['ref'])
-    for artifact in answer.get('artifact_refs', ()):
-        if isinstance(artifact, dict) and artifact.get('id'):
-            published['artifact'].append(artifact['id'])
-    return {kind: list(dict.fromkeys(refs)) for kind, refs in published.items()}
+    from .contracts import rendered_product_refs
+    published = rendered_product_refs(answer)
+    published['artifact'].update(row['id'] for row in answer.get('artifact_refs', ())
+                                 if isinstance(row, dict) and row.get('id'))
+    return published
 
 
 def _publish_verified_results(loop, snapshot, issue, submission_trace, *, retain_from=None, require_product=False):

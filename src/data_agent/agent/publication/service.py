@@ -5,11 +5,11 @@ application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
 from .audit import review_parts, source_gap_products, AUDIT_REQUEST_SCHEMA
-from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, text_unit_spans
+from .contracts import AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, strict_loads, text_unit_spans
 from .deliveries import chart_publication_gap
 from .answer_references import selected_inline_claim_refs, slice_host_bindings
 from .renderer import Renderer
-from .review_contract import literal_evidence, quantity_atoms, quantity_binding_context, unmeasured_knowledge_candidate
+from .review_contract import analyze_literals, literal_identity, quantity_binding_context, unmeasured_knowledge_candidate
 
 
 def supported_open_goals(requirements, goal_ids, purpose, *, pure_consultation=False):
@@ -63,9 +63,10 @@ class PublicationService:
             raise ContractError('stale_terminal_products', '终稿与当前发布快照不同。')
         if draft.product_admissions is None or draft.product_owners is None:
             raise ContractError('request_product_owner', '终稿须有同一次准入的产品归属。')
-        return self._compose(draft.as_dict(), digest(draft.encoded), draft.product_admissions, draft.product_owners)
+        return self._compose(draft.as_dict(), digest(draft.encoded), draft.product_admissions,
+                             draft.product_owners, draft.literal_evidence)
 
-    def _compose(self, draft, raw_digest, admissions, pinned):
+    def _compose(self, draft, raw_digest, admissions, pinned, literal_evidence=None):
         if self._answer_cache is not None and self._answer_cache[0] == raw_digest:
             return self._answer_cache[1]
         host = self.snapshot.as_dict()
@@ -78,6 +79,9 @@ class PublicationService:
         # Actual empirical context, independent of needs_analysis/input routing.
         numeric_context=quantity_binding_context(host,requirements=list(active.values()),
             rule_context=self.rule_context)
+        frozen = strict_loads(literal_evidence, max_bytes=len(literal_evidence.encode('utf-8'))) if literal_evidence else {}
+        terminal_proofs = frozen.get('parts', {}) if frozen.get('rules') == self.rule_context else {}
+        text_proofs = {}
         inline_admissions = {}
 
         def admit_inline(owners):
@@ -165,17 +169,18 @@ class PublicationService:
                     else:
                         node["requirement_ids"] = supported_rids
                         try:
-                            evidence = literal_evidence(numeric_context, node)
+                            identity = literal_identity(node)
+                            evidence = terminal_proofs.get(identity) or analyze_literals(numeric_context, node)
                             inline = selected_inline_claim_refs(evidence[0])
                             eligible = admit_inline(supported_rids) if inline else {}
                             if not set(inline) <= eligible.keys():
                                 raise ContractError('unbound_deliverable_ref', '行内结果越出本问展示范围。')
-                            if (quantity_atoms(numeric_context, node, evidence=evidence)
-                                    and not unmeasured_knowledge_candidate(numeric_context, node)):
+                            if evidence[2] and not unmeasured_knowledge_candidate(numeric_context, node):
                                 raise ContractError('unbound_text_quantity', '开放文字含未绑定数量，未进入语义审核。')
                         except ContractError as exc:
                             error = (exc.code, str(exc))
                         else:
+                            text_proofs[identity] = evidence
                             for ref in inline:
                                 key = ('claim', ref)
                                 owners = set(eligible[ref]).union(product_owners.get(key, ()))
@@ -459,6 +464,7 @@ class PublicationService:
                                               "nodes":selected}}
                 request['prior_context'] = self.prior_context
                 request['_result_context'] = numeric_context['_result_context']
+                request['_text_evidence'] = text_proofs
                 decisions, audit_status = self._evaluate_review(request)
             else:
                 decisions = {p["part_id"]:{"disposition":"unassessed","reason":"本轮一次审核额度已使用，新片段未审核。"} for p in audit_parts}

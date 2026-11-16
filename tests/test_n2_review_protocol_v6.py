@@ -5,6 +5,7 @@ from data_agent.agent.publication import live_review
 from tests.support.audit_return import review_parts
 from tests.support.audit_return import bind
 from tests.test_single_review_v8 import request
+from tests.test_trusted_publication_semantics import engine
 
 
 def _scoped(text='比较之前应先核对分组和观察口径。'):
@@ -13,17 +14,42 @@ def _scoped(text='比较之前应先核对分组和观察口径。'):
     return live_review.scoped_request(q)
 
 
-def test_review_has_only_assigned_duties_and_no_coverage_slots():
-    view = live_review.review_view(_scoped())
-    assert set(view) == {'protocol', 'parts', 'claims', 'products', 'unselected_evidence', 'current_candidate', 'historical_delivery', 'rendered_candidate'}
+def test_review_has_only_assigned_duties_and_no_coverage_slots(engine):
+    import json
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.test_n2_publication_simplification import ReceiptAuthor
+    from tests.test_n2_request_delivery import RemainingReview
+    from tests.test_shared_contract_normal_chains import _app, _answer, _events
+
+    prompt = '说明所需字段和限制。'
+    content = '比较之前应先核对分组和观察口径。'
+    author = ReceiptAuthor([], lambda row: False, [{'purpose': 'knowledge', 'text': content}])
+    reviewer = RemainingReview()
+    reviewer.authorization_permissions = 'none'
+    requests = []
+    app, manager = _app(fixed_client(author, requests), fixed_client(reviewer, requests))
+    sid = 'review_duty_only'
+    with app.test_client() as http:
+        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt}))
+        _, _, answer = _answer(http, manager, sid, events)
+    sent, = [row for row in requests if row.get('response_format') == {'type': 'json_object'}
+             and any(m.get('role') == 'system' and m.get('content') == live_review.INSTRUCTIONS for m in row['messages'])]
+    view, = reviewer.wire
+    assert json.loads(sent['messages'][-1]['content']) == view
+    assert set(view) == {'protocol', 'parts', 'claims', 'products', 'unselected_evidence',
+                         'current_candidate', 'historical_delivery', 'rendered_candidate', 'response_contract'}
     assert view['historical_delivery']==[]
     assert view['current_candidate']=={'segments':['part_0'],'products':[]}
     assert view['protocol'] == live_review.PROTOCOL
     assert 'duties' not in view and 'coverage' not in view
-    assert view['parts']['part_1']['text'] == '说明所需字段和限制。'
+    assert view['response_contract'] == {'command': 'submit_review', 'keys': ['command', 'decisions'],
+                                         'decision_slots': ['part_0', 'part_1']}
+    assert view['parts']['part_0']['text'] == content
+    assert view['parts']['part_1']['text'] == prompt
     assert view['parts']['part_1']['segments'] == ['part_0']
     assert view['claims'] == []
     assert view['products'] == {} and view['unselected_evidence'] == []
+    assert answer['body'] == view['rendered_candidate'] and content in answer['body']
 
 
 @pytest.mark.parametrize('verdict, expected', [('accept', 'accept'), ('gap', 'reject')])

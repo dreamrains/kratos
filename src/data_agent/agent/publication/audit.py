@@ -223,9 +223,9 @@ def review_parts(request, auditor):
         intended[pid] = row.get('disposition')
         submitted = row
         try:
-            row, corrected = prepare_decision(request, part, row)
+            row, corrected, evidence = prepare_decision(request, part, row)
             submitted = row
-            result[pid] = _admit_segment(request, part, row, corrected)
+            result[pid] = _admit_segment(request, part, row, corrected, evidence)
             if corrected is not None:
                 parts[pid] = corrected
             seen.add(pid)
@@ -253,8 +253,8 @@ def review_parts(request, auditor):
     return result, ('reviewed' if mandatory <= seen and not malformed else 'incomplete')
 
 
-def _admit_segment(request, part, row, corrected=None):
-    from .review_contract import literal_evidence, quantity_atoms, unmeasured_knowledge_candidate
+def _admit_segment(request, part, row, corrected, evidence):
+    from .review_contract import scoped_literal_evidence, unmeasured_knowledge_candidate
 
     decision = {'disposition': row['disposition'], 'reason': text(row['reason'], limit=MAX_REASON_CHARS),
                 'evidence_refs': row['evidence_refs']}
@@ -262,11 +262,11 @@ def _admit_segment(request, part, row, corrected=None):
         decision['coverage_excluded'] = True
     if part['kind'] == 'text':
         retained = corrected if corrected is not None else part
-        evidence = literal_evidence(request, retained)
+        bindings, roles, pending = evidence or scoped_literal_evidence(request, retained)
         if (corrected is None and decision['disposition'] == 'accept' and not decision.get('coverage_excluded')
-                and quantity_atoms(request, part, evidence=evidence) and not unmeasured_knowledge_candidate(request, part)):
+                and pending and not unmeasured_knowledge_candidate(request, part)):
             raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
-        _text_trace(request, retained, decision, *evidence)
+        _text_trace(request, retained, decision, bindings, roles)
         if corrected is not None:
             decision['correction'] = {'text': corrected['text'], 'original_sha256': digest(part['text']),
                 'source': deepcopy(part.get('text_origin') or {'part_id': part['part_id'], 'start': 0, 'end': len(part['text'])})}

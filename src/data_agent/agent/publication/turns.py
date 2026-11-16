@@ -1473,10 +1473,11 @@ def _prepare_terminal_draft(loop, response):
                     and style.get('style') == raw['audience']):
                 ids.extend([requirement['id']] + style['source_requirement_ids'])
         ids = list(dict.fromkeys(ids))
-    from .review_contract import quantity_atoms, quantity_binding_context, unmeasured_knowledge_candidate
+    from .review_contract import analyze_literals, literal_identity, quantity_binding_context, unmeasured_knowledge_candidate
     numeric_context = None
     issues = []
     preceding, following = [], []
+    literal_evidence = {}
     for index, item in enumerate(raw['content']):
         try:
             if index in local_errors:
@@ -1495,11 +1496,13 @@ def _prepare_terminal_draft(loop, response):
             numeric_part={'part_id':f'content:{index}', 'kind':'text', 'purpose':item['purpose'],'text':rendered_text,
                  'requirement_ids':ids, 'claim_refs':refs,
                  'host_bindings':compiled['host_bindings'] if compiled else []}
-            pending = quantity_atoms(numeric_context,numeric_part)
+            evidence = analyze_literals(numeric_context, numeric_part)
+            pending = evidence[2]
             if pending and not unmeasured_knowledge_candidate(numeric_context,numeric_part):
                 raise ContractError('unbound_text_quantity',
                     '数量须使用本次真实引用或既有规则/示例/程序算术合同；宿主不能猜绑：'+
                     encode([atom['literal'] for atom in pending]), path=['content',index,'text'])
+            literal_evidence[literal_identity(numeric_part)] = evidence
         except ContractError as exc:
             # No guessed binding or reference repair. The original publisher
             # owns partial delivery, rejected parts and unmet obligations.
@@ -1511,7 +1514,7 @@ def _prepare_terminal_draft(loop, response):
         target = preceding if item.get('position') == 'before_products' else following
         target.append({'requirement_ids': ids, 'parts': [{'kind': 'text',
             'purpose': item['purpose'], 'text': rendered_text, 'claim_refs': refs,
-            **({'host_bindings':deepcopy(compiled['host_bindings'])} if compiled else {}),
+            'host_bindings':numeric_part['host_bindings'],
             **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]})
     sections = preceding + sections + following
     if sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'])>256:
@@ -1526,6 +1529,7 @@ def _prepare_terminal_draft(loop, response):
                                 if repair is not None else {}),
                              'execution_progress': response.text}}),
                          fresh_snapshot.digest, snapshot=fresh_snapshot, product_admissions=admissions,
-                         product_owners=owners)
+                         product_owners=owners,
+                         literal_evidence=encode({'rules':loop._publication_rule_context, 'parts':literal_evidence}))
     _request_part_repair(loop, frame, raw, channel, original, diagnostics, prepared=prepared)
     return prepared
