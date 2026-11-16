@@ -1361,7 +1361,7 @@ def test_loop_profile_and_session_meta_use_scoped_facade(tmp_path, monkeypatch):
 
     with use_agent_context(loop.context):
         loop.context.refresh_workspace_scope()
-        profile = loop._current_dataset_profile()
+        profile = loop._build_system_prompt()
         meta = loop._build_session_meta()
 
     assert "bound" in profile and "visible" in profile

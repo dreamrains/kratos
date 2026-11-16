@@ -214,7 +214,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
         q, = follow.audit_requests
         assert q['claims'] == [] and {p['text'] for p in q['parts'].values() if p['kind']=='request'} == {'好的，继续。'}
         assert 'requests' not in q
-    assert all(not v['claims'] and not v['reusable_products'] and not v['product_slots'] for v in follow.views)
+    assert all(not v['claims'] and 'reusable_products' not in v and not v['product_slots'] for v in follow.views)
     assert all('body' not in b and 'published_products' not in b
                for v in follow.views for b in v['reusable_answers'])
     assert all(any(m.get('role') == 'assistant' and m.get('content') == old['body'] for m in messages)
@@ -650,7 +650,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
         carried, = review['historical_delivery']
         assert carried['answer_id'] == reference['answer_id']
         assert sum(review['products'][slot]['kind'] == 'artifact' for slot in carried['products']) == 6
-        assert all(not v['claims'] and not v['product_slots'] and not v['reusable_products'] for v in follow.views)
+        assert all(not v['claims'] and not v['product_slots'] and 'reusable_products' not in v for v in follow.views)
         assert latest['audit_status']=='reviewed'
         original_reply=next(m['reply_id'] for m in loop.messages if m.get('answer_ref')==reference)
         assert '/?session_id='+loop.session_id+'&reply_id='+original_reply in latest['body']

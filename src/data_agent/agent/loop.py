@@ -1872,31 +1872,6 @@ class AgentLoop:
 
 
 
-    def _turn_tool_error_count(self) -> int:
-        turn_state = getattr(self.context, "turn_state", None)
-        if turn_state is None:
-            return 0
-        return len(getattr(turn_state, "tool_errors", []) or [])
-
-    def _current_dataset_profile(self) -> str:
-        from data_agent.session.workspace import workspace as workspace_obj
-
-        try:
-            datasets = workspace_obj.list_datasets()
-        except Exception:
-            return ""
-        profile_lines = []
-        for name, info in (datasets or {}).items():
-            if isinstance(info, dict):
-                rows = info.get("rows", "?")
-                cols = info.get("columns", "?")
-                columns = info.get("column_names") or []
-                column_text = ", ".join(str(col) for col in columns[:10])
-                profile_lines.append(f"- {name}: {rows} rows x {cols} cols; columns: {column_text}")
-            else:
-                profile_lines.append(f"- {name}: {info}")
-        return "\n".join(profile_lines)
-
 
     @staticmethod
     def _budget_truncation_message(response) -> str | None:
@@ -1933,7 +1908,8 @@ class AgentLoop:
         return ""
 
     def _build_resume_user_input(self, susp: SuspendedForConfirmation, answer: str) -> str:
-        original = self._last_external_user_message()
+        original = (current_request_message(self.session_id, self.messages).get('content')
+                    or self._last_external_user_message())
         confirmation = (
             f"Question: {susp.question}\n"
             f"User answered: {answer}"
@@ -2737,31 +2713,13 @@ class AgentLoop:
         idempotency_key: str = "",
     ) -> LoopResult:
         """Resume after user answers a suspended question. Web mode."""
-        from data_agent.agent.publication.runtime import resumed_answer
-        susp = self._load_confirmation_for_resume(suspension_id)
-        if not susp:
-            return FinalResponse(content=f"Error: runtime confirmation {suspension_id} not found")
         try:
-            susp = self._resolve_runtime_confirmation(
-                susp,
-                user_response,
-                expected_version=expected_version,
-                idempotency_key=idempotency_key,
-            )
+            resumed_input, replay = self._prepare_confirmation_resume(
+                suspension_id, user_response, expected_version=expected_version, idempotency_key=idempotency_key)
         except Exception as exc:
             return FinalResponse(content=f"Error: {exc}")
-        replay=resumed_answer(self,suspension_id)
         if replay is not None:
             return FinalResponse(content=replay["body"])
-        record = self._confirmation_runtime().get(self.session_id, suspension_id)
-        if record.resolution_params.get("question_bindings"):
-            user_response = record.response
-        self._resolve_confirmation(susp, user_response)
-        self._track_confirmed_result_for_publication(susp)
-        resumed_input = self._build_resume_user_input(susp, user_response)
-        confirmation_id = susp.confirmation_id or susp.suspension_id
-
-        self._append_confirmation_response(susp, user_response, record)
         result = self._loop(resumed_input)
         if isinstance(result, FinalResponse):
             if getattr(self,'_accepted_answer',None) is not None:
@@ -2770,6 +2728,26 @@ class AgentLoop:
             # as the streaming Web adapter, including a terminal tool failure.
             self._auto_save()
         return result
+
+    def _prepare_confirmation_resume(self, confirmation_id, answer, *, expected_version, idempotency_key):
+        from data_agent.agent.publication.runtime import resumed_answer
+
+        susp = self._load_confirmation_for_resume(confirmation_id)
+        if susp is None:
+            raise ValueError(f"runtime confirmation {confirmation_id} not found")
+        susp = self._resolve_runtime_confirmation(susp, answer,
+            expected_version=expected_version, idempotency_key=idempotency_key)
+        replay = resumed_answer(self, confirmation_id)
+        if replay is not None:
+            return None, replay
+        record = self._confirmation_runtime().get(self.session_id, confirmation_id)
+        if record.resolution_params.get("question_bindings"):
+            answer = record.response
+        self._resolve_confirmation(susp, answer)
+        self._track_confirmed_result_for_publication(susp)
+        resumed_input = self._build_resume_user_input(susp, answer)
+        self._append_confirmation_response(susp, answer, record)
+        return resumed_input, None
 
     def _append_confirmation_response(self, susp, user_response, record) -> None:
         """Keep the protocol value for execution and the exact selected label for display."""
@@ -2875,22 +2853,14 @@ class AgentLoop:
                 answer = json.dumps(normalized, ensure_ascii=False)
             else:
                 answer = self._cli_confirmation_answer(result)
-            susp = self._resolve_runtime_confirmation(susp, answer, expected_version=susp.version,
-                idempotency_key=self._confirmation_response_key(susp.confirmation_id, "cli", answer))
-            record = self._confirmation_runtime().get(self.session_id, susp.confirmation_id)
-            if record.resolution_params.get("question_bindings"):
-                answer = record.response
-            self._resolve_confirmation(susp, answer)
-            resumed_input = self._build_resume_user_input(susp, answer)
-
-            self.messages.append({"role": "user", "content": (
-                f"<confirmation_response suspension_id=\"{susp.suspension_id}\">\n"
-                f"Question: {susp.question}\n"
-                f"User answered: {answer}\n"
-                f"</confirmation_response>"
-            )})
-
-            loop_result = self._loop(resumed_input)
+            confirmation_id = susp.confirmation_id or susp.suspension_id
+            with self.__context_operation("use"), self._resume_request_owner(confirmation_id):
+                resumed_input, replay = self._prepare_confirmation_resume(
+                    confirmation_id, answer, expected_version=susp.version,
+                    idempotency_key=self._confirmation_response_key(confirmation_id, "cli", answer))
+                if replay is not None:
+                    return replay["body"]
+                loop_result = self._loop(resumed_input)
 
             if isinstance(loop_result, FinalResponse):
                 return loop_result.content
@@ -3396,7 +3366,10 @@ class AgentLoop:
                 if wanted:
                     from data_agent.agent.publication.requirements import missing_source_recovery
                     absent = [name for name in wanted if not self.context.workspace._publication_dataset_exists(name)]
-                    recovery = missing_source_recovery(request, absent)
+                    original = next((r for r in self.context.analysis_state.answer_requirements
+                        if r.get('request_root') and r.get('source_message_ref') == frame.request_id
+                        and r.get('lifecycle_status') == 'active'), None)
+                    recovery = missing_source_recovery(original, absent) if original else None
                     if recovery:
                         message['tool_issue']['source_gap'] = dict(recovery, request_id=frame.request_id)
             elif receipt:
@@ -3638,13 +3611,6 @@ class AgentLoop:
                         yield {'type': 'error', 'code': exc.code, 'message': str(exc)}
                         return
                     if retained is not None:
-                        if self._interrupt_event.is_set():
-                            yield {'type': 'error', 'message': '本轮已停止。', 'code': 'cancelled'}
-                            return
-                        error = self._persist_accepted_answer({'role': 'assistant', 'content': retained}, retained)
-                        if error:
-                            yield {'type': 'error', 'message': error}
-                            return
                         self._close_ledger_for_published_turn()
                         for event in self._post_commit_export_events:
                             yield event
@@ -3809,35 +3775,15 @@ class AgentLoop:
         idempotency_key: str = "",
     ):
         """Generator variant of resume_turn for SSE streaming."""
-        from data_agent.agent.publication.runtime import resumed_answer
-        susp = self._load_confirmation_for_resume(suspension_id)
-        if not susp:
-            yield {"type": "error", "message": f"runtime confirmation {suspension_id} not found"}
-            return
         try:
-            susp = self._resolve_runtime_confirmation(
-                susp,
-                user_response,
-                expected_version=expected_version,
-                idempotency_key=idempotency_key,
-            )
+            resumed_input, replay = self._prepare_confirmation_resume(
+                suspension_id, user_response, expected_version=expected_version, idempotency_key=idempotency_key)
         except Exception as exc:
             yield {"type": "error", "message": str(exc)}
             return
-        replay=resumed_answer(self,suspension_id)
         if replay is not None:
             yield {"type":"text_delta","text":replay["body"],"turn_id":None,"reply_id":replay["reply_id"]}
             return
-        record = self._confirmation_runtime().get(self.session_id, suspension_id)
-        if record.resolution_params.get("question_bindings"):
-            user_response = record.response
-        self._resolve_confirmation(susp, user_response)
-        self._track_confirmed_result_for_publication(susp)
-        resumed_input = self._build_resume_user_input(susp, user_response)
-        confirmation_id = susp.confirmation_id or susp.suspension_id
-
-        self._append_confirmation_response(susp, user_response, record)
-
         yield from self._run_events(resumed_input, streaming=True)
 
     def _loop(self, user_input: str = "") -> LoopResult:

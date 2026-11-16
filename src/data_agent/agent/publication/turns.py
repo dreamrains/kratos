@@ -231,7 +231,7 @@ def terminal_submission_record(response):
             'calls': calls}
 
 
-def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepared=None):
+def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepared):
     if not issues or getattr(loop, '_turn_finalization_recovery_used', False):
         return
     turn = getattr(loop.context, 'turn_state', None)
@@ -249,6 +249,10 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
         'channel': channel, 'frame': frozen, 'prepared': prepared, 'runtime': loop._publication_runtime,
         'raw_arguments': original if isinstance(original, str) else encode(raw),
         'issues': deepcopy(issues)}
+    if loop._terminal_rewrite_staged:
+        state = loop.context.analysis_state
+        loop._terminal_repair['staged_scope'] = (state.answer_requirements, state.requirement_revision,
+                                                 list(loop.context.turn_requirement_ids))
     exc = ContractError('terminal_parts_repair', '终稿存在可重提的局部部件。',
                         fault_scope='call', recoverability='correct_proposal')
     exc.feedback = {'repair_of': token, 'parts': [
@@ -1092,91 +1096,83 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     return True
 
 
-def _stage_rewrite(loop, frame, arguments):
+def _stage_rewrite(loop, frame, arguments, view, products):
     """Qualify the exact source and stage its relationship for terminal admission."""
     from data_agent.agent.execution_authorization import require_resolved_reference
     from .requirements import register_rewrite_style
-    from copy import copy
-    with loop._tool_lock:
-        frame.validate(loop)
-        state = loop.context.analysis_state
-        import json
-        view = json.loads(frame.view_json)
-        answer_id = view.get('answer_slots', {}).get(arguments['source_answer'])
-        pinned = json.loads(frame.products_json).get('baseline_views', {}).get(answer_id)
-        if pinned:
-            require_resolved_reference(loop, pinned['answer_ref'], arguments=arguments)
-        selection = frame._read_baseline(loop, arguments['source_answer'])
-        _, _, baseline = selection
-        material = view.get('rewrite_material', {})
-        material_matches = (material.get('answer_id') == baseline['answer_id']
-                            and all(material.get(key) == arguments[key] for key in ('scope', 'audience')))
-        explicit_read = any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
-                            and source.get('authorization') != 'rewrite_selection'
-                            for source in json.loads(frame.products_json).get('read_sources', []))
-        if arguments['content'] and not (material_matches or explicit_read):
-            raise ContractError('answer_source_read_required', '改写正文须依据本次提供的准确原答材料和范围。')
-        from .runtime import rewrite_original_targets
-        history = load_canonical_history(loop.session_id)
-        roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
-        staged = copy(state)
-        staged.answer_requirements = deepcopy(state.answer_requirements)
-        root = next((r for r in staged.answer_requirements if r.get('request_root')
-                     and r.get('source_message_ref') == frame.request_id), None)
-        if root is None:
-            raise ContractError('request_origin', '改写前没有原规范请求。')
-        root.update(uses_data=True, source_answer_id=baseline['answer_id'],
-            source_data_identities=deepcopy(baseline['data_identities']),
-            context_sources=[{'requirement_id':r['id'], **{k:deepcopy(r.get(k,{})) for k in
-                ('source_message_ref','business_scope','source_data_identities')}} for r in roots])
-        style_id = register_rewrite_style(staged, history, root,
-                                          arguments['audience'], arguments['scope'])
-        new_ids = list(dict.fromkeys([root['id'], *(r['id'] for r in roots), style_id]))
-        if staged.answer_requirements != state.answer_requirements:
-            staged.requirement_revision += 1
-        frame.validate(loop)
-        state.answer_requirements = staged.answer_requirements
-        state.requirement_revision = staged.requirement_revision
-        loop._terminal_rewrite_staged = True
-        loop.context.turn_requirement_ids = new_ids
-        loop.context.requirement_revision = state.requirement_revision
-        loop._prompt_cache_dirty = True
-        return selection
+    from .runtime import rewrite_original_targets
+
+    answer_id = view.get('answer_slots', {}).get(arguments['source_answer'])
+    if pinned := products.get('baseline_views', {}).get(answer_id):
+        require_resolved_reference(loop, pinned['answer_ref'], arguments=arguments)
+    selection = frame._read_baseline(loop, arguments['source_answer'])
+    _, _, baseline = selection
+    material = view.get('rewrite_material', {})
+    material_matches = material.get('answer_id') == baseline['answer_id'] and all(
+        material.get(key) == arguments[key] for key in ('scope', 'audience'))
+    explicit_read = any(source['answer_id'] == baseline['answer_id'] and source['scope'] in {'raw', arguments['scope']}
+                        and source.get('authorization') != 'rewrite_selection'
+                        for source in products.get('read_sources', ()))
+    if arguments['content'] and not (material_matches or explicit_read):
+        raise ContractError('answer_source_read_required', '改写正文须依据本次提供的准确原答材料和范围。')
+    history = load_canonical_history(loop.session_id)
+    roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
+    state = loop.context.analysis_state
+    root = next((r for r in state.answer_requirements if r.get('request_root')
+                 and r.get('source_message_ref') == frame.request_id), None)
+    if root is None:
+        raise ContractError('request_origin', '改写前没有原规范请求。')
+    frame.validate(loop)
+    root.update(uses_data=True, source_answer_id=baseline['answer_id'],
+        source_data_identities=deepcopy(baseline['data_identities']),
+        context_sources=[{'requirement_id':r['id'], **{k:deepcopy(r.get(k,{})) for k in
+            ('source_message_ref','business_scope','source_data_identities')}} for r in roots])
+    style_id = register_rewrite_style(state, history, root, arguments['audience'], arguments['scope'])
+    if state.answer_requirements != loop._terminal_origin_state['answer_requirements']:
+        state.requirement_revision += 1
+    loop.context.turn_requirement_ids = list(dict.fromkeys([root['id'], *(r['id'] for r in roots), style_id]))
+    loop.context.requirement_revision = state.requirement_revision
+    loop._terminal_rewrite_staged = True
+    loop._prompt_cache_dirty = True
+    return selection
 
 
 def prepare_terminal_draft(loop, response):
-    with loop._tool_lock:
-        return _prepare_terminal_transition(loop, response)
-
-
-def _prepare_terminal_transition(loop, response):
     """Keep source/style transitions atomic with complete local admission."""
     from data_agent.utils.atomic_files import rollback_atomic_writes
-    _authorize_terminal_rewrite(loop, response)
+    with loop._tool_lock:
+        _authorize_terminal_rewrite(loop, response)
+        with terminal_state_transaction(loop):
+            prepared = _prepare_terminal_draft(loop, response)
+            if loop._terminal_rewrite_staged:
+                _validate_terminal_origin(loop, response.request_frame)
+                with rollback_atomic_writes():
+                    loop.context.analysis_state.save()
+            return prepared
+
+
+@contextmanager
+def terminal_state_transaction(loop):
+    """Restore the original scope if terminal preparation or persistence fails."""
     state = loop.context.analysis_state
     before = deepcopy(state.__dict__)
     context_before = {key: deepcopy(getattr(loop.context, key)) for key in
                       ('turn_requirement_ids', 'requirement_revision')}
     last_index = loop._last_jsonl_idx
-    runtime = getattr(loop, '_publication_runtime', None)
+    views = {key: getattr(loop, key, None) for key in
+             ('_publication_runtime', '_publication_service', '_accepted_answer')}
     loop._terminal_rewrite_staged = False
     loop._terminal_origin_state = before
     try:
-        prepared = _prepare_terminal_draft(loop, response)
-        if loop._terminal_rewrite_staged:
-            # The staged view was never saved. Repeat the original frame CAS,
-            # then commit the already admitted relationship in one disk write.
-            _validate_terminal_origin(loop, response.request_frame)
-            with rollback_atomic_writes():
-                state.save()
-        return prepared
+        yield
     except BaseException:
         state.__dict__.clear()
         state.__dict__.update(before)
         for key, value in context_before.items():
             setattr(loop.context, key, value)
         loop._last_jsonl_idx = last_index
-        loop._publication_runtime = runtime
+        for key, value in views.items():
+            setattr(loop, key, value)
         loop._prompt_cache_dirty = True
         raise
     finally:
@@ -1361,8 +1357,7 @@ def _prepare_terminal_draft(loop, response):
             local_diagnostics.append({'code': exc.code, 'reason': str(exc),
                 'path': ['content', index] + exc.path, 'part_id': f'content:{index}'})
     if channel == 'rewrite_answer':
-        _request_part_repair(loop, frame, raw, channel, original, local_diagnostics)
-        rewrite_source = _stage_rewrite(loop, frame, raw)
+        rewrite_source = _stage_rewrite(loop, frame, raw, view, frozen_products)
         _, _, baseline = rewrite_source
         selected = {(p['kind'],p['ref']) for p in baseline['published_products']}
     else:

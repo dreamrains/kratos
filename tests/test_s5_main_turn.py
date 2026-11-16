@@ -203,11 +203,13 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     assert all('answer_context' not in r for r in replay.audit_requests)
 
 
-def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, tmp_path, monkeypatch):
+@pytest.mark.parametrize('capacity_refusal', [False, True], ids=['repair', 'capacity'])
+def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, tmp_path, monkeypatch, capacity_refusal):
     from pathlib import Path
+    from data_agent.agent.loop import AgentLoop
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.llm.client import LLMClient
-    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.llm.request_policy import ONE_SHOT, RequestCapacityError
     from data_agent.session.history import load_session
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
@@ -226,6 +228,15 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
     app.config['agent_manager'] = manager
     sid = 'm05_all_styles'
+    if capacity_refusal:
+        prepare = AgentLoop._prepare_provider_request
+
+        def refuse_repair(loop):
+            if loop._terminal_repair is not None:
+                raise RequestCapacityError('request_context_capacity', 'B request refused before SDK dispatch')
+            return prepare(loop)
+
+        monkeypatch.setattr(AgentLoop, '_prepare_provider_request', refuse_repair)
     styles = [None, 'business', 'analyst', 'manager', 'plain', 'technical']
     lead = ['事实解读', '业务判断', '分析口径', '决策条件', '大白话', '计算方法']
     answers = []
@@ -243,6 +254,24 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
             message, = [m for m in load_session(sid)['messages'] if m.get('reply_id') == terminal['reply_id']
                         and m.get('answer_ref')]
             answer = read_answer(sid, message['answer_ref'])
+            if capacity_refusal and number == 1:
+                original_ref, _, original_facts = answers[0]
+                assert answer['body'] == terminal['reply_content']
+                assert answer['audit_status'] == 'unavailable'
+                assert answer['submission_trace']['repair_capacity_refusal']['code'] == 'request_context_capacity'
+                current_ids = {r['id'] for r in answer['source_snapshot']['requirements']
+                               if r['source_turn'] != answers[0][1]['source_snapshot']['requirements'][0]['source_turn']}
+                current = [o for o in answer['requirement_outcomes'] if o['requirement_id'] in current_ids]
+                assert current and all(o['status'] != 'answered' for o in current)
+                rewritten, = [r for r in answer['source_snapshot']['requirements'] if r.get('answer_style')]
+                assert rewritten['answer_baseline']['answer_id'] == original_ref['answer_id']
+                assert {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim'
+                        and t['disposition'] == 'accepted'} == set(original_facts)
+                assert manager.get(sid).context.analysis_state.tool_receipts == list(before)
+                assert not author.rewrite_repairs and len(author.audit_requests) == 1
+                assert original_bytes == (cfg.sessions_resolved / sid / original_ref['path']).read_bytes()
+                assert _cold_refresh_export(cfg, sid, message, answer)['export_sha256']
+                return
             assert answer['body'] == terminal['reply_content'] and lead[number] in answer['body']
             assert answer['audit_status'] == 'reviewed' and all(o['status'] == 'answered' for o in answer['requirement_outcomes']), answer['issues']
             assert all(marker in answer['body'] for marker in ('2026-09-01', '2026-09-12', '单位未知', '原始数值求和'))
@@ -263,6 +292,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
                 original_bytes = (cfg.sessions_resolved / sid / message['answer_ref']['path']).read_bytes()
             answers.append((message['answer_ref'], answer, selected))
     assert len({answer['body'] for _, answer, _ in answers}) == 6
+    assert not capacity_refusal, 'The designated capacity-refusal rewrite was not reached.'
     assert len(author.authorization_requests) == 5 and len(author.audit_requests) == 6
     assert author.rewrite_repairs == 1
     repair = answers[1][1]['submission_trace']

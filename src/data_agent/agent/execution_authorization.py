@@ -872,7 +872,7 @@ def _create_execution_authorization_owner():
         return True
 
 
-    def _check_action_scope(loop, root, source, name, arguments, *, check_sources=True):
+    def _check_action_scope(loop, root, source, name, arguments, *, check_sources=True, pending_registration=()):
         from .local_analysis_permission import (check_scoped_analysis_proposal,
             check_unit_proposal, deny_action, scoped_child_permission)
         from .request_language import keyword_group_state
@@ -892,7 +892,8 @@ def _create_execution_authorization_owner():
         child = scoped_child_permission(loop, root, name, arguments)
         if child is False:
             deny_action()
-        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child)
+        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child,
+                                       pending_registration=pending_registration)
         if isinstance(arguments, dict):
             check_unit_proposal(loop, name, arguments)
             if name == 'describe_dataset' and isinstance(dataset := arguments.get('name'), str):
@@ -1355,6 +1356,7 @@ def _create_execution_authorization_owner():
         # within this batch. Keep those checks at dispatch after the effect.
         transitions = INPUT_OPERATIONS | {'continue_analysis', 'replace_current_analysis_source', 'ask_user_question'}
         transition_pending = False
+        pending_registration = set()
         proposed = []
         for call in calls:
             tool = registry.get(call.name)
@@ -1364,12 +1366,15 @@ def _create_execution_authorization_owner():
             try:
                 if call.name == 'create_chart':
                     _bounded_chart_license(loop, root, arguments, None)
-                if _check_action_scope(loop, root, source, call.name, arguments, check_sources=not transition_pending):
+                if _check_action_scope(loop, root, source, call.name, arguments, check_sources=not transition_pending,
+                                       pending_registration=pending_registration):
                     continue
                 if call.name == 'continue_analysis':
                     _continuation_target(loop, root, arguments)
                 transition_pending |= call.name in transitions
                 if current_request_local_permission(loop, root, call.name, arguments, bound):
+                    if call.name == 'start_analysis':
+                        pending_registration.update(arguments['datasets'])
                     continue
             except ContractError:
                 continue  # Dispatch will return the original scope or target fault.

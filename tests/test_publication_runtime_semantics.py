@@ -876,7 +876,8 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                 card, = suspended
                 choice = _choice(card, frozen)
                 assert choice
-                # Refresh in the normal public route before consuming the same card.
+                warm = manager.get(sid)
+                manager.remove(sid)
                 current = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
                 assert (current['confirmation_id'], current['version'], current['options']) == (
                     card['confirmation_id'], card['version'], card['options'])
@@ -885,6 +886,7 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                           'idempotency_key': f'matrix_{number}'}
                 events = _events(http.post('/api/chat/resume', json=resume))
                 (tmp_path / f'resume-{number}.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
+                assert manager.get(sid) is not warm
                 stored = manager.get(sid)._confirmation_runtime().get(sid, card['confirmation_id'])
                 assert stored.response_id == resume['idempotency_key'] and stored.response == choice
                 cards[number] = stored
@@ -898,6 +900,17 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
             assert answer['body'] == end['reply_content'] and answer['audit_status'] == 'reviewed'
             assert original in [r['source_request'] for r in answer['source_snapshot']['requirements'] if r.get('request_root')]
             answers.append((message, answer))
+            if number in cards:
+                request_count = len(dispatches)
+                receipts = tuple(manager.get(sid).context.analysis_state.tool_receipts)
+                repeated = _events(http.post('/api/chat/resume', json=resume))
+                (tmp_path / f'replay-{number}.json').write_text(json.dumps(repeated, ensure_ascii=False), 'utf-8')
+                replay, = [r for e, r in repeated if e == 'turn_end']
+                assert replay['status'] == 'completed' and replay['reply_id'] == end['reply_id']
+                assert replay['reply_content'] == answer['body']
+                assert len(dispatches) == request_count
+                assert tuple(manager.get(sid).context.analysis_state.tool_receipts) == receipts
+                assert read_answer(sid, message['answer_ref']) == answer
             if number == 1:
                 assert 'missing_orders' in answer['body'] and answer['body'].count('请上传') == 1
                 assert not answer['source_snapshot']['claims'] and all(o['status'] != 'answered' for o in answer['requirement_outcomes'])
@@ -914,7 +927,9 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                     ('96' if number == 5 else '86', None, origin.confirmation_id)}
     assert cards[3].data_version != cards[5].data_version
     assert len({card.confirmation_id for card in cards.values()}) == 3
-    assert len([row for row in dispatches if row['purpose'] == 'execution_authorization']) == 5
+    authorized = [json.loads(row['messages'][-1]['content'])['current_request']['text']
+                  for row in dispatches if row['purpose'] == 'execution_authorization']
+    assert authorized == author.spec['prompts'][1:]
     assert len([row for row in dispatches if row['purpose'] == 'publication_review']) == 5
     assert _cold_refresh_export(cfg, sid, *answers[-1])['export_sha256']
     (tmp_path / 'actual-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')

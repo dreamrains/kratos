@@ -699,7 +699,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                     v['name'] for e, v in events if e == 'tool_call'].index('propose_hypotheses')
                 if bad_replacement == 'preview-boundaries':
                     refused = {v['tool_call_id'] for e, v in events
-                               if e == 'tool_issue' and v['issue']['code'] == 'execution_not_authorized'}
+                               if e == 'tool_issue' and v['code'] == 'execution_not_authorized'}
                     assert refused == {'oversize-preview', 'raw-preview', 'duplicate-preview'}
             else:
                 from_preview, = [c for c in rendered if c['target']['business_product'].get('parameters', {}).get('preview_output') == 'data'

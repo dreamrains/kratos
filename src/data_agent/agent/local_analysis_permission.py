@@ -120,7 +120,7 @@ def scoped_child_permission(loop, root, name, arguments):
     return _measurement_arguments(arguments, scoped_measurements(loop, root, proof['source_dataset'], proof['parameters']))
 
 
-def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None):
+def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None, pending_registration=()):
     """Check the actual inputs even when C14 grants the tool slot."""
     if not isinstance(arguments, dict):
         return
@@ -186,6 +186,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
         return
     sources, bindings = request_analysis_delivery_bindings(root)
     if (name == 'describe_dataset' and arguments.get('name') in original
+            and arguments['name'] not in pending_registration
             and root.get('business_requirement_id') != root['id']):
         deny_action()
     historical = root.get('business_continuation', {}).get('measurement_binding', {}).get('bindings', {})
