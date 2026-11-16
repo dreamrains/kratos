@@ -4,7 +4,7 @@ These are local request views and an adapter to the original plan owner, not
 another planner, state machine or completion store.
 """
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from data_agent.session.history import load_canonical_history
@@ -491,6 +491,7 @@ class RequestFrame:
     permission_json: str = "null"
     prerequisites_json: str = "{}"
     guards_json: str = "{}"
+    checked_starts: set = field(default_factory=set, init=False, compare=False, repr=False)
 
     @classmethod
     def capture(cls, loop, *, tools=None, _permission=_permission_identity, _guards=dispatch_guard_identity):
@@ -833,21 +834,25 @@ def bind_start_obligations(loop, frame, arguments):
     from .requirements import analysis_obligation_sources, bind_proposed_analysis_obligations
     frame.validate_admission(loop)
     root = ensure_request_root(loop)
+    old = analysis_obligation_sources(root)
+    key = (encode(arguments), frame.admitted_sources(loop),
+           encode([root['id'], root.get('request_upload_sources'), old, root.get('local_analysis_binding')]))
+    if key in frame.checked_starts:
+        return
     sources, obligations = bind_proposed_analysis_obligations(loop, root, arguments)
     if not sources:
         return
-    old = analysis_obligation_sources(root)
     if old:
         if sources != old or obligations != root['local_analysis_binding']:
             raise ContractError('business_obligations_changed', '原问已登记的义务不能由新工具参数覆盖。',
                                 fault_scope='call', recoverability='correct_proposal')
+        frame.checked_starts.add(key)
         return
     state = loop.context.analysis_state
     revision, updated = state.requirement_revision, state.updated_at
     keys = {'local_analysis_sources': sources, 'local_analysis_binding': obligations,
             'local_analysis_binding_version': 4}
     before = deepcopy(root)
-    admitted_sources = frame.admitted_sources(loop)
     try:
         root.update(keys)
         state.requirement_revision += 1
@@ -859,7 +864,8 @@ def bind_start_obligations(loop, frame, arguments):
         state.requirement_revision, state.updated_at = revision, updated
         loop.context.requirement_revision = revision
         raise
-    frame.accept_admission(loop, sources=admitted_sources)
+    frame.accept_admission(loop)
+    frame.checked_starts.add((key[0], key[1], encode([root['id'], root.get('request_upload_sources'), sources, obligations])))
     loop._prompt_cache_dirty = True
 
 

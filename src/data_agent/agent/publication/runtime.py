@@ -1069,16 +1069,17 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     bindings = bind_requirements(scoped, claims, artifacts, effects=effects, source_answers=source_answers,
         product_gaps=gaps, catalogue_projection=(rows, delivery_projection), request_id=last_request)
     source_status = {}
-    exists = loop.context.workspace._publication_dataset_exists
+    identities = loop.context.workspace._publication_source_identities()
     for req in scoped.answer_requirements:
         if req.get("lifecycle_status") != "active":
             continue
         targets = target_datasets(req)
         changed = [name for name, identity in req.get("source_data_identities", {}).items()
-                   if not loop.context.workspace._receipt_identity_matches(name, identity)]
-        missing = [name for name in targets if not exists(name)]
+                   if not isinstance(identity, dict) or identities.get(name) != identity
+                   or not identity.get('version_id') or not identity.get('fingerprint')]
+        missing = [name for name in targets if name not in identities]
         if failure and not missing and req['id'] == root['id']:
-            missing = [name for name in failure.get('datasets', ()) if not exists(name)]
+            missing = [name for name in failure.get('datasets', ()) if name not in identities]
         source_status[req['id']] = (targets, changed, missing)
         # A concrete execution failure takes precedence over source diagnostics.
         binding = bindings.setdefault(req['id'], {})
@@ -1926,7 +1927,10 @@ def read_answer(session_id,reference):
     path=(root/reference["path"]).resolve()
     if not path.is_relative_to(root/"analyses") or path.suffix!=".json":
         raise ContractError("answer_path","接受答案引用越界。")
-    raw=path.read_bytes()
+    return _parse_accepted_answer(session_id, reference, path.read_bytes())
+
+
+def _parse_accepted_answer(session_id, reference, raw):
     if "sha256:"+hashlib.sha256(raw).hexdigest()!=reference["sha256"]:
         raise ContractError("answer_digest","接受答案产物摘要不一致。")
     answer=json.loads(raw)

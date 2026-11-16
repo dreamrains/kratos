@@ -140,12 +140,22 @@ def run(loop, author, requests, *, streaming):
 
 
 @pytest.mark.parametrize('streaming', [False, True])
-def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tmp_path, streaming):
+def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tmp_path, streaming, monkeypatch):
+    from data_agent.agent.publication import requirements
     from data_agent.agent.publication.runtime import read_answer
 
     loop, _ = engine
     from tests.test_native_business_contracts import seed
     seed(loop)
+    validated = []
+    bind_original = requirements.bind_proposed_analysis_obligations
+
+    def observed_binding(loop, root, arguments):
+        verified = bind_original(loop, root, arguments)
+        validated.append((root['source_message_ref'], deepcopy(arguments), verified[0]))
+        return verified
+
+    monkeypatch.setattr(requirements, 'bind_proposed_analysis_obligations', observed_binding)
     requests = []
     original = run(loop, ReturnAuthor(A, [
         ('start_analysis', {'datasets': ['orders']}),
@@ -153,6 +163,8 @@ def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tm
     ], ('start_analysis', 'describe_dataset'), []), requests, streaming=streaming)
     ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     assert any(c['value'] == 12 for c in original['source_snapshot']['claims'])
+    _, arguments, sources = validated.pop()
+    assert arguments['datasets'] == ['orders'] and set(sources) == {'orders'} and not validated
     receipt_count = len(loop.context.analysis_state.tool_receipts)
     knowledge = run(loop, ReturnAuthor(B, [], 'none', [
         {'purpose': 'knowledge', 'text': '右偏分布的右尾较长，少数较大的值把右侧尾部拉长。'},

@@ -166,7 +166,8 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
     if uploads and name in {'start_analysis', 'describe_dataset'}:
         names = (set(arguments.get('datasets', ())) if name == 'start_analysis'
                  else {arguments.get('name')})
-        if names.intersection(input_tickets):
+        affected = unauthorized if name == 'start_analysis' else input_tickets.keys() - original.keys()
+        if names.intersection(affected):
             effective = _effective_requirement(loop, root)
             required = effective.get('confirmed_necessary_scope', {}).get('results', [])
             confirmed = effective.get('source_data_identities', {})
@@ -178,7 +179,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
                 if (confirmed[dataset] == identities.get(dataset) and not arguments.get('source_unit_columns')
                         and _measurement_arguments(arguments, [dict(s, metrics=s.get('metrics', [])) for s in scopes])):
                     unauthorized.discard(dataset)
-                elif scopes and dataset not in original:
+                elif scopes:
                     deny_action()
     if name == 'start_analysis' and (unauthorized.intersection(arguments.get('datasets', ()))
             or original and set(arguments.get('datasets', ())) != original.keys()):

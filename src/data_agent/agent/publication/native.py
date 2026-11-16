@@ -552,11 +552,11 @@ def source_change_effect_matches(owner, change, before, result):
 def historical_source_operation(context, receipt, raw):
     """Validate original structured result bytes and pre-dispatch identity."""
     import json
+    from data_agent.tools.result_reference import structured_result_digest
 
     result = json.loads(raw)
-    structured = digest(json.dumps(result, sort_keys=True, ensure_ascii=False, default=str))
     if (not isinstance(result, dict) or result.get('error') or result.get('error_type')
-            or structured != receipt.get('structured_result_sha256')):
+            or structured_result_digest(result) != receipt.get('structured_result_sha256')):
         raise ContractError('archive_receipt', '原换版工具结果不可核。')
     spec = historical_receipt_operation_spec(receipt)
     return result, _operation_origin(context, receipt, spec), spec

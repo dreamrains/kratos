@@ -401,9 +401,9 @@ def _create_execution_authorization_owner():
         return ranks, references
 
 
-    def _effective_source_changes(state, owners, sources):
+    def _effective_source_changes(members, owners, sources):
         changes = {}
-        for owner in state.answer_requirements:
+        for owner in members:
             if owner['id'] not in owners:
                 continue
             current = owner.get('source_data_identities', {})
@@ -496,7 +496,7 @@ def _create_execution_authorization_owner():
 
         if selected and set(originals) != set(by_request):
             raise ContractError('execution_authorization_origin', '所选旧业务的规范原请求缺失。')
-        changes = _effective_source_changes(state, owners, sources)
+        changes = _effective_source_changes(members, owners, sources)
         referenced, references = _referenced_prior_requests(
             root['original_text'], originals, by_request)
         ranked_owners = {}

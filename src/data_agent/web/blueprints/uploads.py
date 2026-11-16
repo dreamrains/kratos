@@ -628,10 +628,11 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
     from data_agent.agent.publication.facts import MAX_RESULT_BYTES
     from data_agent.agent.publication.native import _input_effect, historical_source_operation, source_change_effect_matches
     from data_agent.agent.publication.requirements import (
-        _source, business_task_binding, selected_business_owners, target_datasets,
+        canonical_request_sources, business_task_binding, selected_business_owners, target_datasets,
     )
     from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
-    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.agent.publication.runtime import _parse_accepted_answer
+    from data_agent.session.history import verify_canonical_transcript
     from data_agent.session.public_messages import _expanded_public_history
     from data_agent.tools.file_ops import _safe_path
 
@@ -700,8 +701,6 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             return None
         if current.get('business_requirement_id') and set(selected) != {owner['id']}:
             return None
-        if not selected and business_task_binding(context, data=slot)['task_ids'] != [owner['id']]:
-            return None
         changes = owner.get('business_changes', [])
         if any(c.get('operation') != 'replace_source' or c.get('data') != slot
                or c.get('replacement') != slot or not c.get('reload_receipt_id') for c in changes):
@@ -720,6 +719,12 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             reload_events.add(change['reload_receipt_id'])
         if versions[-1] != sources[slot]:
             return None
+        archives = []
+        expanded = _expanded_public_history(history.messages, context.session_id, strict=True, archive_digests=archives)
+        if not selected and business_task_binding(context, data=slot, history=history,
+                                                  verified_history=expanded)['task_ids'] != [owner['id']]:
+            return None
+        originals = canonical_request_sources(history, set(request_sources), context.session_id, verified_history=expanded)
 
         own = (get_config().sessions_resolved / context.session_id).resolve()
         observed = {}
@@ -799,7 +804,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             ticket = physical_versions[encode(identity)]
             if name != ticket['loaded_dataset']:
                 return None
-        if _object_literal_targets(context, _source(history, owner['source_message_ref']), [slot],
+        if _object_literal_targets(context, originals[owner['source_message_ref']], [slot],
                                   [version_tickets[0]['filename']]) != [slot]:
             return None
 
@@ -808,20 +813,15 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
         if len(references) != len(state.accepted_answers):
             return None
         answers_by_request = {source: {} for source in request_sources}
-        checked_answers = {}
         def read_original_answer(ref):
-            aid = ref['answer_id']
-            if aid not in checked_answers:
-                raw_original(ref['path'], 'analyses', ref['sha256'])
-                checked_answers[aid] = read_answer(context.session_id, ref)
-            return checked_answers[aid]
+            if Path(ref['path']).suffix != '.json':
+                raise ValueError('upload lineage accepted answer path is not a JSON original')
+            return _parse_accepted_answer(context.session_id, ref, raw_original(ref['path'], 'analyses'))
 
         origins = CanonicalAnswerOrigins(state, read_original_answer,
             sessions_root=get_config().sessions_resolved)
-        def locate(messages):
-            for origin in origins.scan(messages, request_sources=answers_by_request, strict=True):
-                answers_by_request[origin.request_id][origin.answer['answer_id']] = origin.answer
-        locate(_expanded_public_history(history.messages, context.session_id, strict=True))
+        for origin in origins.scan(expanded, request_sources=answers_by_request, strict=True):
+            answers_by_request[origin.request_id][origin.answer['answer_id']] = origin.answer
         if any(len(candidates) != 1 for candidates in answers_by_request.values()):
             return None
         answers = {}
@@ -843,7 +843,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             from data_agent.agent.execution_authorization import verify_recorded_source_change
 
             root = root_for(source)
-            original = _source(history, source)
+            original = originals[source]
             if (root.get('original_text') != original or receipt.get('tool_name') != action
                     or not verify_recorded_source_change(context, root, original, (receipt,))):
                 raise ValueError('upload lineage original request permission changed')
@@ -957,6 +957,8 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
                 or any(path.stat().st_size > MAX_RESULT_BYTES or len(raw := path.read_bytes()) > MAX_RESULT_BYTES
                        or 'sha256:' + hashlib.sha256(raw).hexdigest() != expected for path, expected in observed.items())):
             return None
+        for name, sha in archives:
+            verify_canonical_transcript(context.session_id, name, sha)
         return slot
     except (ValueError, OSError, KeyError, TypeError, AttributeError, PermissionError):
         return None
@@ -1186,10 +1188,10 @@ def _object_call_frame(context, frame):
 
 
 def guard_upload_object_replacement(context, *, tool_name, arguments, input_file, frame=None):
-    """Check selected ticket-to-target before a normal producer mutates data.
+    """Verify the object selection for the exact original reload.
 
-    A returned reference belongs in the existing operation_binding of that
-    exact reload receipt; it is not a consumed flag or a second ledger.
+    The producer owns action permission at its write boundary. The returned
+    reference binds the selected object in the existing operation receipt.
     """
     if context is None or tool_name != "reload_data":
         return None
@@ -1206,16 +1208,6 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
         if not records:
             return None
     context = _object_context(context)
-    from data_agent.agent.publication.turns import current_turn_owner
-    try:
-        loop, active = current_turn_owner()
-    except ValueError:
-        loop = None
-    if loop is not None:
-        if loop.context is not context:
-            raise _object_contract("upload_object_context", "附件换源没有本调用会话。")
-        from data_agent.agent.execution_authorization import require_tool_permission
-        require_tool_permission(loop, tool_name, arguments)
     frame = _object_call_frame(context, frame)
     _, root = _object_root(context)
     if frame is None or frame.session_id != context.session_id or frame.request_id != root["source_message_ref"]:
@@ -1247,12 +1239,6 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
         if any(m != matches[0] for m in matches):
             raise _object_contract("upload_object_selection", "本请求对象选择存在冲突。")
         return matches[0]
-    # An explicit original object or one actual prior object retains the old
-    # direct path. Mere file names and model-selected args never disambiguate.
-    if frame is None:
-        raise _object_contract("upload_object_origin", "附件换源缺少本次真实原问frame。")
-    if frame.session_id != context.session_id or frame.request_id != root["source_message_ref"]:
-        raise _object_contract("upload_object_origin", "附件换源frame与当前原问不一致。")
     offered = json.loads(frame.view_json).get("current_uploads", {})
     current = [u for u in offered.get("uploads", []) if _object_ticket(context, u["upload_id"])["source_id"] == input_file.get("source_id")]
     if not current:

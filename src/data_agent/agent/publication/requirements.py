@@ -1924,7 +1924,7 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             clauses_by_name[order_source] = [request_text.strip()]
         else:
             return {}, {}  # An ambiguous current order operand cannot become a sole-upload default.
-    named = [name for name, upload in intake.items() if any(_verify_proposed_measurement(clause, upload['filename'], False, dataset=name)
+    named = [name for name, upload in intake.items() if any(_verify_source_measurements(clause, upload['filename'], False, dataset=name)
              for clause in clauses_by_name[name])]
     original_operand = order_source or (named[0] if len(named) == 1 else None)
     if original_operand and (original_operand not in datasets or proposals and
@@ -1972,9 +1972,9 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             measures = [_literal_measurement('记录数'), _literal_measurement(order_clause['metric'])]
         else:
             measures = _verify_source_measurements(anchor_clause, filename, sole_upload, dataset=name)
+        sources[name] = identity
+        bound = bindings.setdefault(name, {'filename':filename, 'measurements':[]})
         if not measures or not upload and all(not m['quantity'] and not m.get('restriction') for m in measures):
-            sources[name] = identity
-            bindings.setdefault(name, {'filename':filename, 'measurements':[]})
             continue  # An open method still needs an actual C14 slot.
         for measure in measures:
             measure_text = measure.pop('measurement_text', anchor_clause)
@@ -1989,8 +1989,6 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             measure.update(original_text=measure_text, source_start=anchor_offset)
             if measure['quantity']:
                 _bind_measurement_columns(measure, workspace._native_input_schema(name) or {})
-        sources[name] = identity
-        bound = bindings.setdefault(name, {'filename':filename, 'measurements':[]})
         for measure in measures:
             if measure not in bound['measurements']:
                 bound['measurements'].append(measure)
@@ -2094,8 +2092,7 @@ def original_analysis_clauses(root, name):
         counts.append('两')
     current_set = r'(?:当前|本轮)\s*(?:上传的|(?:' + '|'.join(counts) + r')个来源)'
     all_sources = re.compile(_REQUEST + r'(?:分别)?(?:分析|对比|比较)\s*' + current_set + r'(?P<detail>[^，,。；;\n]*)')
-    references = _upload_reference_lines(intake) & set(root['original_text'].splitlines())
-    if references != _upload_reference_lines(intake):
+    if not _upload_reference_lines(intake) <= set(root['original_text'].splitlines()):
         return []
     if any(re.search(_source_operand(upload['filename']), clause, re.IGNORECASE) for clause in clauses):
         return []  # A separate file mention must be resolved by its own clause.
@@ -2170,11 +2167,6 @@ def uncovered_request_measurements(root):
     return _uncovered_measurement_spans(root, measures) if measures else []
 
 
-def _verify_proposed_measurement(quote, filename, sole_upload, *, dataset=None):
-    measures = _verify_source_measurements(quote, filename, sole_upload, dataset=dataset)
-    return measures[0] if measures else None
-
-
 def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
     # Only verify a bounded calculation on the object chosen by the action.
     # The quote cannot select an upload or manufacture another business.
@@ -2199,18 +2191,16 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
                     measure['measurement_text'] = measurement_text
             return measures
     measure = _literal_measurement(tail[day.end():] if day else tail)
+    if measure is None:
+        measure = {'quantity':None, 'metrics':[], 'unresolved_operand':tail}
+        if not day and (limit := _SCOPE_CLAUSE.search(tail)):
+            measure['restriction'] = limit['scope']
+            _record_day(measure, _DAY_SCOPE.fullmatch(limit['scope']))
     if day:
-        if measure is None:
-            measure = {'quantity':None, 'metrics':[], 'unresolved_operand':tail}
         if 'restriction' in measure:
             measure['unresolved_operand'] = tail
         measure['restriction'] = tail
         _record_day(measure, day)
-    if measure is None:
-        measure = {'quantity':None, 'metrics':[], 'unresolved_operand':tail}
-        if limit := _SCOPE_CLAUSE.search(tail):
-            measure['restriction'] = limit['scope']
-            _record_day(measure, _DAY_SCOPE.fullmatch(limit['scope']))
     if measurement_text != quote:
         measure['measurement_text'] = measurement_text
     return [measure]
