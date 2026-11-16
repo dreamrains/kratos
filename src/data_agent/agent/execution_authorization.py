@@ -946,7 +946,6 @@ def _create_execution_authorization_owner():
 
 
     def _proposal(loop, root, name, arguments):
-        arguments = canonical_action_arguments(loop, name, arguments)
         result = {'name': name, 'action': _action(name, arguments, canonical=True)}
         confirmed = False
         if name == 'continue_analysis':
@@ -1025,13 +1024,14 @@ def _create_execution_authorization_owner():
 
     def authorize_once(loop, *, proposed=(), rewrite=None, rewrite_material_requested=False):
         """Exactly one independent closed response per canonical request."""
-        existing = _current_record(loop)
+        canonical = _canonical(loop)
+        existing = _current_record(loop, canonical)
         if existing is not None:
             _apply_budget(loop, existing, initial=True)
             return
         from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
         from data_agent.llm.request_policy import ONE_SHOT
-        history, root, source, binding = _canonical(loop)
+        history, root, source, binding = canonical
         if not proposed and rewrite is None:
             return
         sources = loop.context.workspace._publication_source_identities()
@@ -1040,7 +1040,8 @@ def _create_execution_authorization_owner():
         if proposed:
             for index, call in enumerate(proposed):
                 slot = 'tool_' + str(index)
-                actions[slot], _ = _proposal(loop, root, call.name, call.arguments)
+                arguments = canonical_action_arguments(loop, call.name, call.arguments)
+                actions[slot], _ = _proposal(loop, root, call.name, arguments)
         from data_agent.web.blueprints.uploads import current_request_uploads
         schema = SCOPED_SCHEMA
         request = {'schema': schema, 'binding': binding,
@@ -1206,14 +1207,10 @@ def _create_execution_authorization_owner():
         from .local_analysis_permission import authorized_request_inputs
         from .publication.requirements import analysis_obligation_sources
         bound = analysis_obligation_sources(root)
-        inputs = dict(bound)
-        inputs.update({name: identity for name, identity in authorized_request_inputs(loop, root).items()
-                       if name not in bound})
+        inputs = authorized_request_inputs(loop, root)
         for proposal in record['request_original']['input']['proposed_actions'].values():
-            inputs.update({name: identity for name, identity
-                           in ((proposal.get('business_target') or {}).get('source_data_identities', {}) or {}).items()
-                           if name not in bound})
-        return inputs
+            inputs.update((proposal.get('business_target') or {}).get('source_data_identities') or {})
+        return {**inputs, **bound}
 
 
     def _bounded_chart_license(loop, root, arguments, record):
@@ -1413,10 +1410,8 @@ def _create_execution_authorization_owner():
         loop._late_authorization = (frame, _record_identity(_current_record(loop)))
         # Advance only this response's admission checkpoint, just as for a
         # committed native action. No new model response or source view exists.
-        state = loop.context.analysis_state
         loop._active_request_frame = frame
-        loop._native_admission_state = (frame, (state.requirement_revision, encode(state.analysis_plan or {}),
-            encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']), frame.sources_json))
+        frame.accept_admission(loop, sources=frame.sources_json)
 
 
     def prompt_hint(loop):

@@ -778,14 +778,12 @@ def source_lookups(loop, history, request_id, *, failure=None, messages=None):
     return result
 
 
-def _completed_source_change_requests(root, state, scoped, projected, origins):
+def _completed_source_change_requests(root, owners, scoped, projected, origins):
     """Keep completed, version-bound work in the accepted answer for that version."""
-    from .requirements import selected_business_owners
-    owners = selected_business_owners(state, [root['id']]) if root else {}
-    if not owners:
+    owner_id = root.get('business_requirement_id') if root else None
+    if owner_id not in owners:
         return set()
-    owner_id, owner = next(iter(owners.items()))
-    replacements = [c for c in owner.get('business_changes', []) if c.get('operation') == 'replace_source']
+    replacements = [c for c in owners[owner_id].get('business_changes', []) if c.get('operation') == 'replace_source']
     consumed = set()
     superseded, active_requests = {}, set()
     for change in reversed(replacements):
@@ -1114,7 +1112,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     reused = {rewrite_source[2]['answer_id']: rewrite_source[2]} if rewrite_source is not None else {}
     baselines = {b['answer_id']: b for b in answer_baselines(loop, answers=related, settlement=settled, reused=reused)}
 
-    completed_changes = _completed_source_change_requests(root, state, scoped.answer_requirements,
+    completed_changes = _completed_source_change_requests(root, owners, scoped.answer_requirements,
                                                            projected, inherited_origins)
     if completed_changes:
         projected = [r for r in projected if r['id'] not in completed_changes]
@@ -2406,25 +2404,25 @@ def _read_confirmation_records(loop):
 
 
 def current_confirmation_refs(loop, *, records=None, current_request=False):
-    from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.agent.confirmation.runtime import confirmation_reference, confirmation_ids_for_request
     loaded = _read_confirmation_records(loop) if records is None else records
     if loaded.integrity_status!="ok": return []
     eligible = confirmation_ids_for_request(loop.context.analysis_state, loop.messages,
                                             loaded.records) if current_request else None
-    return [confirmation_reference(r)
-        for r in loaded.records.values() if (eligible is None or r.confirmation_id in eligible) and r.status in {ConfirmationStatus.RESOLVED,ConfirmationStatus.SKIPPED,ConfirmationStatus.CANCELLED} and r.response_id]
+    return [ref for r in loaded.records.values() if (eligible is None or r.confirmation_id in eligible)
+            and (ref := confirmation_reference(r)) is not None]
 
 
 def resumed_answer(loop,confirmation_id):
     """Resolved replay cannot execute another continuation or reinterpret a choice."""
+    from data_agent.agent.confirmation.runtime import confirmation_reference
     from data_agent.session.public_messages import _expanded_public_history
 
     records = _read_confirmation_records(loop)
     record = records.records.get(confirmation_id)
     if record is None:
         return None
-    current = {r['confirmation_id']: r for r in current_confirmation_refs(loop, records=records)}
+    current = confirmation_reference(record) if records.integrity_status == 'ok' else None
     messages = _expanded_public_history(load_canonical_history(loop.session_id).messages, loop.session_id)
     query = CanonicalAnswerOrigins(loop.context.analysis_state, lambda ref: read_answer(loop.session_id, ref),
                                    sessions_root=get_config().sessions_resolved, confirmations=records)
@@ -2440,7 +2438,7 @@ def resumed_answer(loop,confirmation_id):
         saved = [r for r in answer['source_snapshot'].get('confirmation_refs', ()) if r['confirmation_id'] == confirmation_id]
         if not saved:
             continue
-        if saved != [current.get(confirmation_id)]:
+        if saved != [current]:
             raise ContractError('confirmation_replay', '恢复确认或原接受答案的回复身份不可唯一核定。')
         try:
             _verify_answer_sources(loop, answer['source_snapshot'], filter_diagnostics=True)

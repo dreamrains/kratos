@@ -451,6 +451,32 @@ def test_equivalent_continuation_reuses_canonical_business_goal_atomically(fault
     assert project_requirements(state, history(first, "changed"), {})[0]["gap"]["status"] == "evidence_insufficient"
 
 
+def test_request_projection_reuses_verified_archive_and_rejects_duplicate_originals(monkeypatch):
+    from data_agent.agent.publication import requirements
+    from data_agent.session import public_messages
+
+    first, second, current = "原始范围", "后续窗口", "当前原问"
+    live = history(current).messages
+    messages = [{"role": "assistant", "canonical_transcript": {"path": "test archive"}}, *live]
+    snapshot = CanonicalHistorySnapshot(messages, 4, _history_sha256(messages), len(messages))
+    archived = history(first, second, second).messages + live
+    reads = []
+
+    def expand(messages, session_id, *, strict):
+        reads.append((messages, session_id, strict))
+        return archived
+
+    monkeypatch.setattr(public_messages, "_expanded_public_history", expand)
+    read = requirements._request_source_reader(snapshot, "canonical_request_test")
+    assert read(source_ref(current)) == current
+    assert reads == []
+    assert read(source_ref(first)) == first
+    with pytest.raises(requirements.ContractError, match="原用户消息身份重复"):
+        read(source_ref(second))
+    assert read(source_ref(first)) == first
+    assert reads == [(messages, "canonical_request_test", True)]
+
+
 def test_independent_goals_keep_individual_coverage_without_text_conflict(engine):
     from tests.test_trusted_publication_runtime import request
     from tests.support.publication_runtime import bind_pre_root_requirements as bind_requirements

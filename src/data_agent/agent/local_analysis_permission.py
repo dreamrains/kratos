@@ -120,6 +120,20 @@ def scoped_child_permission(loop, root, name, arguments):
     return _measurement_arguments(arguments, scoped_measurements(loop, root, proof['source_dataset'], proof['parameters']))
 
 
+def _upload_origins(uploads):
+    return {origin['source_id']: name for name, ticket in uploads.items()
+            for origin in ticket['identity'].get('source_origins', ()) if origin.get('source_id')}
+
+
+def _source_tickets(identity, origins):
+    return {origins[oid] for origin in identity.get('source_origins', ())
+            if (oid := origin.get('source_id')) in origins}
+
+
+def _requested_load(root, name, tickets):
+    return tickets and all(upload_input_requested(root, ticket, 'load_data', name) for ticket in tickets)
+
+
 def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None, pending_registration=()):
     """Check the actual inputs even when C14 grants the tool slot."""
     if not isinstance(arguments, dict):
@@ -128,8 +142,9 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
     uploads = root.get('request_upload_sources', {})
     replacement = replacement_analysis_sources(loop, root) if uploads else {}
     identities = loop.context.workspace._publication_source_identities() if uploads else {}
-    origins = {o['source_id']: dataset for dataset, ticket in uploads.items()
-               for o in ticket['identity'].get('source_origins', ()) if o.get('source_id')}
+    origins = _upload_origins(uploads)
+    input_tickets = {dataset: tickets for dataset, identity in identities.items()
+                     if (tickets := _source_tickets(identity, origins))}
     if name in {'load_data', 'reload_data', 'read_file'} and origins:
         from data_agent.agent.context import use_agent_context
         from data_agent.tools.data_io import _resolve_source
@@ -145,17 +160,13 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
             from data_agent.web.blueprints.uploads import confirmed_upload_input
             if not confirmed_upload_input(loop.context, dataset, arguments.get('name'), action=name):
                 deny_action()
-    unauthorized = {dataset for dataset, identity in identities.items()
-                    if (tickets := {origins[o['source_id']] for o in identity.get('source_origins', ())
-                                    if o['source_id'] in origins})
-                    and not (dataset in original or dataset in replacement or all(
-                        upload_input_requested(root, ticket, 'load_data', dataset) for ticket in tickets))}
+    unauthorized = {dataset for dataset, tickets in input_tickets.items()
+                    if dataset not in original and dataset not in replacement
+                    and not _requested_load(root, dataset, tickets)}
     if uploads and name in {'start_analysis', 'describe_dataset'}:
         names = (set(arguments.get('datasets', ())) if name == 'start_analysis'
                  else {arguments.get('name')})
-        if any(isinstance(dataset, str) and dataset in identities and
-               any(o.get('source_id') in origins for o in identities[dataset].get('source_origins', ()))
-               for dataset in names):
+        if names.intersection(input_tickets):
             effective = _effective_requirement(loop, root)
             required = effective.get('confirmed_necessary_scope', {}).get('results', [])
             confirmed = effective.get('source_data_identities', {})
@@ -175,11 +186,9 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permiss
     if name == 'replace_current_analysis_source' and arguments.get('replacement') in unauthorized:
         from data_agent.web.blueprints.uploads import confirmed_upload_input
         target = arguments.get('replacement')
-        tickets = {origins[o['source_id']] for o in identities[target].get('source_origins', ())
-                   if o.get('source_id') in origins}
         if not all(upload_input_requested(root, ticket, 'reload_data', target)
                    or confirmed_upload_input(loop.context, ticket, arguments.get('data'), action=name)
-                   for ticket in tickets):
+                   for ticket in input_tickets[target]):
             deny_action()
     if name in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis',
                 'replace_current_analysis_source'}:
@@ -232,16 +241,9 @@ def authorized_request_inputs(loop, root):
     if not uploads:
         return {}
     replacement = replacement_analysis_sources(loop, root)
-    origins = {o['source_id']: dataset for dataset, ticket in uploads.items()
-               for o in ticket['identity'].get('source_origins', ()) if o.get('source_id')}
-    allowed = {}
-    for dataset, ticket in uploads.items():
-        names = {origins[o['source_id']] for o in ticket['identity'].get('source_origins', ())
-                 if o.get('source_id') in origins}
-        if dataset in replacement or names and all(upload_input_requested(root, name, 'load_data', dataset)
-                                                  for name in names):
-            allowed[dataset] = ticket['identity']
-    return allowed
+    origins = _upload_origins(uploads)
+    return {dataset: ticket['identity'] for dataset, ticket in uploads.items()
+            if dataset in replacement or _requested_load(root, dataset, _source_tickets(ticket['identity'], origins))}
 
 
 def current_analysis_sources(loop, bound):

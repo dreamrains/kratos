@@ -1,13 +1,7 @@
 """Workbench projection of exact accepted answers and explicit gaps."""
 from data_agent.agent.publication.runtime import read_answer, _claim_current_identities
-from data_agent.agent.publication.contracts import accepted_render_rows
+from data_agent.agent.publication.contracts import METADATA_RECEIPT_BINDINGS, accepted_render_rows
 from data_agent.agent.publication.renderer import claim_text, STATUS_LABELS
-
-
-_METADATA_BINDINGS = {
-    'list_data': 'catalog_binding', 'read_file': 'file_binding', 'list_files': 'file_binding',
-    'list_skills': 'skills_binding', 'list_mcp_servers': 'mcp_binding',
-}
 
 
 def _basis_text(claim):
@@ -87,8 +81,8 @@ def build_workbench_view(state, *, current_request=None):
                 or receipt.get("data_identities") != proof.get("data_identities")):
             return False
         rid = receipt["id"]
-        binding = _METADATA_BINDINGS.get(receipt['tool_name'])
-        keys = set(_METADATA_BINDINGS.values())
+        binding = METADATA_RECEIPT_BINDINGS.get(receipt['tool_name'])
+        keys = set(METADATA_RECEIPT_BINDINGS.values())
         if any(proof.get(key) != receipt.get(key) or key != binding and receipt.get(key) is not None for key in keys):
             return False
         if rid not in original_bytes:

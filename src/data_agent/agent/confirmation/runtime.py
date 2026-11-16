@@ -567,7 +567,12 @@ def confirmation_record_belongs_to_request(record, *, session_id, root, associat
 
 
 def confirmation_reference(record):
-    """Exact durable response identity used by publication and resume."""
+    """Exact durable response identity shared by publication and replay."""
+    from .models import ConfirmationStatus
+
+    if record is None or not record.response_id or record.status not in {
+            ConfirmationStatus.RESOLVED, ConfirmationStatus.SKIPPED, ConfirmationStatus.CANCELLED}:
+        return None
     return dict({key: getattr(record, key) for key in ('confirmation_id', 'response_id',
         'session_id', 'decision_key', 'data_version', 'spec_version', 'response', 'status')},
         record_version=record.version)
@@ -595,15 +600,15 @@ def confirmation_response_origin(raw, loaded, *, root, associated, sources, answ
         version = None
     card_id = header.group(1)
     record = loaded.records.get(card_id)
-    if (record is None or not record.response_id
-            or record.status not in {ConfirmationStatus.RESOLVED, ConfirmationStatus.SKIPPED, ConfirmationStatus.CANCELLED}
+    ref = confirmation_reference(record)
+    if (ref is None
             or not confirmation_record_belongs_to_request(record, session_id=answer['session_id'],
                 root=root, associated=associated, sources=sources)
             or record.continuation_context.get('turn_id', record.turn_id) != answer['turn_id']):
         return None
     refs = [ref for ref in answer['source_snapshot'].get('confirmation_refs', [])
             if ref.get('confirmation_id') == card_id]
-    if refs != [confirmation_reference(record)]:
+    if refs != [ref]:
         return None
     if version is not None and version != record.version:
         # Earlier wrappers can name the persisted open checkpoint. Require the

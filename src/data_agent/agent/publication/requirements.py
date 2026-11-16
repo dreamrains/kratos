@@ -39,36 +39,48 @@ def _history(snapshot):
 def _source(snapshot, ref):
     from data_agent.agent.context import get_current_context
     context = get_current_context()
-    return canonical_request_sources(snapshot, {ref}, context.session_id if context else None)[ref]
+    return _request_source_reader(snapshot, context.session_id if context else None)(ref)
+
+
+def _request_source_reader(snapshot, session_id, *, verified_history=None):
+    """Read requested originals through the same verified snapshot."""
+    messages = _history(snapshot)
+    def index(rows):
+        sources = {}
+        for message in rows:
+            ref = message.get('request_id')
+            if (isinstance(ref, str) and message.get('role') == 'user' and not message.get('inherited_from')
+                    and isinstance(message.get('content'), str)):
+                sources[ref] = None if ref in sources else message['content']
+        return sources
+
+    live = index(messages)
+    archived = None
+    has_archive = session_id is not None and any(m.get('canonical_transcript') for m in messages)
+
+    def resolve(ref):
+        nonlocal archived
+        sources = live
+        if ref not in live and has_archive:
+            if archived is None:
+                from data_agent.session.public_messages import _expanded_public_history
+                try:
+                    archived = index(verified_history if verified_history is not None else
+                                     _expanded_public_history(messages, session_id, strict=True))
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    raise ContractError('requirement_archive_digest', str(exc)) from exc
+            sources = archived
+        if ref not in sources:
+            raise ContractError('requirement_source', '需求没有唯一的真实用户消息来源。')
+        if sources[ref] is None:
+            raise ContractError('requirement_source', '原用户消息身份重复。')
+        return sources[ref]
+    return resolve
 
 
 def canonical_request_sources(snapshot, refs, session_id, *, verified_history=None):
-    """Verify the history once and resolve requested originals in one pass per segment."""
-    messages = _history(snapshot)
-    sources = {}
-
-    def collect(rows, wanted):
-        for message in rows:
-            ref = message.get('request_id')
-            if (ref in wanted and message.get('role') == 'user' and not message.get('inherited_from')
-                    and isinstance(message.get('content'), str)):
-                if ref in sources:
-                    raise ContractError('requirement_source', '原用户消息身份重复。')
-                sources[ref] = message['content']
-
-    collect(messages, refs)
-    missing = refs - sources.keys()
-    if missing and session_id is not None and any(m.get('canonical_transcript') for m in messages):
-        from data_agent.session.public_messages import _expanded_public_history
-        try:
-            expanded = (verified_history if verified_history is not None else
-                        _expanded_public_history(messages, session_id, strict=True))
-        except (ValueError, OSError, KeyError, TypeError) as exc:
-            raise ContractError('requirement_archive_digest', str(exc)) from exc
-        collect(expanded, missing)
-    if sources.keys() != refs:
-        raise ContractError("requirement_source", "需求没有唯一的真实用户消息来源。")
-    return sources
+    resolve = _request_source_reader(snapshot, session_id, verified_history=verified_history)
+    return {ref: resolve(ref) for ref in refs}
 
 
 def current_publication_requirement(requirement):
@@ -899,7 +911,9 @@ def register_rewrite_style(state, history, root, audience, scope):
 
 
 def project_requirements(state, snapshot, bindings):
-    _history(snapshot)
+    from data_agent.agent.context import get_current_context
+    context = get_current_context()
+    resolve = _request_source_reader(snapshot, context.session_id if context else None)
     if not isinstance(bindings, dict) or set(bindings) - {r.get("id") for r in state.answer_requirements}:
         raise ContractError("requirement_binding", "绑定包含未知需求。")
     result = []
@@ -912,11 +926,11 @@ def project_requirements(state, snapshot, bindings):
             claim_ids=[], artifact_ids=[], open_purposes=[], gap=None, withdrawn=req["lifecycle_status"] == "withdrawn")
         result.append(projected)
         try:
-            source = _source(snapshot, req["source_message_ref"])
+            source = resolve(req["source_message_ref"])
             if source[req["source_start"]:req["source_end"]] != req["original_text"]:
                 raise ContractError("requirement_origin", "需求原文身份已改变。")
             for ref in req.get("continuation_refs", []):
-                if _source(snapshot, ref["source_message_ref"])[ref["source_start"]:ref["source_end"]] != ref["original_text"]:
+                if resolve(ref["source_message_ref"])[ref["source_start"]:ref["source_end"]] != ref["original_text"]:
                     raise ContractError("requirement_origin", "续问复用的原文身份已改变。")
         except (ContractError,OSError,KeyError,TypeError,ValueError):
             projected['gap'] = {"status":"evidence_insufficient","reason":"无法在当前规范历史核实该需求的唯一原文来源。"}
@@ -963,7 +977,7 @@ def project_requirements(state, snapshot, bindings):
                 projected['business_context']={'original_request':business['original_text'],
                     'owner_id':business['id'],
                     'source_data_identities':deepcopy(business.get('source_data_identities', {})),
-                    'effective_changes':list(dict.fromkeys(_source(snapshot, change['source_message_ref']) for change in changes)),
+                    'effective_changes':list(dict.fromkeys(resolve(change['source_message_ref']) for change in changes)),
                     'current_request':source,
                     'hypothesis_sets':[{k:deepcopy(ref[k]) for k in ('id','dataset','sha256','source_data_identity')}
                         for ref in state.hypothesis_sets if ref.get('business_requirement_id')==business_id],
@@ -1001,6 +1015,7 @@ def resolve_confirmation(current_request, *, records=None):
     from data_agent.agent.confirmation.models import ConfirmationRequest, ConfirmationStatus, AnswerMode
     from data_agent.agent.confirmation.store import ConfirmationStore
     from data_agent.agent.confirmation.decision import DECISION_KINDS
+    from data_agent.agent.confirmation.runtime import confirmation_reference
     from data_agent.config import get_config
     ctx = get_current_context()
     if (not isinstance(current_request, ConfirmationRequest) or ctx is None
@@ -1018,9 +1033,9 @@ def resolve_confirmation(current_request, *, records=None):
         raise ContractError("confirmation_scope", "确认的业务范围、选项或数据/规格版本已变化。")
     if record.response not in {o.value for o in record.options}:
         raise ContractError("confirmation_response", "确认响应不是原选项的稳定值。")
-    return {"confirmation_id":record.confirmation_id,"response_id":record.response_id,"session_id":record.session_id,
-            "decision_key":record.decision_key,"data_version":record.data_version,"spec_version":record.spec_version,
-            "response":record.response,"record_version":record.version}
+    reference = confirmation_reference(record)
+    del reference['status']
+    return reference
 
 
 def business_task_binding(context, *, unfinished=False, data=None, history=None, verified_history=None):
@@ -1305,22 +1320,20 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                     identity=source_gap_id(gap['receipt_id'],gap['scope'])
                     products[identity]={'id':identity,'receipt_id':gap['receipt_id'],'scope':deepcopy(gap['scope'])}
                 if products:binding['gap_context']['products']=list(products.values())
-            binding['context_claim_ids'] = [c['id'] for c in claims if c['basis_refs']
-                and all(p['receipt_id'] in owned for p in c['basis_refs'])]
             excluded = {row['id'] for row in catalogue_rows
                         if row['claim_ids'] and any(
                             all(matches_withdrawn_scope(owner, row, declared=True) for owner in owned[rid][1])
                             for rid in row['receipt_ids'] if rid in owned)}
-            binding['context_claim_ids'] = [cid for cid in binding['context_claim_ids'] if cid not in excluded]
+            binding['context_claim_ids'] = [c['id'] for c in claims if c['id'] not in excluded
+                and c['basis_refs'] and all(p['receipt_id'] in owned for p in c['basis_refs'])]
             binding['product_artifact_ids'] = [a['id'] for a in artifacts if a.get('target', {}).get('receipt_id') in owned]
             binding['product_effect_ids'] = [e['id'] for e in effects if e['receipt_id'] in owned
                 and e['action'] not in {'start_analysis','continue_analysis'}]
             # A selected revision can retain the original delivery identity.
             explicit = [projection[d['id']] for d in req.get('necessary_deliveries', []) if d['kind'] not in OPEN_KINDS]
             explicit.extend(projection[need] for need in req.get('necessary_delivery_refs', []))
-            binding['claim_ids'] = list(dict.fromkeys(cid for p in explicit for cid in p['claim_ids']))
-            binding['artifact_ids'] = list(dict.fromkeys(aid for p in explicit for aid in p['artifact_ids']))
-            binding['effect_ids'] = list(dict.fromkeys(eid for p in explicit for eid in p['effect_ids']))
+            for key in ('claim_ids', 'artifact_ids', 'effect_ids'):
+                binding[key] = list(dict.fromkeys(ref for p in explicit for ref in p[key]))
             original_duties = project_original_measurements(req, {rid:r for rid, (r, _) in owned.items()},
                 catalogue_rows, projection, product_gaps) if req['source_message_ref'] == request_id else None
             if original_duties:

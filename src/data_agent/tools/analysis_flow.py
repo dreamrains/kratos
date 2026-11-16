@@ -97,7 +97,6 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None, c
     from copy import deepcopy
     from data_agent.session.task_manager import task_manager
     from data_agent.agent.publication.turns import ensure_request_root
-    from data_agent.agent.publication.contracts import encode
     state=loop.context.analysis_state
     frame.validate_admission(loop)
     before=deepcopy(state.__dict__)
@@ -130,8 +129,7 @@ def _commit_business_change(loop,frame,mutate, *, action=None, arguments=None, c
         state.__dict__.clear();state.__dict__.update(before)
         loop.context.turn_requirement_ids,loop.context.requirement_revision=context_before
         raise
-    loop._native_admission_state=(frame,(state.requirement_revision,encode(state.analysis_plan or {}),
-        encode([r for r in state.answer_requirements if r.get('lifecycle_status')=='active']),frame.admitted_sources(loop)))
+    frame.accept_admission(loop)
     loop._prompt_cache_dirty=True
     return json.dumps(result,ensure_ascii=False)
 
