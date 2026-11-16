@@ -89,7 +89,7 @@ def test_original_n06_two_scope_observations_and_version_isolation(engine,tmp_pa
 def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(engine,tmp_path,route):
     from types import SimpleNamespace
     from data_agent.llm.client import Response
-    from tests.test_trusted_publication_native_families import _did_frame
+    from tests.support.native_method_cases import _did_frame
     from tests.test_trusted_publication_runtime import request
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publish
@@ -124,7 +124,7 @@ def test_original_n08_n09_actual_non_ab_inference_cannot_grant_unrelated_claim(e
 @pytest.mark.parametrize('case',['retention_mixed','two_scope','method_mixed'])
 def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_path,case):
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    from tests.test_trusted_publication_native_families import _did_frame
+    from tests.support.native_method_cases import _did_frame
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     if case=='method_mixed':

@@ -228,7 +228,7 @@ def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine)
         loop.context.workspace.add(name,pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),"amount":[2*i,3*i,5*i,2*i,3*i,5*i,i]}))
         _v2_request(loop,"比较 "+name,comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
         _v2_execute(loop,"compare_periods",{"name":name,"date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
-    from tests.test_trusted_publication_native_families import _operation_spec
+    from tests.support.native_publication_cases import _operation_spec
     arguments = {"code": "df=get_dataset('src_1'); result={'rows':len(df)}", "purpose": "original rows",
         "inputs": ["src_1"], "outputs": [{"key": "rows", "kind": "measurement"}]}
     # This original goal retains an executed program result, not a professional row-count proof.

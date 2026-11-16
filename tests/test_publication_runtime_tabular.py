@@ -16,7 +16,7 @@ from tests.support.publication_runtime import _NativeProductModel, draft, reques
 def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save_refresh_export(engine,case):
     import io,hashlib,math
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _contribution_frame,_contribution_args
+    from tests.support.native_method_cases import _contribution_frame,_contribution_args
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -163,7 +163,7 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
 @pytest.mark.parametrize("case",["regular","constant","collinear","short","missing","excluded","scope"])
 def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_export(engine,case):
     import io,hashlib,math
-    from tests.test_trusted_publication_native_families import _factor_frame,_factor_args
+    from tests.support.native_method_cases import _factor_frame,_factor_args
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -342,7 +342,7 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
 @pytest.mark.parametrize("case",["linear","zero","constant","missing","irregular","many","short"])
 def test_normal_app_time_series_original_windows_heuristics_scope_sse_save_refresh_export(engine,case):
     import io,hashlib
-    from tests.test_trusted_publication_native_families import _time_series_frame,_time_series_args
+    from tests.support.native_method_cases import _time_series_frame,_time_series_args
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -393,7 +393,7 @@ def test_normal_app_time_series_original_windows_heuristics_scope_sse_save_refre
 def test_normal_app_forecast_original_points_unknown_bands_scope_sse_save_refresh_export(engine,case):
     import io,hashlib
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _forecast_frame,_forecast_args
+    from tests.support.native_method_cases import _forecast_frame,_forecast_args
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -442,7 +442,7 @@ def test_normal_app_forecast_original_points_unknown_bands_scope_sse_save_refres
 @pytest.mark.parametrize("case",["regular","missing","nonfinite","unknown","zero","invalid_date","new_group","ratio","ratio_missing"])
 def test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export(engine,case):
     import io,hashlib
-    from tests.test_trusted_publication_native_families import _periods_frame,_periods_args
+    from tests.support.native_method_cases import _periods_frame,_periods_args
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -1963,7 +1963,7 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
     import numpy as np
     from pathlib import Path
     from scipy.stats import norm,t as student_t
-    from tests.test_trusted_publication_native_families import _factor_frame
+    from tests.support.native_method_cases import _factor_frame
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
     from tests.support.rendered_text import table_rows,has_record,visible_text
     from data_agent.web.app import create_app

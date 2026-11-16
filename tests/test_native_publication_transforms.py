@@ -1,0 +1,809 @@
+"""Native cleaning, conversion, joins, aggregation, and partial resampling."""
+
+import json
+from copy import deepcopy
+
+import pandas as pd
+import pytest
+
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA, encode
+
+from tests.support.native_publication_cases import (
+    _operation_spec,
+    _s1_register,
+    _save_native_case_observation,
+)
+from tests.support.publication_runtime import (
+    decode_review_request,
+    is_publication_review,
+    native_operation_request,
+    native_tool_receipt,
+)
+from tests.support.rendered_text import visible_text
+from tests.test_trusted_publication_semantics import engine, execute
+
+
+def test_grouped_integer_sum_does_not_overflow_original_result(engine):
+    from data_agent.agent.publication.native import resolve_native_products
+    loop,_=engine
+    loop.context.workspace.add("orders",pd.DataFrame({"group":["all","all"],"amount":[9_000_000_000_000_000_000]*2}))
+    rid,result=execute(loop,"transform_data",{"name":"orders","operation":"group_aggregate","group_by":["group"],"aggregations":[{"column":"amount","functions":["sum"]}]})
+    assert result["measurement_records"][0]["amount_sum"]==18_000_000_000_000_000_000
+    claim=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["measurement_records"])
+    assert claim["value"]==result["measurement_records"]
+
+
+@pytest.mark.parametrize("strategy",["keep","drop","fill_mean","fill_median","fill_mode","fill_constant"])
+def test_cleaning_actual_filled_and_remaining_counts_match_created_object(engine,strategy):
+    from data_agent.tools.data_clean import clean_data
+    loop,_=engine;frame=pd.DataFrame({"amount":[1.,None],"text":["a",None]})
+    loop.context.workspace.add("orders",frame)
+    result=json.loads(clean_data("orders",missing_strategy=strategy,fill_value="0"))
+    actual=loop.context.workspace.get(result["dataset"])
+    report=result["missing_handling"]
+    assert report["strategy"]==strategy and [r["column"] for r in report["columns"]]==list(frame.columns)
+    assert report["remaining"]==int(actual.isna().sum().sum())
+    expected=0 if strategy in {"keep","drop"} else 1 if strategy in {"fill_mean","fill_median"} else 2
+    assert report["filled"]==expected
+    assert sum(r["filled"] for r in report["columns"])==expected
+    assert result["status"]==("partial" if strategy in {"fill_mean","fill_median"} else "complete")
+    assert loop.context.workspace.get("orders").equals(frame)
+
+
+@pytest.mark.parametrize("strategy",["fill_mean","fill_median","fill_mode"])
+def test_cleaning_all_missing_column_remains_unknown_without_false_filled(engine,strategy):
+    from data_agent.tools.data_clean import clean_data
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[float("nan")]*2}))
+    result=json.loads(clean_data("orders",missing_strategy=strategy))
+    assert result["missing_handling"]["filled"]==0 and result["missing_handling"]["remaining"]==2
+    assert result["status"]=="partial" and result["missing_handling"]["columns"][0]["reason"]
+
+
+def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(engine):
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,None],"text":["a",None]}))
+    args={"name":"orders","missing_strategy":"fill_mean"}
+    _s1_register(loop,"对所选全部列按均值清洗并保留新表",[_operation_spec("clean_data",args,["orders"])])
+    rid,result=execute(loop,"clean_data",args)
+    snap=snapshot_for_turn(loop);host=snap.as_dict();req=host["requirements"][0]
+    assert req["effect_ids"] and not req["claim_ids"] and req["gap"]["status"]=="evidence_insufficient"
+    effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
+    assert effect["object"]["name"]==result["dataset"] and effect["details"]["missing_handling"]["filled"]==1
+    raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
+    body,error=publish(loop,raw);assert error is None
+    assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial"
+    assert "操作部分完成" in body and result["dataset"] in body and "text" in body
+
+
+@pytest.mark.parametrize("fault",["filled","remaining","status","scope","before","child"])
+def test_cleaning_actual_effect_rejects_mismatched_report_or_object(engine,monkeypatch,fault):
+    from copy import deepcopy
+    from data_agent.agent.publication import native
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,None],"text":["a",None]}))
+    args={"name":"orders","missing_strategy":"fill_mean"}
+    _s1_register(loop,"均值清洗并保留新表",[_operation_spec("clean_data",args,["orders"])])
+    rid,result=execute(loop,"clean_data",args)
+    if fault=="child":
+        loop.prepare_for_bound_upload()
+        child=loop.context.workspace.get(result["dataset"]);child["text"]=child["text"].fillna("changed")
+        outcome=loop.context.workspace.add(result["dataset"],child)
+        assert not str(outcome).startswith("Error:")
+        assert loop.context.workspace.get(result["dataset"])["text"].notna().all()
+    original=native.load_receipt_result
+    def changed(**kw):
+        context,receipt,result,binding=original(**kw);result=deepcopy(result)
+        if fault=="filled":result["missing_handling"]["filled"]=2
+        elif fault=="remaining":result["missing_handling"]["remaining"]=0
+        elif fault=="status":result["status"]="complete"
+        elif fault=="scope":result["missing_handling"]["columns"].pop()
+        elif fault=="before":result["missing_handling"]["columns"][0]["missing_before"]+=1
+        return context,receipt,result,binding
+    monkeypatch.setattr(native,"load_receipt_result",changed)
+    with pytest.raises(ValueError):native.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+
+
+def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine):
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
+    from tests.test_trusted_publication_runtime import request
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,None],"text":["a",None]}))
+    args={"name":"orders","missing_strategy":"fill_mean"}
+    _s1_register(loop,"均值清洗并保留新表",[_operation_spec("clean_data",args,["orders"])])
+    execute(loop,"clean_data",args);snap=snapshot_for_turn(loop)
+    body,error=publish(loop,encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': []}));assert error is None
+    assert commit(loop,{"role":"assistant"},body) is None
+    prior=loop._accepted_answer["answer_id"];eid=snap.as_dict()["effects"][0]["id"]
+    request(loop,"展示并解释刚才清洗的新表",kind="presentation",source_answer_id=prior)
+    host=snapshot_for_turn(loop).as_dict();req=next(r for r in host["requirements"] if r["id"]==loop.context.turn_requirement_ids[0])
+    assert req["effect_ids"]==[eid] and req["gap"]["status"]=="evidence_insufficient" and "text" in req["gap"]["reason"]
+
+
+def test_cleaning_nullable_integer_fraction_does_not_round_or_change_strategy(engine):
+    from data_agent.tools.data_clean import clean_data
+    loop,_=engine;frame=pd.DataFrame({"amount":pd.Series([1,2,None],dtype="Int64")})
+    loop.context.workspace.add("orders",frame)
+    result=json.loads(clean_data("orders",missing_strategy="fill_mean"))
+    assert result["status"]=="partial" and result["missing_handling"]["filled"]==0
+    assert "原列类型" in result["missing_handling"]["columns"][0]["reason"]
+    assert loop.context.workspace.get(result["dataset"]).equals(frame)
+
+
+def test_cleaning_dedup_then_fill_counts_and_outlier_drop_are_distinct(engine):
+    from data_agent.agent.publication.native import resolve_operation_effect
+    loop,_=engine;frame=pd.DataFrame({"amount":[1.,1.,1.,2.,3.,4.,1000.,None,None],"text":["a"]*6+[None,"b","b"]})
+    loop.context.workspace.add("orders",frame)
+    args={"name":"orders","deduplicate":True,"missing_strategy":"fill_mean","outlier_strategy":"drop"}
+    _s1_register(loop,"按所选顺序清洗并保留新表",[_operation_spec("clean_data",args,["orders"])])
+    rid,result=execute(loop,"clean_data",args);effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    loop.prepare_for_bound_upload()
+    actual=loop.context.workspace.get(result["dataset"])
+    assert result["missing_handling"]["filled"]==1
+    assert result["missing_handling"]["remaining"]==int(actual.isna().sum().sum())
+    assert result["rows_removed"]==len(frame)-len(actual)
+    assert effect["object"]["name"]==result["dataset"]
+
+
+@pytest.mark.parametrize("strategy",["mark","cap","drop"])
+def test_cleaning_iqr_modes_preserve_original_algorithm_and_truthful_rows(engine,strategy):
+    from data_agent.tools.data_clean import clean_data
+    loop,_=engine;frame=pd.DataFrame({"amount":[1.,2.,3.,4.,100.]})
+    loop.context.workspace.add("orders",frame)
+    result=json.loads(clean_data("orders",outlier_strategy=strategy))
+    actual=loop.context.workspace.get(result["dataset"])["amount"].tolist()
+    assert actual==([1.,2.,3.,4.,7.] if strategy=="cap" else [1.,2.,3.,4.] if strategy=="drop" else frame["amount"].tolist())
+    assert result["rows_removed"]==(1 if strategy=="drop" else 0) and result["status"]=="complete"
+    assert result["missing_handling"]["filled"]==0
+
+
+def test_cleaning_selected_scope_excludes_unrequested_missing_column(engine):
+    from data_agent.tools.data_clean import clean_data
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":[1.,None],"text":["a",None]}))
+    result=json.loads(clean_data("orders",columns="amount",missing_strategy="fill_mean"))
+    assert result["status"]=="complete" and result["missing_handling"]["remaining"]==0
+    assert result["missing_handling"]["filled"]==1 and loop.context.workspace.get(result["dataset"])["text"].isna().sum()==1
+
+
+@pytest.mark.parametrize("kind,values,expected,failures,new_missing",[
+    ("numeric",["1","bad",None],[1.,None,None],1,1),
+    ("datetime",["2026-10-10","bad",None],["2026-10-10",None,None],1,1),
+    ("bool",["yes","unknown",None],[True,"unknown",None],1,0),
+    ("numeric_with_suffix",["1元","bad",None],[1.,"bad",None],1,0),
+    ("category",["a","b",None],["a","b",None],0,0),
+    ("percentage_to_float",["10%","20%",None],[.1,.2,None],0,0),
+    ("date_int_to_datetime",[20261010,99999999,None],["2026-10-10",None,None],1,1),
+])
+def test_type_conversion_actual_values_and_audit_preserve_original_bad_value_policy(engine,kind,values,expected,failures,new_missing):
+    from data_agent.tools.data_clean import apply_type_conversion
+    loop,_=engine
+    from tests.support.publication_runtime import _NativeProductModel
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
+    # nullable integer keeps the valid calendar code intact for this native format.
+    frame=pd.DataFrame({"value":pd.Series(values,dtype="Int64") if kind=="date_int_to_datetime" else values})
+    loop.context.workspace.add("orders",frame)
+    result=json.loads(apply_type_conversion("orders",column="value",target_type=kind))
+    actual=loop.context.workspace.get(result["dataset"])["value"]
+    if "datetime" in kind:
+        actual=[v.strftime("%Y-%m-%d") if pd.notna(v) else None for v in actual]
+    else:actual=[None if pd.isna(v) else v for v in actual]
+    assert actual==expected
+    row=result["conversion_audit"][0]
+    assert row["original_missing"]==1 and row["conversion_failures"]==failures and row["new_missing"]==new_missing
+    assert row["converted_values"]==2-failures
+    assert result["status"]==("partial" if failures else "complete")
+    if kind=="category":assert str(loop.context.workspace.get(result["dataset"])["value"].dtype)=="category"
+    assert loop.context.workspace.get("orders").equals(frame)
+
+
+@pytest.mark.parametrize("error",[False,True])
+def test_type_conversion_auto_audits_applied_and_retains_skipped_original_policy(engine,monkeypatch,error):
+    import data_agent.tools.data_clean as tool
+    loop,_=engine;frame=pd.DataFrame({"number":["1","2",None],"percent":["10%","20%",None],"suffix":["1元","2元",None],"flag":["yes","no",None],"label":["a","b",None]})
+    loop.context.workspace.add("orders",frame)
+    original=tool.apply_conversion
+    def convert(series,kind):
+        if error and kind=="numeric":raise ValueError("fixture original parser rejected")
+        return original(series,kind)
+    monkeypatch.setattr(tool,"apply_conversion",convert)
+    args={"name":"orders","auto":True}
+    _s1_register(loop,"应用已有自动转换策略",[_operation_spec("apply_type_conversion",args,["orders"])])
+    rid,result=execute(loop,"apply_type_conversion",args)
+    from data_agent.agent.publication.native import resolve_operation_effect
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    audits={r["column"]:r for r in result["conversion_audit"]}
+    assert set(audits)=={"number","percent","suffix","flag"}
+    assert audits["number"]["conversion_failures"]==(2 if error else 0)
+    assert audits["number"]["new_missing"]==0
+    assert result["status"]==("partial" if error else "complete")
+    assert result["skipped"]==[{"column":"label","suggested_type":"keep","reason":"文本类型，无需转换"}]
+    assert bool(effect.get("completion_gap"))==error
+
+
+@pytest.mark.parametrize("fault",["counts","kind","status","missing"])
+def test_type_conversion_effect_rejects_audit_not_matching_actual_object(engine,monkeypatch,fault):
+    from copy import deepcopy
+    from data_agent.agent.publication import native
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"amount":["1","bad",None]}))
+    args={"name":"orders","column":"amount","target_type":"numeric"}
+    _s1_register(loop,"转换数值并保留真实新表",[_operation_spec("apply_type_conversion",args,["orders"])])
+    rid,_=execute(loop,"apply_type_conversion",args);original=native.load_receipt_result
+    def changed(**kw):
+        context,receipt,result,binding=original(**kw);result=deepcopy(result)
+        if fault=="counts":result["conversion_audit"][0]["converted_values"]=2
+        elif fault=="kind":result["conversion_audit"][0]["to"]="category"
+        elif fault=="status":result["status"]="complete"
+        else:result["conversion_audit"][0]["new_missing"]=0
+        return context,receipt,result,binding
+    monkeypatch.setattr(native,"load_receipt_result",changed)
+    with pytest.raises(ValueError):native.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+
+
+@pytest.mark.parametrize("case",["filter","sort","aggregate","merge"])
+def test_transform_structured_arguments_follow_public_priority_including_explicit_defaults(engine,case):
+    from data_agent.tools.data_transform import transform_data
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"key":[1,2],"amount":[10.,20.]}))
+    if case=="filter":
+        result=json.loads(transform_data("orders","filter",params='{"condition":"amount > 0"}',condition="amount > 10"))
+        assert loop.context.workspace.get(result["dataset"])["amount"].tolist()==[20.]
+    elif case=="sort":
+        result=json.loads(transform_data("orders","sort",params='{"by":["amount"],"ascending":false}',ascending=True))
+        assert loop.context.workspace.get(result["dataset"])["amount"].tolist()==[10.,20.]
+    elif case=="aggregate":
+        result=json.loads(transform_data("orders","group_aggregate",params='{"group_by":["key"],"agg":{"amount":"sum"}}',group_by=["key"],aggregations=[{"column":"amount","functions":["mean"]}]))
+        assert "amount_mean" in result["columns"] and "amount_sum" not in result["columns"]
+    else:
+        loop.context.workspace.add("second",pd.DataFrame({"key":[2,3],"extra":[100,200]}))
+        result=json.loads(transform_data("orders","merge",params='{"other_name":"second","on":"key","how":"outer"}',merge_how="inner"))
+        assert result["rows"]==1
+
+
+@pytest.mark.parametrize("how,rows",[("inner",1),("left",2),("right",2),("outer",3)])
+def test_transform_merge_all_methods_keep_both_actual_parent_versions(engine,how,rows):
+    from data_agent.tools.data_transform import transform_data
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"key":[1,2],"amount":[10.,20.]}))
+    loop.context.workspace.add("second",pd.DataFrame({"key":[2,3],"extra":[100,200]}))
+    expected=[loop.context.workspace.get_data_identity(n)["version_id"] for n in ["orders","second"]]
+    result=json.loads(transform_data("orders","merge",other_name="second",merge_on="key",merge_how=how))
+    assert result["rows"]==rows
+    assert loop.context.workspace.get_data_identity(result["dataset"])["parent_version_ids"]==expected
+
+
+def test_transform_operation_goal_closes_without_fabricated_data_claim(engine):
+    from tests.support.publication_runtime import snapshot_for_turn
+    loop,_=engine;args={"name":"orders","operation":"filter","condition":"amount > 10"}
+    _s1_register(loop,"只筛选并保留新表",[_operation_spec("transform_data",args,["orders"])])
+    rid,result=execute(loop,"transform_data",args);host=snapshot_for_turn(loop).as_dict();req=host["requirements"][0]
+    assert req["effect_ids"] and not req["claim_ids"] and req["gap"] is None
+    effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
+    assert effect["object"]["name"]==result["dataset"]
+
+
+@pytest.mark.parametrize("wire",["structured","legacy"])
+def test_transform_merge_effect_validates_both_sources_and_exact_parameters(engine,wire):
+    from data_agent.agent.publication.native import resolve_operation_effect
+    from tests.support.publication_runtime import snapshot_for_turn
+    loop,_=engine;loop.context.workspace.add("second",pd.DataFrame({"amount":[10,20],"extra":[100,200]}))
+    args={"name":"orders","operation":"merge"}
+    if wire=="legacy":args["params"]='{"other_name":"second","on":"amount","how":"left"}'
+    else:args.update(other_name="second",merge_on="amount",merge_how="left")
+    _s1_register(loop,"只合并并保留双来源新表",[_operation_spec("transform_data",args,["orders","second"])])
+    rid,result=execute(loop,"transform_data",args);effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    assert set(effect["before"]["source_data_identities"])=={"orders","second"}
+    assert all(n in effect["data_identities"] for n in ["orders","second",result["dataset"]])
+    assert len(effect["object"]["identity"]["parent_version_ids"])==2
+    req=snapshot_for_turn(loop).as_dict()["requirements"][0]
+    assert req["effect_ids"]==[effect["id"]] and req["gap"] is None
+
+
+@pytest.mark.parametrize("operation,args,expected",[
+    ("select",{"columns":["amount"]},["amount"]),
+    ("rename",{"rename_mapping":{"amount":"value"}},["day","value"]),
+    ("sort",{"sort_by":["amount"],"ascending":False},None),
+    ("pivot",{"melt_id_vars":["day"],"melt_value_vars":["amount"]},["day","variable","value"]),
+    ("pivot",{"pivot_index":"amount","pivot_columns":"day","pivot_values":"other"},None),
+    ("resample",{"date_col":"day","freq":"W","resample_agg":{"amount":"sum"}},["day","amount"]),
+])
+def test_transform_remaining_modes_have_actual_operation_effect_and_original_values(engine,operation,args,expected):
+    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
+    loop,_=engine
+    if "pivot_values" in args:loop.context.workspace.add("orders",pd.DataFrame({"amount":[1,2],"day":["D1","D2"],"other":[10,20]}))
+    args=dict(args,name="orders",operation=operation)
+    _s1_register(loop,"只变换并保留真实新表",[_operation_spec("transform_data",args,["orders"])])
+    rid,result=execute(loop,"transform_data",args);effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    if expected:assert result["columns"]==expected
+    assert effect["object"]["name"]==result["dataset"]
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    if operation=="resample":assert sum(r["amount"] for r in result["measurement_records"])==180
+    if operation=="pivot":assert any(c["basis_refs"][0]["result_path"]==["measurement_records"] for c in claims)
+
+
+@pytest.mark.parametrize("raw",["[]","null","true","bad"])
+def test_transform_invalid_legacy_json_is_structured_failure_without_new_object(engine,raw):
+    from data_agent.tools.data_transform import transform_data
+    loop,_=engine;before=loop.context.workspace.list_datasets()
+    result=json.loads(transform_data("orders","filter",params=raw))
+    assert result["error_type"]=="invalid_parameter" and loop.context.workspace.list_datasets()==before
+
+
+def test_transform_self_merge_records_one_actual_source_identity(engine):
+    from data_agent.tools.data_transform import transform_data
+    loop,_=engine;result=json.loads(transform_data("orders","merge",other_name="orders",merge_on="day"))
+    assert loop.context.workspace.get_data_identity(result["dataset"])["parent_version_ids"]==[loop.context.workspace.get_data_identity("orders")["version_id"]]
+
+
+@pytest.mark.parametrize("fault",["parameters","source","operation","parent"])
+def test_transform_facts_and_effect_use_same_closed_source_and_parameter_validation(engine,monkeypatch,fault):
+    from copy import deepcopy
+    from data_agent.agent.publication import native
+    loop,_=engine;args={"name":"orders","operation":"group_aggregate","group_by":["amount"],"aggregations":[{"column":"amount","functions":["sum"]}]}
+    _s1_register(loop,"聚合并保留新表及原事实",[_operation_spec("transform_data",args,["orders"])])
+    rid,result=execute(loop,"transform_data",args);original=native.load_receipt_result
+    def changed(**kw):
+        context,receipt,result,binding=original(**kw);result=deepcopy(result);binding=deepcopy(binding)
+        if fault=="parameters":result["parameters"]["agg"]={"amount":["mean"]}
+        elif fault=="source":result["source_datasets"]=["second"]
+        elif fault=="operation":result["operation"]="filter"
+        else:binding["data_identities"][result["dataset"]]["parent_version_ids"]=["wrong"]
+        return context,receipt,result,binding
+    monkeypatch.setattr(native,"load_receipt_result",changed)
+    for resolver in [native.resolve_native_products,native.resolve_operation_effect]:
+        with pytest.raises(ValueError):resolver(session_id=loop.session_id,receipt_id=rid)
+
+
+@pytest.mark.parametrize("method,expected",[("count",[1,0,1]),("size",[2,2,1])])
+def test_transform_legacy_count_and_size_match_structured_nonmissing_or_rows(engine,method,expected):
+    from data_agent.tools.data_transform import transform_data
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"group":["A","A","B","B","C"],"amount":[1.,None,None,None,100.]}))
+    old=json.loads(transform_data("orders","group_aggregate",params=json.dumps({"group_by":["group"],"agg_func":method,"agg_col":"amount"})))
+    new=json.loads(transform_data("orders","group_aggregate",group_by=["group"],aggregations=[{"column":"amount","functions":[method]}]))
+    old_values=[r["count"] for r in old["measurement_records"]]
+    assert old_values==expected==[r["amount_"+method] for r in new["measurement_records"]]
+
+
+def test_transform_legacy_count_without_column_refuses_implicit_rows(engine):
+    from data_agent.tools.data_transform import transform_data
+    loop,_=engine;before=loop.context.workspace.list_datasets()
+    result=json.loads(transform_data("orders","group_aggregate",params='{"group_by":["amount"],"agg_func":"count"}'))
+    assert "error" in result and "size" in result["error"] and "列" in result["error"]
+    assert loop.context.workspace.list_datasets()==before
+
+
+@pytest.mark.parametrize("wire",["structured","legacy","default","multiple"])
+def test_transform_resample_empty_missing_zero_and_bad_dates_are_distinct(engine,wire):
+    from data_agent.tools.data_transform import transform_data
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"day":["2026-10-01","2026-10-01","2026-10-03","2026-10-04","bad",None],"amount":[1.,None,None,0.,100.,200.]}))
+    args={"name":"orders","operation":"resample"}
+    if wire=="legacy":args["params"]='{"date_col":"day","freq":"D","agg":{"amount":"sum"}}'
+    else:args.update(date_col="day",freq="D")
+    if wire=="structured":args["resample_agg"]={"amount":"sum"}
+    if wire=="multiple":args["params"]='{"agg":{"amount":["sum","count","size"]}}'
+    result=json.loads(transform_data(**args));metric="amount_sum" if wire=="multiple" else "amount"
+    assert [r[metric] for r in result["measurement_records"]]==[1.,None,None,0.]
+    assert result["resample_audit"]=={"source_rows":6,"effective_rows":4,"excluded_rows":2,"missing_date_rows":1,"invalid_date_rows":1}
+    assert result["status"]=="partial" and result["rows"]==4
+    if wire=="multiple":
+        assert [r["amount_count"] for r in result["measurement_records"]]==[1,0,0,1]
+        assert [r["amount_size"] for r in result["measurement_records"]]==[2,0,1,1]
+
+
+@pytest.mark.parametrize("delivery",["operation","table"])
+def test_transform_resample_partial_effect_and_fact_keep_original_known_results(engine,delivery,tmp_path):
+    import hashlib
+    from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
+    from data_agent.agent.publication.runtime import collect_products
+    from tests.support.publication_runtime import snapshot_for_turn
+    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
+    from data_agent.agent.publication.requirements import selected_business_owners,business_receipt_current
+    from tests.support.publication_runtime import PublicationService
+    from tests.test_native_business_contracts import seed
+    from tests.support.audit_return import document
+    loop,cfg=engine
+    loop.context.workspace.add('orders',pd.DataFrame({'day':['2026-10-01','2026-10-03','bad'],'amount':[1.,None,100.]}))
+    loop.context.workspace.persist_dataset(loop.session_id,'orders');seed(loop)
+    original='按日重采样并交付原范围结果'
+    root=native_operation_request(loop,original,['start_analysis','transform_data'])
+    started,selection=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
+    assert started and selection.get('status')=='started',selection
+    args={'name':'orders','operation':'resample','date_col':'day','freq':'D','resample_agg':{'amount':'sum'}}
+    rid,result=native_tool_receipt(loop,'automatic','transform_data',args)
+    state=loop.context.analysis_state;scope=loop.context.workspace_scope
+    _save_native_case_observation(tmp_path,loop,'resample-dispatch',original=original,root=root,
+        receipt_id=rid,result=result,receipts=state.tool_receipts,
+        scope={'phase':scope.phase,'plan_id':scope.plan_id,'task_id':scope.task_id,
+               'step_id':scope.step_id,'allowed_datasets':sorted(scope.allowed_datasets)})
+    assert rid and result['status']=='partial',result
+    receipt=next(r for r in state.tool_receipts if r['id']==rid)
+    assert scope.phase=='execution' and scope.allowed_datasets==frozenset({'orders'})
+    assert receipt['plan_id'] and receipt['plan_sha256'] and receipt['step_id'] and receipt['task_id']
+    assert receipt['task_id']==scope.task_id and receipt['task_plan_id']==scope.plan_id and receipt['step_id']==scope.step_id
+    assert not receipt.get('exploration_only') and receipt['request_requirement_id']==root['id']
+    assert root['id'] in receipt['requirement_ids'] and state.active_business_requirement_id==root['id']
+    assert set(selected_business_owners(state,loop.context.turn_requirement_ids))=={root['id']}
+    assert business_receipt_current(state,receipt)
+    raw=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
+    assert receipt['detail_ref']['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest() and json.loads(raw)==result
+    parent=loop.context.workspace.get_data_identity('orders');child=loop.context.workspace.get_data_identity(result['dataset'])
+    assert receipt['operation_binding']['source_data_identities']=={'orders':parent}
+    assert receipt['data_identities']=={'orders':parent,result['dataset']:child}
+    assert child['parent_version_ids']==[parent['version_id']] and child['source_origins']==parent['source_origins']
+    metadata_current=_receipt_bound_metadata_current(loop.context,result['dataset'],child)
+    _save_native_case_observation(tmp_path,loop,'resample-metadata',parent_identity=parent,
+        child_identity=child,metadata_current=metadata_current)
+    assert metadata_current
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    assert effect['details']['resample_audit']=={'source_rows':3,'effective_rows':2,'excluded_rows':1,'missing_date_rows':0,'invalid_date_rows':1}
+    assert effect['completion_gap']['status']=='evidence_insufficient'
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    table=next(c for c in claims if c['basis_refs'][0]['result_path']==['measurement_records'])
+    assert [r['amount'] for r in table['value']]==[1.,None,None] and table['target']['completion_gap']==effect['completion_gap']
+    collected=collect_products(state,loop.session_id,receipt_ids={rid})
+    _save_native_case_observation(tmp_path,loop,'resample-collected',native_table=table,
+        native_effect=effect,collected={'claims':collected[0],'artifacts':collected[1],
+            'gaps':collected[2],'identities':collected[3],'effects':collected[4]})
+    assert table['id'] in {c['id'] for c in collected[0]} and not collected[2]
+    host=snapshot_for_turn(loop)
+    _save_native_case_observation(tmp_path,loop,'resample-host',host=host.as_dict())
+    req=next(r for r in host.as_dict()['requirements'] if r['id']==root['id'])
+    # A genuine unconfirmed root exposes the actual selected partial products
+    # without allowing a semantic vote to promote their method completeness.
+    assert table['id'] in req['product_claim_ids'] and effect['id'] in req['product_effect_ids']
+    assert not next(r for r in state.answer_requirements if r['id']==root['id']).get('necessary_deliveries')
+    audits=[]
+    def review(request):
+        audits.append(request)
+        pytest.fail('The live host must refuse incomplete method support before dispatch.')
+    # The original source/method assertions now run on the actual host
+    # products, rather than living in an unreachable old coverage callback.
+    tables=[c for c in host.as_dict()['claims'] if c['target'].get('tool')=='transform_data'
+        and c['target'].get('business_product',{}).get('parameters',{}).get('transform_output')=='measurement_records']
+    assert len(tables)==1 and [r['amount'] for r in tables[0]['value']]==[1.,None,None]
+    assert tables[0]['target']['completion_gap']['status']=='evidence_insufficient'
+    assert req.get('request_root') and req['source_request']==original
+    if delivery=='operation':
+        assert effect['action']=='transform_data' and effect['arguments']=={
+            'name':'orders','operation':'resample','save_as':'',
+            'params':'{"agg":{"amount":"sum"},"date_col":"day","freq":"D"}'}
+        assert effect['details']['resample_audit']['invalid_date_rows']==1
+        assert effect['completion_gap']['status']=='evidence_insufficient'
+    parts=[{'kind':'claim','ref':table['id']}]
+    if delivery=='operation':parts.insert(0,{'kind':'effect','ref':effect['id']})
+    proposal=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root['id']],'parts':parts}]})
+    answer=PublicationService(host,auditor=review).publish(proposal).as_dict()
+    _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
+    assert audits==[] and not answer['issues'] and answer['audit_status']=='incomplete'
+    assert {o['status'] for o in answer['requirement_outcomes']}=={'partial'}
+    assert next(c for c in answer['source_snapshot']['claims'] if c['id']==table['id'])['value']==table['value']
+    assert any(t['kind']=='claim' and t.get('ref')==table['id'] and t['disposition']=='accepted' for t in answer['render_trace'])
+    if delivery=='operation':assert any(t['kind']=='effect' and t.get('ref')==effect['id'] and t['disposition']=='accepted' for t in answer['render_trace'])
+    from tests.support.rendered_text import has_record
+    assert all(has_record(answer['body'],{'day':'2026-10-0'+str(day)+'T00:00:00.000','amount':value})
+        for day,value in [(1,1.),(2,None),(3,None)])
+    assert '部分完成' in visible_text(answer['body'])
+    assert loop.context.workspace_scope==scope
+
+
+def test_resample_without_business_retains_metadata_refusal_and_ancestor_read_policy(engine,tmp_path):
+    from data_agent.agent.artifact_refs import _receipt_bound_metadata_current
+    from data_agent.agent.publication.runtime import collect_products
+    from tests.support.publication_runtime import snapshot_for_turn
+    from data_agent.agent.publication.native import resolve_operation_effect,resolve_native_products
+    loop,_=engine
+    loop.context.workspace.add('orders',pd.DataFrame({'day':['2026-10-01','2026-10-03','bad'],'amount':[1.,None,100.]}))
+    args={'name':'orders','operation':'resample','date_col':'day','freq':'D','resample_agg':{'amount':'sum'}}
+    _s1_register(loop,'按日重采样并交付原范围结果',[{'kind':'table','scope':{'datasets':['orders']}}])
+    rid,result=execute(loop,'transform_data',args)
+    state=loop.context.analysis_state;scope=loop.context.workspace_scope
+    _save_native_case_observation(tmp_path,loop,'ownerless-resample-dispatch',receipt_id=rid,
+        result=result,receipts=state.tool_receipts,requirements=state.answer_requirements,
+        active_business_requirement_id=state.active_business_requirement_id,
+        scope={'phase':scope.phase,'plan_id':scope.plan_id,'task_id':scope.task_id,
+               'step_id':scope.step_id,'allowed_datasets':sorted(scope.allowed_datasets)})
+    assert scope.phase=='execution' and scope.allowed_datasets==frozenset({'orders'})
+    assert not state.active_business_requirement_id and not any(r.get('request_root') for r in state.answer_requirements)
+    receipt=next(r for r in state.tool_receipts if r['id']==rid)
+    assert receipt['plan_id'] and receipt['step_id'] and not receipt.get('exploration_only')
+    parent=loop.context.workspace.get_data_identity('orders');child=loop.context.workspace.get_data_identity(result['dataset'])
+    assert child['parent_version_ids']==[parent['version_id']] and child['source_origins']==parent['source_origins']
+    # Existing version/origin ancestor closure may read this exact descendant;
+    # it is independent of business-current metadata admission and grants none.
+    assert loop.context.workspace.exists(result['dataset'])
+    assert list(loop.context.workspace.get(result['dataset'])['amount'].isna())==[False,True,True]
+    metadata_current=_receipt_bound_metadata_current(loop.context,result['dataset'],child)
+    _save_native_case_observation(tmp_path,loop,'ownerless-resample-metadata',parent_identity=parent,
+        child_identity=child,metadata_current=metadata_current)
+    assert not metadata_current
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    table=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+        if c['basis_refs'][0]['result_path']==['measurement_records'])
+    assert [r['amount'] for r in table['value']]==[1.,None,None]
+    assert result['resample_audit']['invalid_date_rows']==result['resample_audit']['excluded_rows']==1
+    assert table['target']['completion_gap']==effect['completion_gap'] and effect['completion_gap']['status']=='evidence_insufficient'
+    claims,_,gaps,identities,effects=collect_products(state,loop.session_id,receipt_ids={rid})
+    _save_native_case_observation(tmp_path,loop,'ownerless-resample-collected',native_table=table,
+        native_effect=effect,collected={'claims':claims,'gaps':gaps,'identities':identities,'effects':effects})
+    _save_native_case_observation(tmp_path,loop,'ownerless-resample-host',host=snapshot_for_turn(loop).as_dict())
+    assert table['id'] not in {c['id'] for c in claims} and effect['id'] in {e['id'] for e in effects}
+    assert any(g['receipt_id']==rid and g['code']=='source_trust' and 'Current scope cannot read this original.' in g['reason'] for g in gaps)
+    assert loop.context.workspace_scope==scope and not state.active_business_requirement_id
+
+
+@pytest.mark.parametrize("fault",["count","status"])
+def test_transform_resample_tampered_scope_is_rejected_for_facts_and_effects(engine,monkeypatch,fault):
+    from copy import deepcopy
+    from data_agent.agent.publication import native
+    loop,_=engine;args={"name":"orders","operation":"resample","date_col":"day","freq":"W"}
+    _s1_register(loop,"重采样保留实际范围",[_operation_spec("transform_data",args,["orders"])])
+    rid,result=execute(loop,"transform_data",args);original=native.load_receipt_result
+    def changed(**kw):
+        context,receipt,result,binding=original(**kw);result=deepcopy(result)
+        if fault=="count":result["resample_audit"]["excluded_rows"]+=1
+        else:result["status"]="partial"
+        return context,receipt,result,binding
+    monkeypatch.setattr(native,"load_receipt_result",changed)
+    for resolver in [native.resolve_native_products,native.resolve_operation_effect]:
+        with pytest.raises(ValueError):resolver(session_id=loop.session_id,receipt_id=rid)
+
+
+@pytest.mark.parametrize("method,expected",[("sum",4.),("mean",2.),("count",2),("size",3),("nunique",2),("min",1.),("max",3.),("median",2.),("std",2**.5)])
+def test_transform_all_public_aggregations_have_independent_actual_values(engine,method,expected):
+    from data_agent.tools.data_transform import transform_data
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"group":["A"]*3,"amount":[1.,3.,None]}))
+    result=json.loads(transform_data("orders","group_aggregate",group_by=["group"],aggregations=[{"column":"amount","functions":[method]}]))
+    assert result["measurement_records"][0]["amount_"+method]==pytest.approx(expected)
+
+
+@pytest.mark.parametrize("freq,days,values",[("D",["2026-10-01","2026-10-02"],[1.,3.]),("W",["2026-10-04"],[4.]),("ME",["2026-10-31"],[4.]),("QE",["2026-12-31"],[4.]),("YE",["2026-12-31"],[4.])])
+def test_transform_all_public_resample_frequencies_preserve_sum_and_bucket_identity(engine,freq,days,values):
+    from data_agent.tools.data_transform import transform_data
+    loop,_=engine;loop.context.workspace.add("orders",pd.DataFrame({"day":["2026-10-01","2026-10-02"],"amount":[1.,3.]}))
+    result=json.loads(transform_data("orders","resample",date_col="day",freq=freq,resample_agg={"amount":"sum"}))
+    assert [r["day"][:10] for r in result["measurement_records"]]==days
+    assert [r["amount"] for r in result["measurement_records"]]==values
+    assert result["resample_audit"]["excluded_rows"]==0 and result["status"]=="complete"
+
+
+class _PartialResampleViewReview:
+    """Frozen public table/None/gap oracle, separate from the typed main."""
+
+    def __init__(self, original, current):
+        self.original, self.current = original, current
+        self.audit_requests, self.authorization_requests = [], []
+
+    def _decisions(self, request):
+        assert 'current_use_views' not in json.dumps(request, ensure_ascii=False)
+        tables = [c for c in request['claims'] if c['target'].get('tool') == 'transform_data'
+                  and c['target'].get('business_product', {}).get('parameters', {}).get('transform_output') == 'measurement_records']
+        assert len(tables) == 1
+        table = tables[0]
+        assert [r['amount'] for r in table['value']] == [1., None, None]
+        assert [r['day'][:10] for r in table['value']] == ['2026-10-01', '2026-10-02', '2026-10-03']
+        assert table['target']['completion_gap']['status'] == 'evidence_insufficient'
+        decisions = []
+        for part in request['parts']:
+            assert table['id'] in part['support_refs'], part
+            if part['kind'] == 'style':
+                assert part['style']['style'] == 'plain' and part['style']['scope'] == 'turn'
+                decisions.append({'part_id': part['part_id'], 'disposition': 'accept',
+                    'reason': 'The public original table and missing cells remain; only plain presentation changes.',
+                    'evidence_refs': [table['id']]})
+                continue
+            assert part.get('request_root') and part['text'] in {self.original, self.current}, part
+            text = part['text']
+            if text == self.original:
+                checks = [{'source': {'start': 0, 'end': len(text)}, 'kind': 'result', 'outcome': 'missing',
+                    'support_refs': [table['id']],
+                    'reason': 'The original resample has an actual excluded invalid date; known cells stay partial.'}]
+            elif 'orders的amount合计' in text:
+                start = text.index('orders的amount合计')
+                prefix = text.index('；')
+                checks = [
+                    {'source': {'start': 0, 'end': prefix}, 'kind': 'presentation', 'outcome': 'satisfied',
+                     'support_refs': [table['id']], 'reason': 'The exact partial resample table remains visible.'},
+                    {'source': {'start': start, 'end': start + len('orders的amount合计')}, 'kind': 'result', 'outcome': 'missing',
+                     'support_refs': [table['id']], 'reason': 'A resample table does not publish the requested original orders amount sum.'}]
+            else:
+                checks = [{'source': {'start': 0, 'end': len(text)}, 'kind': 'presentation', 'outcome': 'satisfied',
+                    'support_refs': [table['id']], 'reason': 'Exact original values, None and incomplete scope remain in the public baseline.'}]
+            missing = any(c['outcome'] == 'missing' for c in checks)
+            decisions.append({'part_id': part['part_id'], 'disposition': 'reject' if missing else 'accept',
+                'reason': ('Original three-row scope excludes one invalid date; known values remain partial, never complete.'
+                           if missing else 'The selected presentation preserves original values and limitations.'),
+                'evidence_refs': [table['id']], 'obligation_checks': checks})
+        return decisions
+
+    def chat_once(self, messages, system='', response_format=None, **kwargs):
+        assert response_format == {'type': 'json_object'}
+        return self.chat(messages, system=system, **kwargs)
+    def chat(self, messages, system='', tools=None, **kwargs):
+        from tests.support.execution_authorization import is_authorization_request, authorization_response
+        from tests.support.audit_return import document, response
+        request = decode_review_request(messages)
+        if is_authorization_request(tools):
+            self.authorization_requests.append(deepcopy(request))
+            return authorization_response(request, permitted=())
+        assert is_publication_review(system)
+        self.audit_requests.append(deepcopy(request))
+        return response(document(request, self._decisions(request)))
+
+
+def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(engine, monkeypatch, tmp_path):
+    """Three dependent real stages; unavailable predecessors never become PASS."""
+    from tests.test_filter_scope_proof import (_ProductViewEvidence, _LiteralProductViewMain,
+        _publish_real_product_view, _confirm_real_product_scope)
+    from tests.test_native_business_contracts import seed
+    from data_agent.agent.publication import runtime, requirements, deliveries
+    from data_agent.agent.publication.native import resolve_native_products, resolve_operation_effect
+    from data_agent.agent import artifact_refs
+    from data_agent.session.history import load_canonical_history
+    loop, cfg = engine
+    observations = _ProductViewEvidence(tmp_path, loop.session_id)
+    observations.delegate(monkeypatch)
+    stages = ['durable_real_partial_baseline', 'pure_typed_rewrite_of_partial', 'real_new_need_stays_uncovered']
+    completed = []
+    original = '按日重采样并交付原范围结果'
+    try:
+        loop.context.workspace.add('orders', pd.DataFrame({'day': ['2026-10-01', '2026-10-03', 'bad'],
+                                                        'amount': [1., None, 100.]}))
+        loop.context.workspace.persist_dataset(loop.session_id, 'orders')
+        seed(loop)
+        root = native_operation_request(loop, original, ['start_analysis', 'transform_data'])
+        started, result = native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets': ['orders']})
+        observations.save('partial-real-business', receipt_id=started, result=result, root=root)
+        assert started and result['status'] == 'started'
+        args = {'name': 'orders', 'operation': 'resample', 'date_col': 'day', 'freq': 'D', 'resample_agg': {'amount': 'sum'}}
+        receipt_id, result = native_tool_receipt(loop, 'automatic', 'transform_data', args)
+        state = loop.context.analysis_state
+        scope = loop.context.workspace_scope
+        receipt = next(r for r in state.tool_receipts if r['id'] == receipt_id)
+        observations.save('partial-real-native-result', receipt=receipt, result=result,
+                          workspace_scope=vars(scope), source_identity=loop.context.workspace._publication_data_identity('orders'))
+        assert receipt_id and result['status'] == 'partial'
+        assert scope.phase == 'execution' and scope.allowed_datasets == frozenset({'orders'})
+        assert receipt['plan_id'] and receipt['step_id'] and receipt['task_id'] and not receipt.get('exploration_only')
+        assert receipt['request_requirement_id'] == root['id'] == state.active_business_requirement_id
+        assert receipt['operation_binding']['source_data_identities'] == {'orders': loop.context.workspace._publication_data_identity('orders')}
+        assert result['resample_audit'] == {'source_rows': 3, 'effective_rows': 2, 'excluded_rows': 1,
+                                           'missing_date_rows': 0, 'invalid_date_rows': 1}
+        assert [row['amount'] for row in result['measurement_records']] == [1., None, None]
+        native_claims = resolve_native_products(session_id=loop.session_id, receipt_id=receipt_id)[0]
+        table = next(c for c in native_claims if c['basis_refs'][0]['result_path'] == ['measurement_records'])
+        effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipt_id)
+        assert table['target']['completion_gap'] == effect['completion_gap']
+        assert table['target']['completion_gap']['status'] == 'evidence_insufficient'
+        from data_agent.session.task_manager import task_manager
+        original_task = task_manager.get(receipt['task_id'])
+        original_task_projection = task_manager._task_delivery_projection(original_task)
+        assert original_task['status'] != 'completed', 'Partial method execution cannot sign professional completion.'
+        assert any(d in original_task_projection and original_task_projection[d]['gap'] is not None
+                   and original_task_projection[d]['gap']['status'] == 'evidence_insufficient'
+                   for d in original_task['required_delivery_ids']), 'Only the real method gap qualifies this protection.'
+        observations.save('real-partial-step-gap-preserved', task=original_task, projection=original_task_projection,
+                          actual_completion_gap=table['target']['completion_gap'])
+        reviewer = _PartialResampleViewReview(original, original)
+        original_ref, first, first_raw = _publish_real_product_view(loop, cfg,
+            _LiteralProductViewMain(table=True), reviewer, observations)
+        original_outcome = next(o for o in first['requirement_outcomes'] if o['requirement_id'] == root['id'])
+        assert original_outcome['status'] == 'partial'
+        assert [row['amount'] for row in next(c for c in first['source_snapshot']['claims'] if c['id'] == table['id'])['value']] == [1., None, None]
+        # Qualify the independent author against its real public input, without
+        # an extra production review or any hidden source counters.
+        bad_requests = []
+        for fault in ('zero_for_none', 'missing_row', 'removed_gap'):
+            actual = deepcopy(reviewer.audit_requests[0])
+            actual_table = next(c for c in actual['claims'] if c['id'] == table['id'])
+            if fault == 'zero_for_none': actual_table['value'][1]['amount'] = 0.
+            elif fault == 'missing_row': actual_table['value'].pop()
+            else: actual_table['target'].pop('completion_gap')
+            with pytest.raises((AssertionError, KeyError)) as refused:
+                reviewer._decisions(actual)
+            bad_requests.append({'fault': fault, 'refusal': str(refused.value)})
+        observations.save('partial-author-sensitivity', challenges=bad_requests)
+        completed.append(stages[0])
+
+        text = '仅用简明表达改写原重采样结果，保留原缺口和未知。'
+        native_operation_request(loop, text, [])
+        before_receipts = deepcopy(state.tool_receipts)
+        main = _LiteralProductViewMain(baseline_answer_id=original_ref['answer_id'])
+        reviewer = _PartialResampleViewReview(original, text)
+        selector_marker = len(observations.events)
+        _, second, _ = _publish_real_product_view(loop, cfg, main, reviewer, observations)
+        from tests.test_filter_scope_proof import _assert_selected_metadata_cleanup
+        _assert_selected_metadata_cleanup(observations.events[selector_marker:])
+        assert any(e['stage'] == 'ordinary-submit-cannot-borrow-sealed-reference' for e in observations.events[selector_marker:]), 'The pure rewrite must test unselected historical refs; business-selected normal products are a different case.'
+        assert any(e['stage'] == 'postaccept-registered-metadata-owner' for e in observations.events[selector_marker:])
+        kept = next(o for o in second['requirement_outcomes'] if o['requirement_id'] == root['id'])
+        assert kept == original_outcome, 'The original partial status and exact reason must survive the style request.'
+        styles = [r for r in second['source_snapshot']['requirements'] if r.get('answer_style')]
+        assert len(styles) == 1
+        assert next(o for o in second['requirement_outcomes'] if o['requirement_id'] == styles[0]['id'])['status'] == 'answered'
+        assert state.tool_receipts == before_receipts
+        assert runtime.read_answer(loop.session_id, original_ref) == first
+        assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == first_raw
+        completed.append(stages[1])
+
+        text = '简明改写原重采样结果；另需orders的amount合计，本轮仍未计算。'
+        current_root = native_operation_request(loop, text, ['continue_analysis', 'ask_user_question'])
+        continued, result = native_tool_receipt(loop, 'automatic', 'continue_analysis', {})
+        assert continued and result['status'] == 'continued'
+        assert current_root['business_requirement_id'] == root['id'] and current_root['id'] != root['id']
+        selected = _confirm_real_product_scope(loop, {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}, observations)
+        need, = selected['necessary_deliveries']
+        assert selected['source_data_identities']['orders'] == receipt['operation_binding']['source_data_identities']['orders']
+        traces = {'projection': [], 'binding': [], 'trust': [], 'uses': []}
+        actual_projection = deliveries.project_deliveries
+        actual_binding = runtime.bind_requirements
+        actual_trust = artifact_refs.trust_delivery_gap
+        actual_uses = requirements.project_current_uses
+
+        def project_actual(actual_requirements, claims, artifacts=(), **kwargs):
+            result = actual_projection(actual_requirements, claims, artifacts, **kwargs)
+            if any(r['id'] == current_root['id'] for r in actual_requirements):
+                observed = {'requirements': deepcopy(actual_requirements), 'claims': deepcopy(claims), 'result': deepcopy(result)}
+                traces['projection'].append(observed)
+                observations.save('actual-uncovered-need-projection', **observed)
+            return result
+
+        def bind_actual(actual_state, claims, artifacts=(), **kwargs):
+            result = actual_binding(actual_state, claims, artifacts, **kwargs)
+            observed = {'requirements': deepcopy(actual_state.answer_requirements), 'claims': deepcopy(claims),
+                        'source_answer_ids': sorted((kwargs.get('source_answers') or {})), 'bindings': deepcopy(result)}
+            traces['binding'].append(observed)
+            observations.save('actual-uncovered-need-binding', **observed)
+            return result
+
+        def trust_actual(actual_state, delivery, *args, **kwargs):
+            result = actual_trust(actual_state, delivery, *args, **kwargs)
+            if delivery.get('id') == need['id']:
+                traces['trust'].append({'delivery': deepcopy(delivery), 'gap': deepcopy(result)})
+                observations.save('actual-uncovered-need-source-trust', delivery=delivery, gap=result)
+            return result
+
+        def uses_actual(actual_state, bindings, projection):
+            result = actual_uses(actual_state, bindings, projection)
+            observed = {'requirements': deepcopy(actual_state.answer_requirements), 'bindings': deepcopy(bindings),
+                        'projection': deepcopy(projection), 'uses': deepcopy(result)}
+            traces['uses'].append(observed)
+            observations.save('actual-uncovered-need-current-uses', **observed)
+            return result
+
+        monkeypatch.setattr(deliveries, 'project_deliveries', project_actual)
+        monkeypatch.setattr(requirements, 'bind_requirements', bind_actual)
+        monkeypatch.setattr(runtime, 'bind_requirements', bind_actual)
+        monkeypatch.setattr(artifact_refs, 'trust_delivery_gap', trust_actual)
+        monkeypatch.setattr(requirements, 'project_current_uses', uses_actual)
+        before_receipts = deepcopy(state.tool_receipts)
+        main = _LiteralProductViewMain(baseline_answer_id=original_ref['answer_id'])
+        reviewer = _PartialResampleViewReview(original, text)
+        _, third, _ = _publish_real_product_view(loop, cfg, main, reviewer, observations)
+        observations.save('actual-uncovered-need-final', answer=third, need=need, selected_owner=selected,
+                          raw_owner=next(r for r in state.answer_requirements if r['id'] == current_root['id']), traces=traces)
+        scoped = {r['id']: r for r in third['source_snapshot']['requirements']}
+        if current_root['id'] not in scoped:
+            effective = requirements.load_confirmed_scope_requirements(state, load_canonical_history(loop.session_id))
+            raw = next(r for r in effective if r['id'] == current_root['id'])
+            observations.save('new-coverage-branch-NOT_REACHED', owner=raw, need=need,
+                              qualification='Raw active-owner protection does not qualify the changed coverage branch; package BLOCKED.')
+            assert raw['lifecycle_status'] == 'active' and not raw.get('retired_by')
+            pytest.fail('BLOCKED: the changed new-need coverage branch was not reached through original scope.')
+        assert traces['trust'] and all(t['gap'] is None for t in traces['trust']), 'Unrelated source refusal cannot qualify missing sum.'
+        arrived = [t for t in traces['binding'] if current_root['id'] in {r['id'] for r in t['requirements']}
+                   and original_ref['answer_id'] in t['source_answer_ids']]
+        assert arrived, 'The real baseline/current-need binding owner must receive N and exact source A.'
+        projected = [t['result'][1][need['id']] for t in traces['projection'] if need['id'] in t['result'][1]]
+        assert projected and all(p['claim_ids'] == [] and p['gap']['status'] == 'not_computed' for p in projected)
+        use_calls = [t for t in traces['uses'] if need['id'] in t['projection']]
+        assert use_calls and all(not any(u['delivery_id'] == need['id'] for u in t['uses']) for t in use_calls)
+        assert next(o for o in third['requirement_outcomes'] if o['requirement_id'] == current_root['id'])['status'] != 'answered'
+        assert next(o for o in third['requirement_outcomes'] if o['requirement_id'] == root['id']) == original_outcome
+        assert all(u['delivery_id'] != need['id'] for u in third['source_snapshot'].get('current_use_views', []))
+        assert state.tool_receipts == before_receipts
+        assert not any(r['tool_name'] == 'describe_dataset' for r in state.tool_receipts), 'Do not manufacture a sum delivery for the negative.'
+        assert (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes() == first_raw
+        assert runtime.read_answer(loop.session_id, original_ref) == first
+        completed.append(stages[2])
+        observations.save('partial-three-stage-results', completed=completed, blocked=[])
+    except BaseException as error:
+        observations.save('partial-three-stage-stop', completed=completed,
+                          failed=stages[len(completed)] if len(completed) < len(stages) else 'evidence-finalization',
+                          blocked=stages[len(completed)+1:], error_type=type(error).__name__, error=str(error))
+        raise

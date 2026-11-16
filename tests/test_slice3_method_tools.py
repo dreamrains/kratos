@@ -993,7 +993,7 @@ def test_correlation_named_empty_numeric_branches_return_error_without_matrix(en
 @pytest.mark.parametrize('method',['pearson','spearman','kendall'])
 def test_correlation_named_all_pairs_and_strength_boundaries_use_independent_oracle(engine,tmp_path,route,method):
     import math
-    from tests.test_trusted_publication_native_families import _correlation_oracle
+    from tests.support.native_method_cases import _correlation_oracle
     loop,_=engine;x=[-3.,-2.,-1.,1.,2.,3.];z=[1.,-1.,0.,0.,-1.,1.];xn=math.sqrt(sum(v*v for v in x));zn=2.
     frame=pd.DataFrame({'x':x,**{str(r):[r*a/xn+math.sqrt(1-r*r)*b/zn for a,b in zip(x,z)] for r in [.3,.3001,.5,.5001,.7,.7001,-.7,-.7001,.2]},'constant':[7.]*6})
     loop.context.workspace.add('corr_thresholds',frame);args={'name':'corr_thresholds','method':method}

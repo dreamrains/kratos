@@ -473,7 +473,7 @@ def test_original_q06_loaded_same_filename_selection_then_actual_compute(engine,
 @pytest.mark.parametrize("route",["direct","registry"])
 @pytest.mark.parametrize("case",["ready","missing_feature"])
 def test_original_q07_explicit_classification_keeps_checks_without_name_approval(engine,tmp_path,route,case):
-    from tests.test_trusted_publication_native_families import _ml_frame
+    from tests.support.native_method_cases import _ml_frame
     from tests.test_trusted_publication_runtime import request
     from tests.support.legacy_analysis.question_need_detector import detect_question_need
     from tests.test_question_need_detector import _intent
@@ -504,7 +504,7 @@ def test_original_q08_actual_technical_failure_then_legal_recovery_product(engin
 
 def test_original_q07_normal_explicit_classification_actual_model_and_checks(engine,tmp_path):
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    from tests.test_trusted_publication_native_families import _ml_frame
+    from tests.support.native_method_cases import _ml_frame
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.context import use_agent_context
     content='加载附件将其命名为modeldata；已授权使用x,z对target做明确分类计算，采用logistic并报告当前留出评估，不能外推因果或时间预测。'

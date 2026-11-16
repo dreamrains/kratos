@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
-from tests.test_trusted_publication_native_families import _ml_frame
+from tests.support.native_method_cases import _ml_frame
 from tests.support.publication_runtime import kernel_request_frame, native_operation_request, native_tool_receipt
 from data_agent.agent.artifact_refs import (
     CodedMathematicalDimensionUse, current_field_decisions, declared_field_question,

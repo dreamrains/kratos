@@ -716,7 +716,7 @@ def test_s1_formal_computation_without_predispatch_plan_is_rejected(engine,tool,
 
 
 def test_s1_exploration_receipt_cannot_be_claimed_by_a_later_plan(engine):
-    from tests.test_trusted_publication_native_families import _s1_register
+    from tests.support.native_publication_cases import _s1_register
     from tests.support.publication_runtime import snapshot_for_turn
     loop,_=engine
     request(loop,"先了解数据结构")
@@ -747,7 +747,7 @@ def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
 
 
 def test_s1_failed_predecessor_cannot_unlock_success_dependency(engine):
-    from tests.test_trusted_publication_native_families import _s1_register
+    from tests.support.native_publication_cases import _s1_register
     from data_agent.session.task_manager import task_manager
     loop,_=engine
     _s1_register(loop,"先记录数再均值",[{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}},{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}}],dependencies=True)
@@ -1153,7 +1153,7 @@ def test_normal_app_correlation_upload_plan_original_matrix_sse_save_refresh_exp
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.tools.report import export_assistant_reply
-    from tests.test_trusted_publication_native_families import _correlation_frame,_correlation_oracle
+    from tests.support.native_method_cases import _correlation_frame,_correlation_oracle
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     _,cfg=engine
     content=f"分析上传数据，将其命名为relationships，给出x、weak、constant的完整{method}相关矩阵。"

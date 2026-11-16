@@ -19,6 +19,8 @@ NON_TEST_SUPPORT_MODULES = {
     "tests/conftest.py",
     "tests/support/__init__.py",
     "tests/support/real_data_manifest.py",
+    "tests/support/native_method_cases.py",
+    "tests/support/native_publication_cases.py",
     "tests/support/slice3_original_inputs.py",
     "tests/support/slice3_publication.py",
     "tests/support/publication_runtime.py",  # Extracted shared models/fixtures;no tests are hidden here.

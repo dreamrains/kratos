@@ -11,7 +11,7 @@ from tests.test_trusted_publication_runtime import _s3_distribution_id_save
 @pytest.mark.parametrize("case",["complete","singletons","missing_cell"])
 def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(engine,case):
     import io,hashlib
-    from tests.test_trusted_publication_native_families import _did_frame
+    from tests.support.native_method_cases import _did_frame
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -51,7 +51,7 @@ def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(engi
 def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(engine,case):
     import io,hashlib
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _ab_frame
+    from tests.support.native_method_cases import _ab_frame
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -122,7 +122,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
     from data_agent.session.history import list_artifacts
     from tests.support.rendered_text import table_rows,has_record,has_number,visible_text
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
-    from tests.test_trusted_publication_native_families import _ml_frame
+    from tests.support.native_method_cases import _ml_frame
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -387,7 +387,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
 def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(engine,case,tmp_path,monkeypatch):
     import io,hashlib
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _operation_spec
+    from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -637,7 +637,7 @@ def test_normal_app_skill_session_loading_global_admin_and_visible_effects(engin
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.session.history import load_session
-    from tests.test_trusted_publication_native_families import _operation_spec
+    from tests.support.native_publication_cases import _operation_spec
     file=tmp_path/"session_skills/fixture/SKILL.md";file.parent.mkdir(parents=True)
     file.write_text("---\nname: fixture\nenabled: true\n---\nPRIVATE_SESSION_INSTRUCTION",encoding="utf-8")
     owner=SkillLoader(file.parent.parent);owner.discover();monkeypatch.setattr(module,"_skill_loader",owner)
@@ -845,7 +845,7 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
 def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engine):
     import io,hashlib
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _ml_frame
+    from tests.support.native_method_cases import _ml_frame
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -1011,7 +1011,7 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
 def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(engine,strategy):
     import io,hashlib
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _operation_spec
+    from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -1059,7 +1059,7 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(engine
 def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export(engine,kind):
     import io,hashlib
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _operation_spec
+    from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -1106,7 +1106,7 @@ def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export
 @pytest.mark.parametrize("wire",["structured","legacy"])
 def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(engine,wire):
     import io,hashlib
-    from tests.test_trusted_publication_native_families import _operation_spec
+    from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -1149,7 +1149,7 @@ def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(e
 def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_export(engine,delivery):
     import io,hashlib
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _operation_spec
+    from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -1421,7 +1421,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     from tests.support.rendered_text import table_rows,has_pair,has_number,visible_text
     from data_agent.agent.context import use_agent_context
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _cohort_axis_frame
+    from tests.support.native_method_cases import _cohort_axis_frame
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -1646,7 +1646,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.products import read_products
     import pandas as pd
-    from tests.test_trusted_publication_native_families import _operation_spec
+    from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -1907,7 +1907,7 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.tools.report import export_assistant_reply
-    from tests.test_trusted_publication_native_families import _ml_frame
+    from tests.support.native_method_cases import _ml_frame
     from tests.support.rendered_text import has_number,has_pair,has_record,visible_text,table_rows
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
     _,cfg=engine;classification=case=="classification_rf"
