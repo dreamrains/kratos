@@ -47,3 +47,26 @@ def test_scenario_budget_cannot_override_global_fault_or_change_session_owner(tm
     ledger.begin_scenario('M02')
     with pytest.raises(RuntimeError,match='scenario/session owner'):call()
     assert ledger.count==1 and ledger._provider_fault
+
+
+def test_dispatch_window_blocks_the_next_call_and_preserves_closed_ledger(tmp_path, monkeypatch):
+    import json
+    from scripts.testing import run_p08_real_matrix as launcher
+
+    clock = [10.0]
+    monkeypatch.setattr(launcher.time, "monotonic", lambda: clock[0])
+    ledger = launcher.ProviderLedger(tmp_path / "provider-calls.jsonl", 3, dispatch_window_seconds=5)
+    physical = []
+    call = ledger.wrap(lambda: physical.append(clock[0]) or {})
+    clock[0] = 100.0
+    call()
+    clock[0] = 104.0
+    call()
+    clock[0] = 105.0
+    with pytest.raises(RuntimeError, match="dispatch window expired"):
+        call()
+    rows = [json.loads(line) for line in ledger.path.read_text(encoding="utf-8").splitlines()]
+    assert physical == [100.0, 104.0]
+    assert [row["call_number"] for row in rows if row["event"] == "completed"] == [1, 2]
+    assert rows[-1]["event"] == "denied" and rows[-1]["reason"] == "dispatch_window_expired"
+    assert not ledger._pending

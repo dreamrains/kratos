@@ -376,7 +376,8 @@ def _tokenizer_baseline(cfg: Any) -> dict[str, Any]:
 
 
 def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
-             prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None) -> dict[str, Any]:
+             prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None,
+             dispatch_window_seconds: int | None = None) -> dict[str, Any]:
     if prior_run is not None:
         raise SystemExit("Current acceptance requires the complete M01-M06 matrix; historical supplements are read-only")
     if not 0 < call_cap <= DEFAULT_CALL_CAP:
@@ -423,6 +424,7 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
         "provider_endpoint": cfg.api_base,
         "max_tokens_per_call": cfg.max_tokens,
         "call_cap": call_cap,
+        "dispatch_window_seconds": dispatch_window_seconds,
         **({"scenario_call_caps": scenario_caps} if diagnostic else {}),
         "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
         "supplement_of": supplement,
@@ -448,7 +450,8 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
 
 
 def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
-                           prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None) -> dict[str, Any]:
+                           prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None,
+                           dispatch_window_seconds: int | None = None) -> dict[str, Any]:
     """Revalidate one preflight before serving it; never regenerate its inputs."""
     if prior_run is not None or not 0 < call_cap <= DEFAULT_CALL_CAP:
         raise SystemExit("Current acceptance requires a full matrix and a call cap no greater than 800")
@@ -475,6 +478,7 @@ def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
         "provider_failure_policy": PROVIDER_FAILURE_POLICY,
         "semantic_review_mode": _semantic_review_mode(),
         "call_cap": call_cap,
+        "dispatch_window_seconds": dispatch_window_seconds,
         **({"scenario_call_caps": scenario_caps} if diagnostic else {}),
         "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
         "supplement_of": _supplement_identity(root, prior_run),
@@ -571,10 +575,13 @@ def _known_transport_failure(error):
 class ProviderLedger:
     def __init__(self, path: Path, cap: int, *, model: str | None = None,
                  endpoint: str | None = None, allow_closed_failures: bool = False,
-                 allow_closed_stream_failures: bool = False, scenario_caps: dict[str,int] | None = None) -> None:
+                 allow_closed_stream_failures: bool = False, scenario_caps: dict[str,int] | None = None,
+                 dispatch_window_seconds: int | None = None) -> None:
         self.path, self.cap, self.count = path, cap, 0
         self.model, self.endpoint = model, endpoint
         self.scenario_caps = diagnostic_call_caps(scenario_caps, scenario_caps, cap) if scenario_caps else {}
+        self._dispatch_window_seconds = dispatch_window_seconds
+        self._first_dispatch_at: float | None = None
         self._active_scenario = None
         self._scenario_counts = {name:0 for name in self.scenario_caps}
         self._scenario_sessions = {}
@@ -677,6 +684,12 @@ class ProviderLedger:
                     self._provider_fault = True
                     self._fatal_provider_fault = True
                     raise RuntimeError("P08 Provider admission blocked: " + reason)
+                if self._dispatch_window_seconds is not None and self._first_dispatch_at is not None:
+                    elapsed = time.monotonic() - self._first_dispatch_at
+                    if elapsed >= self._dispatch_window_seconds:
+                        self._record_locked("denied", reason="dispatch_window_expired",
+                                            window_seconds=self._dispatch_window_seconds)
+                        raise RuntimeError("P08 Provider dispatch window expired")
                 if session_id in self._failed_stream_sessions:
                     self._fatal_provider_fault = self._provider_fault = True
                     self._record_locked("denied", reason="failed_stream_session_reused")
@@ -704,6 +717,8 @@ class ProviderLedger:
                 if self.count >= self.cap:
                     self._record_locked("denied", reason="call_cap_reached", cap=self.cap)
                     raise RuntimeError("P08 Provider call cap reached")
+                if self._first_dispatch_at is None:
+                    self._first_dispatch_at = time.monotonic()
                 self.count += 1
                 call_number = self.count
                 try:
@@ -860,6 +875,8 @@ def main() -> None:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--call-cap", type=int, default=DEFAULT_CALL_CAP)
+    parser.add_argument("--dispatch-window-seconds", type=int,
+                        help="physical Provider admission window measured from the first call")
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--authorized", action="store_true")
     parser.add_argument("--diagnostic-turns", type=json.loads,
@@ -871,17 +888,19 @@ def main() -> None:
     args = parser.parse_args()
     if args.call_cap <= 0:
         raise SystemExit("call cap must be positive")
+    if args.dispatch_window_seconds is not None and args.dispatch_window_seconds <= 0:
+        raise SystemExit("dispatch window must be positive")
     root = Path(__file__).resolve().parents[2]
     run_dir = args.run_dir.resolve()
     if args.preflight:
         manifest = _prepare(root, run_dir, args.call_cap, args.port, args.supplement_of,
-                            args.diagnostic_turns, args.scenario_call_caps)
+                            args.diagnostic_turns, args.scenario_call_caps, args.dispatch_window_seconds)
         print(_stdout_manifest("passed", manifest))
         return
     if not args.authorized:
         raise SystemExit("real Provider serving requires --authorized")
     manifest = _load_frozen_preflight(root, run_dir, args.call_cap, args.port, args.supplement_of,
-                                      args.diagnostic_turns, args.scenario_call_caps)
+                                      args.diagnostic_turns, args.scenario_call_caps, args.dispatch_window_seconds)
     print(_stdout_manifest("revalidated", manifest))
 
     import data_agent.llm.client as client_module
@@ -889,7 +908,8 @@ def main() -> None:
                             model=manifest["model"], endpoint=manifest["provider_endpoint"],
                             allow_closed_failures=manifest["provider_failure_policy"]["continue_closed_transport_failure"],
                             allow_closed_stream_failures=manifest["provider_failure_policy"]["continue_proven_closed_stream_failure"],
-                            scenario_caps=manifest.get("scenario_call_caps"))
+                            scenario_caps=manifest.get("scenario_call_caps"),
+                            dispatch_window_seconds=manifest.get("dispatch_window_seconds"))
     _install_one_shot_request_policy(client_module, ledger=ledger)
     client_module.completion = ledger.wrap(client_module.completion)
     from data_agent.web.app import create_app

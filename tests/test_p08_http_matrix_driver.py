@@ -303,7 +303,7 @@ def test_export_checks_http_download_against_owned_bytes_and_original_body(tmp_p
         driver._export_evidence("http://local",tmp_path,"s1",snapshot)
 
 
-@pytest.mark.parametrize("failure", ["projection", "tool", "host_failure", "confirmation", "sha", "sse", "cross_session", "unknown"])
+@pytest.mark.parametrize("failure", ["projection", "tool", "host_failure", "confirmation", "sha", "sse", "cross_session", "unknown", "budget"])
 def test_owned_scenario_failure_continues_but_uncertain_batch_stops(tmp_path, monkeypatch, failure):
     import sys, json
     driver=_driver()
@@ -322,22 +322,42 @@ def test_owned_scenario_failure_continues_but_uncertain_batch_stops(tmp_path, mo
         if sid=="s1" and failure=="unknown":raise KeyError("unexpected")
         return {"session":{"messages":[{"reply_id":sid+"reply","answer_id":"a"}]},"accepted_answers":{"a":{"body":sid+"body","requirement_outcomes":[{'requirement_id':'r','status':'failed' if failure=='host_failure' and sid=='s1' else 'answered'}],"source_snapshot":{"requirements":[{"id":"r","withdrawn":False,"gap":{"status":"failed"} if failure=="host_failure" and sid=="s1" else None}]}}}}
     monkeypatch.setattr(driver,"_snapshot",snap)
-    monkeypatch.setattr(driver,"_json",lambda *args,**kw:{"messages":[]})
-    monkeypatch.setattr(driver,"_ledger_state",lambda *args, **kwargs:{"started":0,"completed":0})
+    if failure == "budget":
+        caps = {"M01": 3, "M02": 8}
+        freeze.update(call_cap=sum(caps.values()), scenario_call_caps=caps)
+
+        def select_scenario(method, url, **kwargs):
+            if method == "POST" and url.endswith("/p08-scenario"):
+                scenario = kwargs["json"]["scenario"]
+                return {"scenario": scenario, "cap": caps[scenario]}
+            return {"messages": []}
+
+        def read_ledger(*args, scenario_caps):
+            assert scenario_caps == caps
+            return {"started": 3, "completed": 3, "scenario_cap_reached": ["M01"]}
+
+        monkeypatch.setattr(driver, "_json", select_scenario)
+        monkeypatch.setattr(driver, "_ledger_state", read_ledger)
+    else:
+        monkeypatch.setattr(driver, "_json", lambda *args, **kw: {"messages": []})
+        monkeypatch.setattr(driver, "_ledger_state", lambda *args, **kw: {"started": 0, "completed": 0})
     monkeypatch.setattr(sys,"argv",["driver","--base-url","http://local","--run-dir",str(tmp_path)])
-    local=failure in {"projection","tool","host_failure","confirmation"}
+    local=failure in {"projection","tool","host_failure","confirmation","budget"}
     if local:driver.main()
     else:
         with pytest.raises((RuntimeError,KeyError)):driver.main()
     expected = ["M01 first","M01 dependent","M02 first","M02 dependent"] if failure=='host_failure' else ["M01 first","M02 first","M02 dependent"] if local else ["M01 first"]
     assert [row["message"] for row in calls]==expected
-    rows=[json.loads(line) for line in (tmp_path/"http-matrix.jsonl").read_text().splitlines()]
+    rows=[json.loads(line) for line in (tmp_path/"http-matrix.jsonl").read_text(encoding="utf-8").splitlines()]
     if failure == 'host_failure':
         assert not any(row.get('classification') in {'scenario_failure','global_stop'} for row in rows)
         assert any(row.get('action')=='turn_publication_assessment' and row['status']=='failed' for row in rows)
     else:
         assert any(row.get("classification")==("scenario_failure" if local else "global_stop") for row in rows)
     assert any(row.get("classification")=="blocked_not_started" for row in rows)==(not local)
+    if failure == "budget":
+        capped, = [row for row in rows if row.get("code") == "scenario_call_limit"]
+        assert capped["scenario"] == "M01" and "冻结的3次" in capped["error"]
 
 
 def test_visual_checkpoint_binds_readonly_receipt_and_keeps_same_closed_ledger(tmp_path, monkeypatch):

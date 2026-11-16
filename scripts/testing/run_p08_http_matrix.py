@@ -602,11 +602,13 @@ def main() -> None:
     fixture_dir = run_dir / "fixtures"
     seen_sessions: set[str] = set()
     seen_closed_failures: set[int] = set()
+    scenario_caps = freeze.get('scenario_call_caps', {})
 
     def reconcile_turn(scenario_id, session_id, turn):
-        ledger = _ledger_state(base, freeze['call_cap'], run_dir, scenario_caps=freeze.get('scenario_call_caps'))
+        ledger = _ledger_state(base, freeze['call_cap'], run_dir, scenario_caps=scenario_caps)
         if scenario_id in ledger.get('scenario_cap_reached', []):
-            raise ScenarioFailure('scenario_call_limit','本场景已达到冻结的20次物理调用上限；不续调。')
+            limit = scenario_caps[scenario_id]
+            raise ScenarioFailure('scenario_call_limit', f'本场景已达到冻结的{limit}次物理调用上限；不续调。')
         failures = set(ledger.get("closed_failure_calls", []))
         new = failures - seen_closed_failures
         _current_failure_owners(ledger, new, session_id)
@@ -624,9 +626,9 @@ def main() -> None:
 
     for index, scenario_id in enumerate(scope):
         spec = freeze["scenario_inputs"][scenario_id]
-        if freeze.get('scenario_call_caps'):
-            selected = _json('POST',base+'/p08-scenario',json={'scenario':scenario_id})
-            if selected != {'scenario':scenario_id,'cap':20}:
+        if scenario_caps:
+            selected = _json('POST', base + '/p08-scenario', json={'scenario': scenario_id})
+            if selected != {'scenario': scenario_id, 'cap': scenario_caps[scenario_id]}:
                 raise RuntimeError('scenario budget activation differs from freeze')
         session_id: str | None = None
         errors: list[str] = []
@@ -774,7 +776,7 @@ def main() -> None:
         if session_id:
             seen_sessions.add(session_id)
         try:
-            ledger = _ledger_state(base, freeze['call_cap'], run_dir, scenario_caps=freeze.get('scenario_call_caps'))
+            ledger = _ledger_state(base, freeze['call_cap'], run_dir, scenario_caps=scenario_caps)
             _current_failure_owners(ledger, set(ledger.get("closed_failure_calls", [])) - seen_closed_failures, session_id)
             seen_closed_failures.update(ledger.get("closed_failure_calls", []))
         except Exception as exc:

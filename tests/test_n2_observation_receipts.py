@@ -51,7 +51,8 @@ def test_frozen_scenario_markers_do_not_count_as_physical_calls(tmp_path, fault)
     if fault == 'wrong_order': marker['scenario'] = 'M03'
     if fault == 'unknown_event': marker['event'] = 'unexpected_marker'
     rows = [marker] * (2 if fault == 'duplicate' else 1)
-    rows += [{'at': 2.0, 'event': 'started', 'call_number': 1},
+    rows += [{'at': 2.0, 'event': 'started', 'call_number': 1, 'session_id': 'owned',
+              'scenario': 'M01', 'scenario_call_number': 1},
              {'at': 3.0, 'event': 'dispatched', 'call_number': 1}]
     if fault != 'unclosed': rows.append({'at': 4.0, 'event': 'stream_exhausted', 'call_number': 1})
     (tmp_path/'freeze.json').write_text(json.dumps(freeze), encoding='utf-8')
