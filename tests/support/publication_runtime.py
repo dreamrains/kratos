@@ -673,6 +673,26 @@ def fault_native_operation_binding(monkeypatch, session_id, action, fault, repla
     return fired
 
 
+def app_with_manager(manager):
+    """Build the real Flask app with the test's existing AgentManager."""
+    from data_agent.web.app import create_app
+
+    app = create_app()
+    app.config["agent_manager"] = manager
+    return app
+
+
+def upload_csv(http, data, filename):
+    """Post the original CSV bytes through the real multipart upload route."""
+    import io
+
+    return http.post(
+        "/api/upload",
+        data={"file": (io.BytesIO(data), filename)},
+        content_type="multipart/form-data",
+    ).get_json()
+
+
 def native_http_turn(model, session_id, content):
     """One fixed-model turn through the real upload-free Flask/SSE endpoint."""
     from data_agent.web.app import create_app
