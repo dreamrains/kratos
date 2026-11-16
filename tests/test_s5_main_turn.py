@@ -220,7 +220,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     assets = tmp_path / 'original-inputs'
     assets.mkdir()
     _write_fixtures(assets)
-    author = M05Transport(hosted_rewrite=True)
+    author = M05Transport(hosted_rewrite=True, fault='rewrite_repair')
     client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=author, request_policy=ONE_SHOT)
     app = create_app()
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
@@ -264,6 +264,11 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
             answers.append((message['answer_ref'], answer, selected))
     assert len({answer['body'] for _, answer, _ in answers}) == 6
     assert len(author.authorization_requests) == 5 and len(author.audit_requests) == 6
+    assert author.rewrite_repairs == 1
+    repair = answers[1][1]['submission_trace']
+    assert repair['recovery_failure'] is None
+    assert {issue['part_id'] for issue in repair['initial_issues']} == {'content:0'}
+    assert author.rewrite_replacement['text'] in answers[1][1]['body']
     assert [[p['text'] for p in r['parts'].values() if p['kind'] == 'request']
             for r in author.audit_requests] == [[prompt] for prompt in spec['prompts']]
     for ref, answer, _ in answers:

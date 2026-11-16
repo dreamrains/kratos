@@ -122,6 +122,8 @@ class M05Transport:
         self.main_views = []
         self.authorization_requests = []
         self.rewrite_arguments = []
+        self.rewrite_replacement = None
+        self.rewrite_repairs = 0
         self._proposal_faulted = False
         self.displayed_values = set()
         self.original_answer_id = None
@@ -195,6 +197,9 @@ class M05Transport:
             context = json.loads(system.split("</accepted_answer_contract>\n", 1)[1])
             from copy import deepcopy
             self.main_views.append(deepcopy(context))
+            repair = next((tool['function']['parameters']['properties']['repair_of']['const']
+                           for tool in kwargs.get('tools') or []
+                           if 'repair_of' in tool['function']['parameters'].get('properties', {})), None)
             product_contracts = context.get("method_product_contracts", [])
             if context.get("claims") and isinstance(context["claims"][0], list):
                 decoded = []
@@ -210,7 +215,12 @@ class M05Transport:
             if not context.get('reusable_answers'):
                 self.displayed_values = {c['value'] for c in context.get('claims', [])
                     if c['id'] in displayed and type(c['value']) in (int, float)}
-            if context.get('reusable_answers'):
+            if repair is not None and self.rewrite_replacement is not None:
+                self.rewrite_repairs += 1
+                calls = [('m05_repair', 'submit_answer', {'repair_of': repair, 'replacements': [
+                    {'part_id': 'content:0', 'content': self.rewrite_replacement},
+                ]})]
+            elif context.get('reusable_answers'):
                 prompts = _original_prompts()
                 if original in prompts[1:]:
                     if self.original_answer_id is None:
@@ -238,6 +248,11 @@ class M05Transport:
                         assert material['answer_id'] == baseline['answer_id']
                         assert material['scope'] == 'turn' and material['audience'] == audience
                         assert '12 条' in material['body'] and '120（单位未知）' in material['body']
+                        if self.fault == 'rewrite_repair' and self.rewrite_replacement is None:
+                            self.rewrite_replacement = deepcopy(content[0])
+                            content[0]['literal_references'] = [
+                                {'start': 0, 'end': 1, 'value': {'ref': 'outside_current_slots'}},
+                            ]
                     calls = [('rewrite', 'rewrite_answer', proposal)]
                 else:
                     detail = context['answer_details'][slot]
