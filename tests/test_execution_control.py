@@ -23,9 +23,6 @@ from data_agent.session.workspace import Workspace
 
 @pytest.fixture(autouse=True)
 def isolated_execution_control_storage(tmp_path,monkeypatch):
-    # Bind the consumer before a test patches its producer. Lazy first import
-    # inside the patch would retain that lambda after monkeypatch restores it.
-    import data_agent.agent.analysis_entry
     from data_agent.config import get_config
     cfg=get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
@@ -298,10 +295,6 @@ def test_p08_static_method_pending_does_not_block_tool(tmp_path, monkeypatch):
         "prepare_turn",
         lambda self, state, intent, user_input, dataset_profile: None,
     )
-    monkeypatch.setattr(
-        "data_agent.agent.question_need_detector.detect_question_need",
-        lambda user_input, intent, state: {"status": "no_question"},
-    )
     old_task_dir = task_manager._dir
     old_next_id = task_manager._next_id_val
     task_manager._dir = tmp_path / "tasks"
@@ -340,10 +333,6 @@ def test_p08_semantic_pending_with_affected_operations_still_blocks_tool(tmp_pat
         AnalysisFlowController,
         "prepare_turn",
         lambda self, state, intent, user_input, dataset_profile: None,
-    )
-    monkeypatch.setattr(
-        "data_agent.agent.question_need_detector.detect_question_need",
-        lambda user_input, intent, state: {"status": "no_question"},
     )
     old_task_dir = task_manager._dir
     old_next_id = task_manager._next_id_val
@@ -479,10 +468,6 @@ def test_p08_method_pending_no_longer_blocks_the_turn(monkeypatch):
     )
     monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", lambda user_input, session_context, **kwargs: intent)
     monkeypatch.setattr(AnalysisFlowController, "prepare_turn", lambda self, state, intent, user_input, dataset_profile: None)
-    monkeypatch.setattr(
-        "data_agent.agent.question_need_detector.detect_question_need",
-        lambda user_input, intent, state: {"status": "clear"},
-    )
 
     class AnsweringClient:
         def __init__(self):
@@ -671,10 +656,6 @@ def test_structured_loop_ignores_untyped_obsolete_pending_when_detector_is_clear
         ambiguities=[],
     )
     monkeypatch.setattr("data_agent.agent.intent.plan_turn_intent", lambda user_input, session_context, **kwargs: intent)
-    monkeypatch.setattr(
-        "data_agent.agent.question_need_detector.detect_question_need",
-        lambda user_input, intent, state: {"status": "clear"},
-    )
 
     from tests.support.publication_runtime import _NativeProductModel
     class FinalClient(_NativeProductModel):

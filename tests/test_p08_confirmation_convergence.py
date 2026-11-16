@@ -291,7 +291,8 @@ class TestP08NoDataRecovery:
         assert '请上传 missing_orders' in answer['body']
         assert '路线菜单' not in answer['body']
         assert len(model.audit_requests)==1
-        assert [r['text'] for r in model.audit_requests[0]['shared_user_requests']]==[original]
+        scoped = model.audit_requests[0]
+        assert [r['text'] for r in scoped['parts'].values() if r['kind'] == 'request'] == [original]
         assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']!='tool_search']==['list_data']
         assert any(c['target']['tool']=='list_data' and c['value'] in ({},[]) for c in answer['source_snapshot']['claims'])
         assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
@@ -301,6 +302,7 @@ class TestP08NoDataRecovery:
         from data_agent.config import get_config
         from data_agent.agent.context import use_agent_context
         from data_agent.agent.loop import AgentLoop
+        from data_agent.llm.client import ToolCall
         from data_agent.session.task_manager import task_manager
         from tests.support.publication_runtime import prepare_original_request
         from tests.support.execution_authorization import authorize_existing_request
@@ -317,7 +319,8 @@ class TestP08NoDataRecovery:
             loop.context.workspace.save_meta(loop.session_id)
             assert loop.context.workspace.get('sales').shape == (5, 2)
             root = prepare_original_request(loop, '分析 sales')
-            author = authorize_existing_request(loop, permitted=())
+            author = authorize_existing_request(
+                loop, permitted=(), proposed=(ToolCall('catalog', 'list_data', {}),))
             assert root['original_text'] == '分析 sales' and len(author.requests) == 1
             prompt = loop._build_system_prompt()
 
