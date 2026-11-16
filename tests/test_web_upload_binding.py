@@ -197,7 +197,7 @@ def test_same_session_upload_retires_old_execution_scope_before_loading(isolated
     assert task_manager.get(old_task["id"])["status"] == "superseded"
     assert state.analysis_plan is None and state.analysis_spec is None
     assert state.regression_history[-1]["analysis_plan"]==original_projection
-    from data_agent.agent.analysis_flow_controller import AnalysisFlowController
+    from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
     assert AnalysisFlowController(loop.session_id).ensure_workflow_tasks(state)["created"]==0
     assert task_manager.get_active_plan_id(loop.session_id)==""
     assert load_analysis_state(loop.session_id).regression_history[-1]["analysis_plan"]==original_projection

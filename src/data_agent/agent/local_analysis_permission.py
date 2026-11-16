@@ -134,13 +134,12 @@ def _requested_load(root, name, tickets):
     return tickets and all(upload_input_requested(root, ticket, 'load_data', name) for ticket in tickets)
 
 
-def check_scoped_analysis_proposal(loop, root, name, arguments, *, child_permission=None, pending_registration=()):
+def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, child_permission=None, pending_registration=()):
     """Check the actual inputs even when C14 grants the tool slot."""
     if not isinstance(arguments, dict):
         return
     original = analysis_obligation_sources(root)
     uploads = root.get('request_upload_sources', {})
-    replacement = replacement_analysis_sources(loop, root) if uploads else {}
     identities = loop.context.workspace._publication_source_identities() if uploads else {}
     origins = _upload_origins(uploads)
     input_tickets = {dataset: tickets for dataset, identity in identities.items()
@@ -254,19 +253,20 @@ def current_analysis_sources(loop, bound):
             if workspace._receipt_identity_matches(name, identity)}
 
 
-def current_request_local_permission(loop, root, name, arguments, sources):
+def current_request_local_permission(loop, root, name, arguments, sources, replaced):
     """The same named local rule for collecting proposals and dispatching them."""
     if name == 'tool_search':
         return True  # Registry discovery returns metadata without reading data.
     if name == 'preview_data' and m04_preview_request(root):
         m04_preview_reservation(loop, root, arguments)
         return True
-    replaced = replacement_analysis_sources(loop, root) if name in {
-        'ask_user_question', 'compare_periods'} else {}
+    if name in {'ask_user_question', 'compare_periods'}:
+        # Recheck the committed version after scope validation reads tool declarations.
+        replaced = current_analysis_sources(loop, replaced)
     return (bool(replaced) and name == 'ask_user_question'
             and isinstance(arguments, dict) and bool(arguments.get('necessary_scope'))
         or local_registration_allowed(root, name, arguments, sources)
-        or local_action_allowed(loop, root, name, arguments, sources, replaced=replaced))
+        or local_action_allowed(loop, root, name, arguments, sources, replaced))
 
 
 def _text_unit_columns(loop, name):
@@ -347,7 +347,7 @@ def require_current_formula_source(loop, dataset):
             fault_scope='call', recoverability='correct_proposal')
 
 
-def local_action_allowed(loop, root, name, args, sources, *, replaced=None):
+def local_action_allowed(loop, root, name, args, sources, replaced):
     """Check actual arguments against the original or user-confirmed delivery."""
     dataset = args.get('name') if isinstance(args, dict) else None
     if not isinstance(dataset, str):
@@ -378,7 +378,7 @@ def local_action_allowed(loop, root, name, args, sources, *, replaced=None):
         expected = {'datasets': [dataset], 'quantity': 'rows' if count else 'sum'}
         if columns:
             expected['metrics'] = columns
-    elif name == 'compare_periods' and dataset in (replaced or {}):
+    elif name == 'compare_periods' and dataset in replaced:
         expected = _confirmed_comparison_scope(loop, dataset, args)
         if not expected:
             return False

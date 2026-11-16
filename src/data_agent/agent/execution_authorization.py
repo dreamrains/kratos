@@ -882,8 +882,8 @@ def _create_execution_authorization_owner():
 
 
     def _check_action_scope(loop, root, source, name, arguments, *, check_sources=True, pending_registration=()):
-        from .local_analysis_permission import (check_scoped_analysis_proposal,
-            check_unit_proposal, deny_action, scoped_child_permission)
+        from .local_analysis_permission import (check_scoped_analysis_proposal, check_unit_proposal,
+            deny_action, replacement_analysis_sources, scoped_child_permission)
         from .request_language import keyword_group_state
 
         # Keep explicit prohibitions at execution admission. C14 judges the
@@ -896,22 +896,24 @@ def _create_execution_authorization_owner():
         }
         if name in prohibited_terms and keyword_group_state(source['text'], prohibited_terms[name]) == 'negated':
             deny_action()
-        if not check_sources:
-            return None
-        child = scoped_child_permission(loop, root, name, arguments)
-        if child is False:
-            deny_action()
-        check_scoped_analysis_proposal(loop, root, name, arguments, child_permission=child,
-                                       pending_registration=pending_registration)
-        if isinstance(arguments, dict):
-            check_unit_proposal(loop, name, arguments)
-            if name == 'describe_dataset' and isinstance(dataset := arguments.get('name'), str):
-                from .publication.requirements import missing_source_recovery
-                if (missing_source_recovery(root, [dataset])
-                        and not loop.context.workspace._publication_dataset_exists(dataset)):
-                    raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
-                                        path=['name'], fault_scope='call', recoverability='correct_proposal')
-        return child
+        replacement = (replacement_analysis_sources(loop, root)
+                       if check_sources or name in {'ask_user_question', 'compare_periods'} else {})
+        if check_sources:
+            child = scoped_child_permission(loop, root, name, arguments)
+            if child is False:
+                deny_action()
+            check_scoped_analysis_proposal(loop, root, name, arguments, replacement,
+                                           child_permission=child, pending_registration=pending_registration)
+            if isinstance(arguments, dict):
+                check_unit_proposal(loop, name, arguments)
+                if name == 'describe_dataset' and isinstance(dataset := arguments.get('name'), str):
+                    from .publication.requirements import missing_source_recovery
+                    if (missing_source_recovery(root, [dataset])
+                            and not loop.context.workspace._publication_dataset_exists(dataset)):
+                        raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
+                                            path=['name'], fault_scope='call', recoverability='correct_proposal')
+            return child, replacement
+        return None, replacement
 
 
     def _action(name, arguments, *, canonical=False):
@@ -1262,8 +1264,8 @@ def _create_execution_authorization_owner():
 
     def require_tool_permission(loop, name, arguments=None):
         from data_agent.tools.registry import registry
-        from .local_analysis_permission import (current_analysis_sources,
-            current_request_local_permission, deny_action, m04_preview_completed, m04_preview_request)
+        from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
+            deny_action, m04_preview_completed, m04_preview_request)
         from .publication.requirements import analysis_obligation_sources
         canonical = _canonical(loop)
         _, root, source, _ = canonical
@@ -1274,15 +1276,13 @@ def _create_execution_authorization_owner():
         tool = registry.get(name)
         comparison_chart = name == 'create_chart' and isinstance(arguments, dict) and _bounded_chart_license(
             loop, root, arguments, record)
-        child_permission = _check_action_scope(loop, root, source, name, arguments)
+        child, replacement = _check_action_scope(loop, root, source, name, arguments)
         if name == 'read_file' and record and record['status'] == 'decided':
             from .publication.answer_source import inherited_source_read
             if inherited_source_read(loop, getattr(loop, '_active_request_frame', None), root, arguments):
                 return
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
-        if child_permission or current_request_local_permission(loop, root, name, arguments, bound):
-            return
-        if comparison_chart:
+        if child or current_request_local_permission(loop, root, name, arguments, bound, replacement) or comparison_chart:
             return
         if m04_preview_request(root) and not m04_preview_completed(loop, root):
             raise ContractError('exploration_pending', '先完成本轮票据上的限定预览，再提出实际检验。',
@@ -1363,7 +1363,7 @@ def _create_execution_authorization_owner():
     def pending_action_proposals(loop, calls):
         from .execution_scope import dataset_arguments_for_tool
         from .local_analysis_permission import (current_analysis_sources, current_request_local_permission,
-                                                m04_preview_completed, m04_preview_request)
+            m04_preview_completed, m04_preview_request)
         from .publication.native import INPUT_OPERATIONS
         from .publication.requirements import analysis_obligation_sources
         from data_agent.tools.registry import registry
@@ -1391,8 +1391,9 @@ def _create_execution_authorization_owner():
             try:
                 if call.name == 'create_chart':
                     _bounded_chart_license(loop, root, arguments, None)
-                if _check_action_scope(loop, root, source, call.name, arguments, check_sources=not transition_pending,
-                                       pending_registration=pending_registration):
+                child, replacement = _check_action_scope(loop, root, source, call.name, arguments,
+                    check_sources=not transition_pending, pending_registration=pending_registration)
+                if child:
                     continue
                 if call.name == 'continue_analysis':
                     if expanded is None:
@@ -1401,7 +1402,7 @@ def _create_execution_authorization_owner():
                 transition_pending |= call.name in transitions
                 if call.name == 'start_analysis':
                     pending_registration.update(arguments['datasets'])
-                if current_request_local_permission(loop, root, call.name, arguments, bound):
+                if current_request_local_permission(loop, root, call.name, arguments, bound, replacement):
                     continue
             except ContractError:
                 continue  # Dispatch will return the original scope or target fault.

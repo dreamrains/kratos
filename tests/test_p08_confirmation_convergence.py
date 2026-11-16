@@ -13,7 +13,7 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 
 from tests.support.legacy_analysis.analysis_entry import decide_analysis_entry
-from data_agent.agent.analysis_flow_controller import AnalysisFlowController
+from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.confirmation_policy import (
     is_actionable_pending_confirmation,

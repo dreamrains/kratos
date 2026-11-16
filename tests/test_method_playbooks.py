@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from data_agent.agent.analysis_flow_controller import AnalysisFlowController
+from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
 from data_agent.agent.analysis_state import AnalysisSessionState, STAGES
 from data_agent.agent.intent import TurnIntent
 from data_agent.agent.method_playbooks import (

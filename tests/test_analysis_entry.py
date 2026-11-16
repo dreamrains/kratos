@@ -4,7 +4,8 @@ from tests.support.legacy_analysis.analysis_entry import decide_analysis_entry
 def test_legacy_analysis_entry_points_are_absent_from_the_application():
     from importlib.util import find_spec
 
-    for name in ('analysis_entry', 'intent_refinement', 'question_need_detector', 'trust_workflow_runtime'):
+    for name in ('analysis_entry', 'intent_refinement', 'question_need_detector', 'trust_workflow_runtime',
+                 'analysis_flow_controller'):
         assert find_spec(f'data_agent.agent.{name}') is None
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.intent import TurnIntent
@@ -378,7 +379,7 @@ def test_obsolete_pending_confirmation_does_not_hide_new_real_question():
 
 
 def test_flow_controller_ignores_obsolete_pending_confirmation():
-    from data_agent.agent.analysis_flow_controller import AnalysisFlowController
+    from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
 
     state = _state()
     state.pending_confirmations = [{

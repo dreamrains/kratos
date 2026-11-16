@@ -580,13 +580,13 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
 
 def project_original_measurements(root, receipts, products, deliveries, gaps):
     """Match original unconfirmed measurements against the same receipt catalogue."""
-    from .requirements import (request_analysis_delivery_bindings, _confirmed_restriction_deliveries,
-                               _restricted, request_measurement_scope, uncovered_request_measurements)
+    from .requirements import (analysis_obligation_sources, request_analysis_delivery_bindings,
+        _confirmed_restriction_deliveries, _restricted, request_measurement_scope, _uncovered_measurement_spans)
 
     bound, bindings = request_analysis_delivery_bindings(root)
     if not bound:
         return
-    current = {r['id']:r for r in receipts.values() if r.get('request_requirement_id') == root['id']
+    current = {r['id']:r for r in receipts if r.get('request_requirement_id') == root['id']
                and not r.get('exploration_only')}
     by_source = {name:[] for name in bound}
     for row in products:
@@ -659,7 +659,10 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
                (measure.get('restriction') or measure.get('unverified_scope') or measure.get('unresolved_operand')) else {}),
             **({'restriction_text': measure['restriction']} if measure and not day and measure.get('restriction')
                and measure['restriction'] in root['original_text'] else {})})
-    uncovered = [span for span in uncovered_request_measurements(root) if span not in settled_scope_spans]
+    # Only original local measurements contribute unresolved qualifiers to audit.
+    measures = [m for binding in bindings.values() for m in binding['measurements']] if analysis_obligation_sources(root) else []
+    uncovered = [span for span in _uncovered_measurement_spans(root, measures)
+                 if span not in settled_scope_spans] if measures else []
     reason = ('尚无可核的同版计算结果：' + '、'.join(labels) + '。' if labels else '')
     return {'claim_ids':list(dict.fromkeys(required)),
         'excluded_claims':incompatible - compatible, 'pending_deliveries':missing, 'uncovered_request_spans':uncovered,

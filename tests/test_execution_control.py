@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from data_agent.agent.analysis_flow_controller import AnalysisFlowController
+from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.context import AgentContext, use_agent_context
 from data_agent.agent.execution_control import (
@@ -571,7 +571,7 @@ def test_ordinary_topic_does_not_promote_unregistered_preexisting_confirmation(e
 
 
 def test_unregistered_method_confirmation_cannot_mutate_state_or_task(tmp_path, monkeypatch):
-    import data_agent.agent.analysis_flow_controller as flow_module
+    import tests.support.legacy_analysis.analysis_flow_controller as flow_module
     import data_agent.session.task_manager as task_module
     from data_agent.agent.loop import SuspendedForConfirmation
     from data_agent.session.task_manager import TaskManager

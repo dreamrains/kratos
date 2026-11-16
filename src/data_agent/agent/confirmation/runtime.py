@@ -471,9 +471,7 @@ def _with_decision_context(params: dict[str, Any], request: Any, *, source: str)
         if surfaces:
             context["affected_operations"] = surfaces
         else:
-            # 挂起确认在结构上就阻塞当前 agent 轮；能力级封锁
-            # （is_capability_blocked_by_confirmation）仍要求显式命名能力，
-            # 因此这里不构成 Q12 担心的"默认所有工作都受影响"。
+            # 当前确认暂停当前轮。保留原 Q12 的具名默认操作范围。
             context["affected_operations"] = list(_FALLBACK_OPERATIONS)
     for key in ("decision_kind", "missing_value", "affected_operations", "business_scope"):
         if context.get(key):

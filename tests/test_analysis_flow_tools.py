@@ -211,7 +211,7 @@ class TestInternalPlanTransaction:
 
 class TestAnalysisFlowControllerLegacyCutover:
     def test_controller_keeps_legacy_spec_display_only(self):
-        from data_agent.agent.analysis_flow_controller import AnalysisFlowController
+        from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
         from data_agent.agent.analysis_state import AnalysisSessionState
 
         state = AnalysisSessionState(session_id="controller_legacy_cutover")

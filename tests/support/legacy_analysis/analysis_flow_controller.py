@@ -1,4 +1,4 @@
-"""Read-only compatibility for pre-publication analysis state."""
+"""Historical Controller witness for original confirmation and state assertions."""
 
 from __future__ import annotations
 

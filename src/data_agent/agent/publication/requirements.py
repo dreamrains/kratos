@@ -1332,7 +1332,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             explicit.extend(projection[need] for need in req.get('necessary_delivery_refs', []))
             for key in ('claim_ids', 'artifact_ids', 'effect_ids'):
                 binding[key] = list(dict.fromkeys(ref for p in explicit for ref in p[key]))
-            original_duties = project_original_measurements(req, {rid:r for rid, (r, _) in owned.items()},
+            original_duties = project_original_measurements(req, owner_receipts,
                 catalogue_rows, projection, product_gaps) if req['source_message_ref'] == request_id else None
             if original_duties:
                 excluded = original_duties['excluded_claims']
@@ -2156,15 +2156,6 @@ def _continued_measurement(owner, span):
     match = re.fullmatch(prefix + r'(?:补|再计算|计算|统计)\s*(?:当前附件(?:的)?)?(?P<measure>.+)',
                          span.strip().rstrip('。！？!?；;'), re.IGNORECASE)
     return _literal_measurement(match['measure'].strip()) if match else None
-
-
-def uncovered_request_measurements(root):
-    """Preserve the original remainder until another verified business binds it."""
-    _, bindings = request_analysis_delivery_bindings(root)
-    if not analysis_obligation_sources(root):
-        return []
-    measures = [m for binding in bindings.values() for m in binding['measurements']]
-    return _uncovered_measurement_spans(root, measures) if measures else []
 
 
 def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):

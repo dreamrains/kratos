@@ -156,7 +156,7 @@ class TestPhase1ToolGroupActivation:
     ])
     def test_legacy_group_activation_cannot_change_registry(self, label, original):
         from types import SimpleNamespace
-        from data_agent.agent.analysis_flow_controller import AnalysisFlowController
+        from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
         from data_agent.agent.analysis_state import AnalysisSessionState
         from data_agent.tools.registry import registry
 
