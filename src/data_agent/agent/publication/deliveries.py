@@ -602,10 +602,9 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             # Distinct executions retain their identities. Their number is
             # presentation metadata, not another original completion duty.
             producer_groups = {tuple(sorted(row['receipt_ids'])) for row in candidates}
-            alternatives = len(producer_groups) > 1 and delivery['id'] not in selected
             result[delivery["id"]]={"requirement_id":req["id"],"kind":delivery["kind"],"label":delivery["label"],
                 "catalogue_ids":[r["id"] for r in candidates],
-                "has_alternatives":alternatives,
+                "has_alternatives":len(producer_groups) > 1,
                 "claim_ids":list(dict.fromkeys(c for r in candidates for c in r["claim_ids"])),
                 "artifact_ids":list(dict.fromkeys(a for r in candidates for a in r["artifact_ids"])),
                 "effect_ids":list(dict.fromkeys(e for r in candidates for e in r.get("effect_ids",[]))),
