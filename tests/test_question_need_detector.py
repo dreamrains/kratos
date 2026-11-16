@@ -6,7 +6,7 @@ from data_agent.agent.multi_file_scope import (
     build_analysis_scope_plan,
     build_material_ambiguity_groups,
 )
-from data_agent.agent.question_need_detector import detect_question_need
+from tests.support.legacy_analysis.question_need_detector import detect_question_need
 import pytest
 
 
@@ -627,7 +627,7 @@ def test_actual_cleaning_producer_current_original_boundary(engine, monkeypatch,
     from contextlib import nullcontext
     import json
     from data_agent.tools.data_io import _record_trust_workflow
-    from data_agent.agent.analysis_entry import decide_analysis_entry
+    from tests.support.legacy_analysis.analysis_entry import decide_analysis_entry
     from data_agent.agent.route_capabilities import build_route_capabilities
     loop, cfg = engine
     state = loop.context.analysis_state

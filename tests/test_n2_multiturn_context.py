@@ -485,7 +485,8 @@ def test_historical_card_public_projection_checks_original_and_binding(engine, b
     assert len(requests) == before
 
 
-@pytest.mark.parametrize('archive_fault', [None, 'bytes', 'outside'], ids=['verified', 'original-bytes-changed', 'foreign-path'])
+@pytest.mark.parametrize('archive_fault', [None, 'bytes', 'outside', 'before-c14', 'in-c14'],
+                         ids=['verified', 'original-bytes-changed', 'foreign-path', 'before-c14', 'in-c14'])
 def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(engine, tmp_path, monkeypatch,
                                                                              archive_fault):
     from types import SimpleNamespace
@@ -521,7 +522,7 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
         return real_read(session_id, ref)
 
     monkeypatch.setattr(runtime, 'read_answer', observed_read)
-    archive_reads = []
+    archive_reads, proposal_boundary = [], []
     original_prefix = history.read_canonical_prefix
     original_prompt = runtime._publication_prompt
     prompt_checks = []
@@ -540,9 +541,25 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     monkeypatch.setattr(runtime, '_publication_prompt', observed_prompt)
     offset = len(requests)
     author = ReturnAuthor(C, [('continue_analysis', {}), SUM], ('continue_analysis', 'describe_dataset'), [])
-    if archive_fault:
-        marker, = [m['canonical_transcript'] for m in compacted if m.get('canonical_transcript')]
-        path = cfg.sessions_resolved / loop.session_id / 'transcripts' / marker['filename']
+    marker, = [m['canonical_transcript'] for m in compacted if m.get('canonical_transcript')]
+    path = cfg.sessions_resolved / loop.session_id / 'transcripts' / marker['filename']
+    authored = author.chat
+
+    def observed_dispatch(messages, **kwargs):
+        purpose = _request_purpose.get()
+        if purpose == 'execution_authorization':
+            assert proposal_boundary == [len(archive_reads)], archive_reads
+            if archive_fault == 'in-c14':
+                path.write_bytes(path.read_bytes() + b'\n')
+        result = authored(messages, **kwargs)
+        if purpose == 'main' and any(call.name == 'continue_analysis' for call in result.tool_calls):
+            proposal_boundary.append(len(archive_reads))
+            if archive_fault == 'before-c14':
+                path.write_bytes(path.read_bytes() + b'\n')
+        return result
+
+    author.chat = observed_dispatch
+    if archive_fault in {'bytes', 'outside'}:
         if archive_fault == 'outside':
             (path.parent.parent / path.name).write_bytes(path.read_bytes())
             marker['filename'] = '../' + path.name
@@ -556,6 +573,16 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
         assert any(e['type'] == 'error' and 'requirement_archive_digest' in e.get('message', '')
                    for e in events), events
         assert not requests[offset:] and state.tool_receipts == before
+        assert runtime.read_answer(loop.session_id, original)['body']
+        (tmp_path / 'archive-rejection.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
+        return
+    if archive_fault in {'before-c14', 'in-c14'}:
+        before = deepcopy(state.tool_receipts)
+        loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+        events = list(loop.stream_turn(C))
+        purposes = [r['purpose'] for r in requests[offset:]]
+        assert purposes.count('execution_authorization') == (archive_fault == 'in-c14')
+        assert purposes.count('main') == 1 and state.tool_receipts == before
         assert runtime.read_answer(loop.session_id, original)['body']
         (tmp_path / 'archive-rejection.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
         return

@@ -614,14 +614,14 @@ def _multiple_scope_selection_state():
 
 
 def _scope_selection_question(state):
-    from data_agent.agent.question_need_detector import detect_question_need
+    from tests.support.legacy_analysis.question_need_detector import detect_question_need
 
     intent = SimpleNamespace(intent_type="directed_analysis", clarity="clear")
     return detect_question_need("analyze sales.csv", intent, state)
 
 
 def _question_for_goal(state, goal):
-    from data_agent.agent.question_need_detector import detect_question_need
+    from tests.support.legacy_analysis.question_need_detector import detect_question_need
 
     intent = SimpleNamespace(intent_type="directed_analysis", clarity="clear")
     return detect_question_need(goal, intent, state)

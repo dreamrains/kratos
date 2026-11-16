@@ -2,7 +2,7 @@ import pandas as pd
 
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.intent import TurnIntent
-from data_agent.agent.intent_refinement import refine_intent_with_data
+from tests.support.legacy_analysis.intent_refinement import refine_intent_with_data
 from data_agent.agent.trust_contracts import (
     build_cleaning_decision_log,
     build_dataset_understanding_contract,

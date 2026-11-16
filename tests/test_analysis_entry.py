@@ -1,4 +1,11 @@
-from data_agent.agent.analysis_entry import decide_analysis_entry
+from tests.support.legacy_analysis.analysis_entry import decide_analysis_entry
+
+
+def test_legacy_analysis_entry_points_are_absent_from_the_application():
+    from importlib.util import find_spec
+
+    for name in ('analysis_entry', 'intent_refinement', 'question_need_detector', 'trust_workflow_runtime'):
+        assert find_spec(f'data_agent.agent.{name}') is None
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.intent import TurnIntent
 

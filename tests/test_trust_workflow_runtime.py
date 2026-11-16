@@ -1,8 +1,8 @@
 from data_agent.agent.analysis_state import AnalysisSessionState
-from data_agent.agent import trust_workflow_runtime as runtime
+from tests.support.legacy_analysis import trust_workflow_runtime as runtime
 from data_agent.agent.hypotheses import hydrate_hypothesis_refs
 from data_agent.agent.intent import TurnIntent
-from data_agent.agent.trust_workflow_runtime import (
+from tests.support.legacy_analysis.trust_workflow_runtime import (
     refine_turn_intent_with_state,
 )
 
@@ -103,7 +103,7 @@ def _binding_evidence(evidence_id, hypothesis_id, fingerprint, delta=10, dataset
 
 
 def test_b04_freshness_gate_is_pure_and_conservative():
-    from data_agent.agent.trust_workflow_runtime import _split_evidence_by_data_freshness
+    from tests.support.legacy_analysis.trust_workflow_runtime import _split_evidence_by_data_freshness
 
     mismatch = _binding_evidence("ev_mismatch", "h1", "fp_v1")
     # 绑定到当前工作区不存在的数据集：无法判定 → 保守保留

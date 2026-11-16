@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 from data_agent.agent.artifact_refs import hydrate_refs, unassessed_trust_records
-from data_agent.agent.question_need_detector import _required_field_risks
 from data_agent.agent.confirmation_policy import (
     empty_confirmation_gate,
     pending_confirmation_gate,
@@ -414,6 +413,78 @@ def _consulting_exploratory(paths: list[dict[str, Any]], limit: int) -> list[dic
         if len(items) >= limit:
             break
     return items
+
+
+def _required_field_risks(route: dict[str, Any], cleaning_logs: list[dict[str, Any]]) -> list[str]:
+    required = set(_risk_fields_for_route(route))
+    selected = _host_required_metrics()
+    roles = route.get("field_roles", {})
+    if selected is not None and isinstance(roles, dict):
+        required.difference_update(_text_list(roles.get("metrics")))
+        required.difference_update(_text_list(roles.get("rate_metrics")))
+        required.update(selected)
+    if not required:
+        return []
+    route_dataset = _text(route.get("dataset"))
+    risks: list[str] = []
+    for log in cleaning_logs:
+        log_dataset = _text(log.get("dataset"))
+        if route_dataset and log_dataset and route_dataset != log_dataset:
+            continue
+        decisions = log.get("decisions")
+        if not isinstance(decisions, list):
+            decisions = [log] if _text(log.get("decision_type")) else []
+        for decision in decisions:
+            if not isinstance(decision, dict) or _text(decision.get("decision_type")) != "needs_confirmation":
+                continue
+            field = _text(decision.get("column") or decision.get("field"))
+            if field in required:
+                risks.append(field)
+    return _dedupe(risks)
+
+
+def _risk_fields_for_route(route: dict[str, Any]) -> list[str]:
+    fields = _text_list(route.get("evidence_requirements"))
+    roles = route.get("field_roles") if isinstance(route.get("field_roles"), dict) else {}
+    direction = _text(route.get("direction") or route.get("route"))
+    if direction in {"trend", "period_compare", "cohort"}:
+        fields.extend(_text_list(roles.get("date")))
+    if direction in {"trend", "period_compare", "dimension_decomposition", "funnel"}:
+        fields.extend(_text_list(roles.get("metrics")))
+        fields.extend(_text_list(roles.get("rate_metrics")))
+    if direction == "dimension_decomposition":
+        fields.extend(_text_list(roles.get("dimensions")))
+    if direction == "cohort":
+        fields.extend(_text_list(roles.get("ids")))
+    return _dedupe(fields)
+
+
+def _host_required_metrics():
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.confirmation.runtime import _host_confirmation_binding
+    ctx = get_current_context()
+    if ctx is None:
+        return None
+    binding = _host_confirmation_binding(ctx, ctx.workspace_scope)
+    if binding is None:
+        return None
+    scopes = [r["business_scope"] for r in binding["requirements"]]
+    if not scopes or any(not isinstance(scope.get("metrics"), list) or not scope["metrics"] for scope in scopes):
+        return None
+    required = {metric for scope in scopes for metric in scope["metrics"]}
+    # Declared formula operands and field parameters remain dependencies even
+    # when the displayed metric is a derived name. This reads structured scope.
+    pending = [scope.get("parameters", {}) for scope in scopes]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            required.update(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, str):
+            required.add(value)
+    return required
 
 
 def _required_fields(route: dict[str, Any]) -> list[str]:

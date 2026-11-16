@@ -583,16 +583,21 @@ def request_message_owners(messages):
         yield owner, message
 
 
-def read_canonical_transcript(session_id: str, reference: dict) -> tuple[bytes, list[dict]]:
-    """Read one host byte-bound archive for history, requirements and branches."""
+def verify_canonical_transcript(session_id: str, name: str, sha256: str) -> bytes:
+    """Recheck the exact archive bytes without reinterpreting the verified history."""
     root = (_sessions_dir() / session_id / "transcripts").resolve()
-    name = reference["filename"]
     path = root / name
     if Path(name).name != name or path.suffix != ".jsonl" or path.is_symlink() or not path.resolve().is_relative_to(root):
         raise ValueError("Canonical transcript scope is invalid")
     raw = path.read_bytes()
-    if len(raw) > 8_000_000 or "sha256:" + hashlib.sha256(raw).hexdigest() != reference["sha256"]:
+    if len(raw) > 8_000_000 or "sha256:" + hashlib.sha256(raw).hexdigest() != sha256:
         raise ValueError("Canonical transcript digest mismatch")
+    return raw
+
+
+def read_canonical_transcript(session_id: str, reference: dict) -> tuple[bytes, list[dict]]:
+    """Read one host byte-bound archive for history, requirements and branches."""
+    raw = verify_canonical_transcript(session_id, reference["filename"], reference["sha256"])
     records = [json.loads(line) for line in raw.decode("utf-8").split("\n") if line.strip()]
     if any(not isinstance(m, dict) for m in records):
         raise ValueError("Canonical transcript messages are invalid")

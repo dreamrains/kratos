@@ -60,7 +60,8 @@ def assign_reply_ids(messages: list[dict]) -> None:
 
 
 def _expanded_public_history(messages: list[dict], session_id: str, *, strict=False,
-                             archives: dict[str, bytes] | None = None, errors=None) -> list[dict]:
+                             archives: dict[str, bytes] | None = None, errors=None,
+                             archive_digests=None) -> list[dict]:
     """Read the canonical prefix chain in order, validating each archive once."""
     from data_agent.session.history import read_canonical_prefix
 
@@ -100,6 +101,8 @@ def _expanded_public_history(messages: list[dict], session_id: str, *, strict=Fa
                 errors.append(exc)
             expanded.append({"role": "assistant", "content": "历史归档不可核，原答案暂不可展示。"})
         else:
+            if archive_digests is not None:
+                archive_digests.append((name, reference["sha256"]))
             stack.append((iter(enumerate(archived)), archived, inherited_from))
     return expanded
 

@@ -44,6 +44,8 @@ def _source(snapshot, ref):
 
 def _request_source_reader(snapshot, session_id, *, verified_history=None):
     """Read requested originals through the same verified snapshot."""
+    from data_agent.session.public_messages import _expanded_public_history
+
     messages = _history(snapshot)
     def index(rows):
         sources = {}
@@ -56,20 +58,16 @@ def _request_source_reader(snapshot, session_id, *, verified_history=None):
 
     live = index(messages)
     archived = None
-    has_archive = session_id is not None and any(m.get('canonical_transcript') for m in messages)
 
     def resolve(ref):
         nonlocal archived
-        sources = live
-        if ref not in live and has_archive:
-            if archived is None:
-                from data_agent.session.public_messages import _expanded_public_history
-                try:
-                    archived = index(verified_history if verified_history is not None else
-                                     _expanded_public_history(messages, session_id, strict=True))
-                except (ValueError, OSError, KeyError, TypeError) as exc:
-                    raise ContractError('requirement_archive_digest', str(exc)) from exc
-            sources = archived
+        if ref not in live and archived is None and session_id is not None:
+            try:
+                archived = index(verified_history if verified_history is not None else
+                                 _expanded_public_history(messages, session_id, strict=True))
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                raise ContractError('requirement_archive_digest', str(exc)) from exc
+        sources = live if ref in live else archived or {}
         if ref not in sources:
             raise ContractError('requirement_source', '需求没有唯一的真实用户消息来源。')
         if sources[ref] is None:
@@ -910,10 +908,10 @@ def register_rewrite_style(state, history, root, audience, scope):
     return rid
 
 
-def project_requirements(state, snapshot, bindings):
+def project_requirements(state, snapshot, bindings, *, verified_history=None):
     from data_agent.agent.context import get_current_context
     context = get_current_context()
-    resolve = _request_source_reader(snapshot, context.session_id if context else None)
+    resolve = _request_source_reader(snapshot, context.session_id if context else None, verified_history=verified_history)
     if not isinstance(bindings, dict) or set(bindings) - {r.get("id") for r in state.answer_requirements}:
         raise ContractError("requirement_binding", "绑定包含未知需求。")
     result = []
@@ -1054,9 +1052,9 @@ def business_task_binding(context, *, unfinished=False, data=None, history=None,
 
         query = CanonicalAnswerOrigins(state, lambda ref: read_answer(context.session_id, ref),
                                        sessions_root=get_config().sessions_resolved)
-        messages = verified_history if verified_history is not None else _expanded_public_history(
-            history.messages, context.session_id, strict=True)
-        for origin in query.scan(messages, request_sources={row['source_message_ref'] for row in members}):
+        if verified_history is None:
+            verified_history = _expanded_public_history(history.messages, context.session_id, strict=True)
+        for origin in query.scan(verified_history, request_sources={row['source_message_ref'] for row in members}):
             outcomes.update((row['requirement_id'], row['status']) for row in origin.answer['requirement_outcomes'])
     roots = [r for r in members if r.get('business_requirement_id') == r['id']
              and (not unfinished or any(outcomes.get(m['id']) not in {'answered','withdrawn'}

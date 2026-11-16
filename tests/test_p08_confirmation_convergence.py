@@ -12,7 +12,7 @@ import json
 import pytest
 from tests.test_trusted_publication_semantics import engine
 
-from data_agent.agent.analysis_entry import decide_analysis_entry
+from tests.support.legacy_analysis.analysis_entry import decide_analysis_entry
 from data_agent.agent.analysis_flow_controller import AnalysisFlowController
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.agent.confirmation_policy import (
@@ -22,7 +22,7 @@ from data_agent.agent.confirmation_policy import (
 )
 from data_agent.agent.intent import TurnIntent
 from data_agent.agent.method_playbooks import apply_selection_to_state, choose_playbook
-from data_agent.agent.question_need_detector import detect_question_need, explicit_task_reason
+from tests.support.legacy_analysis.question_need_detector import detect_question_need, explicit_task_reason
 
 
 def _retention_state() -> AnalysisSessionState:

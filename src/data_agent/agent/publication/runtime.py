@@ -11,6 +11,7 @@ from typing import NamedTuple
 from data_agent.config import get_config
 from data_agent.agent.execution_authorization import require_tool_permission as _require_execution_permission
 from data_agent.session.history import CanonicalHistorySnapshot, load_canonical_history
+from data_agent.session.public_messages import _expanded_public_history
 from .contracts import ContractError, HostSnapshot, PreparedDraft, accepted_render_rows, continuation_requirement_identity, encode, digest, SCHEMA, READABLE_SCHEMAS, strict_loads
 from .facts import load_receipt_result, resolve_artifact
 from .history_origins import CanonicalAnswerOrigins
@@ -18,8 +19,6 @@ from .native import resolve_hypothesis_claims
 from .requirements import (bind_requirements, current_publication_requirement, project_requirements,
                            presentation_applies, target_datasets)
 from .service import PublicationService
-
-
 
 class _PublicationRead(NamedTuple):
     projection: dict
@@ -42,8 +41,7 @@ class _PublicationRead(NamedTuple):
     rewrite_products: dict | None
     native_checks: dict
     active_requirements: str
-    verified_history: list | None
-
+    archive_digests: tuple | None
 
 @contextmanager
 def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
@@ -471,6 +469,11 @@ def rewrite_original_targets(loop, history, ids):
     return roots
 
 
+def _answer_origins(loop, read=None, *, confirmations=None):
+    return CanonicalAnswerOrigins(loop.context.analysis_state, read or (lambda ref: read_answer(loop.session_id, ref)),
+                                  sessions_root=get_config().sessions_resolved, confirmations=confirmations)
+
+
 def _selected_rewrite_basis(loop, history, effective_requirements, read=None):
     """Only the current canonical root/style can select an exact baseline."""
     from .turns import current_request_root
@@ -496,9 +499,7 @@ def _selected_rewrite_basis(loop, history, effective_requirements, read=None):
     from data_agent.agent.execution_authorization import require_resolved_reference
     require_resolved_reference(loop, ref)
     if read is None:
-        from data_agent.session.public_messages import _expanded_public_history
-        query = CanonicalAnswerOrigins(state, lambda bound: read_answer(loop.session_id, bound),
-                                       sessions_root=get_config().sessions_resolved)
+        query = _answer_origins(loop)
         expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
         headers = [h for h in query.headers(expanded, before_request=root['source_message_ref'])
                    if h[2]['answer_ref'] == ref]
@@ -515,10 +516,8 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
     """Project only canonically associated accepted replies as comparison."""
     state = loop.context.analysis_state
     if answers is None:
-        from data_agent.session.public_messages import _expanded_public_history
         history = history or load_canonical_history(loop.session_id)
-        query = CanonicalAnswerOrigins(state, read or (lambda ref: read_answer(loop.session_id, ref)),
-                                       sessions_root=get_config().sessions_resolved)
+        query = _answer_origins(loop, read)
         messages = _expanded_public_history(history.messages, loop.session_id)
         answers = (origin.answer for header in query.headers(messages)
                    if (answer_id is None or header[2]['answer_ref']['answer_id'] == answer_id)
@@ -922,11 +921,11 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     rewrite = bool(root and root.get('source_answer_id'))
     mode = ('result_followup' if rewrite else 'analysis' if current_request_uses_data(loop) or owners
             else 'consultation')
-    from data_agent.session.public_messages import _expanded_public_history
     from .answer_source import complete_reads, source_context
 
-    archive_errors = []
-    expanded = _expanded_public_history(history.messages, loop.session_id, errors=archive_errors)
+    archive_errors, archive_digests = [], []
+    expanded = _expanded_public_history(history.messages, loop.session_id, errors=archive_errors,
+                                        archive_digests=archive_digests)
     failure = {}
     lookups = source_lookups(loop, history, last_request, failure=failure, messages=expanded)
     complete = complete_reads(loop, last_request)
@@ -944,8 +943,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             return pinned[1]
         return read_answer(loop.session_id, ref)
 
-    query = CanonicalAnswerOrigins(state, read_original, sessions_root=get_config().sessions_resolved,
-                                   confirmations=confirmation_records)
+    query = _answer_origins(loop, read_original, confirmations=confirmation_records)
     headers = {header[2]['answer_ref']['answer_id']: header
                for header in query.headers(expanded, before_request=last_request)}
     origins = {}
@@ -1038,8 +1036,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     scopes = [(d['scope'], req.get('source_data_identities', {}), True)
               for req in scoped.answer_requirements for d in req.get('necessary_deliveries', [])
               if d['kind'] == 'measurement']
-    local_scopes = scoped_analysis_deliveries(root)
-    if local_scopes:
+    if local_scopes := scoped_analysis_deliveries(root):
         local_sources = analysis_obligation_sources(root)
         scopes.extend((scope, local_sources, False) for scope in local_scopes)
     subject_views = []
@@ -1072,16 +1069,16 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     bindings = bind_requirements(scoped, claims, artifacts, effects=effects, source_answers=source_answers,
         product_gaps=gaps, catalogue_projection=(rows, delivery_projection), request_id=last_request)
     source_status = {}
+    exists = loop.context.workspace._publication_dataset_exists
     for req in scoped.answer_requirements:
         if req.get("lifecycle_status") != "active":
             continue
         targets = target_datasets(req)
         changed = [name for name, identity in req.get("source_data_identities", {}).items()
                    if not loop.context.workspace._receipt_identity_matches(name, identity)]
-        missing = [name for name in targets if not loop.context.workspace._publication_dataset_exists(name)]
+        missing = [name for name in targets if not exists(name)]
         if failure and not missing and req['id'] == root['id']:
-            missing = [name for name in failure.get('datasets', ())
-                       if not loop.context.workspace._publication_dataset_exists(name)]
+            missing = [name for name in failure.get('datasets', ()) if not exists(name)]
         source_status[req['id']] = (targets, changed, missing)
         # A concrete execution failure takes precedence over source diagnostics.
         binding = bindings.setdefault(req['id'], {})
@@ -1097,7 +1094,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         owned = {cid for value in bindings.values() for key in ('claim_ids', 'context_claim_ids')
                  for cid in value.get(key, ())}
         claims = [claim for claim in claims if claim['id'] in owned]
-    projected = project_requirements(scoped, history, bindings)
+    projected = project_requirements(scoped, history, bindings, verified_history=None if archive_errors else expanded)
     settlements = {}
 
     def settled(requirement, answer, trace):
@@ -1285,7 +1282,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, formal_product_owners(admissions, recover=True), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
-        None if archive_errors else expanded)
+        None if archive_errors else tuple(archive_digests))
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
                        if aid in baselines or aid in candidates]) if with_baselines else snapshot
 
@@ -1367,13 +1364,14 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
         context['reusable_answer_policy'] += ('prior_deliveries 是仍有效且已实际写入旧答的产品。'
             '原问可仍有未完成的表达或解释，按真实缺口继续；这些已交付产品无需搜索工具或再计算。')
     from .requirements import business_task_binding
+    verified_history = read.messages if read.archive_digests is not None else None
     context['business_tasks'] = business_task_binding(loop.context, history=read.history,
-                                                      verified_history=read.verified_history)
+                                                      verified_history=verified_history)
     # The current canonical request is independent of the persistent business.
     current_request = current_request_root(loop.context.analysis_state, loop.messages)
     context['request_slots'], context['original_request_slots'] = request_context_slots(
         loop.context.analysis_state, read.history, source['request_id'], current_request,
-        verified_history=read.verified_history)
+        verified_history=verified_history)
     context['business_binding'] = deepcopy(current_request.get('business_request')) if current_request else None
     if current_request and current_request.get('business_continuation'):
         context['business_continuation'] = {key:deepcopy(value)
@@ -1840,7 +1838,6 @@ def recheck_publication(loop, read, history, *, expanded=None, retain_gaps=False
             or not retain_gaps and any(g.get('receipt_id') and g['receipt_id'] not in read.native_checks for g in read.gaps)):
         return None
     _verify_publication_state(loop, host, read)
-    from data_agent.session.public_messages import _expanded_public_history
     if expanded is None:
         expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
     _verify_publication_origins(loop, host, expanded, read.read_sources)
@@ -1893,7 +1890,6 @@ def _commit_retained_repair(loop, code, pending):
             or encode(goals) != frozen['goals_json']
             or encode(getattr(loop, '_effective_rule_context', {})) != frozen['rules_json']):
         raise ContractError('stale_terminal_repair', '预算阻断后原问、来源、权限或范围已变化，不能复用旧草案。')
-    from data_agent.session.public_messages import _expanded_public_history
     saved = pending['prepared']
     read = pending['runtime']
     try:
@@ -2086,17 +2082,14 @@ def _verify_publication_origins(loop, host, messages, read_sources):
     references = {row['answer_id']: row['answer_ref'] for row in read_sources}
     for req in host['requirements']:
         for key in ('inherited_answer', 'answer_baseline'):
-            ref = req.get(key, {}).get('answer_ref')
-            if not ref:
-                continue
-            if references.setdefault(ref['answer_id'], ref) not in (None, ref):
-                raise ContractError('publication_origin', '终局的原接受答案身份冲突。')
-            references[ref['answer_id']] = ref
+            if ref := req.get(key, {}).get('answer_ref'):
+                if references.get(ref['answer_id']) not in (None, ref):
+                    raise ContractError('publication_origin', '终局的原接受答案身份冲突。')
+                references[ref['answer_id']] = ref
         if aid := req.get('prior_delivery', {}).get('answer_id'):
             references.setdefault(aid, None)
     if references:
-        query = CanonicalAnswerOrigins(state, lambda ref: read_answer(loop.session_id, ref),
-                                       sessions_root=get_config().sessions_resolved)
+        query = _answer_origins(loop)
         root = _publication_root(loop, host)
         before = root['source_message_ref'] if root else None
         for header in query.headers(messages, before_request=before):
@@ -2170,8 +2163,7 @@ def _verify_publication_products(loop, host, read):
     claims = _snapshot_current_claims(host)
     historical = _filter_historical_producer_receipts(claims)
     _verify_answer_sources(loop, host, claims=claims)
-    current_receipts = {e['receipt_id'] for e in host.get('effects', [])}
-    current_receipts.update(a.get('target', {}).get('receipt_id') for a in host['artifacts'])
+    current_receipts = _snapshot_receipt_ids(dict(host, claims=()))
     historical = {rid: claim for rid, claim in historical.items() if rid not in current_receipts}
     originals = {}
 
@@ -2416,7 +2408,6 @@ def current_confirmation_refs(loop, *, records=None, current_request=False):
 def resumed_answer(loop,confirmation_id):
     """Resolved replay cannot execute another continuation or reinterpret a choice."""
     from data_agent.agent.confirmation.runtime import confirmation_reference
-    from data_agent.session.public_messages import _expanded_public_history
 
     records = _read_confirmation_records(loop)
     record = records.records.get(confirmation_id)
@@ -2424,8 +2415,7 @@ def resumed_answer(loop,confirmation_id):
         return None
     current = confirmation_reference(record) if records.integrity_status == 'ok' else None
     messages = _expanded_public_history(load_canonical_history(loop.session_id).messages, loop.session_id)
-    query = CanonicalAnswerOrigins(loop.context.analysis_state, lambda ref: read_answer(loop.session_id, ref),
-                                   sessions_root=get_config().sessions_resolved, confirmations=records)
+    query = _answer_origins(loop, confirmations=records)
     turn_id = record.continuation_context.get('turn_id')
     request_id = (record.continuation_context.get('request_id')
         or record.resolution_params.get('measurement_mapping', {}).get('source_message_ref'))

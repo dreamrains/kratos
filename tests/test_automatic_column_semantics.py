@@ -81,5 +81,5 @@ def test_named_measures_are_not_identifiers_just_because_they_mention_users(name
     ('比较收入', False),
 ])
 def test_explicit_comparison_ranges_are_recognized_without_keyword_guesses(text, expected):
-    from data_agent.agent.question_need_detector import _has_time_window
+    from tests.support.legacy_analysis.question_need_detector import _has_time_window
     assert _has_time_window(text) is expected

@@ -1,5 +1,5 @@
 from data_agent.agent.intent import TurnIntent
-from data_agent.agent.intent_refinement import refine_intent_with_data
+from tests.support.legacy_analysis.intent_refinement import refine_intent_with_data
 
 
 def _intent(intent_type="directed_analysis", **overrides):

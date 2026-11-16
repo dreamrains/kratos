@@ -844,16 +844,20 @@ def _create_execution_authorization_owner():
         requirement_revision: int
         budget_json: str | None
         execution_state: object
+        archive_digests: tuple
 
         def validate(self, loop):
+            from data_agent.session.history import verify_canonical_transcript
+
             request = json.loads(self.request_json)
             names = [request['proposed_actions']['tool_' + str(i)]['name']
                      for i in range(len(request['proposed_actions']))]
-            _, root, _, binding = _canonical(loop)
+            history, root, _, binding = _canonical(loop)
             state = loop.context.analysis_state
             if (loop._interrupt_event.is_set() or self.session_id != loop.session_id
                     or self.turn_id != loop._publication_turn_id or self.request_id != binding['request_id']
                     or binding != request['binding']
+                    or history.sha256 != request['current_request']['history_digest']
                     or state.requirement_revision != self.requirement_revision
                     or encode(root) != self.root_json
                     or encode(loop.context.workspace._publication_source_identities()) != self.sources_json
@@ -861,6 +865,11 @@ def _create_execution_authorization_owner():
                     or loop.context.turn_state is not self.execution_state
                     or _budget_fence(loop.context.turn_state) != self.budget_json):
                 raise ContractError('stale_execution_authorization', '前置请求期间原文、来源、目录或原根已变化。')
+            try:
+                for name, sha in self.archive_digests:
+                    verify_canonical_transcript(loop.session_id, name, sha)
+            except (OSError, ValueError) as exc:
+                raise ContractError('stale_execution_authorization', '前置请求期间原归档字节已变化。') from exc
 
 
     def authorization_needed(loop):
@@ -923,10 +932,10 @@ def _create_execution_authorization_owner():
         return {'name': name, 'arguments': deepcopy(arguments)}
 
 
-    def _continuation_target(loop, root, arguments):
+    def _continuation_target(loop, root, arguments, *, history=None, verified_history=None):
         from .publication.requirements import business_task_binding, selected_business_task
 
-        binding = business_task_binding(loop.context)
+        binding = business_task_binding(loop.context, history=history, verified_history=verified_history)
         task, confirmed = selected_business_task(root, binding, arguments.get('task_id'))
         if task is None:
             if binding['task_ids']:
@@ -945,11 +954,12 @@ def _create_execution_authorization_owner():
         return arguments
 
 
-    def _proposal(loop, root, name, arguments):
+    def _proposal(loop, root, name, arguments, *, history=None, verified_history=None):
         result = {'name': name, 'action': _action(name, arguments, canonical=True)}
         confirmed = False
         if name == 'continue_analysis':
-            result['business_target'], confirmed = _continuation_target(loop, root, arguments)
+            result['business_target'], confirmed = _continuation_target(
+                loop, root, arguments, history=history, verified_history=verified_history)
         return result, confirmed
 
     def _scoped_permitted(loop, root, tool, arguments, record):
@@ -976,20 +986,34 @@ def _create_execution_authorization_owner():
                 return slot
         return None
 
-    def _history_projection(loop, history, root, sources):
-        from data_agent.config import get_config
-        from data_agent.session.history import request_message_owners
+    def _authorization_history(loop, history):
+        from data_agent.session.history import verify_canonical_transcript
         from data_agent.session.public_messages import _expanded_public_history
-        from .publication.history_origins import CanonicalAnswerOrigins
-        from .publication.runtime import read_answer
+
+        try:
+            read = getattr(loop, '_publication_runtime', None)
+            if (read is not None and read.history.sha256 == history.sha256
+                    and read.archive_digests is not None):
+                for name, sha in read.archive_digests:
+                    verify_canonical_transcript(loop.session_id, name, sha)
+                return read.messages, read.archive_digests
+            archive_digests = []
+            expanded = _expanded_public_history(history.messages, loop.session_id, strict=True,
+                                                archive_digests=archive_digests)
+            return expanded, tuple(archive_digests)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise ContractError('execution_authorization_origin',
+                                '同会话压缩归档不可核，未派发独立许可。') from exc
+
+
+    def _history_projection(loop, history, root, sources, expanded):
+        from data_agent.session.history import request_message_owners
+        from .publication.runtime import _answer_origins
         from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
 
         try:
-            expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
             messages = list(request_message_owners(expanded))
-            state = loop.context.analysis_state
-            origins = CanonicalAnswerOrigins(state, lambda ref: read_answer(loop.session_id, ref),
-                                              sessions_root=get_config().sessions_resolved)
+            origins = _answer_origins(loop)
             headers = {header[0]['source_message_ref']: header
                        for header in origins.headers(expanded, before_request=root['source_message_ref'])}
             opened = {}
@@ -1034,6 +1058,7 @@ def _create_execution_authorization_owner():
         history, root, source, binding = canonical
         if not proposed and rewrite is None:
             return
+        expanded, archive_digests = _authorization_history(loop, history)
         sources = loop.context.workspace._publication_source_identities()
         catalog = _catalog([call.name for call in proposed])
         actions = {}
@@ -1041,7 +1066,8 @@ def _create_execution_authorization_owner():
             for index, call in enumerate(proposed):
                 slot = 'tool_' + str(index)
                 arguments = canonical_action_arguments(loop, call.name, call.arguments)
-                actions[slot], _ = _proposal(loop, root, call.name, arguments)
+                actions[slot], _ = _proposal(loop, root, call.name, arguments,
+                                             history=history, verified_history=expanded)
         from data_agent.web.blueprints.uploads import current_request_uploads
         schema = SCOPED_SCHEMA
         request = {'schema': schema, 'binding': binding,
@@ -1049,7 +1075,8 @@ def _create_execution_authorization_owner():
             'source_identities_sha256': digest(encode(sources)), 'catalog_sha256': digest(encode(catalog)),
             'current_uploads': current_request_uploads(loop, binding['request_id']),
             'tool_catalog': _catalog_view(catalog)}
-        business, prior_context, historical_bindings, incomplete = _history_projection(loop, history, root, sources)
+        business, prior_context, historical_bindings, incomplete = _history_projection(
+            loop, history, root, sources, expanded)
         request['prior_business'] = business
         if incomplete:
             request['history_candidates_incomplete'] = True
@@ -1093,7 +1120,7 @@ def _create_execution_authorization_owner():
         frame = AuthorizationFrame(loop.session_id, loop._publication_turn_id, source['request_id'],
                                    encode(request), encode(sources), encode(root),
                                    loop.context.analysis_state.requirement_revision,
-                                   _budget_fence(execution_state), execution_state)
+                                   _budget_fence(execution_state), execution_state, archive_digests)
         loop._execution_authorization_client = client
         try:
             if loop._interrupt_event.is_set():
@@ -1355,6 +1382,7 @@ def _create_execution_authorization_owner():
         transition_pending = False
         pending_registration = set()
         proposed = []
+        expanded = None
         for call in calls:
             tool = registry.get(call.name)
             arguments = canonical_action_arguments(loop, call.name, call.arguments)
@@ -1367,7 +1395,9 @@ def _create_execution_authorization_owner():
                                        pending_registration=pending_registration):
                     continue
                 if call.name == 'continue_analysis':
-                    _continuation_target(loop, root, arguments)
+                    if expanded is None:
+                        expanded, _ = _authorization_history(loop, canonical[0])
+                    _continuation_target(loop, root, arguments, history=canonical[0], verified_history=expanded)
                 transition_pending |= call.name in transitions
                 if call.name == 'start_analysis':
                     pending_registration.update(arguments['datasets'])

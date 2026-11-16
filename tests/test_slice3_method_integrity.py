@@ -910,8 +910,8 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
 @pytest.mark.parametrize('mixed',[False,True])
 def test_f2_sensitivity_window_dependency_is_host_proved_across_entrypoints(engine,tmp_path,interface,mixed):
     from types import SimpleNamespace
-    from data_agent.agent.question_need_detector import detect_question_need
-    from data_agent.agent.analysis_entry import decide_analysis_entry
+    from tests.support.legacy_analysis.question_need_detector import detect_question_need
+    from tests.support.legacy_analysis.analysis_entry import decide_analysis_entry
     from data_agent.agent.confirmation.runtime import build_direct_question_candidate,bind_confirmation_candidate
     from tests.test_trusted_publication_runtime import request
     loop,cfg=engine;source=Path('reference/test_doc/游戏B留存.xlsx');frame=pd.read_excel(source)
@@ -2127,7 +2127,7 @@ def test_original_q06_loaded_same_filename_selection_then_actual_compute(engine,
     from data_agent.tools.data_io import load_data
     from data_agent.tools.interaction import ask_user_question
     from data_agent.agent.loop import UserConfirmationRequired
-    from data_agent.agent.question_need_detector import detect_question_need
+    from tests.support.legacy_analysis.question_need_detector import detect_question_need
     from tests.test_question_need_detector import _intent
     from tests.test_trusted_publication_runtime import request
     from tests.support.publication_runtime import snapshot_for_turn
@@ -2168,7 +2168,7 @@ def test_original_q06_loaded_same_filename_selection_then_actual_compute(engine,
 def test_original_q07_explicit_classification_keeps_checks_without_name_approval(engine,tmp_path,route,case):
     from tests.test_trusted_publication_native_families import _ml_frame
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.question_need_detector import detect_question_need
+    from tests.support.legacy_analysis.question_need_detector import detect_question_need
     from tests.test_question_need_detector import _intent
     loop,_=engine;loop.context.workspace.add('modeldata',_ml_frame(True,labels=(2,3)))
     args={'name':'modeldata','target_col':'target','features':'x,z' if case=='ready' else 'absent','method':'logistic'}
@@ -2198,7 +2198,7 @@ def test_original_q08_actual_technical_failure_then_legal_recovery_product(engin
 @pytest.mark.parametrize("route",["direct","registry"])
 @pytest.mark.parametrize("source",["current","changed_version","missing_original"])
 def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engine,tmp_path,route,source):
-    from data_agent.agent.analysis_entry import decide_analysis_entry
+    from tests.support.legacy_analysis.analysis_entry import decide_analysis_entry
     from data_agent.agent.hypotheses import build_hypothesis_set,persist_hypothesis_set,hydrate_hypothesis_refs
     from tests.test_trusted_publication_runtime import request
     from tests.test_question_need_detector import _intent
@@ -2385,7 +2385,7 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
 def test_original_q06_exact_current_formal_binding_still_resolves_filename(engine,tmp_path):
     from data_agent.tools.data_io import load_data
     from tests.test_trusted_publication_runtime import request
-    from data_agent.agent.question_need_detector import detect_question_need
+    from tests.support.legacy_analysis.question_need_detector import detect_question_need
     from tests.test_question_need_detector import _intent
     loop,cfg=engine
     for name,value in [('sales_a',30),('sales_b',300)]:
