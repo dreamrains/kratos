@@ -181,7 +181,7 @@ def _bind_review_return(request, response, frame, envelope_fields):
 
 def review_parts(request, auditor):
     """Admit verdicts on this turn's segments, then settle the original duties."""
-    from .live_review import PROTOCOL, prepare_decisions, settle_reviewed_duties
+    from .live_review import PROTOCOL, prepare_decision, settle_reviewed_duties
 
     parts = {part['part_id']: part for part in request['parts']}
     fallback = {pid: {'disposition': 'unassessed', 'reason': '开放片段审核不可用。'} for pid in parts}
@@ -202,7 +202,9 @@ def review_parts(request, auditor):
         fields(document, RETURN_FIELDS)
         if document['command'] != AUDIT_CHANNEL:
             raise ContractError('audit_identity', '返回的命令不是本次审核。')
-        request, decisions = prepare_decisions(request, document)
+        decisions = document['decisions']
+        if not isinstance(decisions, dict):
+            raise ContractError('audit_decisions', '审核须按本次宿主槽位分别返回裁决。')
     except Exception as exc:
         return {pid: _failed(row, exc, getattr(exc, 'path', [])) for pid, row in fallback.items()}, 'unavailable'
 
@@ -210,6 +212,7 @@ def review_parts(request, auditor):
     result, seen = dict(fallback), set()
     slots = decision_slots(request)
     malformed = []
+    intended = {}
     for slot, row in decisions.items():
         if slot not in slots or not isinstance(row, dict):
             malformed.append({'code': 'audit_part_ref', 'reason': '审核片段槽位或归属无效。',
@@ -217,18 +220,18 @@ def review_parts(request, auditor):
             continue
         part = slots[slot]
         pid = part['part_id']
+        intended[pid] = row.get('disposition')
+        submitted = row
         try:
-            if pid in request.get('_review_preparation_errors', {}):
-                error = request['_review_preparation_errors'][pid]
-                raise ContractError(error['code'], error['reason'])
-            result[pid] = _admit_segment(request, part, row)
-            corrected = request.get('_review_corrections', {}).get(pid)
+            row, corrected = prepare_decision(request, part, row)
+            submitted = row
+            result[pid] = _admit_segment(request, part, row, corrected)
             if corrected is not None:
                 parts[pid] = corrected
             seen.add(pid)
         except (ValueError, TypeError, KeyError) as exc:
             result[pid] = _failed(fallback[pid], exc, ['decisions', slot] + getattr(exc, 'path', []))
-            result[pid]['issue']['submitted_decision'] = deepcopy(row)
+            result[pid]['issue']['submitted_decision'] = deepcopy(submitted)
     for pid, part in parts.items():
         if part['kind'] not in {'style', 'constraint'} or result[pid]['disposition'] != 'accept':
             continue
@@ -238,8 +241,7 @@ def review_parts(request, auditor):
         if not support or any(ref in parts and result[ref]['disposition'] != 'accept' for ref in support):
             result[pid] = _failed(fallback[pid], ContractError('audit_support', '整体约束缺少实际保留的正文或产品。'), ['decisions', pid])
             seen.discard(pid)
-    request['_review_malformed'] = bool(malformed)
-    settled = settle_reviewed_duties(request, result, parts)
+    settled = settle_reviewed_duties(request, result, parts, intended, malformed)
     result.update(settled)
     seen.difference_update(settled)
     seen.update(pid for pid, row in settled.items() if 'issue' not in row)
@@ -251,7 +253,7 @@ def review_parts(request, auditor):
     return result, ('reviewed' if mandatory <= seen and not malformed else 'incomplete')
 
 
-def _admit_segment(request, part, row):
+def _admit_segment(request, part, row, corrected=None):
     from .review_contract import literal_evidence, quantity_atoms, unmeasured_knowledge_candidate
 
     decision = {'disposition': row['disposition'], 'reason': text(row['reason'], limit=MAX_REASON_CHARS),
@@ -259,7 +261,6 @@ def _admit_segment(request, part, row):
     if row.get('coverage_excluded'):
         decision['coverage_excluded'] = True
     if part['kind'] == 'text':
-        corrected = request.get('_review_corrections', {}).get(part['part_id'])
         retained = corrected if corrected is not None else part
         evidence = literal_evidence(request, retained)
         if (corrected is None and decision['disposition'] == 'accept' and not decision.get('coverage_excluded')

@@ -967,25 +967,3 @@ class Renderer:
                     part_id='host:limit:'+str(i),kind='limitation',requirement_ids=owners)
                 self.trace[-1]['limitation_scope'] = note
         return "\n\n".join(self._pieces)
-
-
-def candidate_text(context, claims):
-    """Compile the review candidate with the same product/text renderer as AA."""
-    renderer = Renderer()
-    maps = {'claim':{c['id']:c for c in claims},
-        'artifact':{p['id']:p for p in context.get('artifacts',())},
-        'effect':{p['id']:p for p in context.get('effects',())}}
-    selected = {(p['kind'],p['ref']) for p in context.get('selected_products',())}
-    renderer.bind_products([c for c in claims if ('claim',c['id']) in selected])
-    emitted=set()
-    def product(kind,ref,pid,rids=()):
-        if (kind,ref) in emitted or (kind,ref) not in selected:return
-        emitted.add((kind, ref))
-        renderer.add_product(kind, maps[kind][ref], context=claims, part_id=pid, requirement_ids=rids)
-    for node in context.get('nodes',()):
-        if 'error' in node:continue
-        if node['kind'] in maps:product(node['kind'],node['ref'],node['part_id'],node['requirement_ids'])
-        elif node['kind']=='text':renderer.add(node['text'],part_id=node['part_id'],kind='text',requirement_ids=node['requirement_ids'])
-    for kind,rows in maps.items():
-        for ref in rows:product(kind,ref,'host:'+ref)
-    return renderer.body

@@ -930,10 +930,12 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     prior_messages = list(request_message_owners(expanded))
     prior_requests = prior_request_context(loop.session_id, history, last_request, expanded=expanded)
     recent_requests = {row['request_id'] for row in prior_requests}
+    related_messages = []
     for request_id, message in prior_messages:
         if (ref := _registered_reply(message, offered)) and (ref['answer_id'] in answer_ids
                 or request_id in members or (ref['path'], ref['sha256'].removeprefix('sha256:')) in read_paths):
-            read_relevant(ref)
+            if read_relevant(ref) is not None:
+                related_messages.append(message)
     source_answers = {a['answer_id']: a for a in answers.values()
                       if a is not None and a['answer_id'] in answer_ids}
     current_deliveries = {d['id'] for req in scoped.answer_requirements for d in req.get('necessary_deliveries', [])}
@@ -1049,8 +1051,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                  for cid in value.get(key, ())}
         claims = [claim for claim in claims if claim['id'] in owned]
     projected = project_requirements(scoped, history, bindings)
-    if fixture is not None:
-        fixture.restore_projections(scoped, projected)
     settlements = {}
 
     def settled(requirement, answer, trace):
@@ -1065,7 +1065,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                   if offer_rewrites and root else {})
     reused = {rewrite_source[2]['answer_id']: rewrite_source[2]} if rewrite_source is not None else {}
     baselines = {b['answer_id']: b for b in answer_baselines(loop, history, read=read_relevant,
-        answer_ids=related, expanded=expanded, settlement=settled, reused=reused)}
+        answer_ids=related, expanded=related_messages, settlement=settled, reused=reused)}
     origins = None
     def get_origins():
         nonlocal origins
@@ -1307,8 +1307,10 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt):
     source = request_source_view(loop, read.history)
     host = snapshot.as_dict()
     carried = {r['id']: r['prior_delivery'] for r in host['requirements'] if r.get('prior_delivery')}
-    messages = [{k:v for k,v in m.items() if k not in {"reply_id", "publication_rejected"}}
-                for m in loop._provider_messages() or []]
+    provider_messages = getattr(loop, '_preparing_provider_messages', None)
+    if provider_messages is None:
+        provider_messages = loop._provider_messages() or []
+    messages = [{k:v for k,v in m.items() if k not in {"reply_id", "publication_rejected"}} for m in provider_messages]
     offered_tools = loop._tools_for_current_round()
     tools = _convert_tools(offered_tools) if offered_tools else None
     def measure(value):

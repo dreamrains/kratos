@@ -75,7 +75,7 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
         if ref not in result[kind]:
             result[kind].append(ref)
 
-    def claim_source(binding, *, canonical_host=False, coordinate=False):
+    def claim_source(binding, *, coordinate=False):
         if not isinstance(binding, dict):
             _fail('已核产品来源证明无效。')
         ref = binding.get('claim_id')
@@ -85,16 +85,10 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
         from .answer_references import literal_source_available
         if claim is None or not literal_source_available(claim):
             _fail('机械来源不是该片段允许的当前可读原值。')
-        identity_key = (ref, canonical_host)
-        if identity_key not in identity_hashes:
-            if canonical_host:
-                from .answer_references import _public_claim
-                identity = _public_claim(claim)
-            else:
-                identity = claim
-            identity_hashes[identity_key] = digest(encode(identity))
-        hash_key = 'claim_sha256' if 'claim_sha256' in binding else 'public_claim_sha256'
-        if (binding.get(hash_key) != identity_hashes[identity_key]
+        if ref not in identity_hashes:
+            from .answer_references import _public_claim
+            identity_hashes[ref] = digest(encode(_public_claim(claim)))
+        if (binding.get('claim_sha256', binding.get('public_claim_sha256')) != identity_hashes[ref]
                 or encode(binding.get('scope')) != scope_json[ref]):
             _fail('机械来源的当前产品或作用范围身份不一致。')
         path = binding.get('path', binding.get('value_path'))
@@ -117,45 +111,6 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
             _fail('机械规则来源没有对应本次实际具名规则。')
         add('rules', rule_id)
 
-    def origin_source(origin):
-        if not isinstance(origin, dict):
-            _fail('已核规则来源无效。')
-        if 'rule_id' in origin:
-            if origin.get('rule_sha256') != digest(encode(origin.get('rule'))):
-                _fail('已核规则来源摘要不一致。')
-            rule_source(origin['rule_id'], origin.get('rule'))
-            return
-        ref = origin.get('requirement_id')
-        if not isinstance(ref, str):
-            _fail('已核规则来源缺少原需求身份。')
-        requirement = requirements.get(ref)
-        if requirement is None:
-            _fail('机械规则来源不属于本片段的有效原需求。')
-        if 'source' in origin:
-            original = requirement.get('source_request', '')
-            if (origin.get('source_turn') != requirement.get('source_turn')
-                    or origin.get('source_sha256') != digest(original)):
-                _fail('原需求来源身份不一致。')
-            _span({'text': original}, origin['source'], origin.get('original_text_sha256'))
-            if 'unit_source' in origin:
-                _span({'text': original}, origin['unit_source'], origin.get('unit_source_sha256'))
-            for quantity in origin.get('source_quantities', []):
-                literal = quantity.get('literal')
-                if not isinstance(literal, str):
-                    _fail('原规则数量没有精确原文字面。')
-                _span({'text': original}, quantity.get('source'), digest(literal))
-                if not (origin['source']['start'] <= quantity['source']['start']
-                        < quantity['source']['end'] <= origin['source']['end']):
-                    _fail('原规则数量不属于其真实原规则范围。')
-        elif 'confirmed_scope_path' in origin:
-            scope = requirement.get('necessary_scope')
-            if (not scope or origin.get('confirmed_scope_sha256') != digest(encode(scope))
-                    or encode(_value(scope, origin['confirmed_scope_path'])) != encode(origin.get('value'))):
-                _fail('原已确认范围来源身份不一致。')
-        else:
-            _fail('规则来源没有原文或已确认参数定位。')
-        add('requirements', ref)
-
     cursor = 0
     for binding in host_bindings:
         if not isinstance(binding, dict):
@@ -176,7 +131,7 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
             if proof.get('authority')!=AUTHORITY or not proof.get('origins'):
                 _fail('程序算术引用缺少受限原始来源。')
             for origin in proof['origins']:
-                claim_source(origin,canonical_host=True)
+                claim_source(origin)
         elif kind == 'request_literal' and proof.get('kind') == 'request_literal':
             ref = proof.get('requirement_id')
             requirement = requirements.get(ref)
@@ -190,52 +145,26 @@ def mechanical_source_refs(request, part, professional_proofs, host_bindings):
         elif kind == 'rule' and proof.get('kind') == 'rule':
             rule_source(proof.get('rule_id'), proof.get('rule'))
         elif kind in {'quantity', 'coordinate'} and proof.get('kind') == kind:
-            claim_source(proof, canonical_host=True, coordinate=kind == 'coordinate')
+            claim_source(proof, coordinate=kind == 'coordinate')
         elif kind in {'quantity', 'expression'} and proof.get('status') in {'arithmetic_supported', 'illustrative'}:
             bindings = proof.get('bindings')
             if not isinstance(bindings, list) or not bindings:
                 _fail('已核运算没有规范输入来源。')
             for operand in bindings:
-                claim_source(operand, canonical_host=True)
+                claim_source(operand)
         else:
             _fail('宿主引用没有实际通过的数量或坐标证明。')
 
     for proof in professional_proofs:
         if not isinstance(proof, dict):
             _fail('专业来源证明无效。')
-        kind, status = proof.get('kind'), proof.get('status')
-        if kind == 'numeric_literal':
-            if proof.get('role') == 'rule' and status == 'literal_bound':
-                _span(part, proof.get('source'), proof.get('source_text_sha256'))
-                rule_source(proof.get('rule_id'), proof.get('binding'))
-            continue  # Canonical numerical references were read above once.
-        if kind in {'quantity', 'coordinate', 'expression', 'identifier', 'date', 'version', 'rule', 'example', 'request_literal', 'program_arithmetic',
-                    'coordinate_label', 'list_marker', 'other_content'}:
-            continue
-        if kind not in {'window_arithmetic', 'action_threshold'}:
+        if proof.get('kind') in {'window_arithmetic', 'action_threshold', 'numeric_literal'}:
+            if ('review_verdict' in proof or proof.get('status') in {
+                    'arithmetic_supported', 'checked_value', 'source_bound_semantic'} or proof.get('role') == 'rule'):
+                _fail('历史专业证明只随原答可读，当前来源须由有类型引用核定。')
+        elif proof.get('kind') not in {
+                'quantity', 'coordinate', 'expression', 'identifier', 'date', 'version',
+                'rule', 'example', 'request_literal', 'program_arithmetic',
+                'coordinate_label', 'list_marker', 'other_content'}:
             _fail('未知专业证明不能自动授予机械来源。')
-        from .audit import AUDIT_REQUEST_SCHEMA
-        if request.get('schema') != AUDIT_REQUEST_SCHEMA and proof.get('review_verdict') != 'supported':
-            continue
-        if request.get('schema') == AUDIT_REQUEST_SCHEMA and 'review_verdict' in proof:
-            _fail('当前专业证明不接受模型重复verdict。')
-        if status not in {'arithmetic_supported', 'checked_value', 'source_bound_semantic', 'illustrative'}:
-            continue
-        _span(part, proof.get('source'), proof.get('source_text_sha256'))
-        if status == 'illustrative':
-            continue  # An explicit example has no actual product/rule authority.
-        if kind == 'window_arithmetic':
-            if status != 'arithmetic_supported' or proof.get('conditional_arithmetic', {}).get('status') != 'supported':
-                _fail('窗口关系没有原所有者的已支持条件结果。')
-            claim_source(proof.get('binding'))
-        elif status == 'checked_value':
-            claim_source(proof.get('binding'))
-            if proof.get('asserted_as') == 'applicable_rule' and 'rule_origin' not in proof:
-                _fail('适用门槛不能只凭当前产品数值授予规则来源。')
-        elif status == 'source_bound_semantic':
-            origin_source(proof.get('binding'))
-        else:
-            _fail('专业证明状态与原所有者类型不一致。')
-        if 'rule_origin' in proof:
-            origin_source(proof['rule_origin'])
     return result

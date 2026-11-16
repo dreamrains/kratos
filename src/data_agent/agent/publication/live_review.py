@@ -345,8 +345,7 @@ def review_view(request):
     result['current_candidate'] = {
         'segments': [slot for slot, part in decision_slots(request).items() if part['kind']=='text'],
         'products': [product_slots[ref] for ref in products if ref in current_refs]}
-    from .renderer import candidate_text
-    result['rendered_candidate'] = candidate_text(context, context['composition_claims']) if 'composition_claims' in context else None
+    result['rendered_candidate'] = context.get('rendered_candidate')
     for slot, part in decision_slots(request).items():
         if part['kind'] == 'request':
             parts[slot]['products'] = [product_slots[ref] for ref in part.get('support_refs', ()) if ref in product_slots]
@@ -378,70 +377,50 @@ def _rewrite(request, part, replacement):
 
 
 
-def prepare_decisions(request, document):
-    """Translate segment verdicts into host-bound assembly decisions."""
-    from .audit import decision_slots, MAX_REASON_CHARS
+def prepare_decision(request, part, authored):
+    """Check and compile one returned slot before it enters the composition."""
+    from .audit import MAX_REASON_CHARS
     from .contracts import text
     from .review_contract import quantity_atoms
 
-    request, decisions = deepcopy(request), deepcopy(document['decisions'])
-    if not isinstance(decisions, dict):
-        raise ContractError('audit_decisions', '审核须按本次宿主槽位分别返回裁决。')
-    errors, corrections = {}, {}
-    request['_expected_dispositions'] = {slot: row.get('disposition') for slot, row in decisions.items() if isinstance(row, dict)}
-    for slot, part in decision_slots(request).items():
-        row = decisions.get(slot)
-        if not isinstance(row, dict):
-            continue
-        part_id = part['part_id']
-        try:
-            disposition = row.get('disposition')
-            required, optional = _decision_fields(part, disposition)
-            fields(row, required, optional)
-            if 'reason' in row:
-                text(row['reason'], limit=MAX_REASON_CHARS)
-            if disposition not in {'accept', 'fix', 'gap'}:
-                raise ContractError('audit_disposition', '开放段须返回保留、纠偏或缺口。')
-            if disposition == 'fix' and part['kind'] != 'text':
-                raise ContractError('audit_disposition', '只有正文段可以纠偏，不能改写原问或选择产品。')
-            if disposition == 'fix':
-                corrected = _rewrite(request, part, row.pop('fixed_text'))
-                corrections[part_id] = corrected
-                row['disposition'] = 'accept'
-            elif disposition == 'gap':
-                replacement = row.pop('fixed_text', None)
-                if replacement is None:
-                    row['disposition'] = 'reject'
-                else:
-                    if replacement == part['text']:
-                        if quantity_atoms(request, part):
-                            raise ContractError('audit_numeric_coverage', '缺口说明含未绑定数量。')
-                    else:
-                        corrections[part_id] = _rewrite(request, part, replacement)
-                    row.update(disposition='accept', coverage_excluded=True)
-            owned = set(part.get('review_claim_refs', part['claim_refs']))
-            if part['kind'] != 'hypothesis':
-                owned.update(part['requirement_ids'])
-            if part['kind'] in {'style', 'constraint'}:
-                owned.update(part.get('support_refs', []))
-            row['evidence_refs'] = sorted(owned)
-            row.setdefault('reason', '本段通过语义审核。' if row['disposition'] == 'accept' else '本段语义未核定。')
-        except (ValueError, TypeError, KeyError) as exc:
-            errors[part_id] = {'code': getattr(exc, 'code', 'audit_return_schema'), 'reason': str(exc)}
-    if errors:
-        request['_review_preparation_errors'] = errors
-    if corrections:
-        request['_review_corrections'] = corrections
-    return request, decisions
+    row = dict(authored)
+    disposition = row.get('disposition')
+    fields(row, *_decision_fields(part, disposition))
+    if 'reason' in row:
+        text(row['reason'], limit=MAX_REASON_CHARS)
+    corrected = None
+    if disposition == 'fix':
+        if part['kind'] != 'text':
+            raise ContractError('audit_disposition', '只有正文段可以纠偏，不能改写原问或选择产品。')
+        corrected = _rewrite(request, part, row.pop('fixed_text'))
+        row['disposition'] = 'accept'
+    elif disposition == 'gap':
+        replacement = row.pop('fixed_text', None)
+        row['disposition'] = 'reject'
+        if replacement is not None:
+            if replacement != part['text']:
+                corrected = _rewrite(request, part, replacement)
+            elif quantity_atoms(request, part):
+                raise ContractError('audit_numeric_coverage', '缺口说明含未绑定数量。')
+            row.update(disposition='accept', coverage_excluded=True)
+    elif disposition != 'accept':
+        raise ContractError('audit_disposition', '开放段须返回保留、纠偏或缺口。')
+
+    owned = set(part.get('review_claim_refs', part['claim_refs']))
+    if part['kind'] != 'hypothesis':
+        owned.update(part['requirement_ids'])
+    if part['kind'] in {'style', 'constraint'}:
+        owned.update(part.get('support_refs', ()))
+    row['evidence_refs'] = sorted(owned)
+    row.setdefault('reason', '本段通过语义审核。' if row['disposition'] == 'accept' else '本段语义未核定。')
+    return row, corrected
 
 
-def settle_reviewed_duties(request, verdicts, parts):
+def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
     """Settle one semantic vote on the host-fixed retained composition."""
-    from .audit import _failed, require_obligation_checks, decision_slots
+    from .audit import _failed, require_obligation_checks
     from .contracts import digest
     original = {part['part_id']: part for part in request['parts']}
-    slots = {part['part_id']: slot for slot, part in decision_slots(request).items()}
-    expected = request.get('_expected_dispositions', {})
     actual = {p['ref'] for p in request.get('answer_context', {}).get('selected_products', ())}
     actual.update(ref for row in request.get('answer_context', {}).get('historical_delivery', ())
                   for refs in row['products'].values() for ref in refs)
@@ -463,8 +442,8 @@ def settle_reviewed_duties(request, verdicts, parts):
             if (digest(encode(part)) != unit['root_sha256']
                     or digest(encode([original[ref] for ref in unit['members']])) != unit['members_sha256']):
                 raise ContractError('audit_unit_identity', '原问或宿主固定段归属在审核后发生变化。')
-            changed = request.get('_review_malformed') or any(expected.get(slots[ref]) not in {'accept', 'fix', 'gap'}
-                or expected[slots[ref]] in {'accept', 'fix'}
+            changed = malformed or any(intended.get(ref) not in {'accept', 'fix', 'gap'}
+                or intended[ref] in {'accept', 'fix'}
                 and (verdicts[ref]['disposition'] != 'accept' or verdicts[ref].get('coverage_excluded'))
                 for ref in unit['members'])
             if row['disposition'] == 'accept' and changed:

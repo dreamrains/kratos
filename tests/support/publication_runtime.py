@@ -995,13 +995,6 @@ def snapshot_for_turn(loop, *, _save=True, **kwargs):
                 relevant.update(row['receipt_ids'])
         return products
 
-    def restore_projections(scoped, rows):
-        if legacy_requirements(scoped):
-            by_id = {req['id']: req for req in scoped.answer_requirements}
-            for row in rows:
-                if projection := by_id[row['id']].get('response_projection'):
-                    row['response_projection'] = deepcopy(projection)
-
     def legacy_limits(scoped, journal, gaps):
         if not legacy_requirements(scoped):
             return {}
@@ -1018,7 +1011,7 @@ def snapshot_for_turn(loop, *, _save=True, **kwargs):
             req['verified_limits'].extend(item for item in limits.get(req['id'], ())
                                           if item not in req['verified_limits'])
 
-    fixture = SimpleNamespace(collect=collect, restore_projections=restore_projections,
+    fixture = SimpleNamespace(collect=collect,
         selections=_historical_selections(state.answer_requirements), restore_limits=restore_limits)
     return runtime._snapshot_for_request(loop, history, None, last_request, fixture=fixture, **kwargs)
 

@@ -986,47 +986,58 @@ def _create_execution_authorization_owner():
         return None
 
     def _history_projection(loop, history, root, sources):
+        from data_agent.config import get_config
         from data_agent.session.history import request_message_owners
-        from data_agent.session.public_messages import _expanded_public_history, read_accepted_reply
+        from data_agent.session.public_messages import _expanded_public_history
+        from .publication.history_origins import CanonicalAnswerOrigins
         from .publication.runtime import _registered_reply, read_answer
         from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
 
         try:
             expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
             messages = list(request_message_owners(expanded))
-            registered = {ref['answer_id']: ref for ref in loop.context.analysis_state.accepted_answers}
+            state = loop.context.analysis_state
+            registered = {ref['answer_id']: ref for ref in state.accepted_answers}
+            origins = CanonicalAnswerOrigins(state, lambda ref: read_answer(loop.session_id, ref),
+                                              sessions_root=get_config().sessions_resolved)
+            headers = {header[2]['answer_ref']['answer_id']: header
+                       for header in origins.headers(expanded, before_request=root['source_message_ref'])}
             answers = {}
 
             def read_prior(request_id, message):
-                ref = _registered_reply(message, registered)
-                if not ref:
+                aid = message.get('answer_ref', {}).get('answer_id')
+                header = headers.get(aid)
+                if header is None or header[2] is not message or header[0]['source_message_ref'] != request_id:
                     return None
-                aid = ref['answer_id']
                 if aid not in answers:
-                    try:
-                        answers[aid] = read_answer(loop.session_id, ref)
-                    except (ValueError, OSError, KeyError, TypeError):
-                        answers[aid] = None
-                answer = answers[aid]
-                if answer and any(req.get('request_root') and req['source_turn'] == request_id
-                                  for req in answer['source_snapshot']['requirements']):
-                    try:
-                        return read_accepted_reply(message, loop.session_id, answer=answer)
-                    except ValueError:
-                        return None
+                    origin = origins.open(header)
+                    answers[aid] = origin.answer if origin is not None else None
+                return answers[aid]
 
             business, remaining, exclude, bindings, incomplete = _prior_business(
                 loop, messages, root, AUXILIARY_HISTORY_BYTES - 2, sources, registered, read_prior)
             prior = prior_request_context(loop.session_id, history, root['source_message_ref'],
                                           expanded=expanded, remaining=remaining, exclude=exclude)
-            by_request = {row['request_id']: row for row in prior}
-            for request_id, message in messages:
-                if request_id in by_request and read_prior(request_id, message):
-                    ref = message['answer_ref']
-                    by_request[request_id]['answer_ref'] = {key: ref[key] for key in ('answer_id', 'sha256')}
-            while prior and len(encode(prior).encode('utf-8')) > remaining + 2:
-                prior.pop(0)
-            return business, prior, bindings, incomplete
+            requested = {row['request_id'] for row in prior}
+            replies = {}
+            for owner, message in messages:
+                if owner in requested and _registered_reply(message, registered):
+                    replies.setdefault(owner, []).append(message)
+            retained = []
+            for row in reversed(prior):
+                request_id = row['request_id']
+                if _history_row_size(row) > remaining + 1:
+                    break
+                for message in reversed(replies.get(request_id, ())):
+                    if read_prior(request_id, message):
+                        ref = message['answer_ref']
+                        row['answer_ref'] = {key: ref[key] for key in ('answer_id', 'sha256')}
+                        break
+                remaining -= _history_row_size(row)
+                if remaining < -1:
+                    break
+                retained.append(row)
+            return business, list(reversed(retained)), bindings, incomplete
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise ContractError('execution_authorization_origin',
                                 '同会话压缩归档不可核，未派发独立许可。') from exc

@@ -72,13 +72,8 @@ class CanonicalAnswerOrigins:
                 latest = revision, row
         return latest[1] if latest is not None else None
 
-    def scan(self, messages, *, before_request=None, request_sources=None, strict=False):
-        """Resolve original request ownership in one verified transcript segment.
-
-        Callers may supply a bounded subset of request IDs. In that case no
-        unrelated AA is opened. A caller walking archives can reuse this read
-        attempt across its existing segment traversal.
-        """
+    def headers(self, messages, *, before_request=None, request_sources=None, strict=False):
+        """Check canonical reply ownership before opening any accepted objects."""
         def accepted_message(message):
             return (message.get('role') == 'assistant' and isinstance(message.get('answer_ref'), dict)
                     and not message.get('inherited_from') and not message.get('publication_rejected')
@@ -138,14 +133,21 @@ class CanonicalAnswerOrigins:
                     or reply_counts[reply] != 1):
                 refuse('接受答案没有唯一规范注册或回复归属。')
                 continue
+            yield root, business, message, tuple(responses)
+
+    def open(self, header, *, strict=False):
+        from data_agent.session.public_messages import read_accepted_reply
+
+        root, business, message, responses = header
+        ref = message['answer_ref']
+        aid = ref['answer_id']
+        source, text = root['source_message_ref'], root['original_text']
+        try:
             answer = self.read_answer(ref)
             if (answer is None or answer['answer_id'] != aid or answer['session_id'] != self.state.session_id
-                    or not ref.get('snapshot_digest') or answer.get('snapshot_digest') != ref['snapshot_digest']
-                    or answer['body'] != message.get('content')
-                    or message.get('answer_id', aid) != aid
-                    or message.get('answer_sha256', answer['content_sha256']) != answer['content_sha256']):
-                refuse('接受答案的原件与规范回复不一致。')
-                continue
+                    or not ref.get('snapshot_digest') or answer.get('snapshot_digest') != ref['snapshot_digest']):
+                raise ContractError('answer_origin', '接受答案的原件与规范回复不一致。')
+            read_accepted_reply(message, self.state.session_id, answer=answer)
             snapshot = answer['source_snapshot']
             owner = self._published_request(snapshot)
             if (snapshot.get('session_id') != self.state.session_id
@@ -154,6 +156,17 @@ class CanonicalAnswerOrigins:
                     or owner.get('source_request') != text
                     or owner.get('business_context', {}).get('owner_id', root['id']) != business
                     or not self._bridged(responses, root, business, answer)):
-                refuse('接受答案与规范原请求、业务或确认恢复身份不一致。')
-                continue
-            yield AnswerOrigin(source, business, message, answer)
+                raise ContractError('answer_origin', '接受答案与规范原请求、业务或确认恢复身份不一致。')
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            if strict:
+                if isinstance(exc, ContractError) and exc.code == 'answer_origin':
+                    raise
+                raise ContractError('answer_origin', '接受答案的原件与规范回复不一致。') from exc
+            return None
+        return AnswerOrigin(source, business, message, answer)
+
+    def scan(self, messages, *, before_request=None, request_sources=None, strict=False):
+        for header in self.headers(messages, before_request=before_request,
+                                   request_sources=request_sources, strict=strict):
+            if origin := self.open(header, strict=strict):
+                yield origin

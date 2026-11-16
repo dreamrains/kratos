@@ -225,6 +225,30 @@ class PublicationService:
             if node['kind'] in available_products and 'error' not in node:
                 owners = product_owners.get((node['kind'], node['ref']), ())
                 selected_nodes[node['part_id']] = owners if set(node['requirement_ids']).intersection(owners) else ()
+        render_ids = {cid for req in active.values() for cid in req['claim_ids'] + req.get('context_claim_ids', [])}
+        render_context = [claim for cid, claim in claims.items() if cid in render_ids]
+        renderer = Renderer()
+        renderer.bind_products(claim for cid, claim in claims.items() if ('claim', cid) in product_owners)
+
+        def add_product(target, kind, ref, pid, owners):
+            target.add_product(kind, available_products[kind][ref], context=render_context,
+                               part_id=pid, requirement_ids=owners)
+
+        def add_remaining(target, displayed, inline):
+            for kind, products in available_products.items():
+                for ref in products:
+                    owners = product_owners.get((kind, ref))
+                    partial = kind == 'claim' and ref in inline and not set(owners or ()) <= inline[ref]
+                    if owners and (ref not in displayed[kind] or partial):
+                        add_product(target, kind, ref, 'host:'+ref, owners)
+                        displayed[kind].add(ref)
+
+        def add_text(target, node, *, value, reason='', disposition='accepted', reviewed=False):
+            target.add(value, part_id=node['part_id'], kind='text', ref=node.get('ref'),
+                       requirement_ids=node['requirement_ids'], disposition=disposition, reason=reason,
+                       purpose=node['purpose'], claim_refs=node['claim_refs'], semantic_reviewed=reviewed,
+                       source_turns=[active[rid]['source_turn'] for rid in node['requirement_ids']],
+                       text_origin=_assembly_origin(node))
         # Input isolation is not an exemption or a knowledge/data verdict.
         # New unresolved originals use the same once review as ordinary answers.
         # Coverage belongs to the original request, independently of the
@@ -405,6 +429,17 @@ class PublicationService:
                 labels = {key:row for key,row in build_reference_catalog(
                     list(claims.values()), requirements=list(active.values())).items()
                     if row['kind'] in {'identifier','date','version'}}
+                candidate = deepcopy(renderer)
+                candidate_products = {kind: set() for kind in available_products}
+                selected = [node for node in nodes if 'error' not in node and selected_nodes.get(node['part_id'], True)]
+                for node in selected:
+                    kind, pid = node['kind'], node['part_id']
+                    if kind == 'text':
+                        add_text(candidate, node, value=node['text'])
+                    elif node['ref'] not in candidate_products[kind]:
+                        add_product(candidate, kind, node['ref'], pid, selected_nodes[pid])
+                        candidate_products[kind].add(node['ref'])
+                add_remaining(candidate, candidate_products, {})
                 request = {"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":self.snapshot.digest,
                            "draft_digest":raw_digest,"requirements":list(active.values()),
                            "claims":list(review_claims.values()),"parts":audit_parts,"rule_context":deepcopy(self.rule_context),
@@ -420,8 +455,8 @@ class PublicationService:
                                               "selected_products":[{'kind':kind,'ref':ref,'requirement_ids':owners}
                                                                    for (kind, ref), owners in product_owners.items()],
                                               "historical_delivery":historical_deliveries,
-                                              "composition_claims":[c for cid,c in claims.items() if any(cid in r.get('context_claim_ids',r['claim_ids']) or cid in r['claim_ids'] for r in active.values())],
-                                              "nodes":[n for n in nodes if 'error' not in n and selected_nodes.get(n['part_id'], True)]}}
+                                              "rendered_candidate":candidate.body,
+                                              "nodes":selected}}
                 request['prior_context'] = self.prior_context
                 request['_result_context'] = numeric_context['_result_context']
                 decisions, audit_status = self._evaluate_review(request)
@@ -460,10 +495,6 @@ class PublicationService:
                 part.pop('text_origin', None)
             if 'host_bindings' in decision:
                 part['host_bindings'] = deepcopy(decision['host_bindings'])
-        render_context_ids = {cid for r in active.values() for cid in r["claim_ids"] + r.get("context_claim_ids", [])}
-        render_context = [c for cid, c in claims.items() if cid in render_context_ids]
-        renderer = Renderer()
-        renderer.bind_products([c for cid,c in claims.items() if ('claim',cid) in product_owners])
         published = {kind: set() for kind in available_products}
         delivered_purposes = {rid:set() for rid in active}
         coverage_gaps = {rid:[] for rid in active}
@@ -523,8 +554,7 @@ class PublicationService:
             elif kind in available_products:
                 ref = node['ref']
                 if kind == 'claim' or ref not in published[kind]:
-                    renderer.add_product(kind, available_products[kind][ref], context=render_context,
-                                         part_id=pid, requirement_ids=rids)
+                    add_product(renderer, kind, ref, pid, rids)
                     published[kind].add(ref)
                     continue
                 disposition = "duplicate_reference"
@@ -546,14 +576,13 @@ class PublicationService:
                     for rid in rids:
                         open_reasons[rid].append(reason)
                         unreviewed_purposes[rid].add(node['purpose'])
-            text_identity = ({"purpose": node["purpose"], "claim_refs": node["claim_refs"],
-                              "semantic_reviewed": bool(disposition == "accepted"
-                                  and decisions.get(pid, {}).get("disposition") == "accept"),
-                              "source_turns":[active[r]["source_turn"] for r in rids]} if kind == "text" else {})
-            origin = _assembly_origin(node) if kind == 'text' else None
-            renderer.add(value,part_id=pid,kind=kind,ref=node.get("ref"),requirement_ids=rids,
-                         disposition=disposition,reason=reason, text_origin=origin, **text_identity)
+            if kind != 'text':
+                renderer.add(value, part_id=pid, kind=kind, ref=node.get('ref'), requirement_ids=rids,
+                             disposition=disposition, reason=reason)
             if kind=='text':
+                add_text(renderer, node, value=value, reason=reason, disposition=disposition,
+                         reviewed=disposition == 'accepted' and decisions.get(pid, {}).get('disposition') == 'accept')
+                origin = _assembly_origin(node)
                 renderer.trace[-1]['host_bindings']=deepcopy(node.get('host_bindings', []))
                 parent_trace=renderer.trace[-1]
                 inline_refs = {}
@@ -600,14 +629,7 @@ class PublicationService:
         for trace in renderer.trace:
             if trace.get('inline') and trace['disposition'] == 'accepted':
                 inline_delivered.setdefault(trace['ref'], set()).update(trace['requirement_ids'])
-        for kind, products in available_products.items():
-            for ref, product in products.items():
-                rids = product_owners.get((kind, ref))
-                inline = inline_delivered.get(ref) if kind == 'claim' else None
-                if rids and (ref not in published[kind] or inline and not set(rids) <= inline):
-                    renderer.add_product(kind, product, context=render_context,
-                                         part_id='host:'+ref, requirement_ids=rids)
-                    published[kind].add(ref)
+        add_remaining(renderer, published, inline_delivered)
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body
@@ -616,15 +638,14 @@ class PublicationService:
             if trace['kind'] in available_products and trace['disposition'] == 'accepted' and trace.get('rendered_text'):
                 for rid in trace['requirement_ids']:
                     delivered[rid][trace['kind']].add(trace['ref'])
+        product_refs = claims.keys() | artifacts.keys() | effects.keys()
         for part in request_parts:
+            retained_refs = {ref for rid in part['requirement_ids'] for refs in delivered[rid].values() for ref in refs}
+            for rid in part['requirement_ids']:
+                retained_refs.update(prior_refs[rid])
+                retained_refs.update(row['ref'] for row in inherited_continuations.get(rid, {}).get('products', ()))
             for check in decisions[part['part_id']].get('obligation_checks', []):
-                if any(not any(ref in prior_refs[rid] or any(entry['ref'] == ref
-                           for entry in inherited_continuations.get(rid, {}).get('products', []))
-                           for rid in part['requirement_ids'])
-                    and not any(trace['disposition'] == 'accepted' and trace.get('ref') == ref
-                    and set(trace['requirement_ids']).intersection(part['requirement_ids'])
-                    and trace.get('rendered_text') for trace in renderer.trace)
-                       for ref in check['support_refs'] if ref in claims or ref in artifacts or ref in effects):
+                if (product_refs & set(check['support_refs'])) - retained_refs:
                     for rid in part['requirement_ids']:
                         coverage_gaps[rid].append('宿主已核产品未实际进入正式正文。')
         outcomes = []

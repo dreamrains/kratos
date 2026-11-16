@@ -11,6 +11,7 @@ from data_agent.agent.publication.answer_references import part_reference_catalo
 from data_agent.agent.publication.live_review import scoped_request, review_view
 from tests.support.audit_return import bind
 from data_agent.agent.publication.audit import review_parts
+from tests.test_trusted_publication_semantics import engine
 
 
 def request(text='原值与边界。'):
@@ -43,29 +44,90 @@ def compiled(q, claim_id='owned'):
     return result['host_bindings']
 
 
-def test_semantic_catalog_is_part_scoped_stable_and_excludes_deliveries():
-    q = request()
-    q['parts'][0]['host_bindings'] = compiled(q)
+def _review_current_scope(engine, tmp_path, *, cite):
+    import json
+
+    import pandas as pd
+
+    from tests.test_n2_multiturn_context import ReturnAuthor
+    from tests.test_slice3_method_integrity import _joint_http_answer
+
+    original = '加载附件，将其命名为current和将其命名为other；分别核对两份来源，说明 current 的原值与边界。至少7条才能继续。'
+
+    class ScopedAuthor(ReturnAuthor):
+        def chat(self, messages, system='', tools=None, **kwargs):
+            response = super().chat(messages, system=system, tools=tools, **kwargs)
+            for call in response.tool_calls:
+                if call.name == 'submit_answer' and cite:
+                    view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                    self.source_rows = {row['target']['dataset']: row['ref'] for row in view['product_slots'].values()
+                                        if row.get('target', {}).get('statistic') == 'rows'}
+                    assert set(self.source_rows) == {'current', 'other'}
+                    literal, = [key for key, row in view['answer_references'].items()
+                                if row.get('claim_id') == self.source_rows['current'] and row['path'] == []]
+                    call.arguments['content'] = [{'purpose': 'interpretation', 'runs': [
+                        {'text': '原值'}, {'ref': literal}, {'text': '。'}]}]
+            return response
+
+    actions = [('start_analysis', {'datasets': ['current', 'other']})]
+    actions.extend(('describe_dataset', {'name': name, 'record_count': True}) for name in ('current', 'other'))
+    author = ScopedAuthor(original, actions, 'all', [{'purpose': 'interpretation', 'text': '原值与边界。'}], select=None)
+    author.content = original
+    author.batch_actions = True
+    author.coalesce_tools = {name for name, _ in actions}
+    author.product_filters = []
+    requests = []
+    frame = pd.DataFrame({'amount': range(7)})
+    _, answer = _joint_http_answer(engine, tmp_path, author, ['current', 'other'], [frame, frame],
+                                   'normal_review_sources', sdk_requests=requests)
+    host, = author.host_review_requests
+    observed, = [row for row in requests if row['purpose'] == 'publication_review']
+    wire = json.loads(observed['messages'][-1]['content'])
+    counts = {claim['scope']['dataset']: claim for claim in answer['source_snapshot']['claims']
+              if claim.get('target', {}).get('statistic') == 'rows'}
+    assert set(counts) == {'current', 'other'} and all(claim['value'] == 7 for claim in counts.values())
+    assert not {'semantic_sources', 'reference_catalog'} & wire.keys()
+    return host, wire, counts, answer
+
+
+def test_semantic_catalog_is_part_scoped_stable_and_excludes_deliveries(engine, tmp_path):
+    q, wire, counts, answer = _review_current_scope(engine, tmp_path, cite=True)
+    owned, other = (counts[name]['id'] for name in ('current', 'other'))
     active = scoped_request(q)
-    assert active['parts'][0]['review_claim_refs'] == ['owned']
-    catalog = part_reference_catalog(active, active['parts'][0])
-    assert {row['claim_id'] for row in catalog.values() if row['kind']=='quantity'} == {'owned'}
+    part, = [part for part in active['parts'] if part['kind'] == 'text']
+    assert part['review_claim_refs'] == [owned]
+
+    def quantities(context):
+        context = scoped_request(context)
+        current, = [p for p in context['parts'] if p['part_id'] == part['part_id']]
+        return {key: row for key, row in part_reference_catalog(context, current).items() if row['kind'] == 'quantity'}
+
+    catalog = quantities(q)
+    assert {row['claim_id'] for row in catalog.values()} == {owned}
     changed = deepcopy(q)
     changed['claims'].reverse()
     changed['requirements'].reverse()
-    assert part_reference_catalog(scoped_request(changed), changed['parts'][0]) == catalog
-    changed['claims'] = [claim for claim in changed['claims'] if claim['id'] == 'owned']
-    assert part_reference_catalog(scoped_request(changed), changed['parts'][0]) == catalog
-    view = review_view(active)
-    assert len(view['claims']) == 1 and view['parts']['part_0']['sources'] == ['c0']
-    assert not {'semantic_sources','response_contract','reference_catalog'} & view.keys()
+    assert quantities(changed) == catalog
+    changed['claims'] = [claim for claim in changed['claims'] if claim['id'] != other]
+    assert quantities(changed) == catalog
+    for row in part_reference_catalog(active, part).values():
+        if other in row.get('source_claim_refs', []):
+            assert row['authority'] == 'label_only' and 'value' not in row
+    slot, = [slot for slot in wire['parts'].values() if slot['kind'] == 'text']
+    assert [claim['dataset'] for claim in wire['claims'] if claim['id'] in slot['sources']] == ['current']
+    trace, = [part for part in answer['render_trace'] if part['kind'] == 'text']
+    assert trace['disposition'] == 'accepted' and trace['mechanical_sources']['claims'] == [owned]
 
 
-def test_explicit_empty_semantic_selection_never_selects_scope_or_reason_defaults():
-    q = request()
-    assert scoped_request(q)['parts'][0]['review_claim_refs'] == []
-    q['parts'][0]['host_bindings'] = compiled(q)
-    assert scoped_request(q)['parts'][0]['review_claim_refs'] == ['owned']
+def test_explicit_empty_semantic_selection_never_selects_scope_or_reason_defaults(engine, tmp_path):
+    q, wire, counts, answer = _review_current_scope(engine, tmp_path, cite=False)
+    active, = [part for part in scoped_request(q)['parts'] if part['kind'] == 'text']
+    assert not active['review_claim_refs']
+    slot, = [part for part in wire['parts'].values() if part['kind'] == 'text']
+    assert slot['sources'] == [] and not slot.get('products')
+    trace, = [part for part in answer['render_trace'] if part['kind'] == 'text']
+    assert trace['disposition'] == 'accepted' and trace['rendered_text'] == '原值与边界。'
+    assert trace['mechanical_sources']['claims'] == trace['claim_refs'] == []
 
 
 def test_authored_coordinate_name_never_grants_observation_or_quantity():

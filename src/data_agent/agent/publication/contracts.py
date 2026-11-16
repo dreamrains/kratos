@@ -316,7 +316,7 @@ class HostSnapshot:
             if len(items) > limit:
                 raise ContractError("manifest_size", "宿主清单超过上限。")
         for req in requirements:
-            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","business_answer_baselines","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","response_projection","uncovered_request_spans"})
+            fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","inherited_answer","required_delivery_contracts","required_delivery_refs","prior_delivery","uncovered_request_spans"})
             if 'uncovered_request_spans' in req:
                 spans = req['uncovered_request_spans']
                 if (not req.get('request_root') or not isinstance(spans, list)
@@ -450,10 +450,8 @@ class HostSnapshot:
                     raise ContractError('business_request','内部绑定不能变成用户必要操作。')
                 if transition['source_message_ref']!=req['source_turn']:
                     raise ContractError('business_request','业务效果不属于该原请求。')
-            historical=req.get('business_answer_baselines',[])
-            if not isinstance(historical,list) or len(historical)>128:
-                raise ContractError('answer_baseline','原业务历史答案必须是有界原件清单。')
-            for baseline in ([req['answer_baseline']] if 'answer_baseline' in req else [])+historical:
+            if 'answer_baseline' in req:
+                baseline = req['answer_baseline']
                 fields(baseline, {'answer_id','session_id','turn_id','content_sha256','body','source_requirement_ids','requirements','data_identities'}, {'requirement_outcomes','published_products','obligation_origins'})
                 origins = baseline.get('obligation_origins', [])
                 if not isinstance(origins,list) or len(origins)>128 * 128:
@@ -510,7 +508,7 @@ class HostSnapshot:
                             raise ContractError('answer_baseline','原完成状态无效。')
                 if baseline['session_id'] != session_id or digest(baseline['body']) != baseline['content_sha256']:
                     raise ContractError('answer_baseline', '原接受答案的归属或正文摘要不一致。')
-                if baseline is req.get('answer_baseline') and req.get('answer_style') and req['answer_style'].get('source_answer_id') != baseline['answer_id']:
+                if req.get('answer_style') and req['answer_style'].get('source_answer_id') != baseline['answer_id']:
                     raise ContractError('answer_baseline', '改写和原接受答案身份不一致。')
             if 'answer_style' in req:
                 style=req['answer_style']

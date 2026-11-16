@@ -2954,11 +2954,22 @@ class AgentLoop:
         """Assemble and budget the same complete request for sync and streaming."""
         from data_agent.llm.request_policy import resolve_request_budget
         from data_agent.llm.client import _convert_tools
-        self._repair_broken_tool_sequence()
-        system = self._get_system_prompt()
-        messages = self._provider_messages()
-        if messages is None: return None
-        tools = copy.deepcopy(self._tools_for_current_round())
+
+        def assemble():
+            self._repair_broken_tool_sequence()
+            messages = self._provider_messages()
+            if messages is None:
+                return None
+            self._preparing_provider_messages = messages
+            try:
+                return self._get_system_prompt(), messages, copy.deepcopy(self._tools_for_current_round())
+            finally:
+                del self._preparing_provider_messages
+
+        assembled = assemble()
+        if assembled is None:
+            return None
+        system, messages, tools = assembled
         cfg = get_config()
         model = getattr(self.client, "model_id", None)
         if not isinstance(model, str): model = cfg.model_id
@@ -2990,11 +3001,10 @@ class AgentLoop:
                 self._compact_state = compact_state
                 self._last_jsonl_idx = len(compacted)
                 self._prompt_cache_dirty = True
-            self._repair_broken_tool_sequence()
-            system = self._get_system_prompt()
-            messages = self._provider_messages()
-            if messages is None: return None
-            tools = copy.deepcopy(self._tools_for_current_round())
+            assembled = assemble()
+            if assembled is None:
+                return None
+            system, messages, tools = assembled
             projected = estimate()
         if projected["tokens"] > policy.input_allowance:
             from data_agent.llm.request_policy import RequestCapacityError

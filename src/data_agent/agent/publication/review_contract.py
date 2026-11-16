@@ -5,39 +5,17 @@ from .contracts import ContractError, digest, fields
 from .numeric_literals import numeric_atoms
 
 
-def _source_literal_roles(request, part, *, _lineage=()):
+def _source_literal_roles(request, part):
     """Resolve original syntax before either authored or reviewed partitions."""
     from .answer_references import literal_roles
     origin = part.get('text_origin')
     if origin is None:
         return literal_roles(request, part)
-    if not isinstance(origin, dict):
-        raise ContractError('audit_literal_units', '原文单元缺少合法父来源。')
-    if part['part_id'] in _lineage or len(_lineage) >= 32:
-        raise ContractError('audit_literal_units', '原文父来源循环或超过有界深度。')
-    lineage = (*_lineage, part['part_id'])
-    if 'text' in origin:
-        # Existing author-unit origin; the host created it from the full draft.
-        fields(origin, {'parent_part_id', 'text', 'sha256', 'source', 'substring_sha256'})
-        parent_text, span = origin['text'], origin['source']
-        parent_hash, child_hash = origin['sha256'], origin['substring_sha256']
-        parent = dict(part, text=parent_text)
-        parent.pop('text_origin', None)
-    else:
-        # Review-unit origin; preserve an authored parent's earlier lineage.
-        fields(origin, {'parent_part_id', 'parent_sha256', 'start', 'end', 'unit_sha256'})
-        parent = request.get('_review_parent_parts', {}).get(origin['parent_part_id'])
-        if parent is None:
-            # During unit normalization the actual parents still occupy parts;
-            # after normalization they occupy the host-only parent map. Both
-            # phases resolve the same original object before checking its bytes.
-            parents = [p for p in request['parts']
-                       if p['part_id'] == origin['parent_part_id']]
-            if len(parents) != 1:
-                raise ContractError('audit_literal_units', '原文单元没有本次唯一实际父片段。')
-            parent = parents[0]
-        parent_text, span = parent['text'], {'start': origin['start'], 'end': origin['end']}
-        parent_hash, child_hash = origin['parent_sha256'], origin['unit_sha256']
+    if not isinstance(origin, dict) or 'text' not in origin:
+        raise ContractError('audit_literal_units', '原文单元须保本次唯一完整父文，缺失或父来源循环时拒绝。')
+    fields(origin, {'parent_part_id', 'text', 'sha256', 'source', 'substring_sha256'})
+    parent_text, span = origin['text'], origin['source']
+    parent_hash, child_hash = origin['sha256'], origin['substring_sha256']
     if (not isinstance(parent_text, str) or not isinstance(span, dict)
             or set(span) != {'start', 'end'} or type(span['start']) is not int or type(span['end']) is not int
             or not 0 <= span['start'] < span['end'] <= len(parent_text)
@@ -46,13 +24,13 @@ def _source_literal_roles(request, part, *, _lineage=()):
             or child_hash != digest(part['text'])):
         raise ContractError('audit_literal_units', '原文单元身份不属于原父片段。')
     start, end = span['start'], span['end']
-    parent_roles = _source_literal_roles(request, parent, _lineage=lineage)
+    parent_roles = literal_roles(request, dict(part, text=parent_text))
     if any(token['source']['start'] < boundary < token['source']['end']
            for token in numeric_atoms(parent_text, opaque_spans=[r['source'] for r in parent_roles]) for boundary in (start, end)):
         raise ContractError('audit_literal_units', '不能把一个原文字面数量拆开。')
     roles = []
     # A slice cannot turn an inline number into a list marker or a filename
-    # suffix into a new label. Nested review units retain the original roles.
+    # suffix into a new label.
     for role in parent_roles:
         source = role['source']
         if source['end'] <= start or end <= source['start']:
