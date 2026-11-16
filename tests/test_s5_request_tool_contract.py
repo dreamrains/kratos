@@ -60,7 +60,14 @@ def test_original_accepted_diag02_method_is_in_next_actual_sdk_request(engine):
     events = list(loop._model_round(1, streaming=False))
     assert any(e['type'] == '_response' for e in events), events
     definitions = {t['function']['name']: t['function'] for t in actual[0]['tools']}
-    assert definitions['describe_dataset'] == registry.get('describe_dataset').to_llm_schema()
+    response = next(e['response'] for e in events if e['type']=='_response')
+    offered = next(t for t in json.loads(response.request_frame.tools_json) if t['name']=='describe_dataset')
+    assert definitions['describe_dataset'] == offered
+    expected = registry.get('describe_dataset').to_llm_schema()
+    units = expected['parameters']['properties']['source_unit_columns']
+    units['additionalProperties']['enum'] = ['channel', 'order_id']
+    units['description'] = offered['parameters']['properties']['source_unit_columns']['description']
+    assert offered == expected
     assert 'eda' not in loop.context.active_tool_groups
 
 

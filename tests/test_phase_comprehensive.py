@@ -148,40 +148,26 @@ class TestPhase1ErrorRecovery:
 
 
 class TestPhase1ToolGroupActivation:
-    """Phase 1.4: Tool group activation based on intent + data signals."""
+    """Old labels have no direct authority over the current tool offer."""
 
-    def test_conversation_query_group(self):
+    @pytest.mark.parametrize("label,original", [
+        ("simple_response", "谢谢"),
+        ("intent_negotiation", "帮我看看数据"),
+    ])
+    def test_legacy_group_activation_cannot_change_registry(self, label, original):
+        from types import SimpleNamespace
         from data_agent.agent.analysis_flow_controller import AnalysisFlowController
-        from data_agent.agent.intent import TurnIntent
         from data_agent.agent.analysis_state import AnalysisSessionState
         from data_agent.tools.registry import registry
 
-        controller = AnalysisFlowController("test_session")
         state = AnalysisSessionState(session_id="test_session")
-        intent = TurnIntent(
-            intent_type="simple_response", clarity="clear",
-            data_state="data_loaded", analysis_stage="discover",
-            recommended_action="respond", reason="test",
-        )
-        groups = controller.activate_tool_groups(registry, intent, state, "谢谢")
-        assert "conversation_query" in groups
-
-    def test_negotiation_activates_knowledge_and_eda(self):
-        from data_agent.agent.analysis_flow_controller import AnalysisFlowController
-        from data_agent.agent.intent import TurnIntent
-        from data_agent.agent.analysis_state import AnalysisSessionState
-        from data_agent.tools.registry import registry
-
-        controller = AnalysisFlowController("test_session")
-        state = AnalysisSessionState(session_id="test_session")
-        intent = TurnIntent(
-            intent_type="intent_negotiation", clarity="vague",
-            data_state="data_loaded", analysis_stage="discover",
-            recommended_action="negotiate", reason="test",
-        )
-        groups = controller.activate_tool_groups(registry, intent, state, "帮我看看数据")
-        assert "knowledge" in groups
-        assert "eda" in groups
+        controller = AnalysisFlowController(state.session_id)
+        before = set(registry._get_active_groups())
+        with pytest.raises(RuntimeError, match="Tool routing was retired"):
+            controller.activate_tool_groups(registry, SimpleNamespace(intent_type=label), state, original)
+        with pytest.raises(RuntimeError, match="Tool routing was retired"):
+            registry.activate_groups_for_text(original)
+        assert registry._get_active_groups() == before
 
 
 # ═══════════════════════════════════════════════════════════════

@@ -524,8 +524,11 @@ def completed_confirmed_original(engine, monkeypatch):
 class ContentOnlyContinuationWithProducer(ContentOnlyContinuation):
     def __init__(self):
         super().__init__('本轮另一次同口径读取不改变原已完成交付。', missing_result=True)
-        self.actions.extend(('describe_dataset',{'name':'orders','record_count':count,'sum_columns':['amount']})
-                            for count in (False, True))
+        self.batch_actions = True
+        self.actions.extend([
+            ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']}),
+            ('describe_dataset', {'name':'orders','record_count':True,'sum_columns':[]}),
+        ])
         self.authorization_permissions = ('continue_analysis','describe_dataset')
 
 
@@ -545,19 +548,22 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
     current = next(r for r in latest['source_snapshot']['requirements'] if r['id']==owner)
     assert model.calls == ['continue_analysis','describe_dataset','describe_dataset'], result
     assert any('calculation_already_delivered' in str(m.get('content', '')) for m in loop.messages if m['role']=='tool')
-    produced, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset'
-                 and r['id'] not in old_receipts]
-    assert produced['arguments']['record_count'] is True
+    receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset'
+                and r['id'] not in old_receipts]
+    assert len(receipts) == 1, [m['tool_issue'] for m in loop.messages if m.get('tool_issue')]
+    produced = receipts[0]
+    assert produced['arguments']['record_count'] is True and not produced['arguments']['sum_columns']
     assert len(model.audit_requests)==1 and len(model.submissions)==1
-    assert set(prior['claim_ids']) < set(current['claim_ids'])
-    added = set(current['claim_ids']) - set(prior['claim_ids'])
+    assert current['claim_ids'] == prior['claim_ids']
     old_products = {c['id']:c for c in old['source_snapshot']['claims']}
     current_products = {c['id']:c for c in latest['source_snapshot']['claims']}
-    assert all(current_products[c]['value']==180 and current_products[c]['scope']==old_products[prior['claim_ids'][0]]['scope']
-        and current_products[c]['basis_refs'][0]['data_identities']==old_products[prior['claim_ids'][0]]['basis_refs'][0]['data_identities']
-        for c in added)
-    assert {current_products[c]['basis_refs'][0]['receipt_id'] for c in added}.isdisjoint(
-        c['basis_refs'][0]['receipt_id'] for c in old_products.values())
+    original_sum, = [old_products[c] for c in prior['claim_ids'] if old_products[c]['target']['statistic']=='sum']
+    assert original_sum['value'] == 180
+    assert current_products[original_sum['id']] == original_sum
+    added_count, = [c for c in current_products.values() if c['target'].get('statistic')=='rows']
+    assert added_count['value'] == 12
+    assert added_count['basis_refs'][0]['data_identities'] == original_sum['basis_refs'][0]['data_identities']
+    assert added_count['basis_refs'][0]['receipt_id'] == produced['id']
     assert current['required_delivery_contracts']==prior['required_delivery_contracts']
     assert continuation_requirement_identity(current)==continuation_requirement_identity(prior)
     assert current['inherited_answer']['answer_ref']==reference

@@ -93,7 +93,7 @@ def test_resolved_option_keeps_raw_protocol_and_projects_exact_question_label_an
     raw = '{"dataset":"orders","costs":["coupon","channel"]}'
     record = SimpleNamespace(response=raw, question="确认扣哪些成本？", options=[
         ConfirmationOption(label="两种成本", value=raw, description="扣代金券及渠道成本")])
-    loop = SimpleNamespace(messages=[{"role":"user", "content":"计算净收益"},
+    loop = SimpleNamespace(session_id="projection", messages=[{"role":"user", "content":"计算净收益"},
         {"role":"assistant", "content":"内部执行散文", "tool_calls":[{"id":"c"}]}])
     susp = SimpleNamespace(confirmation_id="confirmation-exact", suspension_id="confirmation-exact", version=2, question=record.question)
     AgentLoop._append_confirmation_response(loop, susp, raw, record)
@@ -120,7 +120,9 @@ def test_m06_diagnostic_preflight_does_not_require_a_legacy_supplement(tmp_path,
     monkeypatch.setattr(driver.subprocess, "check_output", lambda *a, **k: "head")
     monkeypatch.setattr(driver, "_sha", lambda p: "archive" if p.name == "candidate.zip" else "driver")
     monkeypatch.setattr(driver, "_json", lambda *a: freeze)
-    launcher = SimpleNamespace(_diagnostic_identity=lambda p: {}, _source_inventory=lambda p: {}, _runtime_environment=lambda: {})
+    from scripts.testing.run_p08_real_matrix import diagnostic_call_caps
+    launcher = SimpleNamespace(diagnostic_call_caps=diagnostic_call_caps, _diagnostic_identity=lambda p: {},
+                               _source_inventory=lambda p: {}, _runtime_environment=lambda: {})
     monkeypatch.setattr(importlib.util, "spec_from_file_location", lambda *a: SimpleNamespace(loader=SimpleNamespace(exec_module=lambda m: None)))
     monkeypatch.setattr(importlib.util, "module_from_spec", lambda s: launcher)
     assert driver._preflight(tmp_path, tmp_path, "http://127.0.0.1:8912") == freeze
@@ -205,26 +207,24 @@ def test_public_evidence_schema_exposes_executable_conditional_fields(engine):
 
 @pytest.mark.parametrize("purpose", ["intent", "default_intent", "method"])
 def test_auxiliary_transport_failure_stops_intent_without_silent_fallback(purpose, monkeypatch):
-    from data_agent.agent.intent import _try_llm_classify
+    from data_agent.agent.intent import _try_llm_classify, plan_turn_intent
     class Client:
         manages_request_timeout = True
         def chat(self, *args, **kwargs):
             raise RuntimeError("closed SDK failure")
-    if purpose == "default_intent":
-        from data_agent.agent.intent import plan_turn_intent
+    if purpose != "method":
         from data_agent.llm import client
 
         monkeypatch.setattr(client, "LLMClient", lambda *_a, **_kw: pytest.fail("Retired intent dispatch reached Provider"))
         with pytest.raises(RuntimeError, match="classification was retired"):
-            plan_turn_intent("Compute original result", "Original loaded data")
-        assert _try_llm_classify("Compute original result", "Original loaded data") is None
+            if purpose == "intent":
+                _try_llm_classify("Compute original result", "Original loaded data", client=Client())
+            else:
+                plan_turn_intent("Compute original result", "Original loaded data")
         return
+    from data_agent.agent.method_playbooks import select_playbooks
     with pytest.raises(RuntimeError, match="closed SDK failure"):
-        if purpose == "method":
-            from data_agent.agent.method_playbooks import select_playbooks
-            select_playbooks("Compute original result", SimpleNamespace(data_state="data_loaded"), llm_client=Client())
-        else:
-            _try_llm_classify("Compute original result", "Original loaded data", client=Client())
+        select_playbooks("Compute original result", SimpleNamespace(data_state="data_loaded"), llm_client=Client())
 
 
 @pytest.mark.parametrize("malformed_scope", [False, True, "persist_fail", "version_change"])
@@ -261,7 +261,21 @@ def test_current_upload_alias_and_original_requirement_share_one_transaction_ide
         actions.append(('start_analysis',{'datasets':['experiment'],'scope_resolutions':[{'parameters':{'detail':True}}]}))
     actions += [('start_analysis',{'datasets':['experiment']}),('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})]
     content='加载附件将其命名为experiment，报告当前真实记录数。'
-    model=_NativeProductModel(content,'experiment',actions[-1][0],actions[-1][1],[],actions[:-1])
+    from data_agent.llm.client import ToolCall
+
+    class AliasAuthor(_NativeProductModel):
+        def chat(self, *args, **kwargs):
+            response = super().chat(*args, **kwargs)
+            if response.tool_calls and response.tool_calls[0].name == 'load_data':
+                # One proposal names the ticket, alias registration and exact
+                # calculation. The host still checks each after loading.
+                for index, (name, params) in enumerate(self.actions):
+                    self.calls.append(name)
+                    response.tool_calls.append(ToolCall(f'after_load_{index}', name, params))
+                self.actions.clear()
+            return response
+
+    model=AliasAuthor(content,'experiment',actions[-1][0],actions[-1][1],[],actions[:-1])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config['agent_manager']=manager;sid='exact_alias'
     with app.test_client() as http:
@@ -270,7 +284,7 @@ def test_current_upload_alias_and_original_requirement_share_one_transaction_ide
         response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]})
         rows=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
     state=manager.get(sid).context.analysis_state;saved=load_session(sid)
-    assert len(before)==len(after)==1
+    assert len(before)==len(after)==1, (model.calls, [m['tool_issue'] for m in manager.get(sid).messages if m.get('tool_issue')])
     assert state.answer_requirements[0]['original_text']==content
     assert not state.answer_requirements[0].get('necessary_deliveries') and 'record_analysis_plan' not in model.calls
     if malformed_scope in {'persist_fail','version_change'}:
@@ -466,9 +480,9 @@ def test_plan_cannot_define_away_an_explicit_original_source_or_metric(engine, m
     assert not result.ok and result.error_type == "incomplete_business_scope"
 
 
-def test_managed_auxiliary_failure_closes_actual_app_turn_before_primary_call(engine):
+def test_managed_auxiliary_failure_closes_actual_app_turn_before_dispatch(engine):
     import litellm
-    from data_agent.llm.client import LLMClient
+    from data_agent.llm.client import LLMClient, Response, StreamComplete, ToolCall
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     calls = []
@@ -478,18 +492,22 @@ def test_managed_auxiliary_failure_closes_actual_app_turn_before_primary_call(en
     from data_agent.llm.request_policy import ONE_SHOT
     auxiliary = LLMClient(model_id="openai/glm-5.3", timeout=1, transport=transport, request_policy=ONE_SHOT)
     class Primary:
-        def chat(self, *args, **kwargs):
-            calls.append("unexpected_primary")
-            raise AssertionError("failed auxiliary request cannot continue this session")
         def stream_chat_structured(self, *args, **kwargs):
-            return self.chat(*args, **kwargs)
+            assert not calls, "The failed auxiliary request cannot reach another main round."
+            calls.append("main_proposal")
+            yield StreamComplete(Response(tool_calls=[
+                ToolCall("original_action", "ask_user_question", {"question":"Which sales scope?"}),
+            ]))
     manager = AgentManager(client_factory=lambda **kwargs: Primary(), auxiliary_client_factory=lambda: auxiliary)
     app = create_app(); app.config["agent_manager"] = manager
     with app.test_client() as http:
         response = http.post("/api/chat", json={"session_id": "closed_auxiliary", "message": "请分析当前销售任务的完整结果并说明证据。"})
         wire = response.get_data(as_text=True)
         refreshed = http.get("/api/sessions/closed_auxiliary").get_json()
-    assert calls == ["local_auxiliary_transport"]
+    assert calls == ["main_proposal", "local_auxiliary_transport"]
+    state = manager.get("closed_auxiliary").context.analysis_state
+    assert not state.tool_receipts and not state.accepted_answers
+    assert manager.get("closed_auxiliary")._confirmation_runtime().checkpoint("closed_auxiliary") is None
     assert '"status": "failed"' in wire
     assert "closed mock transport failure" not in wire + json.dumps(refreshed)
 

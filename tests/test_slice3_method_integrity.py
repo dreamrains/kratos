@@ -4861,7 +4861,7 @@ def test_original_a08_legacy_preference_read_is_unchanged_and_session_local():
 
 @pytest.mark.parametrize("scope", ["turn", "session", "missing"])
 def test_original_a08_existing_intent_call_carries_scope_without_extra_call(scope):
-    from data_agent.agent.llm_intent import classify_intent_llm
+    from data_agent.agent.llm_intent import read_historical_intent
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     content = "本轮通俗说明" if scope != "session" else "本会话持续通俗说明"
@@ -4873,7 +4873,8 @@ def test_original_a08_existing_intent_call_carries_scope_without_extra_call(scop
             self.calls += 1
             return Response(text=encode(dict(intent_type="result_followup", requested_outputs=[item])))
     client = Client()
-    result = classify_intent_llm(content, "", client=client)
+    captured = client.chat([{"role":"user","content":content}], system="")
+    result = read_historical_intent(content, captured.text)
     assert result["requested_outputs"][0]["presentation_scope"] == ("turn" if scope == "missing" else scope)
     assert client.calls == 1
 

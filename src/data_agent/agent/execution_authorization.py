@@ -1287,11 +1287,11 @@ def _create_execution_authorization_owner():
                     else:
                         before = _advance_input_sources(loop, root, record, current)
                     inputs = _request_input_identities(loop, root, record)
-                    bound_now = analysis_obligation_sources(root)
-                    # A registration this response failed leaves its datasets
-                    # without a bound obligation; a later corrected, bound
-                    # registration re-admits them.
-                    denied = getattr(loop, '_registration_denied_datasets', frozenset()) - bound_now.keys()
+                    registered = (root.get('source_data_identities', {})
+                                  if root.get('business_requirement_id') == root['id']
+                                  and root.get('business_request', {}).get('action') == 'start_analysis'
+                                  else {})
+                    denied = getattr(loop, '_registration_denied_datasets', frozenset()) - registered.keys()
                     # Input operations own their write targets elsewhere; every
                     # other tool's dataset arguments are read targets here.
                     from .execution_scope import dataset_arguments_for_tool
@@ -1372,13 +1372,13 @@ def _create_execution_authorization_owner():
                 if call.name == 'continue_analysis':
                     _continuation_target(loop, root, arguments)
                 transition_pending |= call.name in transitions
+                if call.name == 'start_analysis':
+                    pending_registration.update(arguments['datasets'])
                 if current_request_local_permission(loop, root, call.name, arguments, bound):
-                    if call.name == 'start_analysis':
-                        pending_registration.update(arguments['datasets'])
                     continue
             except ContractError:
                 continue  # Dispatch will return the original scope or target fault.
-            if call.name not in INPUT_OPERATIONS and rejected.intersection(
+            if call.name not in INPUT_OPERATIONS and (rejected - pending_registration).intersection(
                     dataset_arguments_for_tool(registry, call.name, arguments)):
                 continue  # Only a real binding or independent local permission can unblock it.
             proposed.append(call)

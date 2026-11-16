@@ -353,16 +353,6 @@ DEFAULT_TOOL_CAPABILITIES: dict[str, ToolCapability] = {
     "create_chart": _cap("visual.chart", "visualization", ["report", "exploration"], evidence_fields=["chart"]),
 }
 
-# Keywords that trigger group activation
-_GROUP_KEYWORDS: dict[str, list[str]] = {
-    "report": ["报告", "完整分析", "全面分析", "综合分析", "分析报告", "完整报告"],
-    "eda": ["趋势", "分布", "相关性", "时间序列", "探索", "分析", "为什么", "原因", "洞察", "对比", "Top", "排名", "最高", "最低", "漏斗", "转化", "贡献", "归因", "拆解", "分解"],
-    "ml": ["预测", "forecast", "回归", "分类", "建模", "模拟", "what-if", "whatif", "如果", "假设"],
-    "stats": ["比较", "对比", "A-B", "AB测试", "A/B", "归因", "因果关系", "显著性", "为什么", "原因", "贡献", "拆解", "分解"],
-    "clean": ["清洗", "清理", "缺失值", "异常值", "数据质量"],
-    "task": ["报告", "完整分析", "全面分析", "综合分析"],
-}
-
 # Tool name → group mapping (reverse lookup, built lazily)
 _TOOL_TO_GROUP: dict[str, str] = {}
 
@@ -373,17 +363,6 @@ def _build_tool_to_group() -> dict[str, str]:
             for t in tools:
                 _TOOL_TO_GROUP[t] = group
     return _TOOL_TO_GROUP
-
-
-def infer_groups_from_text(text: str) -> set[str]:
-    """根据用户输入文本推断需要激活的工具分组。"""
-    groups: set[str] = set()
-    for group, keywords in _GROUP_KEYWORDS.items():
-        for kw in keywords:
-            if kw.lower() in text.lower():
-                groups.add(group)
-                break
-    return groups
 
 
 def field_uses(**roles):
@@ -598,12 +577,8 @@ class ToolRegistry:
         self._get_active_groups().update(groups - {"core"})
 
     def activate_groups_for_text(self, text: str) -> set[str]:
-        """根据文本内容推断并激活需要的工具分组，返回新激活的分组。"""
-        active = self._get_active_groups()
-        new_groups = infer_groups_from_text(text) - active
-        if new_groups:
-            active.update(new_groups)
-        return new_groups
+        """Fence the former keyword-based group activation."""
+        raise RuntimeError("Tool routing was retired. Use the current Registry offer and admission.")
 
     def reset_groups(self) -> None:
         """重置活跃工具分组为默认状态（仅 core）。应在每轮 turn 开始时调用。

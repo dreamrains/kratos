@@ -133,20 +133,6 @@ def _action_for(intent_type: str, data_state: str, readiness: str | None = None)
     return "guide_analysis"
 
 
-def _try_llm_classify(text: str, session_context: str, *, client=None) -> tuple[str, list, str] | None:
-    try:
-        from data_agent.agent.llm_intent import classify_intent_llm
-        result = classify_intent_llm(text, session_context, client=client)
-        if result is None:
-            return None
-        return (
-            result["intent_type"], result.get("ambiguities", []),
-            str(result.get("continuation_of_plan_id") or ""),
-            result.get("requested_outputs", []),
-            result.get("upload_bindings", []), result.get("measurement_mappings", []),
-        )
-    except Exception as exc:
-        from data_agent.llm.client import AuxiliaryRequestError
-        if isinstance(exc, AuxiliaryRequestError) or getattr(client, "manages_request_timeout", False) is True:
-            raise
-        return None
+def _try_llm_classify(text: str, session_context: str, *, client=None):
+    """Fence callers that captured the old classifier helper."""
+    raise RuntimeError("Intent classification was retired. Use the normal AgentLoop request.")

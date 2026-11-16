@@ -78,8 +78,9 @@ def test_build_system_prompt_escapes_literal_json_examples():
         assert loaded in prompt and "<untrusted_session_context>" in prompt
         assert "{tool_list}" not in prompt and "{session_context}" not in prompt
 
-def test_report_prompt_uses_conversation_synthesis_instead_of_report_tools():
+def test_report_prompt_uses_conversation_synthesis_instead_of_report_tools(engine):
     from data_agent.agent.prompts import build_system_prompt
+    from tests.support.publication_runtime import _NativeProductModel
 
     loaded = "- main: 10 rows x 3 cols, columns: date, revenue, channel"
     prompt = build_system_prompt(
@@ -89,8 +90,17 @@ def test_report_prompt_uses_conversation_synthesis_instead_of_report_tools():
     )
 
     assert "record_evidence_record" in prompt
-    assert "submit_answer" in prompt and "原一次审核" in prompt
+    assert "submit_answer" in prompt
     assert "<accepted_turn>" not in prompt
+    loop, _ = engine
+    content = "The report should explain the evidence and the scope of its conclusions."
+    author = _NativeProductModel(content, None, None, None, [])
+    loop.client = loop.auxiliary_llm_client = author
+    reply = loop.run_turn("generate a complete analysis report")
+    assert content in reply
+    assert len(author.audit_requests) == 1
+    assert not author.calls
+    assert len(loop.context.analysis_state.accepted_answers) == 1
 
 def test_data_command_parses_multiple_quoted_paths_and_context():
     from data_agent.agent.repl import _format_data_command_prompt, _parse_data_command_args
@@ -244,9 +254,10 @@ def test_system_prompt_does_not_load_project_knowledge(tmp_path, monkeypatch):
     calls = []
 
     class FakeRules:
-        def get_rules_for_prompt(self, object_name=None, session_id=None):
+        def prompt_snapshot(self, session_id=None):
+            object_name = None
             calls.append(("rules", object_name, session_id))
-            return "rules"
+            return {"prompt": "session-only rules"}
 
     class FakeDomain:
         def get_for_prompt(self, object_name=None, session_id=None):
@@ -266,16 +277,14 @@ def test_system_prompt_does_not_load_project_knowledge(tmp_path, monkeypatch):
     try:
         agent = loop_module.AgentLoop(client=object(), session_id="s1", project_name="project_a")
         from tests.support.publication_runtime import prepare_original_request
-        from tests.support.execution_authorization import authorize_existing_request
         with use_agent_context(agent.context):
             root = prepare_original_request(agent, 'hello')
-            author = authorize_existing_request(agent, permitted=())
-            assert root['original_text'] == 'hello' and len(author.requests) == 1
-            agent._build_system_prompt()
+            assert root['original_text'] == 'hello'
+            assert 'session-only rules' in agent._build_system_prompt()
     finally:
         config._config = old_cfg
 
-    assert calls
+    assert calls == [("rules", None, "s1")]
     assert all(object_name is None for _, object_name, _ in calls)
     assert all(session_id == "s1" for _, _, session_id in calls)
 

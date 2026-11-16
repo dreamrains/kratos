@@ -239,7 +239,7 @@ def test_actual_classifier_client_preserves_action_and_constraint_through_regist
     import litellm
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.llm_intent import classify_intent_llm
+    from data_agent.agent.llm_intent import read_historical_intent
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.plan_inputs import declare_original_requirements
     from data_agent.session.history import save_session
@@ -257,7 +257,8 @@ def test_actual_classifier_client_preserves_action_and_constraint_through_regist
         captured.append(kwargs)
         return litellm.ModelResponse(choices=[{"message":{"role":"assistant","content":json.dumps(proposed,ensure_ascii=False)},"finish_reason":"stop"}])
     client=LLMClient(model_id="offline/contract",max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
-    result=classify_intent_llm(content,"No current input",client)
+    response = client.chat([{"role":"user","content":content}], system="No current input")
+    result=read_historical_intent(content,response.text)
     loop._reset_turn_tracking()
     loop.messages.append({"role":"user","content":content,"request_id":"msg_classifier_contract"})
     save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v2"},merge_protect=False)

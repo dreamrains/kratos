@@ -462,13 +462,12 @@ def test_original_m04_rules_preserve_each_unmeasured_competitor_and_current_dire
 
 def test_original_six_reuse_operations_pass_actual_request_registration(engine):
     from pathlib import Path
-    from data_agent.agent.llm_intent import classify_intent_llm
+    from data_agent.agent.llm_intent import read_historical_intent
     from tests.support.plan_inputs import declare_original_requirements
     from tests.support.publication_runtime import update_requirements
     from data_agent.session.history import save_session,load_canonical_history
     archived=json.loads((Path(__file__).parent/"fixtures/p5-reuse-20261009.json").read_text(encoding="utf-8"))
-    client=SimpleNamespace(manages_request_timeout=True,chat=lambda *a,**k:SimpleNamespace(text=archived["visible_json"]))
-    parsed=classify_intent_llm(archived["input"],"",client=client)
+    parsed=read_historical_intent(archived["input"], archived["visible_json"])
     loop,_=engine;state=loop.context.analysis_state
     loop.messages=[{"role":"user","content":"abcdef","request_id":"original"}]
     loop._auto_save()

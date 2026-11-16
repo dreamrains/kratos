@@ -13,8 +13,13 @@ from tests.test_trusted_publication_semantics import engine
 ART = Path('artifacts/s5-native-diagnostic19-r1')
 
 def original(name):
-    manifest=json.loads((ART/'closed-run-manifest.json').read_text('utf-8'))
-    with zipfile.ZipFile(ART/'closed-run-originals.zip') as archive:
+    manifest_path = ART/'closed-run-manifest.json'
+    archive_path = ART/'closed-run-originals.zip'
+    missing = [str(path) for path in (manifest_path, archive_path) if not path.is_file()]
+    if missing:
+        pytest.skip('Original diag19 unavailable: ' + ', '.join(missing))
+    manifest=json.loads(manifest_path.read_text('utf-8'))
+    with zipfile.ZipFile(archive_path) as archive:
         raw=archive.read(name)
     assert 'sha256:'+hashlib.sha256(raw).hexdigest()==manifest['files'][name]['sha256']
     return json.loads(raw)
@@ -47,6 +52,93 @@ def test_diag19_complete_original_main_responses_replay_through_sdk(number,expec
     q=original(f'provider-requests/{number:04}-request.json')
     schemas={t['function']['name']:t['function']['parameters'] for t in q['tools']}
     for call in response.tool_calls:Draft7Validator(schemas[call.name]).validate(call.arguments)
+
+
+@pytest.mark.parametrize('group', [
+    ('describe_dataset', 'describe_dataset', 'tool_search'),
+    ('tool_search', 'tool_search'),
+    ('submit_answer',),
+    ('describe_dataset', 'describe_dataset'),
+    (),
+    ('submit_answer',),
+])
+def test_diag19_documented_main_call_shapes_through_current_sdk(engine, group):
+    """Exercise the documented call groups with fixed chunks and today's schemas."""
+    from data_agent.agent.publication.turns import terminal_tool_definition
+    from data_agent.llm.client import LLMClient, StreamComplete
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.tools.registry import registry
+    from tests.test_s5_whole_answer_contract import sdk
+
+    contract = [terminal_tool_definition(), registry.get('tool_search').to_llm_schema(),
+                registry.get('describe_dataset').to_llm_schema()]
+    payloads = {
+        'describe_dataset': ({'name': 'M04-hyp-v1', 'record_count': True, 'sum_columns': ['amount']},
+                             {'name': 'M04-hyp-v1_raw', 'record_count': True, 'sum_columns': ['amount']}),
+        'tool_search': ({'keyword': '读取数据行明细 preview rows read_file'},
+                        {'keyword': 'run_python python 执行计算'}),
+        'submit_answer': ({'content': [], 'products': []},),
+    }
+    offsets = dict.fromkeys(payloads, 0)
+    chunks = []
+    for index, name in enumerate(group):
+        raw = json.dumps(payloads[name][offsets[name]], ensure_ascii=False)
+        offsets[name] += 1
+        first, remaining = raw[:len(raw)//2], raw[len(raw)//2:]
+        chunks.extend((
+            {'choices': [{'finish_reason': None, 'delta': {'content': None, 'tool_calls': [
+                {'index': index, 'id': f'documented_call_{index}', 'type': 'function',
+                 'function': {'name': name, 'arguments': first}}]}}]},
+            {'choices': [{'finish_reason': None, 'delta': {'content': None, 'tool_calls': [
+                {'index': index, 'id': None, 'function': {'name': None, 'arguments': remaining}}]}}]},
+        ))
+    if not group:
+        chunks.append({'choices': [{'finish_reason': None,
+                                    'delta': {'content': '先保留基于回执的事实。', 'tool_calls': None}}]})
+    chunks.append({'choices': [{'delta': {'content': None, 'tool_calls': None},
+                                'finish_reason': 'tool_calls' if group else 'stop'}]})
+    sent = []
+    def transport(**kwargs):
+        sent.append(kwargs)
+        return iter(sdk(chunks))
+
+    client = LLMClient(model_id='private/diag19-documented-offline', transport=transport, request_policy=ONE_SHOT)
+    result, = [e.response for e in client.stream_chat_structured(
+        [{'role': 'user', 'content': '核对原来源及其证据边界。'}], tools=contract)
+        if isinstance(e, StreamComplete)]
+    assert tuple(call.name for call in result.tool_calls) == group
+    schemas = {t['function']['name']: t['function']['parameters'] for t in sent[0]['tools']}
+    for call in result.tool_calls:
+        Draft7Validator(schemas[call.name]).validate(call.arguments)
+    if not group:
+        assert result.text == '先保留基于回执的事实。'
+    assert len(sent) == 1
+
+
+def test_sealed_diag11_review_neighbor_is_readable_without_any_live_decision():
+    from data_agent.agent.publication.audit import review_parts
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.historical_documents import read_review_document
+    from tests.test_s5_whole_answer_contract import original as diag11
+
+    wire, response = (diag11('0007-' + kind + '.json') for kind in ('request', 'response'))
+    request = json.loads(wire['messages'][-1]['content'])
+    raw = response['choices'][0]['message']['tool_calls'][0]['function']['arguments']
+    saved = read_review_document(raw)
+    before = encode([request, saved])
+    parts = {part['part_id']: part for part in request['parts'] if part['kind'] == 'text'}
+    reference_claims = {c['id'] for c in request['claims']}
+    assert len(parts) >= 2 and reference_claims
+    assert any(d['disposition'] == 'accept' and
+               reference_claims.intersection(parts[d['part_id']]['claim_refs'], d['evidence_refs'])
+               for d in saved['decisions'] if d['part_id'] in parts)
+    assert all(fault not in reference_claims for fault in ('foreign-session-fact', 'other-business-fact'))
+    decisions, status = review_parts(request, lambda _: pytest.fail('Sealed audit request reached live dispatch'))
+    assert status == 'unavailable' and decisions
+    assert all(d['disposition'] == 'unassessed' and d['issue']['code'] == 'audit_request_version'
+               for d in decisions.values())
+    assert encode([request, read_review_document(raw)]) == before
+
 
 @pytest.mark.parametrize('query,expected',[
     ('读取数据行明细 preview rows read_file','preview_data'),
@@ -145,34 +237,62 @@ def test_review_scope_does_not_become_all_visible_or_cross_business_evidence(ref
     assert next(r for r in response['decisions'] if r['part_id']=='s5p0')['disposition']=='accept'
 
 def test_original_repeated_gap_is_host_body_and_new_publish_has_one_original_request_block():
-    from data_agent.agent.publication.contracts import HostSnapshot,encode
-    from tests.support.publication_runtime import PublicationService
-    from tests.test_s5_retained_publication import fixed_review
     state=original('sessions/c273ae2101fe/analysis_state.json')
     ref=state['accepted_answers'][-1]
     manifest=json.loads((ART/'closed-run-manifest.json').read_text('utf-8'))
     name=next(n for n in manifest['files'] if '/analyses/answer_' in n and original(n)['answer_id']==ref['answer_id'])
-    old=original(name);host=HostSnapshot(encode(old['source_snapshot']))
+    old=original(name)
     root=next(r for r in old['source_snapshot']['requirements'] if r.get('request_root'))
     assert old['body'].count(root['source_request']+'：')==3
+    _assert_three_requirements_share_one_gap(old['source_snapshot'])
+
+
+def test_documented_diag19_three_unfinished_requirements_share_one_current_gap():
+    from tests.test_trusted_publication_pipeline import claim, requirement, snapshot
+
+    contract = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_bytes())
+    text = contract['scenario_inputs']['M04']['prompts'][1]
+    rows = claim('record-count', 3) | {'label': '记录数', 'unit': '条'}
+    total = claim('amount-total', 30) | {'label': 'amount：sum'}
+    requirements = [
+        dict(requirement('root', claims=['record-count', 'amount-total']), source_request=text, request_root=True),
+        dict(requirement('version', claims=['record-count']), source_request=text),
+        dict(requirement('hypotheses', claims=['amount-total']), source_request=text),
+    ]
+    host = snapshot(requirements=requirements, claims=[rows, total])
+    _assert_three_requirements_share_one_gap(host.as_dict(), historical_layout=False)
+
+
+def _assert_three_requirements_share_one_gap(source_snapshot, *, historical_layout=True):
+    from data_agent.agent.publication.contracts import HostSnapshot,encode
+    from tests.support.publication_runtime import PublicationService
+    from tests.test_s5_retained_publication import fixed_review
+    host=HostSnapshot(encode(source_snapshot))
+    root=next(r for r in source_snapshot['requirements'] if r.get('request_root'))
     sections=[dict(requirement_ids=[r['id']],parts=[dict(kind='claim',ref=c) for c in r['claim_ids']])
-              for r in old['source_snapshot']['requirements'] if not r['withdrawn']]
+              for r in source_snapshot['requirements'] if not r['withdrawn']]
     answer=PublicationService(host,auditor=fixed_review([],coverage='reject')).publish(
         encode(dict(schema=CURRENT_ANSWER_SCHEMA,sections=sections))).as_dict()
-    assert answer['source_snapshot']==old['source_snapshot']
+    assert answer['source_snapshot']==source_snapshot
     returned_requirements=answer['source_snapshot']['requirements']
-    assert len(returned_requirements)==3 and {r['id'] for r in returned_requirements}=={r['id'] for r in old['source_snapshot']['requirements']}
+    assert len(returned_requirements)==3 and {r['id'] for r in returned_requirements}=={r['id'] for r in source_snapshot['requirements']}
     assert all(r['source_turn']==root['source_turn'] and r['source_request']==root['source_request'] for r in returned_requirements)
     root_gaps=[t for t in answer['render_trace'] if t['kind']=='gap' and t['ref']==root['id']]
     assert len(root_gaps)==1 and root_gaps[0]['requirement_ids']==[root['id']]
-    assert root_gaps[0]['rendered_text']=='原请求：部分完成；原请求必要交付尚未核定。'
+    public_gap = root_gaps[0]['rendered_text']
+    if historical_layout:
+        assert public_gap=='原请求：部分完成；原请求必要交付尚未核定。'
+        assert '| 记录数 | 3 条 |' in answer['body'] and '| amount：sum | 30（单位未知） |' in answer['body']
+    else:
+        assert public_gap.startswith('原请求：部分完成；')
+        assert public_gap.endswith('原请求必要交付尚未核定。')
+        assert '记录数：3 条' in answer['body'] and 'amount：sum：30（单位未知）' in answer['body']
     assert answer['body'].count(root_gaps[0]['rendered_text'])==1
     assert all(o['status']=='partial' for o in answer['requirement_outcomes'])
-    assert '| 记录数 | 3 条 |' in answer['body'] and '| amount：sum | 30（单位未知） |' in answer['body']
     gaps=[t for t in answer['render_trace'] if t['kind']=='gap']
     assert len(gaps)==3 and len({(t['start'],t['end']) for t in gaps})==1
     for t in gaps:assert answer['body'][t['start']:t['end']]==t['rendered_text']
-    assert {o['requirement_id'] for o in answer['requirement_outcomes']}=={r['id'] for r in old['source_snapshot']['requirements']}
+    assert {o['requirement_id'] for o in answer['requirement_outcomes']}=={r['id'] for r in source_snapshot['requirements']}
 
 def test_original_domain_records_are_visible_to_main_and_original_once_review(engine, monkeypatch):
     from data_agent.agent.publication import runtime
