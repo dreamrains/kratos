@@ -162,7 +162,7 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import PublicationService
     from data_agent.session.history import load_canonical_history
-    from tests.test_scoped_workspace import _stage3c0b_task
+    from tests.support.workspace_scope import _stage3c0b_task
     from data_agent.session.task_manager import task_manager
     loop, cfg = engine
     material = json.loads(Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m06_derived_formula"]

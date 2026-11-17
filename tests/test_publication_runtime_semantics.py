@@ -1585,7 +1585,7 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     declare_goal_deliveries(loop,[(ids[0],"series",{"datasets":["M02-retention"],"metrics":["retention"]}),(ids[1],"scenario",{"datasets":["M02-retention"],"metrics":["retention"]})])
     execute(loop,"preview_data",{"name":"M02-retention","n":10})
     execute(loop,"curve_fitting",{"name":"M02-retention","x_col":"day","y_col":"retention","scenario_points":[10,14,21,30]})
-    from tests.test_scoped_workspace import _stage3c0b_task
+    from tests.support.workspace_scope import _stage3c0b_task
     from data_agent.session.task_manager import task_manager
     _stage3c0b_task(task_manager,session_id=loop.session_id,datasets=["M02-retention"],mode="synthesis")
     assert loop.context.refresh_workspace_scope().phase=="synthesis"

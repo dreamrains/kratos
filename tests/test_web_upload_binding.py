@@ -906,7 +906,7 @@ def test_s2_new_upload_discovers_prior_objects_after_factual_task_finishes(isola
     from data_agent.web.blueprints import uploads as adapter
     from data_agent.session.task_manager import task_manager
     from data_agent.session.workspace import workspace
-    from tests.test_scoped_workspace import _stage3c0b_task
+    from tests.support.workspace_scope import _stage3c0b_task
     monkeypatch.setattr(task_manager,"_dir",isolated_storage.workspace_resolved/"tasks")
     loop=AgentLoop(client=object(),session_id="s2_upload_after_compute")
     with use_agent_context(loop.context),create_app().test_client() as client:
