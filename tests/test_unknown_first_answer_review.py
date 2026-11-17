@@ -413,7 +413,7 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     state = loop.context.analysis_state
     expected_reviews = 1
     assert len(author.main_views) == 1 and len(author.audit_requests) == expected_reviews
-    assert len(author.authorization_requests)==1
+    assert not author.authorization_requests
     assert bool(getattr(loop, '_publication_audit_used', False)) == bool(expected_reviews)
     assert not state.tool_receipts and not state.pending_confirmations and not state.analysis_plan
     assert state.route_proposals == [{"id": "old_route", "label": "Revenue trend", "direction": "trend"}]

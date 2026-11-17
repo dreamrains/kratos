@@ -106,13 +106,14 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     from data_agent.tools.data_io import _record_trust_workflow
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-    transport = M05Transport(fault=fault)
+    original = '请先计算当前记录数和amount总额，说明证据限制。'
+    transport = M05Transport(fault=fault, original_calculation=original)
     loop.client = LLMClient(model_id='private/native-offline', max_tokens=65536, transport=transport, request_policy=ONE_SHOT)
     loop.auxiliary_llm_client = loop.client.for_purpose()
     def run(text):
         if streaming: return list(loop.stream_turn(text))
         return loop.run_turn_structured(text)
-    run('请先计算当前记录数和amount总额，说明证据限制。')
+    run(original)
     state = loop.context.analysis_state
     assert state.accepted_answers, loop.messages[-3:]
     first = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -121,7 +122,7 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     if fault == 'omit_amount':
         assert 12 in values and 120 not in values
         assert any(o['status'] != 'answered' for o in first['requirement_outcomes'])
-        assert any('amount总额' in r['text'] for r in transport.audit_requests[0]['shared_user_requests'])
+        assert [p['text'] for p in transport.audit_requests[0]['parts'].values() if p['kind'] == 'request'] == [original]
         return
     assert 12 in values and 120 in values
     assert '12' in first['body'] and '120' in first['body']
@@ -136,7 +137,11 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     else:
         assert all(o['status'] == 'answered' for o in second['requirement_outcomes'])
     assert len(transport.audit_requests) == 2
-    assert transport.audit_requests[1]['answer_context']['answer_baselines'][0]['body'] == first['body']
+    ref, = [r for r in transport.authorization_requests if r.get('proposed_rewrite')]
+    assert ref['proposed_rewrite']['answer_ref']['answer_id'] == first['answer_id']
+    materials = [view['rewrite_material'] for view in transport.main_views if view.get('rewrite_material')]
+    assert len(materials) == (2 if fault == 'diag12_upgrade' else 1)
+    assert all(m['body'] == first['body'] and m['answer_id'] == first['answer_id'] for m in materials)
     expected = 2 if fault == 'split_calls' else 1
     assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts) == expected
     from data_agent.agent.publication.facts import load_execution_plan

@@ -112,7 +112,7 @@ OPTIONAL_REJECTED_TEXT = (
 
 
 class M05Transport:
-    def __init__(self, before_final=None, fault=None, trace=None):
+    def __init__(self, before_final=None, fault=None, trace=None, original_calculation=None):
         self.calls = []
         self.before_final = before_final
         self.fault = fault
@@ -126,6 +126,7 @@ class M05Transport:
         self._proposal_faulted = False
         self.displayed_values = set()
         self.original_answer_id = None
+        self.original_calculation = original_calculation or _original_prompts()[0]
 
     def __call__(self, **kwargs):
         messages = kwargs["messages"]
@@ -144,10 +145,9 @@ class M05Transport:
                      if item['name'] == 'read_file' and item['action']['arguments'].get('view') == 'accepted_answer']
             selected = None
             if (rewrite or reads) and not permitted:
-                original = _original_prompts()[0]
                 matches = {row['answer_ref']['answer_id']: row['answer_ref']['sha256']
                            for key in ('prior_business', 'prior_requests') for row in request.get(key, ())
-                           if row.get('text') == original and row.get('answer_ref')}
+                           if row.get('text') == self.original_calculation and row.get('answer_ref')}
                 if len(matches) == 1:
                     answer_id, checksum = next(iter(matches.items()))
                     if rewrite and rewrite['answer_ref']['answer_id'] == answer_id:
@@ -237,6 +237,7 @@ class M05Transport:
                     from pathlib import Path
                     old = json.loads(Path('tests/fixtures/s5-refactor-diag12/answer-2.json').read_text('utf-8'))
                     content[0]['text'] = next(n['text'] for n in json.loads(old['submission_trace']['raw_arguments'])['content'] if '可直接作为对账与汇报口径' in n['text'])
+                    self.rewrite_replacement = {'purpose': 'interpretation', 'text': '当前数据可直接作为对账与汇报口径。'}
                 slot = next(slot for slot, aid in context['answer_slots'].items() if aid == baseline['answer_id'])
                 proposal = {'source_answer': slot, 'audience': audience, 'scope': 'turn'}
                 material = context.get('rewrite_material')

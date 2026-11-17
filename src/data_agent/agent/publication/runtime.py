@@ -1247,11 +1247,17 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         canonical_products=_product_maps(claims, artifacts, effects), qualify=qualify, settlement=settled, baselines=baselines,
         shared_rewrite_needs=shared_rewrite_needs)
     from .continuation_view import partial_delivery_refs
+    from data_agent.session.history import request_message_owners
+    requested_reuse = [issue['path'][1:] for owner, message in request_message_owners(expanded)
+        if owner == last_request and message.get('role') == 'tool'
+        and (issue := message.get('tool_issue', {})).get('request_id') == last_request
+        and issue.get('code') == 'calculation_already_delivered'
+        and issue.get('path', [])[:1] == ['prior_delivery'] and len(issue['path']) >= 4]
     delivery_baselines = [dict(baseline, answer_ref=headers[aid][2]['answer_ref'],
                                reply_id=headers[aid][2]['reply_id']) for aid, baseline in baselines.items()]
     prior_deliveries = partial_delivery_refs({'requirements': projected, 'claims': claims,
         'artifacts': artifacts, 'effects': effects}, last_request,
-        delivery_baselines,
+        delivery_baselines, requested_reuse=requested_reuse,
         rule_context=getattr(loop,'_effective_rule_context',{}))
     for req in projected:
         if req['id'] in prior_deliveries:

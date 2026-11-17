@@ -10,7 +10,7 @@ from .contracts import (ContractError, continuation_requirement_identity, digest
                         prior_delivery_products, prior_delivery_records)
 
 
-def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
+def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, requested_reuse=()):
     """Find previously rendered products with the exact current proof.
 
     A partial disposition remains partial. Only products that actually appear
@@ -25,6 +25,9 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
                     (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
     result = {}
     carried = {}
+    requested = {}
+    for aid, rid, *refs in requested_reuse:
+        requested.setdefault((aid, rid), set()).update(refs)
     def duty_identity(requirement):
         identity = continuation_requirement_identity(requirement)
         business = identity.get('business_context', {})
@@ -40,10 +43,14 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
             requirement = current.get(rid)
             if (outcome['status'] not in {'partial','answered'} or rid not in old or requirement is None
                     or requirement['source_turn'] == request_id or not requirement.get('request_root')
-                    or requirement.get('inherited_answer')
                     or owner != requirement.get('business_context', {}).get('owner_id')
                     or duty_identity(old[rid]) != duty_identity(requirement)):
                 continue
+            selected = requested.get((baseline['answer_id'], rid), ())
+            inherited = requirement.get('inherited_answer')
+            if inherited and not selected:
+                continue
+            requested_refs = []
             refs = {kind: set() for kind in product_maps}
             seen = carried.setdefault(rid, {kind: set() for kind in product_maps})
             for row in baseline['published_products']:
@@ -53,8 +60,18 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None):
                     from .deliveries import chart_publication_gap
                     if product is not None and chart_publication_gap(product):continue
                 if (rid in row.get('requirement_ids', []) and product is not None
-                        and ref not in seen[kind] and row.get('product_sha256') == digest(encode(product))):
-                    refs[kind].add(ref)
+                        and row.get('product_sha256') == digest(encode(product))):
+                    if kind == 'claim' and ref in selected:
+                        requested_refs.append(ref)
+                    if not inherited and ref not in seen[kind]:
+                        refs[kind].add(ref)
+            if requested_refs:
+                result.setdefault(turn['id'], []).append({
+                    'answer_id': baseline['answer_id'], 'answer_ref': deepcopy(baseline['answer_ref']),
+                    'reply_id': baseline['reply_id'], 'products': {
+                        'claim': sorted(set(requested_refs)), 'artifact': [], 'effect': []},
+                    'outcome': {key: outcome[key] for key in ('status', 'reason')},
+                })
             if any(refs.values()):
                 prior_claims = {c['id']: c for c in baseline.get('claims', [])}
                 # Baseline texts come only from actual accepted render spans.
@@ -159,7 +176,7 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
                 continue
             raise ContractError('calculation_already_delivered',
                 '相同来源、版本及参数的计算已交付在本次可读取的原答。请保留旧结果，只继续真正未决的义务。',
-                path=['prior_delivery', answer_id, rid, min(matches)],
+                path=['prior_delivery', answer_id, rid, *sorted(matches)],
                 fault_scope='call', recoverability='correct_proposal')
 
 

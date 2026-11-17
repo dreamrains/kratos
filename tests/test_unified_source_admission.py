@@ -78,6 +78,30 @@ def _turn_receipts(state, root_id, *names):
             if r['request_requirement_id'] == root_id and r['tool_name'] in names]
 
 
+@pytest.mark.parametrize('measure', [False, True])
+def test_attachment_can_stay_unused_or_support_independent_calculation(tmp_path, isolated_storage, measure):
+    concept = 'p值是在零假设及模型假设成立时，得到当前或更极端观测结果的概率。'
+    question = '请解释 p 值的含义。'
+    original = (M05_PROMPT + '\n另外，' if measure else '本附件只作备用，本轮不要读取或计算。') + question
+    actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': SEALED_M05_OBLIGATIONS}),
+               ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})] if measure else []
+    author = _author(actions, content=[{'purpose': 'knowledge', 'text': concept}])
+    review = RemainingReview()
+    review.authorization_permissions = 'none'
+    app, manager = _app(author, review)
+    with app.test_client() as http:
+        ticket = _upload(http, 'M01-sales')
+        author.tickets = {'M01-sales': ticket}
+        events, loop = _run(http, manager, 'attached_concept', original, author, review, [ticket])
+        _, _, answer = _answer(http, manager, 'attached_concept', events)
+    assert not review.authorization_requests and len(review.wire) == 1
+    assert concept in answer['body'] and [o['status'] for o in answer['requirement_outcomes']] == ['answered']
+    receipts = loop.context.analysis_state.tool_receipts
+    claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
+    assert [r['tool_name'] for r in receipts] == (['start_analysis', 'describe_dataset'] if measure else [])
+    assert {c['value'] for c in claims} == ({12, 120} if measure else set())
+
+
 @pytest.mark.parametrize('omission', [None, 'execution', 'answer'])
 def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_path, isolated_storage, omission):
     app, manager = _app(_author([]), RemainingReview())

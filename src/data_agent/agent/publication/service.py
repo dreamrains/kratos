@@ -284,7 +284,7 @@ class PublicationService:
         for rid, req in active.items():
             action = req.get('business_request', {})
             owner = action.get('owner_id')
-            if (req.get('inherited_answer') or action.get('action') != 'continue_analysis'
+            if (req.get('inherited_answer') or prior_delivery_records(req) or action.get('action') != 'continue_analysis'
                     or action.get('arguments', {}).get('task_id') not in (None, owner)
                     or any(req.get(key) for key in ('gap', 'gap_context', 'pending_deliveries'))):
                 continue

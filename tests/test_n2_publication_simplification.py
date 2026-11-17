@@ -402,7 +402,12 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         assert fit['data_identities'][dataset]['version_id'] == wire['source_identities'][dataset]['version_id']
     elapsed = time.monotonic()-started
     assert len(main.submissions) == 1 and main.submissions[0]['products']
-    assert not any(row['included_by_default'] for row in main.views[-1]['product_slots'].values())
+    defaults = [row for row in main.views[-1]['product_slots'].values() if row['included_by_default']]
+    if scenario == 'M03' and chart_purpose == 'evidence':
+        assert {row['ref'] for row in defaults if row['kind'] == 'artifact'} >= set(published_refs(answer, 'artifact'))
+        assert all(row['kind'] == 'artifact' or comparison(row) for row in defaults)
+    else:
+        assert not defaults
     if review_budget is None:
         assert len(reviewer.wire) == 1
         view, = reviewer.wire
