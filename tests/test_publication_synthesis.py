@@ -558,7 +558,7 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine,monkey
     assert metadata['result_binding']['result_sha256']==receipt['structured_result_sha256'] and metadata['result_binding']['data_identities']==receipt['data_identities']
     assert artifact['sha256']=='sha256:'+hashlib.sha256(html_raw).hexdigest()
     assert len(metadata['figure']['data'])==1 and metadata['figure']['data'][0]['name']=='actual'
-    from tests.test_publication_runtime_charts import _chart_aggregation_values
+    from tests.support.chart_publication import _chart_aggregation_values
     assert metadata['figure']['data'][0]['x']==[p['x'] for p in result['chart_data']]
     assert _chart_aggregation_values(metadata['figure']['data'][0]['y'])==[p['actual'] for p in result['chart_data']]
     match=re.search(r'Plotly\.newPlot\s*\(\s*"[^"]+"\s*,\s*',html_raw.decode('utf-8'));assert match
