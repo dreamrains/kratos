@@ -61,7 +61,8 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
                     if product is not None and chart_publication_gap(product):continue
                 if (rid in row.get('requirement_ids', []) and product is not None
                         and row.get('product_sha256') == digest(encode(product))):
-                    if kind == 'claim' and ref in selected:
+                    # Non-inherited duties already carry their exact members below.
+                    if inherited and kind == 'claim' and ref in selected:
                         requested_refs.append(ref)
                     if not inherited and ref not in seen[kind]:
                         refs[kind].add(ref)
