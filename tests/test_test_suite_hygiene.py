@@ -19,6 +19,7 @@ NON_TEST_SUPPORT_MODULES = {
     "tests/conftest.py",
     "tests/support/__init__.py",
     "tests/support/real_data_manifest.py",
+    "tests/support/session_publication.py",
     "tests/support/workspace_scope.py",
     "tests/support/publication_records.py",
     "tests/support/native_method_cases.py",
