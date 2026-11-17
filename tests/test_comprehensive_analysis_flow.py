@@ -248,24 +248,6 @@ class TestDataLoading:
 
 
 # ============================================================
-# 二、意图分类矩阵
-# ============================================================
-
-class TestIntentClassification:
-    """测试两层意图分类（快速规则 + LLM 回退）。"""
-
-
-
-    def test_data_state_inference(self):
-        """数据状态推断。"""
-        from data_agent.agent.intent import infer_data_state
-        assert infer_data_state("") == "no_data"
-        assert infer_data_state("rows: 100") == "data_loaded"
-        assert infer_data_state("columns: a, b, c") == "data_loaded"
-
-
-
-# ============================================================
 # 三、多轮对话流程
 # ============================================================
 

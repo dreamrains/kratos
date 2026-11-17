@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 from data_agent.tools.registry import registry
 from tests.test_trusted_publication_semantics import engine
-from tests.test_slice3_method_integrity import (
+from tests.support.slice3_original_inputs import (
     _f1_card_case, _native_accounting_actions, _native_payment_profile_actions,
 )
 

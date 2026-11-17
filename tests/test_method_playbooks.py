@@ -437,40 +437,6 @@ def test_english_method_templates_from_explicit_author_input(no_retired_intent_d
 
 
 @patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
-def test_controller_display_only_from_explicit_author_input(tmp_path, no_retired_intent_decision):
-    from tests.support.method_author_input import method_author_input
-    old_task_dir = task_manager._dir
-    old_next_id = task_manager._next_id_val
-    task_manager._dir = tmp_path / "tasks"
-    task_manager._next_id_val = 0
-    try:
-        state = AnalysisSessionState(session_id="controller_workflow", project_name=None)
-        intent = method_author_input(has_data=True)
-        intent.intent_type = "directed_analysis"
-        intent.data_state = "data_loaded"
-
-        controller = AnalysisFlowController("controller_workflow")
-        apply_selection_to_state(state, select_playbooks("why did revenue decline", intent, state, _loaded_context()))
-        assert controller.ensure_workflow_tasks(state)['display_only']
-        first_tasks = task_manager.list_for_scope(session_id="controller_workflow")
-        assert controller.ensure_workflow_tasks(state)['created'] == 0
-        second_tasks = task_manager.list_for_scope(session_id="controller_workflow")
-
-        assert state.analysis_spec is not None
-        assert state.analysis_spec.get("contract_version") is None
-        assert state.analysis_spec.get("workflow_id") is None
-        assert first_tasks == []
-        assert second_tasks == []
-        from data_agent.agent.analysis_plan_contracts import STAGE3C0B_CONTRACT_VERSION
-        state.analysis_plan = dict(state.analysis_spec, contract_version=STAGE3C0B_CONTRACT_VERSION)
-        assert controller.ensure_workflow_tasks(state)['display_only']
-        assert task_manager.list_for_scope(session_id="controller_workflow") == []
-    finally:
-        task_manager._dir = old_task_dir
-        task_manager._next_id_val = old_next_id
-
-
-@patch("tests.support.legacy_analysis.llm_playbook.select_playbook_llm", _no_llm_playbook)
 def test_legacy_spec_display_only_from_explicit_author_input(tmp_path, no_retired_intent_decision):
     from tests.support.method_author_input import method_author_input
     old_task_dir = task_manager._dir

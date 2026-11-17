@@ -18,7 +18,7 @@ from data_agent.session.history import save_session
 from data_agent.tools.registry import ToolRegistry
 from data_agent.tools.registry import registry
 from pathlib import Path
-from tests.test_trusted_publication_native_families import _operation_spec
+from tests.support.native_publication_cases import _operation_spec
 from tests.test_trusted_publication_semantics import execute
 from types import SimpleNamespace
 import asyncio
@@ -186,7 +186,7 @@ def test_normal_skills_catalog_load_then_list_and_other_session_isolation(engine
  from data_agent.session.history import load_session
  from data_agent.agent.publication.runtime import read_answer
  from data_agent.tools.report import export_assistant_reply
- from tests.test_trusted_publication_native_families import _operation_spec
+ from tests.support.native_publication_cases import _operation_spec
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
  _,cfg=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False);monkeypatch.setitem(globals(),'_SKILLS_CATALOG_CASE_OUT',_SKILLS_CATALOG_OUT/'evidence'/cfg.sessions_resolved.parents[1].name)
  CurrentGoal=_NativeProductModel

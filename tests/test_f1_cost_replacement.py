@@ -3,9 +3,12 @@ import json
 import pytest
 from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import _NativeProductModel as _NativeOriginalModel
-from tests.test_slice3_method_integrity import (
-    _f1_card_case, _native_accounting_actions, _native_payment_profile_actions, _joint_http_answer,
+from tests.support.slice3_original_inputs import (
+    _f1_card_case,
+    _native_accounting_actions,
+    _native_payment_profile_actions,
 )
+from tests.support.slice3_publication import _joint_http_answer
 
 @pytest.mark.parametrize('cost', ['coupon', 'both', 'missing'])
 def test_f1_normal_original_nine_metrics_first_explicit_cost_or_missing_cost_keeps_supported_payments(engine, tmp_path, cost):

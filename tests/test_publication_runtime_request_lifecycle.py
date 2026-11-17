@@ -1,0 +1,189 @@
+"""Explicit user questions, suspension, resumption, and overlapping requests."""
+
+import io
+import json
+import os
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+
+from data_agent.agent.loop import UserConfirmationRequired
+from data_agent.tools.interaction import ask_user_question
+from data_agent.tools.registry import registry
+
+from tests.support.execution_authorization import authorization_response, is_authorization_request
+from tests.support.publication_runtime import _NativeProductModel, read_sse_events as _askq_events
+from tests.test_publication_runtime_extensions import _mcp_config_setup
+from tests.test_trusted_publication_semantics import engine
+
+
+_askq_out=Path(os.environ.get('DATA_AGENT_S3_ASK_EVIDENCE','tmp/s3-ask-question-20261013-r1/evidence-green'))
+
+
+_askq_cases=['single','one','four','five','malformed','not_array','empty','bad_late']
+
+
+def _askq_inputs(case):
+ qs=[{'question':f'业务口径{i+1}采用全表还是另选？','options':[{'label':'全表','value':'all','description':'使用全部已上传记录'},{'label':'另选','value':'custom','description':'说明具体口径'}]} for i in range(5)]
+ base={'confirmation_type':'metric_scope','blocking_reason':'用户要求计算前明确业务口径，不能代答。'}
+ if case=='single':return dict(base,question=qs[0]['question'],options=qs[0]['options'])
+ raw=json.dumps(qs[:1 if case=='one' else 4 if case=='four' else 5],ensure_ascii=False)
+ if case=='malformed':raw='[{"question":"业务口径未完整'
+ if case=='not_array':raw=json.dumps({'question':'真实多问题请求错误形状'},ensure_ascii=False)
+ if case=='empty':raw='[]'
+ if case=='bad_late':raw=json.dumps([qs[0],42],ensure_ascii=False)
+ return dict(base,question='错误回退：只回答第一项',questions=raw)
+
+
+def _askq_capture(name,payload):
+ target=_askq_out;target.mkdir(exist_ok=True)
+ (target/(name+'.json')).write_text(json.dumps(payload,ensure_ascii=False,indent=2,default=str),encoding='utf-8')
+
+
+def _askq_same_visible_questions(visible, expected):
+ rows=[]
+ for question in expected:
+  row=dict(question);row['options']=[dict(option,description=option.get('description','')) for option in question.get('options',[])];rows.append(row)
+ return len(visible)==len(rows) and len({q.get('question_id') for q in visible})==len(rows) and all(q.get('question_id') for q in visible) and [{k:v for k,v in q.items() if k!='question_id'} for q in visible]==rows
+
+
+@pytest.mark.parametrize('route',['direct','registry'])
+@pytest.mark.parametrize('case',_askq_cases)
+def test_explicit_question_input_not_silently_replaced_s3_ask_question(engine,case,route):
+ loop,cfg=engine;args=_askq_inputs(case);before=deepcopy(loop.context.analysis_state.to_dict());result=None;error=None;signal=None
+ try:
+  result=ask_user_question(**args) if route=='direct' else registry.execute('ask_user_question',args).summary
+ except UserConfirmationRequired as exc:signal={'question':exc.question,'options':exc.options,'context':exc.context,'multi_select':exc.multi_select}
+ except Exception as exc:error={'type':type(exc).__name__,'message':str(exc)}
+ after=deepcopy(loop.context.analysis_state.to_dict());_askq_capture(case+'_'+route,dict(case=case,route=route,input=args,result=result,error=error,signal=signal,before=before,after=after,provider_calls=0));assert before==after
+ if case in {'single','one','four'}:
+  assert signal is not None
+  if case in {'one','four'}:assert json.loads(signal['context'])==json.loads(args['questions'])
+  else:assert signal['question']==args['question'] and signal['options']==args['options']
+ else:
+  assert signal is None,'Explicit unsupported multi-question input must not suspend with a truncated or fallback question'
+  assert error or (result and json.loads(result).get('error'))
+
+
+@pytest.mark.parametrize('case', ['single', 'four', 'bad_late'])
+def test_normal_loop_question_suspend_resume_and_original_fact_s3_ask_question(engine,tmp_path,monkeypatch,case):
+ from data_agent.web.app import create_app
+ from data_agent.web.agent_manager import AgentManager
+ from data_agent.session.history import load_session
+ from data_agent.agent.publication.runtime import read_answer
+ from data_agent.agent.context import use_agent_context
+ from data_agent.tools.report import export_assistant_reply
+ from data_agent.llm.client import Response,ToolCall
+ cfg,*_=_mcp_config_setup(engine,tmp_path,monkeypatch)
+ content='加载上传数据并命名为experiment，先询问业务口径；我答复后再按全表计算真实记录数。若询问参数有错先明确报告，不能把缺失问题当作已回答。'
+ args=_askq_inputs(case);corrected=dict(_askq_inputs('one'));corrected['questions']=json.dumps([{'question':'修正后业务口径：是否采用全部上传记录？','options':[{'label':'全表','value':'all'},{'label':'另选','value':'custom'}]}],ensure_ascii=False)
+ original_args=deepcopy(args)
+ proposal={'choices':[{'value':'all','label':'全表','results':[{'source_ref':'$original_message','meaning':'按原请求采用全部上传记录计算experiment实际行数，不另造时间范围','scope':{'datasets':['experiment'],'quantity':'rows'}}],'explicit_limit_refs':['$original_message']}]}
+ if case!='bad_late':args=dict(args,necessary_scope=json.dumps(proposal,ensure_ascii=False))
+ corrected=dict(corrected,necessary_scope=json.dumps(proposal,ensure_ascii=False))
+ preparatory=[('start_analysis',{'datasets':['experiment']}),('ask_user_question',args)]+([('ask_user_question',corrected)] if case=='bad_late' else [])
+ model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],preparatory_calls=preparatory);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='ask_'+case;raw=b'amount\n10\n20\n30\n';resume_events=[];md=None;answer=None
+ with app.test_client() as http:
+  ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket
+  first=_askq_events(http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]}));detail=http.get('/api/sessions/'+sid).get_json();active=detail.get('active_confirmation')
+  expected_args=args if case in {'single','one','four'} else corrected
+  valid_active=active and content in active['question'] and {o['value'] for o in active['options']}=={'all','revise_scope'}
+  if valid_active:
+   record=manager.get(sid)._confirmation_runtime().get(sid,active['confirmation_id'])
+   assert record.source=='host_necessary_scope.v1' and record.resolution_params['necessary_scope']['choices'][0]['results'][0]['scope']=={'datasets':['experiment'],'quantity':'rows'}
+   user_response='all'
+   resume_events=_askq_events(http.post('/api/chat/resume',json={'session_id':sid,'confirmation_id':active['confirmation_id'],'expected_version':active['version'],'idempotency_key':sid+'_answer','user_response':user_response}))
+  refreshed=http.get('/api/sessions/'+sid).get_json()
+ saved=load_session(sid);loop=manager.get(sid);last=next((m for m in reversed(saved.get('messages',[])) if m.get('answer_ref')),None)
+ if last:
+  answer=read_answer(sid,last['answer_ref'])
+  with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
+  if md['status']=='exported':(_askq_out/('normal_'+case+'.md')).write_bytes((cfg.sessions_resolved/sid/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
+ _askq_capture('normal_'+case,dict(case=case,input=args,content=content,ticket=ticket,raw_hex=raw.hex(),first=first,active=active,detail=detail,resume_events=resume_events,refreshed=refreshed,saved=saved,state=loop.context.analysis_state.to_dict(),answer=answer,model_calls=model.calls,corrected=corrected,model_repaired=model.calls.count('ask_user_question')==2,md=md,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
+ assert 'ask_user_question' in model.calls
+ assert valid_active,'Invalid original request must be refused; only a complete corrected request may become pending'
+ assert active is not None
+ assert content in active['question'] and {o['value'] for o in active['options']}=={'all','revise_scope'}
+ if case=='four':
+  # The unchanged direct/registry four-member protocol tests above own arity,
+  # order and option preservation; this normal data request has one real result.
+  assert len(json.loads(original_args['questions']))==4
+  assert [q['question'] for q in json.loads(original_args['questions'])]==[f'业务口径{i+1}采用全表还是另选？' for i in range(4)]
+ if case=='bad_late':assert model.calls.count('ask_user_question')==2
+ assert answer and answer['requirement_outcomes'][0]['status']=='answered'
+ assert refreshed['active_confirmation'] is None
+ assert md['status']=='exported'
+ assert all(b['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for b in c['basis_refs'])
+ assert any(c['value']==3 for c in answer['source_snapshot']['claims'])
+
+
+def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_terminal(engine,tmp_path,monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.agent.context import use_agent_context
+    _,cfg=engine;monkeypatch.setattr(cfg,'project_dir',tmp_path/'project');cfg.project_resolved.mkdir(parents=True,exist_ok=True)
+    entered=threading.Event();release=threading.Event();sid='shared_overlap';content='仅写first.txt原文件并保留操作效果。'
+    def model_for(content,path):
+        args=dict(path=path,content='Original '+path);spec=dict(kind='operation',scope=dict(operation=dict(action='write_file',arguments=args)))
+        return _NativeProductModel(content,None,'write_file',args,[spec])
+    class Gate:
+        def __init__(self):self.delegate=model_for(content,'first.txt');self.blocked=False;self.classifications=0;self.authorization_requests=[]
+        def chat(self,messages,system='',**kw):
+            if is_authorization_request(kw.get('tools')):
+                request=json.loads(messages[-1]['content'])
+                self.authorization_requests.append(deepcopy(request))
+                # Each original request permits its named file write and the
+                # existing discovery needed to offer that action; no analysis.
+                return authorization_response(request,permitted=('tool_search','write_file'))
+            if system=='你是一个JSON输出器，只返回JSON，不要其他内容。':self.classifications+=1
+            elif not self.blocked:
+                self.blocked=True;entered.set();assert release.wait(15),'overlap oracle did not release original request'
+            return self.delegate.chat(messages,system=system,**kw)
+        def stream_chat_structured(self,*a,**kw):
+            from data_agent.llm.client import StreamTextDelta,StreamComplete
+            response=self.chat(*a,**kw)
+            if response.text:yield StreamTextDelta(response.text)
+            yield StreamComplete(response)
+    model=Gate();manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;root=cfg.sessions_resolved/sid
+    def send(payload):
+        with app.test_client() as http:
+            response=http.post('/api/chat',json=payload);return response.status_code,response.get_data(as_text=True)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first=workers.submit(send,dict(session_id=sid,message=content))
+        try:
+            assert entered.wait(15),'original AgentLoop did not reach public model boundary'
+            assert len(model.authorization_requests)==1
+            assert model.authorization_requests[0]['current_request']['text']==content
+            before={p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()};calls=list(model.delegate.calls);classifications=model.classifications
+            competing=workers.submit(send,dict(session_id=sid,message='竞争请求不得进入原需求',uploads=[dict(upload_id='not-a-real-ticket')]))
+            status,rejected=competing.result(timeout=10)
+            after={p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            assert status==409 and json.loads(rejected)['session_id']==sid
+            assert before==after and calls==model.delegate.calls and classifications==model.classifications
+            assert len(model.authorization_requests)==1, 'Rejected overlap must not enter independent authorization either'
+            assert manager.runs.snapshot(sid)['status']=='running'
+        finally:release.set()
+        status,raw=first.result(timeout=30)
+    events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in raw.split('\n\n') if b.startswith('event:')];ends=[v for k,v in events if k=='turn_end']
+    first_message=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,first_message['answer_ref']);originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
+    assert status==200 and len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
+    assert [name for name in model.delegate.calls if name!="tool_search"]==["write_file"] and answer['requirement_outcomes'][0]['status']=='answered'
+    assert manager.runs.snapshot(sid)['status']=='completed'
+    model.delegate=model_for('仅写second.txt原文件，保留独立操作效果。','second.txt');status,raw_after=send(dict(session_id=sid,message=model.delegate.content))
+    after_events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in raw_after.split('\n\n') if b.startswith('event:')];after_ends=[v for k,v in after_events if k=='turn_end']
+    assert status==200 and len(after_ends)==1 and after_ends[0]['status']=='completed' and after_ends[0]['turn_id']!=ends[0]['turn_id']
+    assert [name for name in model.delegate.calls if name!="tool_search"]==["write_file"] and all(p.read_bytes()==v for p,v in originals.items())
+    assert len(model.authorization_requests)==2 and model.authorization_requests[1]['current_request']['text']==model.delegate.content
+    with use_agent_context(manager.get(sid).context):export=export_assistant_reply(sid,answer['body'],'md',reply_id=first_message['reply_id'])
+    app.config['agent_manager']=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    with app.test_client() as http:cold=http.get('/api/sessions/'+sid).get_json()
+    assert any(m.get('answer_ref')==first_message['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
+    assert export['status']=='exported' and answer['body'] in (root/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+    assert not any(m.get('role')=='user' and m.get('content')=='竞争请求不得进入原需求' for m in load_session(sid)['messages'])
+    (tmp_path/'shared-web-overlap.json').write_text(json.dumps(dict(route='controlled Flask app test-client/actual AgentLoop threads;not online HTTP/browser',rejected=json.loads(rejected),before_files=list(before),first_events=events,after_events=after_events,authorization_requests=model.authorization_requests,answer=answer,cold=cold,export=export,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')

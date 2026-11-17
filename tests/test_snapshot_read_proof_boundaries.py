@@ -123,8 +123,8 @@ def test_collect_group_snapshot_rechecks_unassessed_original_recovered_mid_proje
 def test_child_proof_hit_cannot_survive_actual_parent_child_or_owner_change(engine, tmp_path, fault):
     from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
     from data_agent.tools.data_io import load_data
-    from tests.test_slice3_method_integrity import _p1_original_call
-    from tests.test_source_unit_boundary import _ac25_remaining_transform_input
+    from tests.support.slice3_publication import _p1_original_call
+    from tests.support.source_units import _ac25_remaining_transform_input
 
     loop, _ = engine
     names, frames, arguments, _, _ = _ac25_remaining_transform_input('merge')

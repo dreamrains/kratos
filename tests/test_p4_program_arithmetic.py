@@ -121,7 +121,7 @@ def test_non_program_producer_cannot_borrow_program_arithmetic_authority(engine)
 
 
 def test_original_unqualified_cp24_sentence_still_fails_forced_accept(engine):
-    from tests.test_slice3_method_integrity import _original_cp_numeric_input
+    from tests.support.slice3_original_inputs import _original_cp_numeric_input
     loop,_=engine;frame,code,literal,texts=_original_cp_numeric_input()
     loop.context.workspace.add('numeric_source',frame)
     request(loop,'按当前原表计算两组人数乘积/整数显示、比例差/百分点/相对变化，并保留日期/版本及用户引文原文；未知不冒充正确。',

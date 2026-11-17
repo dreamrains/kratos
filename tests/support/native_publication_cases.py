@@ -1,0 +1,47 @@
+"""Shared setup for native publication plans, operation effects, and receipt observations."""
+
+import json
+
+from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
+
+
+def _save_native_case_observation(tmp_path,loop,name,**observations):
+    # Test-local raw observations, not a production cache or completion ledger.
+    folder=tmp_path/'native_publication_observations';folder.mkdir(exist_ok=True)
+    with (folder/(name+'.json')).open('x',encoding='utf-8') as stream:
+        json.dump({'session_id':loop.session_id,**observations},stream,ensure_ascii=False,indent=2)
+        stream.write('\n')
+
+
+def _s1_register(loop, content, specs, *, dependencies=False):
+    # Unit plan/algorithm setup, not a model/public-entry acceptance fixture.
+    from data_agent.session.history import save_session,load_canonical_history
+    from tests.support.publication_runtime import update_requirements
+    from data_agent.tools.data_io import _record_trust_workflow
+    from data_agent.tools.registry import registry
+    state=loop.context.analysis_state
+    request_id='s1_original_'+str(len(loop.messages))
+    loop.messages.append({"role":"user","content":content,"request_id":request_id})
+    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
+    loop._last_jsonl_idx=len(loop.messages)
+    datasets=sorted({n for s in specs for n in s.get("scope",{}).get("datasets",[])})
+    purposes=list(dict.fromkeys(s['kind'] for s in specs if s['kind'] in {'knowledge','interpretation','limitation','conditional_action'}))
+    ids=update_requirements(state,load_canonical_history(loop.session_id),request_id,[{"op":"add","start":0,"end":len(content),"kind":"result",**({'purposes':purposes} if purposes else {}),"business_scope":({"datasets":datasets} if datasets else {})}],expected_revision=state.requirement_revision)
+    for dataset in datasets:
+        _record_trust_workflow(session_id=loop.session_id,state=state,dataset=dataset,df=loop.context.workspace.get(dataset),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path="")
+    declarations=[dict(s,requirement_id=ids[0],label="Required product "+str(i)) for i,s in enumerate(specs) if s["kind"] not in {"knowledge","interpretation","limitation","conditional_action"}]
+    groups=[declarations[:-1],declarations[-1:]] if dependencies else [declarations]
+    steps=[{"step_id":"s1_"+str(i),"goal":"Produce declared result","expected_output":"Declared business product","evidence_requirements":["native_receipt"],"dataset_inputs":sorted({n for d in group for n in d.get("scope",{}).get("datasets",[])}),"required_deliveries":group,**({"required_evidence_step_ids":["s1_0"]} if i else {})} for i,group in enumerate(groups)]
+    # Algorithm/proof fixture already owns canonical requirements and records;
+    # use their original internal plan owner. The new public main proposal is
+    # exercised separately through actual SDK/App tests, not a revived v2 API.
+    from data_agent.tools.analysis_flow import commit_analysis_plan
+    result=commit_analysis_plan({"contract_version":"stage3c0b.v2","requirement_revision":state.requirement_revision,"goal":content,"method_plan":steps,"visualization_strategy":[]})
+    assert result['plan']['id'] and result['workflow']['task_ids'],result
+    loop.context.turn_requirement_ids=ids
+    loop._auto_save()  # Real persisted input identity before receipt sealing and dependent-step reconciliation.
+    return result['plan']
+
+
+def _operation_spec(tool,args,datasets=()):
+    return {"kind":"operation","scope":{"datasets":list(datasets),"operation":{"action":tool,"arguments":args}}} if datasets else {"kind":"operation","scope":{"operation":{"action":tool,"arguments":args}}}

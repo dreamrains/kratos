@@ -195,7 +195,7 @@ def test_file_write_failure_preserves_old_bytes_manifest_and_no_ghost(engine,mon
 
 @pytest.mark.parametrize("tool,phase",[("write_file","temporary"),("write_file","after_replace"),("write_file","manifest"),("edit_file","temporary"),("edit_file","after_replace")])
 def test_normal_app_file_failure_after_formal_success_preserves_download_save_refresh_restart(engine,monkeypatch,tool,phase):
-    from tests.test_trusted_publication_native_families import _operation_spec
+    from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session

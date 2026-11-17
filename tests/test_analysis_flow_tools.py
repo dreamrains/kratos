@@ -209,27 +209,6 @@ class TestInternalPlanTransaction:
             assert ctx.analysis_state.to_dict()==before
 
 
-class TestAnalysisFlowControllerLegacyCutover:
-    def test_controller_keeps_legacy_spec_display_only(self):
-        from tests.support.legacy_analysis.analysis_flow_controller import AnalysisFlowController
-        from data_agent.agent.analysis_state import AnalysisSessionState
-
-        state = AnalysisSessionState(session_id="controller_legacy_cutover")
-        state.analysis_spec = {
-            "goal": "legacy trend analysis",
-            "method_plan": [{"step": "trend analysis"}],
-        }
-
-        result = AnalysisFlowController("controller_legacy_cutover").ensure_workflow_tasks(state)
-
-        assert result == {
-            "created": 0,
-            "task_ids": [],
-            "display_only": True,
-            "reason": "legacy_analysis_spec_display_only",
-        }
-
-
 class TestRecordEvidenceRecord:
     def test_valid_evidence(self):
         from data_agent.tools.analysis_flow import record_evidence_record

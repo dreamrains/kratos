@@ -684,11 +684,11 @@ def test_distribution_capture_keeps_delegate_and_original_nodes_separate_without
  import hashlib,os
  root=tmp_path/'captures'
  monkeypatch.setenv('DATA_AGENT_S3_DISTRIBUTION_ID_EVIDENCE',str(root))
- # These are the actual two collected owners that reached the same capture
- # in fullg3f01, not a second HTTP execution or a changed TopN oracle.
+ # Use the current node IDs for the delegate and the original TopN case.
+ # Both reached the same capture before the split in fullg3f01.
  owners=[
   'tests/test_publication_runtime_chart_axes.py::test_s3_business_tables_existing_real_app_boundaries[top_n-descending]',
-  'tests/test_publication_runtime_inference.py::test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export[descending]',
+  'tests/test_publication_runtime_grouped_analysis.py::test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export[descending]',
  ]
  payloads=[{'owner':owner,'value':.423456789012345} for owner in owners]
  for owner,value in zip(owners,payloads):

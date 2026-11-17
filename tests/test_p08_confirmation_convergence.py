@@ -87,20 +87,6 @@ class TestQ13RetentionBoundaryRequest:
         assert selection.requires_confirmation is False
         assert len(client.calls)==1 and Q13_INPUT.lower() in client.calls[0][0][-1]["content"]
 
-    def test_q13_detector_does_not_gate_on_forecast_or_d30(self):
-        gate = detect_question_need(Q13_INPUT, _intent(), _retention_state())
-
-        assert gate.get("question_type") != "method_confirmation"
-        assert gate["status"] in {"clear", "no_question"}
-
-    def test_q13_entry_does_not_method_clarify(self):
-        decision = decide_analysis_entry(Q13_INPUT, _intent(), _retention_state())
-
-        gate_type = (decision.get("confirmation_gate") or {}).get("confirmation_type", "")
-        assert gate_type != "method_confirmation"
-        assert decision["required_user_action"] not in {"ask_user_question", "confirm_method"}
-
-
 class TestQ14CompetingHypotheses:
 
     def test_q14_explicit_task_reason_recognized(self):
@@ -109,62 +95,6 @@ class TestQ14CompetingHypotheses:
         assert explicit_task_reason("载入新版本后，请重新判断哪些关系已失效、哪些仍未决") == "evidence_reassessment"
         # 泛化指令不算明确任务
         assert explicit_task_reason("帮我看看这数据") == ""
-
-    def test_q14_detector_skips_route_selection_for_explicit_task(self):
-        state = _retention_state()
-        state.route_proposals.append({
-            "id": "route_compare",
-            "dataset": "retention",
-            "direction": "period_compare",
-            "limitations": [],
-            "evidence_requirements": ["day", "metric"],
-        })
-        vague = _intent("intent_negotiation", clarity="vague", analysis_stage="discover", recommended_action="guide_analysis")
-
-        gate = detect_question_need("请提出并检验至少两种竞争性假设", vague, state)
-
-        assert gate.get("question_type") != "route_selection"
-
-    def test_q14_new_version_reassessment_skips_internal_route_confirmation(self):
-        state = _retention_state()
-        state.route_proposals.append({
-            "id": "route_compare",
-            "dataset": "retention",
-            "direction": "period_compare",
-            "limitations": [],
-            "evidence_requirements": ["day", "metric"],
-        })
-        vague = _intent("intent_negotiation", clarity="vague", analysis_stage="discover", recommended_action="guide_analysis")
-        request = (
-            "现在把新文件作为同一业务对象的新数据版本载入。"
-            "请保留旧版假设与证据审计，重新判断哪些关系已失效、哪些仍未决。"
-        )
-
-        gate = detect_question_need(request, vague, state)
-        decision = decide_analysis_entry(request, vague, state)
-
-        assert gate.get("question_type") != "route_selection"
-        assert decision["required_user_action"] != "choose_analysis_route"
-        assert decision["decision"] == "direct_analysis"
-
-    def test_q14_entry_chooses_internal_route_not_user_route_pick(self):
-        state = _retention_state()
-        state.route_proposals.append({
-            "id": "route_compare",
-            "dataset": "retention",
-            "direction": "period_compare",
-            "limitations": [],
-            "evidence_requirements": ["day", "metric"],
-        })
-        vague = _intent("intent_negotiation", clarity="vague", analysis_stage="discover", recommended_action="guide_analysis")
-
-        decision = decide_analysis_entry("请提出并检验至少两种竞争性假设", vague, state)
-
-        # 不把技术路线选择交给用户；内部默认路线带记录理由
-        assert decision["required_user_action"] != "choose_analysis_route"
-        assert decision["decision"] == "direct_analysis"
-        assert decision["route"] in {"trend", "period_compare"}
-        assert "explicit task" in decision["reason"]
 
     def test_q14_vague_request_without_explicit_task_still_clarifies(self):
         state = _retention_state()

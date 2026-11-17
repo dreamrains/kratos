@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
-from tests.test_trusted_publication_native_families import _did_frame
+from tests.support.native_method_cases import _did_frame
 from tests.support.publication_runtime import (
     kernel_request_frame, native_operation_request, native_tool_receipt,
 )

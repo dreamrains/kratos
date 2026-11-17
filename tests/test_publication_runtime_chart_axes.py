@@ -6,6 +6,7 @@ from tests.test_trusted_publication_semantics import engine
 from data_agent.agent.publication.contracts import encode
 from data_agent.tools.registry import ToolResult
 from data_agent.tools.registry import registry
+from functools import partial
 from pathlib import Path
 import io
 import json
@@ -13,11 +14,15 @@ import os
 import pandas as pd
 import pytest
 from tests.support.publication_runtime import _NativeProductModel
-from tests.test_publication_runtime_charts import AXIS_SELECTION_E
-from tests.test_publication_runtime_inference import test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export as _test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export
-from tests.test_publication_runtime_tabular import test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export as _test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export
+from tests.support.chart_publication import save_chart_probe
+from tests.test_publication_runtime_grouped_analysis import test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export as _test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export
+from tests.test_publication_runtime_tabular_time_series import test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export as _test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export
 
-def _save_axis_selection_probe(n,d):(AXIS_SELECTION_E/n).write_bytes(json.dumps(d,ensure_ascii=False,indent=2,default=str).encode())
+AXIS_SELECTION_E = Path(os.environ.get('DATA_AGENT_S3_AXIS_SELECTION_EVIDENCE', 'tmp/s3-chart-axis-selection-20261014-r2/evidence-promoted'))
+AXIS_SELECTION_E.mkdir(exist_ok=True)
+
+
+_save_axis_selection_probe = partial(save_chart_probe, AXIS_SELECTION_E)
 
 
 def _axis_selection_frame(case):return pd.DataFrame({'a':[1,2,3],'b':[10,20,30],'c':[100,200,300]})

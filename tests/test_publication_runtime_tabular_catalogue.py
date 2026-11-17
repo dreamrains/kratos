@@ -1,0 +1,383 @@
+"""Visible dataset catalogues, metadata, and namespace validation."""
+
+import json
+from copy import deepcopy
+
+import pytest
+
+from data_agent.agent.publication.contracts import encode
+
+from tests.support.publication_runtime import (
+    _NativeProductModel,
+    app_with_manager,
+    draft,
+    published_refs,
+    read_sse_events,
+    request,
+)
+from tests.test_trusted_publication_semantics import engine, execute
+
+
+def _list_catalog_fixture(loop):
+    import pandas as pd
+    frame = pd.DataFrame({f"c_{i:02d}": [i, i + 1] for i in range(12)})
+    loop.context.workspace.add("catalog", frame)
+    for i in range(12):
+        loop.context.workspace.derive("catalog", f"derived_{i:02d}", frame, "fixture transformation " + str(i))
+    return frame
+
+
+def test_list_data_full_columns_history_and_receipt_scope(engine):
+    from data_agent.tools.registry import registry
+    loop, _ = engine
+    frame = _list_catalog_fixture(loop)
+    rid, result = execute(loop, "list_data", {})
+    assert isinstance(result, dict), result
+    assert result["datasets"]["catalog"]["column_names"] == list(frame.columns)
+    assert len(result["transform_history"]) == 12
+    assert result["transform_history"][0] == {"from": "catalog", "op": "derive", "to": "derived_00"}
+    assert result["transform_history"][-1]["to"] == "derived_11"
+    receipt = loop.context.analysis_state.tool_receipts[-1]
+    assert set(receipt["dataset_refs"]) == set(result["datasets"]) == set(receipt["data_identities"])
+    from data_agent.agent.publication.native import resolve_native_products
+    facts = resolve_native_products(session_id=loop.session_id, receipt_id=rid)[0]
+    assert {tuple(c["basis_refs"][0]["result_path"]) for c in facts} == {("datasets",), ("transform_history",)}
+    assert all(c["target"]["business_product"]["kind"] == "table" for c in facts)
+    assert facts[0]["basis_refs"][0]["data_identities"] == receipt["data_identities"]
+
+
+@pytest.mark.parametrize("phase", ["planning", "execution", "synthesis", "error"])
+def test_list_data_keeps_existing_visibility_and_never_leaks_hidden_parent(engine, phase):
+    import pandas as pd
+    from data_agent.tools.registry import registry
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+    loop, _ = engine
+    _list_catalog_fixture(loop)
+    loop.context.workspace.add("secret", pd.DataFrame({"secret_column": [999]}))
+    scope = WorkspaceScopeSnapshot(phase=phase, session_id=loop.session_id, allowed_datasets=frozenset({"derived_11"}))
+    with loop.context.bind_workspace_scope(scope):
+        result = registry.execute("list_data", {}).data
+    assert isinstance(result, dict), result
+    expected = {"derived_11"} if phase in {"planning", "execution"} else set()
+    assert set(result["datasets"]) == expected
+    assert result["transform_history"] == []
+    assert "secret" not in encode(result) and "catalog" not in encode(result)
+    if expected:
+        assert result["datasets"]["derived_11"]["derived_from"] is None
+        assert "data_identity" not in result["datasets"]["derived_11"] and "metadata" not in result["datasets"]["derived_11"]
+
+
+@pytest.mark.parametrize("fault", ["missing_column", "missing_history", "invented_rows", "extra_dataset", "old_version", "foreign_session"])
+def test_list_data_receipt_rejects_incomplete_forged_or_stale_catalog(engine, fault):
+    import pandas as pd
+    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.native import resolve_native_products
+    loop, _ = engine
+    _list_catalog_fixture(loop)
+    binding = loop._capture_tool_execution_binding("list_data", {})
+    result = registry.execute("list_data", {}).data
+    assert isinstance(result, dict)
+    if fault == "missing_column": result["datasets"]["catalog"]["column_names"].pop()
+    elif fault == "missing_history": result["transform_history"].pop(0)
+    elif fault == "invented_rows": result["datasets"]["catalog"]["rows"] = 999
+    elif fault == "extra_dataset": result["datasets"]["invented"] = deepcopy(result["datasets"]["catalog"])
+    rid = loop._record_turn_tool_result("list_data", encode(result), {}, "catalog_tamper", result, execution_binding=binding)
+    if fault == "old_version": loop.context.workspace.add("catalog", pd.DataFrame({"changed": [1]}))
+    with pytest.raises((ValueError, OSError)):
+        resolve_native_products(session_id="foreign" if fault == "foreign_session" else loop.session_id, receipt_id=rid)[0]
+
+
+def test_list_data_existing_table_delivery_is_complete_and_explicit(engine):
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish
+    loop, _ = engine
+    _list_catalog_fixture(loop)
+    names = sorted(loop.context.workspace.list_datasets())
+    specs = [{"kind": "table", "scope": {"datasets": names, "parameters": {"catalog_output": key}}} for key in ("datasets", "transform_history")]
+    request(loop, "列出当前授权数据集的全部字段和完整变换历史", specs)
+    execute(loop, "list_data", {})
+    snapshot = snapshot_for_turn(loop)
+    body, error = publish(loop, draft(snapshot))
+    from tests.support.rendered_text import visible_text
+    visible = visible_text(body)
+    assert error is None
+    assert all("c_" + str(i).zfill(2) in visible for i in range(12))
+    assert all("derived_" + str(i).zfill(2) in visible for i in range(12))
+    assert loop._accepted_answer["requirement_outcomes"][0]["status"] == "answered"
+    assert len(snapshot.as_dict()["requirements"][0]["claim_ids"]) == 2
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_normal_app_list_data_plan_sse_saved_refresh_and_md_export(engine, scoped):
+    import pandas as pd
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response, ToolCall
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = engine
+    names = ["catalog"] if scoped else ["catalog"] + [f"derived_{i:02d}" for i in range(12)]
+    content = "列出指定数据集的全部字段和完整变换历史：" + ",".join(names)
+    scope = {"datasets": names}
+    specs = [{"kind": "table", "scope": dict(scope, parameters={"catalog_output": key})} for key in ("datasets", "transform_history")]
+    CatalogModel=_NativeProductModel
+    model = CatalogModel(content, None, "list_data", {}, specs)
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    sid = "s3_list_" + str(scoped)
+    loop = manager.get_or_create(sid)
+    with use_agent_context(loop.context):
+        frame = _list_catalog_fixture(loop)
+        loop.context.workspace.add("secret", pd.DataFrame({"hidden_marker": [999]}))
+        from data_agent.tools.data_io import _record_trust_workflow
+        for name in names:
+            _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset=name, df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path="")
+    with use_agent_context(loop.context):
+        # Existing authorization window only; it is not a synthetic user goal
+        # that the new metadata request could accidentally complete.
+        from data_agent.session.task_manager import task_manager
+        plan=task_manager.create_plan(session_id=sid,source="analysis_plan")
+        task=task_manager.create("原已授权执行窗口",session_id=sid,plan_id=plan["id"],
+            analysis_plan_id="existing_authorized_analysis",step_id="existing_step",
+            dataset_inputs=names,dataset_contract_ids=["existing_contract"],combination_mode="independent")
+        task_manager.update(task["id"],status="in_progress")
+    app = app_with_manager(manager)
+    with app.test_client() as http:
+        response = http.post("/api/chat", json={"session_id": sid, "message": content})
+        events = read_sse_events(response)
+        ends = [d for e, d in events if e == "turn_end"]
+        assert len(ends) == 1 and ends[0]["status"] == "completed", events
+        saved = load_session(sid)["messages"][-1]; answer = read_answer(sid, saved["answer_ref"])
+        assert answer["body"] == saved["content"] == ends[0]["reply_content"]
+        assert answer["requirement_outcomes"][0]["status"] == "answered", answer
+        from tests.support.rendered_text import visible_text
+        visible=visible_text(answer["body"])
+        assert "c_11" in visible and "hidden_marker" not in visible and "secret" not in visible
+        req = next(r for r in answer["source_snapshot"]["requirements"] if not r["withdrawn"])
+        facts = {c["basis_refs"][0]["result_path"][0]: c["value"] for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')}
+        # Scoped execution may include verified derived descendants of catalog;
+        # those existing permissions must be retained, never unrelated secret.
+        assert set(facts["datasets"]) == {"catalog", *[f"derived_{i:02d}" for i in range(12)]}
+        assert len(facts["transform_history"]) == 12 and facts["transform_history"][0]["to"] == "derived_00"
+        refreshed = http.get("/api/sessions/" + sid).get_json()
+        assert any(m.get("answer_ref") == saved["answer_ref"] for m in refreshed["messages"])
+    assert [n for n in model.calls if n!="tool_search"]==["list_data"]
+    receipt = next(r for r in loop.context.analysis_state.tool_receipts if r["tool_name"] == "list_data")
+    assert not receipt["step_id"] and not receipt["plan_id"] and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    assert set(receipt["data_identities"]) == set(facts["datasets"])
+    exported = export_assistant_reply(sid, answer["body"], "md")
+    assert answer["body"] in (cfg.sessions_resolved / sid / "reports" / exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+
+
+def test_list_data_empty_visible_scope_does_not_assert_empty_session(engine):
+    from data_agent.tools.registry import registry
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+    loop, _ = engine
+    assert loop.context.workspace.exists("orders")
+    with loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(phase="execution", session_id=loop.session_id)):
+        result = registry.execute("list_data", {}).data
+    assert result == {"scope": "current_visible_datasets", "datasets": {}, "transform_history": []}
+
+
+def test_list_data_same_alias_in_other_session_cannot_leak_or_reuse_catalog(engine):
+    import pandas as pd
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.tools.registry import registry
+    from data_agent.agent.publication.native import resolve_native_products
+    loop, _ = engine
+    _list_catalog_fixture(loop)
+    rid, before = execute(loop, "list_data", {})
+    other = AgentLoop(client=object(), session_id="catalog_other_session")
+    with use_agent_context(other.context):
+        other.context.workspace.add("catalog", pd.DataFrame({"foreign_marker": [123]}))
+        current = registry.execute("list_data", {}).data
+        assert set(current["datasets"]) == {"catalog"} and current["datasets"]["catalog"]["column_names"] == ["foreign_marker"]
+        with pytest.raises(ValueError):
+            resolve_native_products(session_id=other.session_id, receipt_id=rid)[0]
+    assert registry.execute("list_data", {}).data == before
+
+
+def test_list_data_host_rechecks_changed_history_without_changing_frame_version(engine):
+    from data_agent.agent.publication.native import resolve_native_products
+    loop, _ = engine
+    _list_catalog_fixture(loop)
+    rid, result = execute(loop, "list_data", {})
+    loop.context.workspace.log_transform("catalog", "later_operation", "derived_00")
+    with pytest.raises(ValueError, match="目录"):
+        resolve_native_products(session_id=loop.session_id, receipt_id=rid)[0]
+
+
+def _catalog_metadata_specs():
+    return [{"kind":"table","scope":{"datasets":[],"parameters":{"catalog_scope":"current_visible","catalog_output":key}}} for key in ("datasets","transform_history")]
+
+
+def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+    from data_agent.session.history import load_session
+    loop,_=engine
+    request(loop,"列出当前授权可见数据",_catalog_metadata_specs()[0])
+    with loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(phase="execution",session_id=loop.session_id)):
+        rid,result=execute(loop,"list_data",{})
+    assert result["datasets"]=={} and loop.context.workspace.exists("orders")
+    receipt=loop.context.analysis_state.tool_receipts[-1]
+    assert receipt["catalog_binding"]["session_id"]==loop.session_id
+    assert receipt["catalog_binding"]["scope_fingerprint"]==receipt["scope_fingerprint"]
+    snapshot=snapshot_for_turn(loop)
+    body,error=publish(loop,draft(snapshot))
+    assert error is None and "单位未知" not in body and "授权可见" in body
+    assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
+    assert snapshot.as_dict()["data_identities"]=={}
+    assert all(c["scope"]["dataset"] is None and c["basis_refs"][0]["catalog_binding"] for c in snapshot.as_dict()["claims"])
+    assert commit(loop,{"role":"assistant"},body) is None
+    saved=load_session(loop.session_id)["messages"][-1]
+    assert read_answer(loop.session_id,saved["answer_ref"])["body"]==body
+
+
+@pytest.mark.parametrize("kind",["measurement","forecast","chart","fit","scenario"])
+def test_catalog_metadata_cannot_replace_normal_data_identity(kind):
+    from data_agent.agent.analysis_plan_contracts import delivery_schema
+    from jsonschema import Draft7Validator
+    scope=_catalog_metadata_specs()[0]["scope"]
+    if kind=="measurement":scope["quantity"]="rows"
+    errors=list(Draft7Validator(delivery_schema()).iter_errors({"requirement_id":"rq","kind":kind,"label":"fake","scope":scope}))
+    assert errors
+
+
+@pytest.mark.parametrize("fault",["scope","session","digest","missing_binding","added_visible","history"])
+def test_catalog_metadata_rejects_tampered_scope_or_changed_namespace(engine,fault):
+    import pandas as pd
+    from data_agent.agent.publication.native import resolve_native_products
+    loop,_=engine
+    rid,_=execute(loop,"list_data",{})
+    receipt=loop.context.analysis_state.tool_receipts[-1]
+    if fault=="scope":receipt["catalog_binding"]["scope"]["allowed_datasets"]=["invented"]
+    elif fault=="session":receipt["catalog_binding"]["session_id"]="foreign"
+    elif fault=="digest":receipt["catalog_binding"]["snapshot_sha256"]="sha256:"+"0"*64
+    elif fault=="missing_binding":receipt.pop("catalog_binding",None)
+    elif fault=="added_visible":loop.context.workspace.add("new_visible",pd.DataFrame({"x":[1]}))
+    else:loop.context.workspace.log_transform("orders","new_history","orders")
+    with pytest.raises((ValueError,OSError)):
+        resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+
+
+def test_catalog_metadata_commit_rechecks_namespace_after_render(engine):
+    import pandas as pd
+    from tests.support.publication_runtime import snapshot_for_turn
+    from tests.support.publication_runtime import publish, commit
+    loop,_=engine
+    request(loop,"列出当前授权可见目录",_catalog_metadata_specs()[0])
+    execute(loop,"list_data",{})
+    snapshot=snapshot_for_turn(loop)
+    body,error=publish(loop,draft(snapshot))
+    assert error is None and loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
+    loop.context.workspace.add("late_visible",pd.DataFrame({"x":[1]}))
+    assert commit(loop,{"role":"assistant"},body)
+    assert loop.context.analysis_state.accepted_answers==[]
+
+
+def test_normal_app_catalog_metadata_empty_plan_sse_refresh_export(engine):
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.llm.client import Response,ToolCall
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _,cfg=engine
+    content="列出当前授权可见的数据集和全部变换历史"
+    specs=_catalog_metadata_specs()
+    EmptyCatalogModel=_NativeProductModel
+    model=EmptyCatalogModel(content,None,"list_data",{},specs)
+    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    sid="s3_empty_catalog_metadata"
+    loop=manager.get_or_create(sid)
+    app = app_with_manager(manager)
+    with app.test_client() as http:
+        response=http.post("/api/chat",json={"session_id":sid,"message":content})
+        events = read_sse_events(response)
+        ends=[d for e,d in events if e=="turn_end"]
+        assert len(ends)==1 and ends[0]["status"]=="completed",events
+        saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
+        assert answer["body"]==saved["content"]==ends[0]["reply_content"]
+        assert answer["requirement_outcomes"][0]["status"]=="answered",answer
+        facts={c["basis_refs"][0]["result_path"][0]:c["value"] for c in answer["source_snapshot"]["claims"]}
+        assert facts=={"datasets":{},"transform_history":[]} and answer["source_snapshot"]["data_identities"]=={}
+        assert "单位未知" not in answer["body"] and "授权可见" in answer["body"]
+        assert any(m.get("answer_ref")==saved["answer_ref"] for m in http.get("/api/sessions/"+sid).get_json()["messages"])
+    assert [n for n in model.calls if n!="tool_search"]==["list_data"]
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="list_data")
+    assert not receipt["step_id"] and not receipt["plan_id"] and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+    assert receipt["data_identities"]=={} and receipt["catalog_binding"]["session_id"]==sid
+    exported=export_assistant_reply(sid,answer["body"],"md")
+    assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+    # Qualification of the new known-empty persistence/cold branch, using the
+    # same original HTTP/SSE/MD chain above rather than another user task.
+    from unittest.mock import patch
+    from data_agent.session.workspace import Workspace, workspace
+    from data_agent.session.workspace_metadata import decode_workspace_metadata
+    from data_agent.agent.context import use_agent_context
+    path=cfg.sessions_resolved/sid/'workspace_meta.json';original_meta=path.read_bytes()
+    objects,namespace=decode_workspace_metadata(json.loads(original_meta))
+    assert objects=={} and namespace['lineage_known'] is True
+    assert namespace['lineage']=={} and namespace['transform_log']==[]
+    cold=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    app.config['agent_manager']=cold;calls=list(model.calls)
+    with app.test_client() as http:current=http.get('/api/sessions/'+sid+'/trust').get_json()
+    assert cold.get(sid) is None and model.calls==calls
+    expected={c['id'] for c in answer['source_snapshot']['claims']}
+    assert expected and expected<={c['id'] for c in current['workbench']['verified_conclusions']}
+    restores=[];actual_restore=Workspace.restore_persisted_namespace_metadata
+    def observe_empty_restore(owner,actual_sid):
+        result=actual_restore(owner,actual_sid)
+        if actual_sid==sid:restores.append((result,owner._lineage_known,owner.get_transform_log() if result else None))
+        return result
+    with patch.object(Workspace,'restore_persisted_namespace_metadata',observe_empty_restore):
+        restored=cold.get_or_create(sid)
+    assert restores==[(True,True,[])] and restored is not loop and model.calls==calls
+    with use_agent_context(restored.context):assert workspace.get_transform_log()==[]
+    assert path.read_bytes()==original_meta and read_answer(sid,saved['answer_ref'])['body']==answer['body']
+
+
+@pytest.mark.parametrize("phase",["synthesis","error","planning"])
+def test_catalog_metadata_denied_phases_cannot_authorize_empty_facts(engine,phase):
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+    from data_agent.agent.publication.native import resolve_native_products
+    loop,_=engine
+    with loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(phase=phase,session_id=loop.session_id)):
+        rid,_=execute(loop,"list_data",{})
+    with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+
+
+def test_catalog_metadata_replays_exact_scope_without_leaking_hidden_parent(engine):
+    import pandas as pd
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+    from data_agent.agent.publication.native import resolve_native_products
+    loop,_=engine
+    _list_catalog_fixture(loop)
+    with loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(phase="execution",session_id=loop.session_id,allowed_datasets=frozenset({"derived_11"}))):
+        rid,result=execute(loop,"list_data",{})
+    loop.context.workspace.add("unrelated_hidden",pd.DataFrame({"secret":[1]}))
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    assert claims[0]["value"]==result["datasets"]
+    assert set(result["datasets"])=={"derived_11"} and result["datasets"]["derived_11"]["derived_from"] is None
+    assert "unrelated_hidden" not in encode(claims)
+
+
+def test_catalog_metadata_does_not_allow_empty_identity_for_other_tool(engine):
+    from data_agent.agent.publication.facts import load_receipt_result
+    loop,_=engine
+    rid,_=execute(loop,"describe_dataset",{"name":"orders"})
+    receipt=loop.context.analysis_state.tool_receipts[-1]
+    receipt["data_identities"]={};receipt["dataset_refs"]=[]
+    receipt["catalog_binding"]=loop.context.workspace._publication_catalog_result()["binding"]
+    with pytest.raises(ValueError):load_receipt_result(session_id=loop.session_id,receipt_id=rid)
+
+
+@pytest.mark.parametrize("scope",[{"datasets":[]},{"parameters":{"catalog_output":"datasets"},"datasets":[]},{"parameters":{"catalog_scope":"current_visible"},"datasets":[]}])
+def test_catalog_metadata_required_table_scope_needs_explicit_selector_and_output(scope):
+    from data_agent.agent.publication.deliveries import validate_business_scope
+    with pytest.raises(ValueError):validate_business_scope(scope,required=True,metadata=True)

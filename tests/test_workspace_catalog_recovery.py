@@ -36,7 +36,7 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import _NativeProductModel, published_refs
-    from tests.test_slice3_method_integrity import _joint_http_answer
+    from tests.support.slice3_publication import _joint_http_answer
     _, cfg = engine
     sid = 'catalog_fresh_recovery'
     saves, restored = [], []
@@ -188,7 +188,7 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
 
 @pytest.mark.parametrize('multi', [False, True])
 def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, monkeypatch, multi):
-    from tests.test_scoped_workspace import _bind_manager, _stage3c0b_task
+    from tests.support.workspace_scope import _bind_manager, _stage3c0b_task
     from data_agent.session.task_manager import TaskManager
     _, cfg = engine
     from data_agent.agent.loop import AgentLoop
@@ -256,7 +256,7 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
 
 @pytest.mark.parametrize('fault', ['metadata', 'derive'])
 def test_hidden_ram_mutation_does_not_leak_through_real_scoped_save(engine, tmp_path, monkeypatch, fault):
-    from tests.test_scoped_workspace import _bind_manager, _stage3c0b_task
+    from tests.support.workspace_scope import _bind_manager, _stage3c0b_task
     from data_agent.session.task_manager import TaskManager
     _, cfg = engine
     sid = 'catalog_hidden_mutation'
