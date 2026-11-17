@@ -21,7 +21,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 def test_original_year_window_keeps_all_current_curve_observations(engine):
     # VP-C05 / CP-AC11: a valid long window cannot fail because a host
     # requirement accidentally inherits the model's 128-reference limit.
-    from tests.test_publication_synthesis import _curve_actual
+    from tests.support.synthesis_publication import _curve_actual
     from tests.support.publication_runtime import snapshot_for_turn
     from tests.support.publication_runtime import publication_prompt
     from tests.support.publication_runtime import PublicationService
