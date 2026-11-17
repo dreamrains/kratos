@@ -142,7 +142,7 @@ def test_six_record_entries_cold_restore_keep_original_objects_and_catalogue(eng
     from tests.support.publication_runtime import publish, commit
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.session.history import load_session
-    from tests.test_source_unit_boundary import _ac25_unit_plan
+    from tests.support.source_units import _ac25_unit_plan
     from tests.support.slice3_publication import _joint_trust_original
     loop,cfg=engine;frame=loop.context.workspace.get('orders').copy();_joint_trust_original(loop,'orders',frame)
     assert loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
@@ -235,7 +235,7 @@ def test_missing_receipt_original_cold_restore_keeps_saved_answer_but_rejects_ne
 
 def test_normal_missing_receipt_original_keeps_old_answer_and_new_gap_across_cold_export(engine,tmp_path):
     from tests.support.slice3_publication import _joint_http_answer
-    from tests.test_source_unit_boundary import _Ac25Continue
+    from tests.support.source_units import _Ac25Continue
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.context import use_agent_context

@@ -1371,7 +1371,7 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
  from data_agent.agent.publication.facts import load_receipt_result
  from tests.support.publication_runtime import snapshot_for_turn
  from tests.support.publication_runtime import publish
- from tests.test_source_unit_boundary import _ac25_unit_plan
+ from tests.support.source_units import _ac25_unit_plan
  from tests.support.slice3_publication import _p1_original_call
  loop,cfg=engine;frame=_chart_aggregation_frame('count_empty')
  if fault=='sum':frame['amount']=[1]*len(frame)

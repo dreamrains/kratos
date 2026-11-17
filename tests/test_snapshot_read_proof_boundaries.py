@@ -124,7 +124,7 @@ def test_child_proof_hit_cannot_survive_actual_parent_child_or_owner_change(engi
     from data_agent.agent.artifact_refs import begin_collect_read_proof, hydrate_refs
     from data_agent.tools.data_io import load_data
     from tests.support.slice3_publication import _p1_original_call
-    from tests.test_source_unit_boundary import _ac25_remaining_transform_input
+    from tests.support.source_units import _ac25_remaining_transform_input
 
     loop, _ = engine
     names, frames, arguments, _, _ = _ac25_remaining_transform_input('merge')
