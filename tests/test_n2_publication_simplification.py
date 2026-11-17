@@ -35,6 +35,13 @@ def sealed_file(name):
     return raw
 
 
+def comparison_registration(sources, original):
+    return ('start_analysis', {'datasets': sources, 'comparison_charts': {
+        'comparison_text': original.partition('。')[0] + '。',
+        'chart_text': original.rsplit('\n', 1)[-1],
+    }})
+
+
 class ReceiptAuthor(_NativeProductModel):
     """Select only identities in the actual public request, without state access."""
     def __init__(self, actions, choose, content=()):
@@ -191,7 +198,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
                     '未做留出验证、回测或外部验证，不能当作已验证预测。原始尺度与单位未知。'}]
         prompt = matrix['prompts'][0]
     else:
-        actions = [('start_analysis', {'datasets': names})]
+        actions = [comparison_registration(names, matrix['prompts'][0])]
         actions += [('compare_periods', {'name': n, 'date_col': 'date', 'metrics': ['amount'],
             'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in names]
         actions += [('create_chart', {'data': n, 'chart_type': 'line', 'x_col': 'date', 'y_col': 'amount',

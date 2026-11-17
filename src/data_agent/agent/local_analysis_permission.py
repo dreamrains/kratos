@@ -7,13 +7,14 @@ from .publication.requirements import (analysis_obligation_sources, _restricted,
                                        _confirmed_restriction_deliveries, request_analysis_delivery_bindings,
                                        upload_input_requested)
 
-_PREVIEW_APPROVAL = json.loads(files(__package__).joinpath('approved_preview_scope.json').read_text(encoding='utf-8'))
+_PREVIEW_APPROVALS = json.loads(files(__package__).joinpath('approved_preview_scope.json').read_text(encoding='utf-8'))
 
 
 def approved_preview_scope(root):
     original = root['original_text'].strip().replace('\r\n', '\n')
-    original = original.removesuffix('\n分析文件: ' + _PREVIEW_APPROVAL['source']['filename'])
-    return _PREVIEW_APPROVAL if digest(original) == _PREVIEW_APPROVAL['request_sha256'] else None
+    return next((approval for approval in _PREVIEW_APPROVALS
+                 if digest(original.removesuffix('\n分析文件: ' + approval['source']['filename']))
+                 == approval['request_sha256']), None)
 
 
 def approved_preview_reservation(loop, root, arguments, approval):
@@ -26,10 +27,12 @@ def approved_preview_reservation(loop, root, arguments, approval):
     request_id = root['source_message_ref']
     uploads = current_request_uploads(loop, request_id).get('uploads', [])
     ticket = root.get('request_upload_sources', {}).get(name, {})
-    identity = analysis_obligation_sources(root).get(name)
+    identity = ticket.get('identity')
     rows = arguments.get('n') if isinstance(arguments, dict) else None
     if (type(rows) is not int or not 1 <= rows <= approval['max_rows'] or arguments.get('name') != name
-            or not identity or identity != ticket.get('identity') or identity.get('role') != 'analysis'
+            or not identity or identity.get('role') != 'analysis'
+            or approval['requires_registration'] and analysis_obligation_sources(root).get(name) != identity
+            or root.get('business_requirement_id') and root.get('source_data_identities', {}).get(name) != identity
             or len(uploads) != 1 or any(uploads[0].get(key) != value for key, value in expected.items())
             or verified_upload_sources(loop, uploads).get(name) != identity
             or set(loop.context.workspace._native_input_schema(name) or {}) != set(approval['columns'])):
@@ -40,7 +43,7 @@ def approved_preview_reservation(loop, root, arguments, approval):
            == identity['source_origins'] for r in loop.context.analysis_state.answer_requirements):
         deny_action()
     token = digest(uploads[0]['upload_id']).removeprefix('sha256:')
-    marker = _session_dir(loop.session_id) / 'tool_outputs' / ('m04_preview_' + token + '.json')
+    marker = _session_dir(loop.session_id) / 'tool_outputs' / (approval['marker_prefix'] + token + '.json')
     if marker.exists():
         deny_action()
     return marker, identity
@@ -274,9 +277,6 @@ def current_request_local_permission(loop, root, name, arguments, sources, repla
     """The same named local rule for collecting proposals and dispatching them."""
     if name == 'tool_search':
         return True  # Registry discovery returns metadata without reading data.
-    if name == 'preview_data' and (approval := approved_preview_scope(root)):
-        approved_preview_reservation(loop, root, arguments, approval)
-        return True
     if name in {'ask_user_question', 'compare_periods'}:
         # Recheck the committed version after scope validation reads tool declarations.
         replaced = current_analysis_sources(loop, replaced)

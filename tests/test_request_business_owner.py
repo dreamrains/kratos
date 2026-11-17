@@ -228,40 +228,30 @@ def test_metadata_reuse_requires_current_business_and_original_receipt_without_r
 
 
 def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_business(engine, monkeypatch):
-    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.n2_browser_author import missing_orders_action
+    from tests.test_n2_publication_simplification import ReceiptAuthor
+    from tests.test_n2_request_delivery import RemainingReview
     from data_agent.agent.publication.runtime import read_answer, source_lookups, answer_baselines
     from data_agent.session.history import load_canonical_history
     loop, _ = engine
     text = '请分析名为 missing_orders 的数据集；如果不存在，请明确说明缺口，并只给一个具体下一步动作，不要列出多个替代路径，不要编造结果或宣称完成。'
-    class Model(_NativeProductModel):
-        def __init__(self):
-            super().__init__(text, None, None, None, [], [
-                ('describe_dataset', {'name':'missing_orders'})],
-                expected_result_available=False)
-            self.bind_new_business = False
-            self.expected_root_kind = 'result'
-        def chat(self, messages, system='', **kwargs):
-            if '</accepted_answer_contract>\n' in system:
-                assert 'record_evidence_record' not in {tool['name'] for tool in kwargs['tools']}
-            response = super().chat(messages, system=system, **kwargs)
-            if response.tool_calls and response.tool_calls[0].name == 'submit_answer':
-                response.tool_calls[0].arguments['content'] = [{'purpose':'conditional_action',
-                    'text':'当前会话不存在 missing_orders，尚未产生计算结果。请上传要分析的订单数据文件。'}]
-            return response
-    loop.client = loop.auxiliary_llm_client = model = Model()
+    loop.client = ReceiptAuthor([missing_orders_action()], lambda row: False,
+                                [{'purpose': 'knowledge', 'text': '尚未取得数据，原分析未完成。'}])
+    review = RemainingReview()
+    loop.auxiliary_llm_client = review
     loop.run_turn_structured(text)
     state = loop.context.analysis_state
     assert not state.active_business_requirement_id and not state.tool_receipts
     assert not state.evidence_records and not state.analysis_plan
     issues = [m['tool_issue'] for m in loop.messages if m.get('tool_issue')]
-    assert {i['code'] for i in issues} == {'dataset_missing'}
+    assert {i['code'] for i in issues} == {'business_source_missing'}
     assert all(i['fault_scope']=='call' and i['recoverability']=='correct_proposal' for i in issues)
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     root = answer['source_snapshot']['requirements'][0]
     assert root['verified_limits'][0]['kind']=='dataset_absence'
     assert root['verified_limits'][0]['dataset']=='missing_orders'
     assert not answer['source_snapshot']['claims'] and answer['requirement_outcomes'][0]['status']=='partial'
-    assert '请上传' in answer['body'] and len(model.audit_requests)==1
+    assert '请上传' in answer['body'] and len(review.wire) == 1
     # Sealed history may stay offered. Only the actual selected-fresh owner
     # can grant current reuse, including the original dataset-absence boundary.
     import data_agent.agent.publication.runtime as publication
@@ -274,8 +264,7 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
         source_observations.append((snapshot == answer['source_snapshot'], result))
         return result
     monkeypatch.setattr(publication, 'answer_sources_current', observe_sources_current)
-    manifest, products = publication._baseline_product_views(loop, baseline_ref)
-    assert manifest['answer_ref'] == baseline_ref and not any(products.values())
+    assert not any(publication._baseline_product_views(loop, baseline_ref).values())
     assert source_observations == [(True, True)]
     # Absence is a live storage observation; a later object is not still absent.
     import pandas as pd

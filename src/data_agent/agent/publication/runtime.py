@@ -763,18 +763,24 @@ def source_lookups(loop, history, request_id, *, failure=None, messages=None):
         original = calls.pop(call_id, None)
         if (issue.get('request_id', request_id) != request_id
                 or issue.get('fault_scope') != 'call' or issue.get('recoverability') != 'correct_proposal'
+                or issue.get('code') in {'missing_source_origin', 'missing_source_next_step'}
                 or not owners.intersection(issue.get('requirement_ids', []))):continue
         call, call_index = original if original is not None else ({}, None)
         if not call or call.get('name') != issue.get('tool_name'):
             raise ContractError('call_gap_identity', '缺口没有本次原工具调用归属。')
         arguments = call.get('arguments', {})
         if isinstance(arguments, str):arguments = strict_loads(arguments)
-        if (failure is not None and (gap := issue.get('source_gap')) and gap['request_id'] == request_id
-                and roots.intersection(issue['requirement_ids'])):
+        gap = issue.get('source_gap')
+        if gap and gap['request_id'] == request_id and roots.intersection(issue['requirement_ids']):
+            datasets = gap['datasets']
+        else:
+            gap = None
+            datasets = dataset_arguments_for_tool(registry, call['name'], arguments)
+        presence = {name: loop.context.workspace._publication_dataset_exists(name) for name in datasets}
+        if gap and failure is not None and not any(presence.values()):
             failure.clear()
             failure.update(gap)
-        for name in dataset_arguments_for_tool(registry, call['name'], arguments):
-            exists = loop.context.workspace._publication_dataset_exists(name)
+        for name, exists in presence.items():
             item = {'kind':'dataset_presence' if exists else 'dataset_absence','dataset':name,'source_request_id':request_id,
                     'tool_call_id':call_id,'tool_name':call['name'],'call_message_index':call_index}
             if item not in result:result.append(item)

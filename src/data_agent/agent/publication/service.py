@@ -248,6 +248,19 @@ class PublicationService:
                         add_product(target, kind, ref, 'host:'+ref, owners)
                         displayed[kind].add(ref)
 
+        def add_prior_links(target):
+            from urllib.parse import urlencode
+            carried_answers = {}
+            for rid, req in active.items():
+                for prior in prior_delivery_records(req):
+                    if prior.get('reply_id'):
+                        carried_answers.setdefault(prior['answer_id'], (prior, []))[1].append(rid)
+            for aid, (prior, owners) in carried_answers.items():
+                original_url = '/?' + urlencode({'session_id': host['session_id'], 'reply_id': prior['reply_id']})
+                target.add('[查看已交付的结果与口径](' + original_url + ')。',
+                           part_id='prior_delivery:' + aid, kind='continuation', ref=aid, requirement_ids=owners)
+                target.trace[-1]['answer_ref'] = deepcopy(prior['answer_ref'])
+
         def add_text(target, node, *, value, reason='', disposition='accepted', reviewed=False):
             origin = _assembly_origin(node)
             target.add(value, part_id=node['part_id'], kind='text', ref=node.get('ref'),
@@ -433,6 +446,7 @@ class PublicationService:
                         add_product(candidate, kind, node['ref'], pid, selected_nodes[pid])
                         candidate_products[kind].add(node['ref'])
                 add_remaining(candidate, candidate_products, {})
+                add_prior_links(candidate)
                 request = {"schema":AUDIT_REQUEST_SCHEMA,"snapshot_digest":self.snapshot.digest,
                            "draft_digest":raw_digest,"requirements":list(active.values()),
                            "claims":list(review_claims.values()),"parts":audit_parts,"rule_context":deepcopy(self.rule_context),
@@ -621,17 +635,7 @@ class PublicationService:
         # Host facts remain deliverable even when the model omits or corrupts
         # its draft. A withdrawn-only binding is not revived by this recovery.
         add_remaining(renderer, published, inline_delivered)
-        from urllib.parse import urlencode
-        carried_answers = {}
-        for rid, req in active.items():
-            for prior in prior_delivery_records(req):
-                if prior.get('reply_id'):
-                    carried_answers.setdefault(prior['answer_id'], (prior, []))[1].append(rid)
-        for aid, (prior, owners) in carried_answers.items():
-            original_url = '/?' + urlencode({'session_id': host['session_id'], 'reply_id': prior['reply_id']})
-            renderer.add('[查看已交付的结果与口径](' + original_url + ')。',
-                         part_id='prior_delivery:' + aid, kind='continuation', ref=aid, requirement_ids=owners)
-            renderer.trace[-1]['answer_ref'] = deepcopy(prior['answer_ref'])
+        add_prior_links(renderer)
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body

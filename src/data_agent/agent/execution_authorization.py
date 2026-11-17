@@ -883,9 +883,14 @@ def _create_execution_authorization_owner():
 
     def _check_action_scope(loop, root, source, name, arguments, *, pending_registration=(),
                             proposed_replacements=(), common_confirmation=None):
-        from .local_analysis_permission import (check_scoped_analysis_proposal, check_unit_proposal,
-            deny_action, replacement_analysis_sources, scoped_child_permission)
+        from .local_analysis_permission import (approved_preview_reservation, approved_preview_scope,
+            check_scoped_analysis_proposal, check_unit_proposal, deny_action,
+            replacement_analysis_sources, scoped_child_permission)
         from .request_language import keyword_group_state
+
+        if name == 'preview_data' and (approval := approved_preview_scope(root)):
+            approved_preview_reservation(loop, root, arguments, approval)
+            return True, {}
 
         # Keep explicit prohibitions at execution admission. C14 judges the
         # meaning of the actual proposal, including requests in other wording.
@@ -919,12 +924,9 @@ def _create_execution_authorization_owner():
                                     fault_scope='call', recoverability='correct_proposal')
         if isinstance(arguments, dict):
             check_unit_proposal(loop, name, arguments)
-            if name == 'describe_dataset' and isinstance(dataset := arguments.get('name'), str):
-                from .publication.requirements import missing_source_recovery
-                if (missing_source_recovery(root, [dataset])
-                        and not loop.context.workspace._publication_dataset_exists(dataset)):
-                    raise ContractError('dataset_missing', '当前会话缺少所请求的数据集。',
-                                        path=['name'], fault_scope='call', recoverability='correct_proposal')
+            if name == 'start_analysis' and arguments.get('missing_source') is not None:
+                from .publication.requirements import check_missing_source_proposal
+                check_missing_source_proposal(loop, root, arguments['datasets'], arguments['missing_source'])
         return child, replacement
 
 
@@ -1300,13 +1302,13 @@ def _create_execution_authorization_owner():
     def _bounded_chart_license(loop, root, arguments, record):
         """Recheck the product of the exact comparison approved in this request."""
         from .local_analysis_permission import deny_action
-        from .publication.requirements import comparison_chart_duties, comparison_charts_forbidden
+        from .publication.requirements import bound_comparison_charts, comparison_charts_forbidden
         from data_agent.tools.registry import registry
         from data_agent.tools.visualization import comparison_chart_input
 
         if comparison_charts_forbidden(root):
             deny_action()
-        if not comparison_chart_duties(root) or arguments.get('purpose') != 'evidence':
+        if not bound_comparison_charts(root) or arguments.get('purpose') != 'evidence':
             return False
         if not record or record['status'] != 'decided':
             deny_action()
@@ -1339,7 +1341,8 @@ def _create_execution_authorization_owner():
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         if child or current_request_local_permission(loop, root, name, arguments, bound, replacement) or comparison_chart:
             return
-        if (approval := approved_preview_scope(root)) and not approved_preview_completed(loop, root, approval):
+        if ((approval := approved_preview_scope(root)) and approval['before_c14']
+                and not approved_preview_completed(loop, root, approval)):
             raise ContractError('exploration_pending', '先完成本轮票据上的限定预览，再提出实际检验。',
                                 fault_scope='call', recoverability='correct_proposal')
         if record is not None:
@@ -1445,7 +1448,8 @@ def _create_execution_authorization_owner():
         history, root, source, _ = canonical
         if _current_record(loop, canonical) is not None:
             return
-        if (approval := approved_preview_scope(root)) and not approved_preview_completed(loop, root, approval):
+        if ((approval := approved_preview_scope(root)) and approval['before_c14']
+                and not approved_preview_completed(loop, root, approval)):
             return  # The real exploration receipt precedes this request's sole C14.
         bound = current_analysis_sources(loop, analysis_obligation_sources(root))
         rejected = getattr(loop, '_registration_denied_datasets', frozenset()) - bound.keys()
@@ -1531,10 +1535,16 @@ def _create_execution_authorization_owner():
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
         root = canonical[1]
-        if (approval := approved_preview_scope(root)) and not approved_preview_completed(loop, root, approval):
+        if ((approval := approved_preview_scope(root)) and approval['before_c14']
+                and not approved_preview_completed(loop, root, approval)):
             dataset, rows = approval['source']['dataset'], approval['max_rows']
             return (f'本轮先登记已验票的 {dataset}，再用 preview_data(name="{dataset}", n={rows}) '
                     '取得限定字段。预览只用于探索。提交实际回执后再提议检验，用本轮唯一 C14 核准。')
+        if approval and not approval['before_c14']:
+            dataset, rows = approval['source']['dataset'], approval['max_rows']
+            return (f'本轮原票允许一次 preview_data，限 {dataset} 分析版、'
+                    f'{"、".join(approval["columns"])} 两列和最多 {rows} 行。'
+                    '实际拟合沿本轮唯一 C14。')
         if bound_analysis_sources(canonical[1]):
             return ('当前只读分析按本轮附件、工具和实际参数由宿主派发前逐项核权；发现不等于许可。'
                     '必要结果由原回执直接交付。')

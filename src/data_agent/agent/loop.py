@@ -3164,6 +3164,7 @@ class AgentLoop:
         started = time.monotonic()
         binding = {}
         denial_proof = None
+        source_gap = None
         turn_state = getattr(self.context, "turn_state", None)
         try:
             with self._tool_lock:
@@ -3299,6 +3300,7 @@ class AgentLoop:
                 "code": exc.code, "phase": "admission", "fault_scope": "call", "recoverability": "finalize"}))
         except ContractError as exc:
             denial_proof = getattr(exc, 'closed_denial_proof', None)
+            source_gap = getattr(exc, 'source_gap', None)
             result = ToolResult.from_str(json.dumps(exc.as_tool_error(phase="admission"), ensure_ascii=False))
         except Exception as exc:
             # Metadata lookup and admission use the same fail-closed owner as
@@ -3357,21 +3359,8 @@ class AgentLoop:
                     "path": data.get('path', []),
                     "requirement_ids": binding.get("requirement_ids") or list(self.context.turn_requirement_ids),
                     "sources": binding.get("input_data_identities", {}), "tool_name": tc.name, "request_id": frame.request_id}
-                wanted = ()
-                if (tc.name == 'start_analysis' and data.get('code') == 'business_source_missing'
-                        and data.get('phase') == 'execution' and data.get('path') == ['datasets']):
-                    wanted = args['datasets']
-                elif tc.name == 'describe_dataset' and data.get('code') == 'dataset_missing':
-                    wanted = (args['name'],)
-                if wanted:
-                    from data_agent.agent.publication.requirements import missing_source_recovery
-                    absent = [name for name in wanted if not self.context.workspace._publication_dataset_exists(name)]
-                    original = next((r for r in self.context.analysis_state.answer_requirements
-                        if r.get('request_root') and r.get('source_message_ref') == frame.request_id
-                        and r.get('lifecycle_status') == 'active'), None)
-                    recovery = missing_source_recovery(original, absent) if original else None
-                    if recovery:
-                        message['tool_issue']['source_gap'] = dict(recovery, request_id=frame.request_id)
+                if source_gap and tc.name == 'start_analysis':
+                    message['tool_issue']['source_gap'] = dict(source_gap, request_id=frame.request_id)
             elif receipt:
                 # Resolve only known proposal errors on the very same obligation
                 # and source identity. Original failed messages remain untouched.

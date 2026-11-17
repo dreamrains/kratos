@@ -343,6 +343,111 @@ def test_three_turn_continuation_keeps_both_published_members(engine):
     assert _cold_refresh_export(cfg, loop.session_id, saved, answer_c)['export_sha256']
 
 
+def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_boundary(engine, tmp_path):
+    from contextvars import Context
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.llm.client import Response, ToolCall
+    from data_agent.session.history import load_canonical_history, save_session
+    from data_agent.web.agent_manager import AgentManager
+    from tests.support.execution_authorization import authorization_response, is_authorization_request
+    from tests.support.publication_runtime import published_refs
+
+    loop, cfg = engine
+    seed(loop)
+    first_prompt = '订单复盘，请报告 orders 的 amount 合计。'
+    other_prompt = '订单复盘，请报告 orders 的记录数。'
+    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})
+    other = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})
+    state = loop.context.analysis_state
+    original_refs = []
+    for prompt, model in ((first_prompt, first), (other_prompt, other)):
+        loop.client = loop.auxiliary_llm_client = model
+        before = len(state.accepted_answers)
+        result = loop.run_turn_structured(prompt)
+        assert len(state.accepted_answers) == before + 1 and not result.execution_notice
+        original_refs.append(deepcopy(state.accepted_answers[-1]))
+    first_ref, other_ref = original_refs
+    original = read_answer(loop.session_id, first_ref)
+    assert {c['value'] for c in original['source_snapshot']['claims']
+            if c['id'] in published_refs(original, 'claim')} == {180}
+    filler = ContinueMain(bind=False)
+    filler.terminal_content = [{'purpose': 'knowledge', 'text': '宜用清单记录问题和负责人。'}]
+    loop.client = loop.auxiliary_llm_client = filler
+    for word in '甲乙丙丁戊己庚辛壬':
+        loop.run_turn_structured(f'假设有团队{word}，如何记录待解决问题？')
+    history = load_canonical_history(loop.session_id)
+    compacted = loop.compact_context(history.messages, loop._compact_state, token_threshold=0)
+    assert loop._compact_state.has_compacted and len(compacted) < len(history.messages)
+    save_session(compacted, loop.session_id, merge_protect=False, expected_history_revision=history.revision,
+                 expected_history_sha256=history.sha256)
+    sid = loop.session_id
+    before_receipts = deepcopy(state.tool_receipts)
+    source_bytes = (cfg.sessions_resolved / sid / first_ref['path']).read_bytes()
+
+    class Rewrite(ContinueMain):
+        def __init__(self, case):
+            super().__init__(bind=False)
+            self.case = case
+            self.c14 = []
+            self.material = []
+            self.source_selections = []
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if is_authorization_request(tools):
+                request = json.loads(messages[-1]['content'])
+                self.c14.append(request)
+                selected = None if self.case == 'ambiguous' else first_ref['answer_id']
+                return authorization_response(request, permitted=(), history_answer_id=selected)
+            if '</accepted_answer_contract>\n' in system:
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                if material := view.get('rewrite_material'):
+                    self.material.append(material)
+                    return Response(tool_calls=[ToolCall('far_submit', 'submit_answer', {'content': [
+                        {'purpose': 'interpretation', 'text': '给业务负责人核对当时快照，金额单位仍待确认。'}]})])
+                if self.c14:
+                    return Response(text='')
+                ref = other_ref if self.case == 'wrong' else first_ref
+                slot, = [k for k, aid in view['answer_slots'].items() if aid == ref['answer_id']]
+                offered = next(row for row in view['reusable_answers'] if row['answer_id'] == ref['answer_id'])
+                if self.case != 'ambiguous':
+                    assert offered['original_requests'] == []  # Closed metadata for a far answer.
+                self.source_selections.append(ref['answer_id'])
+                return Response(tool_calls=[ToolCall('far_select', 'rewrite_answer', {
+                    'source_answer': slot, 'scope': 'turn', 'audience': 'business'})])
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    for case, prompt in (
+        ('wrong', '请把早先第一份计算金额合计的正式答复改成业务负责人表述。'),
+        ('ambiguous', '请把那份订单复盘正式答复改成业务负责人表述。'),
+        ('exact', '请把早先第一份计算金额合计的正式答复改成业务负责人表述。'),
+    ):
+        model = Rewrite(case)
+
+        def cold_run():
+            manager = AgentManager(client_factory=lambda **_: model, auxiliary_client_factory=lambda: model)
+            cold = manager.get_or_create(sid)
+            count = len(cold.context.analysis_state.accepted_answers)
+            events = list(cold.stream_turn(prompt))
+            return cold.context.analysis_state, count, events
+
+        state, count, events = Context().run(cold_run)
+        assert state.tool_receipts == before_receipts
+        assert len(model.source_selections) == len(model.c14) == 1
+        (tmp_path / (case + '.json')).write_text(json.dumps({
+            'authorization': model.c14, 'material': model.material, 'events': events,
+        }, ensure_ascii=False), 'utf-8')
+        if case == 'exact':
+            assert len(state.accepted_answers) == count + 1
+            material, = model.material
+            assert material['answer_id'] == first_ref['answer_id'] and material['body'] == original['body']
+            answer = read_answer(sid, state.accepted_answers[-1])
+            assert set(published_refs(answer, 'claim')) == set(published_refs(original, 'claim'))
+        else:
+            assert not model.material and len(state.accepted_answers) == count
+            assert any(event.get('code') == 'execution_reference_unresolved' for event in events)
+        assert (cfg.sessions_resolved / sid / first_ref['path']).read_bytes() == source_bytes
+
+
 def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_products(engine, monkeypatch):
     from data_agent.agent.publication import deliveries, runtime
     from data_agent.agent.publication.runtime import read_answer
@@ -538,7 +643,8 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     turn_context = ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, uploads))
     names = [Path(f).stem for f in matrix['fixtures']]
     actions = [('tool_search', {'keyword':'create_chart'}), ('tool_search', {'keyword':'compare_periods'})]
-    actions += [('start_analysis', {'datasets':names})]
+    from tests.test_n2_publication_simplification import comparison_registration
+    actions.append(comparison_registration(names, matrix['prompts'][0]))
     actions += [('compare_periods', {'name':name,'date_col':'date','metrics':['amount'],
         'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02',
         **({'dimensions':'source'} if chart_purpose == 'exploratory' else {})}) for name in names]

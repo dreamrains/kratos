@@ -673,9 +673,9 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
 
 
 def project_comparison_charts(root, artifacts, receipts):
-    from .requirements import comparison_chart_duties, analysis_obligation_sources
+    from .requirements import bound_comparison_charts, analysis_obligation_sources
 
-    duties = comparison_chart_duties(root)
+    duties = bound_comparison_charts(root)
     sources = analysis_obligation_sources(root)
     qualified = {}
     for artifact in artifacts:

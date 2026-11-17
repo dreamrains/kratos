@@ -308,10 +308,10 @@ def comparison_chart_input(context, root, arguments):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.products import read_products
-    from data_agent.agent.publication.requirements import comparison_chart_duties
+    from data_agent.agent.publication.requirements import bound_comparison_charts
 
     name = arguments.get('data')
-    dates = comparison_chart_duties(root).get(name)
+    dates = bound_comparison_charts(root).get(name)
     if (not dates or arguments.get('purpose') != 'evidence'
             or arguments.get('scale_mode') not in (None, '', 'raw')
             or arguments.get('chart_type') not in {'bar', 'line'}
@@ -972,8 +972,8 @@ def chart_input_fields(context, arguments):
     current = next((r for r in context.analysis_state.answer_requirements
                     if r['id'] == next(iter(context.turn_requirement_ids), None)), {})
     if current:
-        from data_agent.agent.publication.requirements import comparison_chart_duties
-        if name in comparison_chart_duties(current) and arguments.get('purpose') == 'evidence':
+        from data_agent.agent.publication.requirements import bound_comparison_charts
+        if name in bound_comparison_charts(current) and arguments.get('purpose') == 'evidence':
             from data_agent.agent.publication.contracts import ContractError
             selected = comparison_chart_input(context, current, arguments)
             if not selected:
@@ -1108,7 +1108,7 @@ def create_chart(
     host_evidence = {}
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.publication.requirements import comparison_chart_duties
+    from data_agent.agent.publication.requirements import bound_comparison_charts
     from data_agent.agent.publication.turns import current_request_root, current_turn_owner
 
     try:
@@ -1117,7 +1117,7 @@ def create_chart(
         root = None
     else:
         root = current_request_root(loop.context.analysis_state, loop.messages)
-    if root and data in comparison_chart_duties(root) and purpose == 'evidence':
+    if root and data in bound_comparison_charts(root) and purpose == 'evidence':
         selected = comparison_chart_input(get_current_context(), root, locals())
         if not selected:
             raise ContractError('chart_evidence_binding_mismatch', '当前比较原件不能证明本图。',

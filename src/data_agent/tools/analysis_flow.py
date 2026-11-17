@@ -160,28 +160,34 @@ def _business_obligations_schema(*, scope_required=False):
         'type':'object', 'additionalProperties':False, 'required':required, 'properties':properties}}
 
 
-@registry.register(name='start_analysis',description='登记本次原问的独立新业务，datasets 使用当前已加载的对象名称。宿主用真实上传票据和原问识别对象与义务。必要时以 obligations 指向原问的准确片段。实际方法和参数由对应分析工具表达。上传附注只定位文件，不能用作义务引文。登记不确认必要范围、不授权执行、不缩小完整原问。',
+_REQUEST_QUOTE = {'type': 'string', 'minLength': 1, 'maxLength': 12000}
+
+
+@registry.register(name='start_analysis',description='登记本次原问的独立新业务。必要时用 obligations 定位原问片段。原问明确要求每个本轮来源各出比较图时，用 comparison_charts 提出准确的比较句和制图句。核实原问具名对象缺失时，用 missing_source 提出对象引文，并按原问需要提供下一步的引文。引文须逐字来自原问。登记不确认必要范围、不授权执行、不缩小完整原问。',
     declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'start_analysis'),
     schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
-                      'obligations':_business_obligations_schema()},
+                      'obligations':_business_obligations_schema(),
+                      'comparison_charts': {'type': ['object', 'null'], 'additionalProperties': False,
+                          'required': ['comparison_text', 'chart_text'],
+                          'properties': {'comparison_text': _REQUEST_QUOTE, 'chart_text': _REQUEST_QUOTE}},
+                      'missing_source': {'type': ['object', 'null'], 'additionalProperties': False,
+                          'required': ['source_text'], 'properties': {'source_text': _REQUEST_QUOTE,
+                              'next_step_text': _REQUEST_QUOTE}}},
     capability={'capability_id':'business.start','category':'analysis_control'})
-def start_analysis(datasets: list[str], obligations: list[dict] | None = None) -> str:
+def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
+                   comparison_charts: dict | None = None, missing_source: dict | None = None) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.turns import current_turn_owner,ensure_request_root
     from data_agent.agent.publication.contracts import ContractError
     loop,frame=current_turn_owner();frame.validate_admission(loop)
     root=ensure_request_root(loop)
+    if missing_source is not None:
+        from data_agent.agent.publication.requirements import check_missing_source_proposal
+        check_missing_source_proposal(loop, root, datasets, missing_source)
     if root.get('business_requirement_id') or root.get('business_request',{}).get('action') not in {None,'start_analysis'}:
         raise ContractError('business_already_bound','本原请求已登记业务关系，不能再次新建。')
     identities={n:loop.context.workspace._publication_data_identity(n) for n in datasets}
     if not identities or any(not v for v in identities.values()):
-        from data_agent.agent.publication.requirements import missing_source_recovery
-        absent = sorted({n for n, v in identities.items() if not v})
-        if (missing_source_recovery(root, absent)
-                and all(not loop.context.workspace._publication_dataset_exists(n) for n in absent)):
-            raise ContractError('business_source_missing',
-                '新业务须绑定明确、真实加载的当前来源。命名对象不存在：'
-                + ', '.join(absent) + '。', path=['datasets'], recoverability='correct_proposal')
         raise ContractError('business_source_missing','新业务须绑定明确、真实加载的当前来源。')
     def mutate(current):
         current['business_scope']={'datasets':sorted(identities)}
@@ -191,6 +197,8 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None) -
     arguments = {'datasets': datasets}
     if obligations is not None:
         arguments['obligations'] = obligations
+    if comparison_charts is not None:
+        arguments['comparison_charts'] = comparison_charts
     return _commit_business_change(loop,frame,mutate,action='start_analysis',arguments=arguments)
 
 

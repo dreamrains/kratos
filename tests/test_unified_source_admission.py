@@ -300,5 +300,57 @@ def test_sealed_m02_unnamed_operand_clauses_register_the_sole_upload(tmp_path):
     _registration_witness(tmp_path, 'unified_m02_', 'M02-retention', M02_PROMPT, SEALED_M02_OBLIGATIONS)
 
 
+@pytest.mark.parametrize('mode', ['split', 'preview-first', 'batch', 'bounded', 'wrong-bytes'])
+def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_storage, mode):
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.facts import load_receipt_result
+    from tests.test_n2_publication_simplification import curve
+
+    name = 'M02-retention'
+    preview = ('preview_data', {'name': name, 'n': 3})
+    start = ('start_analysis', {'datasets': [name]})
+    fit = ('curve_fitting', {'name': name, 'x_col': 'day', 'y_col': 'retention',
+                             'scenario_points': [30], 'value_scale': 'unknown'})
+    actions = [preview, start, fit] if mode == 'preview-first' else [start, preview, fit]
+    if mode == 'bounded':
+        actions = [start, ('preview_data', {'name': name + '__raw', 'n': 3}), preview,
+                   ('preview_data', {'name': name, 'n': 4}), preview, fit]
+    author = ReceiptAuthor(actions, curve, [{'purpose': 'limitation',
+        'text': '样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'}])
+    author.batch_actions = mode == 'batch'
+    reviewer = RemainingReview()
+    reviewer.authorization_permissions = 'all'
+    app, manager = _app(author, reviewer)
+    sid = 'm02_preview'
+    with app.test_client() as http:
+        if mode == 'wrong-bytes':
+            raw = sealed_file(name + '.csv').replace(b'0.55', b'0.56')
+            response = http.post('/api/upload', data={'file': (io.BytesIO(raw), name + '.csv')},
+                                 content_type='multipart/form-data')
+            assert response.status_code == 200
+            ticket = response.get_json()
+        else:
+            ticket = _upload(http, name)
+        events, loop = _run(http, manager, sid, M02_PROMPT, author, reviewer, [ticket])
+        _, _, answer = _answer(http, manager, sid, events)
+    only_c14, = reviewer.authorization_requests
+    slot, = only_c14['proposed_actions'].values()
+    assert slot['name'] == 'curve_fitting'
+    state = loop.context.analysis_state
+    root = _current_root(state, _last_request_id(loop))
+    assert len(_turn_receipts(state, root['id'], 'curve_fitting')) == 1
+    previews = _turn_receipts(state, root['id'], 'preview_data')
+    assert len(previews) == (0 if mode == 'wrong-bytes' else 1)
+    if previews:
+        receipt, = previews
+        with use_agent_context(loop.context):
+            _, _, result, _ = load_receipt_result(session_id=sid, receipt_id=receipt['id'])
+        assert receipt['exploration_only'] and result['columns'] == ['day', 'retention']
+        assert len(result['data']) == result['observation']['preview_limit'] == 3
+        assert list(state.tool_receipts).index(receipt) < next(
+            i for i, r in enumerate(state.tool_receipts) if r['tool_name'] == 'curve_fitting')
+    assert all(value in answer['body'] for value in ('0.42', '0.31', '0.24', '0.18', '0.13', '0.1'))
+
+
 def test_sealed_m04_version_clause_fragments_register_v1(tmp_path):
     _registration_witness(tmp_path, 'unified_m04_', 'M04-hyp-v1', M04_PROMPT, SEALED_M04_OBLIGATIONS)

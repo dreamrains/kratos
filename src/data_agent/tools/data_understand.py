@@ -333,7 +333,9 @@ def preview_data(name: str, n: int = 10) -> ToolResult | str:
             if (err or list(df.columns) != approval['columns']
                     or not loop.context.workspace._publication_frame_matches(name, identity)):
                 raise ContractError('stale_request_source', '限定预览的当前来源或列已变化。')
-            return ToolResult.from_str(encode(_preview_result(df, name, n)))
+            result = _preview_result(df, name, n)
+            result['observation']['preview_limit'] = approval['max_rows']
+            return ToolResult.from_str(encode(result))
     df, err = get_df(name)
     if err:
         return ToolResult(summary=err, data={"error": err})

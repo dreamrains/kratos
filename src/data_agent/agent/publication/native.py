@@ -208,8 +208,11 @@ def operation_spec(action,arguments):
     try:
         args = tool.effective_arguments(arguments)
     except TypeError as exc:raise ContractError("operation_arguments",str(exc)) from exc
-    if action in {'start_analysis','continue_analysis'} and args.get('obligations') is None:
-        args.pop('obligations',None)
+    if action in {'start_analysis', 'continue_analysis'}:
+        optional = ('obligations', 'comparison_charts', 'missing_source') if action == 'start_analysis' else ('obligations',)
+        for name in optional:
+            if args.get(name) is None:
+                args.pop(name, None)
     if action in CONVERSATION_OPERATIONS and args.get("reply_target")=="conversation":
         args.pop("reply_target")  # Preserve historical normalized operation identities.
     if not operation_requested(action,args):raise ContractError("operation_arguments","TopN 操作交付须指定 save_as 新对象。")

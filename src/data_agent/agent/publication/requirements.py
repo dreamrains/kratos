@@ -1795,23 +1795,36 @@ _IMPLICIT_ACTION = re.compile(
 _IMPLICIT_SOURCE_MENTION = re.compile(r'来源|数据集|数据表|附件|文件')
 
 
-def missing_source_recovery(root, sources):
-    """Attribute the missing-object contingency to the named source in this request."""
-    if len(sources) != 1:
-        return None
-    name, = sources
+def check_missing_source_proposal(loop, root, datasets, proposal):
+    """Settle an attributed absence and a proposed next step without reading data."""
+    from ..request_language import keyword_group_state
+
+    fields(proposal, {'source_text'}, {'next_step_text'})
     original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
-    named = re.match(_REQUEST + r'(?:分析|统计|检查)\s*(?:名为|叫做)\s*'
-                    + _source_operand(name) + r'\s*(?:的)?(?:数据集|数据表)', original, re.I)
-    if named is None:
-        return None
-    contingency = re.match(r'\s*[，,；;。]\s*(?:如果|若)(?:该数据集)?不存在(?=[，,；;。])', original[named.end():])
-    if contingency is None:
-        return {'datasets': [name]}
-    instructions = original[named.end() + contingency.end():]
-    direct = re.search(r'(?:^|[，,；;。])\s*(?:并\s*)?(?:请\s*)?(?:只|仅)给(?:出)?\s*一个(?:具体)?下一步(?:动作)?(?=[，,；;。]|$)', instructions)
-    forbidden = re.search(r'(?:^|[，,；;。])\s*(?:请\s*)?(?:不要|无需|不用)(?:给出?|提供|建议)\s*(?:任何)?下一步', instructions)
-    return {'datasets': [name], **({'next_step': 'upload_dataset'} if direct and not forbidden else {})}
+    quote = text(proposal['source_text'])
+    invalid = ContractError('missing_source_origin', '缺失对象须对应本轮唯一具名原问和当前可核状态。',
+                            path=['missing_source'], fault_scope='call', recoverability='correct_proposal')
+    if len(datasets) != 1 or _clause_span(original, quote) is None:
+        raise invalid
+    name, = datasets
+    if (not re.search(r'(?<![A-Za-z0-9_.-])' + _source_operand(name), quote)
+            or keyword_group_state(original, (name,)) == 'negated'
+            or loop.context.workspace._publication_dataset_exists(name)):
+        raise invalid
+    gap = {'datasets': [name]}
+    if 'next_step_text' in proposal:
+        step = text(proposal['next_step_text'])
+        if (_clause_span(original, step) is None
+                or keyword_group_state(step, ('下一步', 'next step')) != 'affirmative'
+                or keyword_group_state(original, ('下一步', 'next step')) != 'affirmative'):
+            raise ContractError('missing_source_next_step', '下一步须有本轮原问的明确依据。',
+                                path=['missing_source', 'next_step_text'], fault_scope='call',
+                                recoverability='correct_proposal')
+        gap['next_step'] = 'upload_dataset'
+    missing = ContractError('business_source_missing', '当前会话缺少所请求的数据集。',
+                            path=['datasets'], fault_scope='call', recoverability='correct_proposal')
+    missing.source_gap = gap
+    raise missing
 
 
 def comparison_charts_forbidden(root):
@@ -1820,32 +1833,46 @@ def comparison_charts_forbidden(root):
                           r'(?:绘图|画图|制图|(?:展示|绘制|生成|提供)(?:任何)?图表)(?=[，,。；;\n]|$)', original))
 
 
-def comparison_chart_duties(root):
-    """Resolve the requested per-source charts to the registered upload set and two dates."""
-    intake = root.get('request_upload_sources', {})
-    sources = analysis_obligation_sources(root)
-    if not sources or sources.keys() != intake.keys() or comparison_charts_forbidden(root):
-        return {}
-    original = _without_upload_footer(root['original_text'], intake)
-    count = len(intake)
-    counts = [str(count)]
+def _bind_comparison_chart_proposal(root, proposal, datasets, sources, shared, request_text):
+    """Verify the proposed per-source obligation against exact original spans."""
+    from datetime import date
+    from ..request_language import keyword_group_state
+
+    fields(proposal, {'comparison_text', 'chart_text'})
+    comparison = text(proposal['comparison_text'])
+    chart = text(proposal['chart_text'])
+    count = len(datasets)
+    source_counts = {str(count)}
     if count < 10:
-        counts.append('零一二三四五六七八九'[count])
+        source_counts.add('零一二三四五六七八九'[count])
     if count == 2:
-        counts.append('两')
-    per_source = r'(?:' + '|'.join(counts) + r')个来源各自(?:的)?'
-    each_source = r'每(?:一)?个来源'
-    one_chart = r'(?:[一1]\s*张\s*)?(?:图表|柱状图|折线图|图)'
-    chart_action = r'(?:展示|绘制|提供|生成|画)\s*'
-    chart_scope = (chart_action + rf'(?:{per_source}|{each_source}(?:各自)?的)\s*{one_chart}'
-                   + rf'|(?:给|为)\s*(?:{each_source}|{per_source})\s*{chart_action}{one_chart}')
-    if not re.search(r'(?:^|[。；;\n])\s*' + _REQUEST + r'(?:同时\s*)?(?:' + chart_scope
-                     + r')(?=[，,。；;\n]|$)', original):
-        return {}
-    dates = r'\d{4}-\d{2}-\d{2}'
-    compare = re.match(_REQUEST + r'分别(?:比较|对比)\s*当前(?:' + '|'.join(counts) +
-                       rf')个来源\s*在\s*({dates})\s*(?:与|和)\s*({dates})\s*的', original)
-    return dict.fromkeys(sources, compare.groups()) if compare and compare[1] != compare[2] else {}
+        source_counts.add('两')
+    explicit_counts = set(re.findall(r'(\d+|[一二三四五六七八九十两])\s*个来源', chart))
+    if (not sources or sources.keys() != root.get('request_upload_sources', {}).keys()
+            or sources.keys() != set(datasets) or comparison not in shared
+            or _clause_span(request_text, comparison) is None or _clause_span(request_text, chart) is None
+            or chart not in {m[0].strip() for m in _CLAUSES.finditer(request_text)}
+            or keyword_group_state(chart, ('图', 'chart', 'plot')) != 'affirmative'
+            or not re.search(r'每(?:一)?个来源|来源各自|逐来源|\b(?:each|per)\s+source\b', chart, re.I)
+            or explicit_counts - source_counts
+            or comparison_charts_forbidden(root)):
+        raise ContractError('comparison_chart_origin', '逐源制图须绑定本轮全体原票、比较原句和逐源制图原句。',
+                            path=['comparison_charts'], fault_scope='call', recoverability='correct_proposal')
+    dates = re.findall(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)', comparison)
+    try:
+        if len(dates) == 2 and date.fromisoformat(dates[0]) != date.fromisoformat(dates[1]):
+            return {'dates': dates, 'comparison_text': comparison, 'chart_text': chart}
+    except ValueError:
+        pass
+    raise ContractError('comparison_chart_windows', '逐源制图须对应比较原句中的两个准确日期。',
+                        path=['comparison_charts', 'comparison_text'], fault_scope='call',
+                        recoverability='correct_proposal')
+
+
+def bound_comparison_charts(root):
+    """Read the verified obligation already established by registration."""
+    return {name: tuple(chart['dates']) for name in analysis_obligation_sources(root)
+            if (chart := root['local_analysis_binding'][name].get('comparison_chart'))}
 
 
 def implicit_operand_clauses(root, known_names=(), *, request_text=None):
@@ -2010,6 +2037,10 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
         for measure in measures:
             if measure not in bound['measurements']:
                 bound['measurements'].append(measure)
+    if (chart := arguments.get('comparison_charts')) is not None:
+        scope = _bind_comparison_chart_proposal(root, chart, datasets, sources, shared, request_text)
+        for binding in bindings.values():
+            binding['comparison_chart'] = scope.copy()
     return sources, bindings
 
 

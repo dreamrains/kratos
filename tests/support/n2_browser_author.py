@@ -4,7 +4,14 @@ import json
 from pathlib import Path
 import time
 
-from tests.test_n2_publication_simplification import ReceiptAuthor, ACTION
+from tests.test_n2_publication_simplification import ReceiptAuthor, ACTION, comparison_registration
+
+
+def missing_orders_action():
+    return 'start_analysis', {'datasets': ['missing_orders'], 'missing_source': {
+        'source_text': '请分析名为 missing_orders 的数据集',
+        'next_step_text': '并只给一个具体下一步动作',
+    }}
 
 
 class N2BrowserAuthor(ReceiptAuthor):
@@ -44,7 +51,7 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.terminal_content=[{'purpose':'interpretation','text':'观测留存持续下降，后段绝对降幅收窄。各拟合族在观测区间外的情景分歧明显；样本内拟合优度不能证明外推可靠。'}, {'purpose':'limitation','text':'未来真实留存未知；各族仅为拟合情景，未做留出验证、回测或外部验证，不能当作已验证预测。原始尺度与单位未知。'}]
         elif q==m['M03']['prompts'][0]:
             names=['M03-source-'+str(i) for i in range(1,7)]
-            self.actions=[('start_analysis',{'datasets':names})]
+            self.actions=[comparison_registration(names, q)]
             self.actions += [('compare_periods',{'name':n,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for n in names]
             self.actions += [('create_chart',{'data':n,'chart_type':'line','x_col':'date','y_col':'amount','purpose':'evidence','scale_mode':'raw','title':n}) for n in names]
             self.choose=lambda row:row['kind']=='artifact' or row.get('target',{}).get('tool')=='compare_periods' and row['target']['business_product']['kind']=='measurement' and not self._missing(row)
@@ -162,8 +169,8 @@ class M06MatrixAuthor:
 
         if index == 0:
             source = _NativeProductModel('', None, None, None, [], [
-                ('describe_dataset', {'name':'missing_orders', 'record_count':True})],
-                expected_result_available=False, authorization_permissions=('describe_dataset',),
+                missing_orders_action()],
+                expected_result_available=False, authorization_permissions=(),
                 terminal_content=[{'purpose':'limitation',
                     'text':'当前会话缺少 missing_orders，原分析尚未完成。'}])
             source.bind_new_business = False

@@ -7,7 +7,7 @@ import json
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
-from tests.test_n2_publication_simplification import ReceiptAuthor, sealed_file, run_original, ACTION
+from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison_registration, sealed_file, run_original, ACTION
 from tests.test_n2_request_delivery import RemainingReview
 from tests.support.publication_runtime import published_refs
 
@@ -68,13 +68,13 @@ def test_one_complete_slot_delivers_original_objects_and_useful_analysis(engine,
 
 
 def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(engine, tmp_path, monkeypatch):
-    from pathlib import Path
     from plotly.graph_objects import Figure
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
     from data_agent.agent.publication.runtime import read_answer
     monkeypatch.setattr(Figure, 'to_image', lambda *a, **k: (_ for _ in ()).throw(OSError('HTML required')))
     names = ['M03-source-'+str(i) for i in range(1,7)]
-    actions = [('start_analysis', {'datasets':names})]
+    matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M03']
+    actions = [comparison_registration(names, matrix['prompts'][0])]
     actions += [('compare_periods', {'name':n,'date_col':'date','metrics':['amount'],
         'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for n in names]
     actions += [('create_chart', {'data':n,'chart_type':'line','x_col':'date','y_col':'amount',
@@ -105,7 +105,6 @@ def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(
     with app.test_client() as http:
         tickets={n:http.post('/api/upload',data={'file':(io.BytesIO(sealed_file(n+'.csv')),n+'.csv')},content_type='multipart/form-data').get_json() for n in names}
         first.tickets=tickets
-        matrix=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M03']
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':matrix['prompts'][0],'uploads':list(tickets.values())}))
         loop,saved,old=_answer(http,manager,sid,events)
         assert old['requirement_outcomes'][0]['status']=='partial' and len(old['artifact_refs'])==6
@@ -121,15 +120,20 @@ def test_partial_six_source_delivery_and_missing_leaves_share_final_composition(
         _,current_saved,answer=_answer(http,manager,sid,ev)
         assert len(review.wire)==1 and len(follow.submissions[-1]['products'])==2
         assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
-        assert set(published_refs(old,'claim')) < set(published_refs(answer,'claim'))
-        assert len(answer['artifact_refs'])==6 and note in answer['body']
+        old_claims = set(published_refs(old, 'claim'))
+        new_claims = set(published_refs(answer, 'claim'))
+        assert len(new_claims) == 2 and old_claims.isdisjoint(new_claims)
+        prior, = [p for r in answer['source_snapshot']['requirements'] for p in r.get('prior_deliveries', ())]
+        assert prior['answer_id'] == old['answer_id']
+        assert set(prior['products']['claim']) == old_claims
+        assert set(prior['products']['artifact']) == set(published_refs(old, 'artifact'))
+        assert not answer['artifact_refs'] and 'reply_id=' + saved['reply_id'] in answer['body']
         assert loop.context.analysis_state.tool_receipts[:len(before)]==before
         assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts[len(before):]]==['continue_analysis']
         wire=review.wire[0]
-        assert len(wire['products'])>=len(published_refs(old,'claim'))+8
         history, = wire['historical_delivery']
         assert history['answer_id']==old['answer_id'] and history['text']==[note]
-        assert len(history['products'])==len(published_refs(old,'claim'))+6
+        assert len(history['products']) == len(old_claims) + 6
         assert len(wire['current_candidate']['products'])==2
         assert wire['rendered_candidate']==answer['body']
         assert set(wire['unselected_evidence']).isdisjoint(p['source'] for p in wire['products'].values() if p['kind']=='claim')
