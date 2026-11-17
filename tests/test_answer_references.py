@@ -171,6 +171,28 @@ def test_current_allowed_claims_and_exact_spans_revalidate_host_bindings(fault):
     with pytest.raises(ContractError): validate_host_bindings(request, part)
 
 
+def test_label_bindings_keep_only_the_verified_origins_offered_to_the_author():
+    request, part = context()
+    total = request['claims'][1]
+    total['scope']['time_scope'] = '2026-09-01至2026-09-12'
+    total['basis_refs'] = [{'data_identities': {'M01-sales': {'version_id': 'dv_sealed'}}}]
+    offered = build_reference_catalog([total], requirements=request['requirements'])
+    labels = [key for key, row in offered.items() if row.get('text') in {
+        'M01-sales', 'dv_sealed', '2026-09-12'}]
+    assert len(labels) == 3
+    runs = [item for key in labels for item in ({'ref': key}, {'text': ' '})]
+    compiled = compile_runs(runs, offered)
+    request['claims'].append(dict(deepcopy(total), id='other_current_metric', value=12))
+    part.update(text=compiled['text'], host_bindings=compiled['host_bindings'])
+    assert all(binding['proof']['source_claim_refs'] == ['total'] for binding in validate_host_bindings(request, part))
+
+    for wrong in ('foreign_claim', 'curve'):
+        changed = deepcopy(part)
+        changed['host_bindings'][0]['proof']['source_claim_refs'] = [wrong]
+        with pytest.raises(ContractError, match='宿主绑定与当前真实引用'):
+            validate_host_bindings(request, changed)
+
+
 def test_hypothetical_scale_keeps_exact_assumption_and_never_becomes_factual():
     request, part = context()
     catalog = part_reference_catalog(request, part)

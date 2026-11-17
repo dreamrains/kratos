@@ -667,6 +667,14 @@ def validate_host_bindings(request, part):
         actual = deepcopy(binding)
         for candidate in (actual, expected):
             candidate['proof'].pop('product_slots', None)
+        # A label issued in a smaller view carries only the origins seen there.
+        # Recheck every issued origin against this snapshot without adding any.
+        if expected['kind'] in {'identifier', 'date', 'version'}:
+            origins = actual['proof'].get('source_claim_refs')
+            current_origins = expected['proof'].get('source_claim_refs', ())
+            if (isinstance(origins, list) and origins and all(isinstance(ref, str) for ref in origins)
+                    and origins == sorted(set(origins)) and set(origins).issubset(current_origins)):
+                expected['proof']['source_claim_refs'] = origins
         if encode(actual) != encode(expected):
             _fail('identity', '宿主绑定与当前真实引用或运算不一致。')
         proofs.append(deepcopy(binding))
