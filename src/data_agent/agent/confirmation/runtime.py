@@ -552,6 +552,10 @@ def confirmation_record_belongs_to_request(record, *, session_id, root, associat
     if record.session_id != session_id:
         return False
     continuation = record.continuation_context
+    if record.source == 'rewrite_answer_choice.v1':
+        choice = record.resolution_params.get('rewrite_choice', {})
+        return (root['id'] in continuation.get('requirement_ids', ())
+                and root['source_message_ref'] == continuation.get('request_id') == choice.get('request_id'))
     binding = record.resolution_params.get('host_binding', {})
     original_ids = set(continuation.get('requirement_ids', []))
     if binding.get('status') == 'request_only':
@@ -1152,6 +1156,7 @@ def bind_confirmation_candidate(candidate, *, context, scope, request_id):
         'host_necessary_scope_amendment.v1': 'Original named scope amendment changed before confirmation.',
         'host_necessary_scope.v1': 'Original necessary scope changed before confirmation.',
         'native_business': 'Business task selection changed before confirmation.',
+        'rewrite_answer_choice.v1': 'Original rewrite choices changed before confirmation.',
     }
     if candidate.source in errors:
         if not confirmation_binding_is_current(candidate, context=context, scope=scope, request_id=request_id):
@@ -1299,7 +1304,7 @@ def _can_record_suspended_scope(record, context, request_id, payload, frozen):
     root = current_request_root(context.analysis_state, history.messages)
     if (root is None or root['source_message_ref'] != original_id
             or root['id'] not in prepared.get('requirement_ids', ())
-            or root.get('execution_authorization', {}).get('status') != 'decided'):
+            or root.get('execution_authorization', {}).get('status') not in {None, 'decided'}):
         return False
     expanded = _expanded_public_history(history.messages, context.session_id, strict=True)
     calls = [call['function'] for owner, message in request_message_owners(expanded)
@@ -1317,6 +1322,9 @@ def _can_record_suspended_scope(record, context, request_id, payload, frozen):
 
 
 def confirmation_binding_is_current(record, *, context, scope, request_id=None, explicit_resume=False):
+    if record.source == 'rewrite_answer_choice.v1':
+        from data_agent.agent.publication.answer_source import rewrite_choice_is_current
+        return rewrite_choice_is_current(context, record)
     if record.source=='host_necessary_scope_amendment.v1':
         return scope_amendment_is_current(record,context=context,scope=scope)
     if record.source == 'host_upload_object_binding.v1':

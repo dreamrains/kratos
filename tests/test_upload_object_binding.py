@@ -16,31 +16,37 @@ from tests.support.publication_runtime import _NativeProductModel, kernel_reques
 
 def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, build_card=True, filename=None):
     """Real old objects/answers and HTTP-uploaded tickets; no supplied success proof."""
-    from data_agent.tools.data_io import load_data
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints.uploads import bind_uploads_to_session, ingest_bound_uploads
+    from data_agent.web.blueprints.uploads import (bind_uploads_to_session, build_upload_object_binding_candidate,
+                                                   ingest_bound_uploads)
     from tests.support.publication_runtime import publication_prompt
-    from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
     loop, cfg = engine
-    for name, amount in [('m06_promo', 10), ('other', 20)]:
-        path = tmp_path / (name + '.csv')
-        path.write_text('amount\n' + str(amount) + '\n', encoding='utf-8')
-        assert 'error' not in json.loads(load_data(str(path), name))
-    initial = ['m06_promo', 'other'] if upload_count == 2 else ['m06_promo']
+    amounts = {'m06_promo':10, 'other':20}
+    initial = list(amounts) if upload_count == 2 else ['m06_promo']
+    app = create_app()
+    with app.test_client() as http:
+        old_tickets = []
+        for name in amounts:
+            response = http.post('/api/upload', data={'file': (io.BytesIO(
+                f'amount\n{amounts[name]}\n'.encode()), f'{name}.csv')})
+            assert response.status_code == 200
+            old_tickets.append(response.get_json())
+    ingest_bound_uploads(loop, bind_uploads_to_session(loop.session_id, old_tickets))
     actions = [('start_analysis', {'datasets': initial})]
-    actions += [('describe_dataset', {'name': name, 'record_count': True, 'sum_columns': ['amount']}) for name in initial]
+    actions += [('describe_dataset', {'name': name, 'record_count': False, 'sum_columns': ['amount']}) for name in initial]
     model = _NativeProductModel('', None, None, None, [], actions, expected_root_kind='result',
         terminal_content=[], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-        authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'))
+        authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'), batch_actions=True)
+    model.coalesce_tools = {'start_analysis', 'describe_dataset'}
     loop.client = loop.auxiliary_llm_client = model
-    original = loop.run_turn_structured('报告 ' + ' 与 '.join(initial) + ' 各自的 amount 原合计。')
+    original = loop.run_turn_structured(''.join(
+        f'分析 {name}.csv。统计 {name}.csv 的 amount 合计。' for name in initial))
     assert original.content and len(loop.context.analysis_state.accepted_answers) == 1
     from data_agent.agent.publication.runtime import read_answer
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[0])
     selected = {p['ref'] for p in answer['render_trace'] if p['kind'] == 'claim' and p['disposition'] == 'accepted'}
     sums = [c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in selected]
     assert sorted(sums) == ([10, 20] if upload_count == 2 else [10])
-    app = create_app()
     with app.test_client() as http:
         references = [http.post('/api/upload', data={'file': (io.BytesIO(
             ('amount\n' + str(100 * (index + 1)) + '\n').encode()), filename if filename else 'new-' + str(index) + '.csv')},
@@ -53,12 +59,14 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=None, user=None, bu
     user = user or '新附件对应的旧对象尚未明确，请先选择分别替换哪个旧对象，再继续原请求。'
     loop.messages.append({'role': 'user', 'content': user, 'request_id': 'msg_object_choice'})
     loop._prepare_analysis_turn(user)
-    from tests.support.execution_authorization import authorize_existing_request
-    author = authorize_existing_request(loop, permitted=permitted if permitted is not None else (
-        'tool_search', 'ask_user_question', 'reload_data', 'replace_current_analysis_source'))
     expected_uploads = {**pending_uploads, 'request_id': 'msg_object_choice'}
     assert loop._current_uploads == expected_uploads
-    assert author.requests[0]['current_uploads'] == expected_uploads
+    if permitted is not None:
+        from data_agent.llm.client import ToolCall
+        from tests.support.execution_authorization import authorize_existing_request
+        author = authorize_existing_request(loop, permitted=permitted, proposed=[
+            ToolCall('fixture_reload', 'reload_data', {'source':tickets[0].filename, 'name':'other'})])
+        assert author.requests[0]['current_uploads'] == expected_uploads
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     publication_prompt(loop)
     frame = kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
@@ -171,7 +179,17 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
     original_ref = deepcopy(state.accepted_answers[0])
     original_answer = read_answer(loop.session_id, original_ref)
     original_bytes = (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes()
-    for index, (ticket, name) in enumerate(zip(tickets, ['m06_promo', 'other'])):
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
+    mappings = list(zip(tickets, ['m06_promo', 'other']))
+    actions = []
+    for index, (ticket, name) in enumerate(mappings):
+        actions.extend([
+            ToolCall(f'reload_{index}', 'reload_data', {'source':'upload:' + ticket.upload_id, 'name':name}),
+            ToolCall(f'replace_{index}', 'replace_current_analysis_source', {'data':name, 'replacement':name}),
+        ])
+    authorize_existing_request(loop, permitted=('reload_data', 'replace_current_analysis_source'), proposed=actions)
+    for index, (ticket, name) in enumerate(mappings):
         source = 'upload:' + ticket.upload_id
         receipt, result = native_tool_receipt(loop, 'automatic', 'reload_data', {'source': source, 'name': name})
         assert receipt and result['status'] == 'loaded', result
@@ -1241,7 +1259,9 @@ def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_ex
 @pytest.mark.parametrize('wrong_source', ['other_ticket', 'ordinary_file'])
 def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine, tmp_path, wrong_source):
     from data_agent.agent.publication.runtime import read_answer
-    loop, cfg, _, candidate, tickets = binding_case(engine, tmp_path, upload_count=2)
+    from data_agent.agent.publication.contracts import ContractError, digest
+    from data_agent.web.blueprints.uploads import guard_upload_object_replacement
+    loop, cfg, frame, candidate, tickets = binding_case(engine, tmp_path, upload_count=2)
     record = select_binding(loop, candidate, ['m06_promo', 'other'])
     state = loop.context.analysis_state
     original_ref = deepcopy(state.accepted_answers[0])
@@ -1254,6 +1274,7 @@ def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine,
     confirmation_bytes = {p: p.read_bytes() for p in [store / 'events.jsonl', store / 'snapshot.json']}
     if wrong_source == 'other_ticket':
         source = 'upload:' + tickets[0].upload_id
+        path = tickets[0].path
         expected_code = 'upload_object_target'
     else:
         ordinary = cfg.workspace_resolved / 'inbox' / 'ordinary-selected.csv'
@@ -1261,9 +1282,18 @@ def test_selected_upload_cannot_be_consumed_through_another_actual_input(engine,
         # Equal bytes do not make a workspace file the selected original ticket.
         ordinary.write_bytes(tickets[1].path.read_bytes())
         source = ordinary.name
+        path = ordinary
         expected_code = 'upload_object_ticket'
-    receipt, result = native_tool_receipt(loop, 'automatic', 'reload_data', {'source': source, 'name': 'other'})
-    assert not receipt and result['code'] == expected_code, result
+    arguments = {'source':source, 'name':'other'}
+    payload = path.read_bytes()
+    actual_input = {'path':str(path.resolve()), 'source_id':digest(str(path.resolve())),
+                    'sha256':digest(payload.decode('utf-8')), 'size':len(payload)}
+    with pytest.raises(ContractError) as rejected:
+        guard_upload_object_replacement(loop.context, tool_name='reload_data',
+                                        arguments=arguments, input_file=actual_input, frame=frame)
+    assert rejected.value.code == expected_code
+    receipt, result = native_tool_receipt(loop, 'automatic', 'reload_data', arguments)
+    assert not receipt and result['code'] in {expected_code, 'execution_not_authorized'}, result
     assert state.tool_receipts == receipts
     assert loop.context.workspace._publication_source_identities() == before
     assert read_answer(loop.session_id, original_ref) == original_answer

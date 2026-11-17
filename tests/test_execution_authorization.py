@@ -415,23 +415,22 @@ def test_closed_unknown_or_invalid_authorization_never_grants_data_execution(eng
     assert len(author.authorizations)==1 and not loop.context.analysis_state.tool_receipts
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     assert root['execution_authorization']['status']==status and root['execution_authorization']['allowed_contracts']=={}
-    if mode=='unknown':
-        answer=accepted(loop)
-        assert body==answer['body'] and LIMIT in body and not answer['source_snapshot']['claims']
-        assert answer['requirement_outcomes'][0]['status']!='answered'
-    else:
-        assert not loop.context.analysis_state.accepted_answers
-        assert len(author.main_views)==1 and author.bad_requests and author.review.audit_requests==[]
-        assert any(m.get('name')=='describe_dataset' and 'tool_not_offered' in m.get('content','') for m in loop.messages)
-    # Denial still permits an accurate public limitation when the author uses
-    # the actual offered terminal, never a retry of the rejected data proposal.
-    author=PermissionClient(request=ANALYSIS,mode=mode)
+    first=accepted(loop)
+    assert body==first['body'] and LIMIT in body and not first['source_snapshot']['claims']
+    assert first['requirement_outcomes'][0]['status']!='answered'
+    assert len(author.main_views)==2 and len(author.review.audit_requests)==1
+    issue, = [m['tool_issue'] for m in loop.messages if m.get('tool_issue', {}).get('tool_name')=='describe_dataset']
+    assert issue['code']=='execution_not_authorized'
+    # Identical user text in a new request must qualify its own actual proposal.
+    original_id = author.authorizations[0]['binding']['request_id']
+    author=PermissionClient(request=ANALYSIS,mode=mode,bad=('describe_dataset',{'name':'orders'}))
     install(loop,author,route);body,events=run(loop,ANALYSIS,streaming)
     answer=accepted(loop)
     assert len(author.authorizations)==1 and not loop.context.analysis_state.tool_receipts
     assert LIMIT in body==answer['body'] and not answer['source_snapshot']['claims']
     assert answer['requirement_outcomes'][0]['status']!='answered'
     assert len(author.review.audit_requests)==1
+    assert author.authorizations[0]['binding']['request_id'] != original_id
 
 
 @pytest.mark.parametrize('route',['direct','sdk'])
@@ -457,7 +456,7 @@ def test_provider_authorization_failure_stops_before_main_and_never_falls_back(e
 def test_request_original_storage_failure_is_local_and_stops_before_any_physical_call(engine,monkeypatch,fault,route,streaming,phase):
     from pathlib import Path
     from data_agent.tools.registry import registry
-    loop,cfg=engine;author=PermissionClient();install(loop,author,route)
+    loop,cfg=engine;author=PermissionClient(bad=('describe_dataset',{'name':'orders'}));install(loop,author,route)
     original_dir=cfg.sessions_resolved.resolve()/loop.session_id/'request_execution_authorization'
     mkdir=Path.mkdir;open_file=Path.open;read_bytes=Path.read_bytes
     observed=[];errors=[];dispatched=[]
@@ -508,7 +507,9 @@ def test_request_original_storage_failure_is_local_and_stops_before_any_physical
     assert errors[0]['code']=='execution_authorization_storage' and errors[0]['phase']==phase
     assert '执行授权证据保存失败' in errors[0]['message'] and 'LLM 请求失败' not in errors[0]['message']
     assert errors[0]['message']==(next(e['message'] for e in events if e['type']=='error') if streaming else body)
-    assert author.authorizations==author.main_views==author.review.audit_requests==author.purposes==[]
+    assert author.authorizations==author.review.audit_requests==[]
+    assert len(author.main_views)==1
+    assert author.purposes==(['main'] if route=='sdk' else [])
     assert not dispatched and not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
     assert 'execution_authorization' not in root
@@ -566,10 +567,11 @@ def test_response_original_save_failure_stops_after_one_authorization_without_re
 
 @pytest.mark.parametrize('route',['direct','sdk'])
 def test_cancellation_while_authorization_inflight_has_no_late_authority(engine,route):
-    loop,_=engine;author=PermissionClient(permitted='all');install(loop,author,route)
+    loop,_=engine;author=PermissionClient(permitted='all',bad=('describe_dataset',{'name':'orders'}));install(loop,author,route)
     author.after_authorization=lambda:loop._interrupt_event.set()
     run(loop,CONCEPT,False)
-    assert len(author.authorizations)==1 and author.main_views==[] and not loop.context.analysis_state.tool_receipts
+    assert len(author.authorizations)==len(author.main_views)==1
+    assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
 
 
 @pytest.mark.parametrize('route',['direct','sdk'])
@@ -810,13 +812,13 @@ def test_authorization_state_write_failure_rolls_back_original_durable_permissio
     assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
 
 
-@pytest.mark.parametrize('cap',[1,2,3])
+@pytest.mark.parametrize('cap',[1,2,3,4])
 def test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance(engine,tmp_path,cap,no_retired_intent_decision):
     from litellm import ModelResponse
     from data_agent.llm.client import LLMClient,_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT
     from scripts.testing.run_p08_real_matrix import ProviderLedger
-    loop,_=engine;author=PermissionClient();purposes=[]
+    loop,_=engine;author=PermissionClient(bad=('describe_dataset',{'name':'orders'}));purposes=[]
     ledger=ProviderLedger(tmp_path/'physical_calls.jsonl',cap)
     def transport(**kwargs):
         assert kwargs['num_retries']==0 and 'purpose' not in kwargs and 'request_frame' not in kwargs
@@ -831,10 +833,10 @@ def test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allow
     loop.client=main;loop.auxiliary_llm_client=main.for_purpose()
     run(loop,CONCEPT,False)
     assert ledger.count==cap and not ledger._pending and not ledger._provider_fault
-    assert purposes==['execution_authorization','main','publication_review'][:cap]
+    assert purposes==['main','execution_authorization','main','publication_review'][:cap]
     assert not loop.context.analysis_state.tool_receipts
     answers=loop.context.analysis_state.accepted_answers
-    if cap==3:
+    if cap==4:
         assert accepted(loop)['requirement_outcomes'][0]['status']=='answered'
     elif answers:
         assert accepted(loop)['requirement_outcomes'][0]['status']!='answered'

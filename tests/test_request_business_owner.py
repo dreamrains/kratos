@@ -848,12 +848,16 @@ def test_prior_request_scope_rejects_wrong_namespace_business_and_stale_origin(e
     state=loop.context.analysis_state;frame=_actual_frame(loop)
     slots=json.loads(frame.view_json)['request_slots']
     own=next(slot for slot,row in slots.items() if row['business_id']==ids['甲'])
-    foreign=next(slot for slot,row in slots.items() if row['business_id']==ids['乙'])
+    assert not any(row['business_id']==ids['乙'] for row in slots.values())
     owner=next(r for r in state.answer_requirements if r['id']==ids['甲'])
     before=deepcopy(state.__dict__)
-    for slot in ('request_99999','answer_0',ids['甲'],foreign,None):
+    for slot in ('request_99999','answer_0',ids['甲'],ids['乙'],None):
         with pytest.raises(ContractError):_withdrawal(loop,frame,owner,{'source_request':slot})
         assert state.__dict__==before
+    foreign_owner=next(r for r in state.answer_requirements if r['id']==ids['乙'])
+    with pytest.raises(ContractError, match='同业务原追问'):
+        _withdrawal(loop,frame,foreign_owner,{'source_request':own})
+    assert state.__dict__==before
     selected,change=_withdrawal(loop,frame,owner,{'source_request':own})
     assert len(selected)==1 and change['source_request']==slots[own]
     with pytest.raises(ContractError):_withdrawal(loop,frame,owner,{'datasets':['foreign_orders'],'quantity':'rows'})

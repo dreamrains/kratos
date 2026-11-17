@@ -99,6 +99,8 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
     import data_agent.tools.visualization as visualization
     loop,cfg=engine
     frame=pd.DataFrame({'day':pd.to_datetime(['2026-09-01','2026-09-02']),'amount':[10,11]})
+    if fault=='ambiguous':
+        frame['control'] = [1, 2]
     if fault=='outside_window':
         frame['plot_day']=pd.to_datetime(['2026-09-01','2026-09-03'])
     loop.context.workspace.add('orders',frame)
@@ -122,13 +124,21 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
             with ThreadPoolExecutor(max_workers=1) as external:
                 external.submit(lambda:Context().run(lambda:ctx.workspace.add('orders',changed))).result()
             assert ctx.workspace.get_data_identity('orders')!=before
-            declined=original(dataset,x_col,y_col,changed)
-            assert not declined
-            observed['changed_source_declined']=True
-            return declined
+            try:
+                original(dataset,x_col,y_col,changed)
+            except ValueError as error:
+                assert 'earlier data version' in str(error)
+                observed['changed_source_declined']=True
+                raise
+            pytest.fail('The chart proof accepted a result belonging to the prior source version.')
         monkeypatch.setattr(visualization,'_host_comparison_chart_evidence',source_changed_at_producer)
     main=DirectMain('compare_periods',args)
-    if fault=='ambiguous':main.actions.append(('compare_periods',dict(args)))
+    main.bind_new_business = False
+    main.batch_actions = True
+    main.coalesce_tools = {'start_analysis', 'compare_periods', 'create_chart'}
+    main.actions.insert(0, ('start_analysis', {'datasets':['orders']}))
+    if fault=='ambiguous':
+        main.actions.append(('compare_periods',dict(args, metrics=['amount','control'])))
     chart={'data':'orders','chart_type':'bar','x_col':'day','y_col':'amount','purpose':'evidence','scale_mode':'raw'}
     if fault=='outside_window':chart['x_col']='plot_day'
     if fault=='foreign_ids':chart['evidence_ids']='foreign-product'
@@ -144,15 +154,19 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
     events=list(loop.stream_turn('比较orders两个原日窗口的amount，展示原值证据图。'))
     (tmp_path/'chart-guard-events.json').write_text(json.dumps(events,ensure_ascii=False,default=str),encoding='utf-8')
     (tmp_path/'chart-guard-observed.json').write_text(json.dumps(observed,ensure_ascii=False),encoding='utf-8')
+    comparisons = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods']
+    assert len(comparisons) == (2 if fault=='ambiguous' else 1), events
     rejected=[e for e in events if e['type'] in {'error','tool_issue'}]
     if fault=='foreign_ids':
         assert any(e.get('code')=='chart_validation' for e in rejected),rejected
+    elif fault=='changed_source':
+        assert observed.get('changed_source_declined')
+        assert any(e['type']=='error' and 'earlier data version' in e.get('message','') for e in rejected), rejected
     else:
         issues=[e['issue'] for e in rejected if e['type']=='tool_issue' and e.get('name')=='create_chart']
         assert len(issues)==1 and issues[0]['code']=='chart_evidence_required',rejected
         assert issues[0]['phase']=='proposal' and issues[0]['recoverability']=='correct_proposal'
         assert issues[0]['fault_scope']=='call' and issues[0]['path']==['evidence_ids']
-    if fault=='changed_source':assert observed.get('changed_source_declined')
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
     assert not list((cfg.sessions_resolved/loop.session_id/'charts').glob('*.html'))
 

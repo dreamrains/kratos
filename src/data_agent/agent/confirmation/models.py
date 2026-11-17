@@ -43,7 +43,7 @@ FREE_TEXT_ANSWER_ACTIONS = frozenset({"record_confirmation_answer"})
 def record_only_accepts_free_text(record: Any) -> bool:
     """Discussion records accept text; an object relation requires its option."""
     return (record.resolution_action in FREE_TEXT_ANSWER_ACTIONS
-            and record.spec_version != "upload_object_binding.v1")
+            and record.spec_version not in {"upload_object_binding.v1", "rewrite_answer_choice.v1"})
 
 
 def _required_text(value: Any, field_name: str) -> str:

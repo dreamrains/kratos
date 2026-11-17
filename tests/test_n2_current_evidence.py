@@ -270,7 +270,8 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     assert read_answer(loop.session_id, reference) == original
 
 
-def test_three_turn_continuation_keeps_both_published_members(engine):
+@pytest.mark.parametrize('partial_first', [True, False])
+def test_three_turn_continuation_keeps_both_published_members(engine, partial_first):
     from contextvars import Context
     from data_agent.agent.publication.runtime import read_answer
     from data_agent.session.history import load_canonical_history, load_session, save_session
@@ -284,13 +285,15 @@ def test_three_turn_continuation_keeps_both_published_members(engine):
     total = {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}
     state = loop.context.analysis_state
     first = DirectMain('describe_dataset', rows)
-    first.expected_root_outcome = 'missing'
-    first.expected_result_available = False
+    if partial_first:
+        first.expected_root_outcome = 'missing'
+        first.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = first
-    loop.run_turn_structured('请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
+    loop.run_turn_structured('请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。' if partial_first
+                            else '请只报告 orders 的记录数。')
     answer_a = read_answer(loop.session_id, state.accepted_answers[-1])
     a, = published_refs(answer_a, 'claim')
-    assert answer_a['requirement_outcomes'][0]['status'] == 'partial'
+    assert answer_a['requirement_outcomes'][0]['status'] == ('partial' if partial_first else 'answered')
 
     second = ContinueMain()
     second.actions.append(('describe_dataset', total))
@@ -299,17 +302,19 @@ def test_three_turn_continuation_keeps_both_published_members(engine):
     second.product_filters = [{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}]
     second.terminal_content = [{'purpose': 'limitation', 'text': '金额单位仍未知。'}]
     loop.client = loop.auxiliary_llm_client = second
-    loop.run_turn_structured('继续原业务，只补算尚缺的 amount 合计，保留前次记录数。')
+    loop.run_turn_structured('继续原业务，只补算尚缺的 amount 合计，保留前次记录数。' if partial_first
+                            else '继续原业务，新增 amount 合计，记录数沿用前次结果。')
     answer_b = read_answer(loop.session_id, state.accepted_answers[-1])
     refs = set(published_refs(answer_b, 'claim'))
     assert a not in refs
     b, = [c['id'] for c in answer_b['source_snapshot']['claims']
           if c['id'] in refs and c['value'] == 180 and c['target'].get('statistic') == 'sum']
-    assert any(row['answer_id'] == answer_a['answer_id']
-               for req in answer_b['source_snapshot']['requirements'] for row in req.get('prior_deliveries', ()))
     reply_a, = [m['reply_id'] for m in load_session(loop.session_id)['messages']
                 if m.get('answer_ref', {}).get('answer_id') == answer_a['answer_id']]
-    assert 'reply_id=' + reply_a in answer_b['body']
+    if partial_first:
+        assert 'reply_id=' + reply_a in answer_b['body']
+    reply_b, = [m['reply_id'] for m in load_session(loop.session_id)['messages']
+                if m.get('answer_ref', {}).get('answer_id') == answer_b['answer_id']]
 
     receipts = tuple(r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset')
     third = ContinueMain()
@@ -332,15 +337,137 @@ def test_three_turn_continuation_keeps_both_published_members(engine):
     carried = {row['answer_id']: {ref for refs in row['products'].values() for ref in refs}
                for req in answer_c['source_snapshot']['requirements'] for row in req.get('prior_deliveries', ())}
     assert a in carried.get(answer_a['answer_id'], set())
-    inherited = {row['ref'] for req in answer_c['source_snapshot']['requirements']
-                 for row in req.get('inherited_answer', {}).get('support', ())
-                 if row['kind'] == 'claim' and row.get('rendered_sha256')}
-    assert b in carried.get(answer_b['answer_id'], set()) | inherited
+    assert b in carried[answer_b['answer_id']]
+    assert all('reply_id=' + reply in answer_c['body'] for reply in (reply_a, reply_b))
     assert not published_refs(answer_c, 'claim')
     assert tuple(r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset') == receipts
     saved, = [m for m in load_session(loop.session_id)['messages']
               if m.get('answer_ref') == state.accepted_answers[-1]]
     assert _cold_refresh_export(cfg, loop.session_id, saved, answer_c)['export_sha256']
+
+
+@pytest.mark.parametrize('selected_missing', [False, True], ids=['exact-option', 'stale-accepted-answer'])
+def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(engine, tmp_path, monkeypatch, selected_missing):
+    from contextvars import Context
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.llm.client import Response, ToolCall
+    from tests.support.execution_authorization import authorization_response, is_authorization_request
+    from tests.support.publication_runtime import published_refs
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.test_shared_contract_normal_chains import _app, _answer, _events
+
+    loop, cfg = engine
+    seed(loop)
+    sid = loop.session_id
+    state = loop.context.analysis_state
+    for request, arguments in (
+        ('订单复盘，请报告 orders 的记录数。', {'name':'orders', 'record_count':True, 'sum_columns':[]}),
+        ('订单复盘，请报告 orders 的 amount 合计。', {'name':'orders', 'record_count':False, 'sum_columns':['amount']}),
+    ):
+        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments)
+        loop.run_turn_structured(request)
+    refs = deepcopy(state.accepted_answers)
+    assert len(refs) == 2
+    selected, other = refs
+    receipt_ids = [r['id'] for r in state.tool_receipts]
+    original = read_answer(sid, selected)
+    original_bytes = [(cfg.sessions_resolved / sid / ref['path']).read_bytes() for ref in refs]
+    prompt = '请把那份订单复盘正式答复改成业务负责人表述。'
+
+    class Rewrite(ContinueMain):
+        def __init__(self):
+            super().__init__(bind=False)
+            self.material = []
+            self.authorizations = []
+            self.selections = 0
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if is_authorization_request(tools):
+                request = json.loads(messages[-1]['content'])
+                self.authorizations.append(request)
+                return authorization_response(request, permitted=(), history_answer_id=selected['answer_id'])
+            if '</accepted_answer_contract>\n' in system:
+                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                if material := view.get('rewrite_material'):
+                    self.material.append(material)
+                    return Response(tool_calls=[ToolCall('choice_terminal', 'submit_answer', {'content': [
+                        {'purpose':'interpretation', 'text':'给业务负责人核对当时快照和原有口径。'}]})])
+                self.selections += 1
+                return Response(tool_calls=[ToolCall('same_title', 'rewrite_answer', {
+                    'source_answers': [slot for slot, aid in view['answer_slots'].items()
+                                       if aid in {selected['answer_id'], other['answer_id']}],
+                    'scope':'turn', 'audience':'business'})])
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    model, captured = Rewrite(), []
+    def app_and_manager():
+        client = fixed_client(model, captured)
+        return _app(client, client.for_purpose())
+
+    def open_card():
+        app, _ = app_and_manager()
+        with app.test_client() as http:
+            events = _events(http.post('/api/chat', json={'session_id':sid, 'message':prompt}))
+            card, = [event for name,event in events if name == 'suspended']
+            return card
+
+    card = Context().run(open_card)
+    assert {o['value'] for o in card['options']} == {r['answer_id'] for r in refs}
+    assert len({o['label'] for o in card['options']}) == 2
+    assert not model.authorizations and not model.material and model.selections == 1
+
+    def cold_confirm():
+        app, manager = app_and_manager()
+        with app.test_client() as http:
+            current = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+            assert current['confirmation_id'] == card['confirmation_id'] and current['options'] == card['options']
+            resume = {'session_id':sid, 'confirmation_id':card['confirmation_id'], 'expected_version':card['version'],
+                      'user_response':selected['answer_id'], 'idempotency_key':'same-title-original'}
+            invalid = dict(resume, user_response='a-third-answer', idempotency_key='forged-option')
+            refused = _events(http.post('/api/chat/resume', json=invalid))
+            assert [row['status'] for name,row in refused if name == 'turn_end'] == ['failed']
+            assert http.get('/api/sessions/' + sid).get_json()['active_confirmation'] == current
+            assert not model.authorizations and not model.material
+            if selected_missing:
+                from pathlib import Path
+                selected_path = cfg.sessions_resolved / sid / selected['path']
+                read_bytes = Path.read_bytes
+                def read_without_selection(path):
+                    if path == selected_path:
+                        raise FileNotFoundError(path)
+                    return read_bytes(path)
+                with monkeypatch.context() as missing:
+                    missing.setattr(Path, 'read_bytes', read_without_selection)
+                    rejected = _events(http.post('/api/chat/resume', json=resume))
+                assert [row['status'] for name,row in rejected if name == 'turn_end'] == ['failed']
+                current_loop = manager.get(sid)
+                stored = current_loop._confirmation_runtime().get(sid, card['confirmation_id'])
+                assert stored.status.value == 'expired' and stored.response is None
+                assert current_loop.context.analysis_state.accepted_answers == refs
+                assert [r['id'] for r in current_loop.context.analysis_state.tool_receipts] == receipt_ids
+                return None
+            events = _events(http.post('/api/chat/resume', json=resume))
+            current_loop, saved, answer = _answer(http, manager, sid, events)
+            duplicate = _events(http.post('/api/chat/resume', json=resume))
+            assert [row['reply_id'] for name,row in duplicate if name == 'turn_end'] == [saved['reply_id']]
+            assert len(current_loop.context.analysis_state.accepted_answers) == 3
+            assert [r['id'] for r in current_loop.context.analysis_state.tool_receipts] == receipt_ids
+            return answer
+
+    answer = Context().run(cold_confirm)
+    assert [(cfg.sessions_resolved / sid / ref['path']).read_bytes() for ref in refs] == original_bytes
+    if selected_missing:
+        assert answer is None and not model.authorizations and not model.material
+        return
+    authorization, = model.authorizations
+    material, = model.material
+    assert model.selections == 1 and material['answer_id'] == original['answer_id'] and material['body'] == original['body']
+    assert authorization['rewrite_confirmation']['response'] == selected['answer_id']
+    assert authorization['proposed_rewrite']['answer_ref'] == selected
+    assert [row['answer_ref']['answer_id'] for row in authorization['prior_requests']] == [selected['answer_id']]
+    assert published_refs(answer, 'claim') == published_refs(original, 'claim')
+    (tmp_path / 'same-title-wire.json').write_text(json.dumps({'card':card, 'authorization':authorization,
+        'answer_id':answer['answer_id'], 'wire':captured}, ensure_ascii=False), encoding='utf-8')
 
 
 def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_boundary(engine, tmp_path):

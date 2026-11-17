@@ -925,8 +925,8 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
 
             scope = resolve_workspace_scope(task_manager, loop.session_id, loop.context.project_name or '')
             assert scope.phase == 'synthesis' and 'orders' not in scope.allowed_datasets
-            authorization = next(r['execution_authorization'] for r in state.answer_requirements if r['id'] == old_owner)
-            assert authorization['status'] == 'decided' and 'ask_user_question' in authorization['allowed_contracts']
+            original_root = next(r for r in state.answer_requirements if r['id'] == old_owner)
+            assert not original_root.get('execution_authorization')
             frozen = old.resolution_params['necessary_scope_binding']['objects']['orders']
             assert loop.context.workspace._publication_persisted_identity_matches('orders', frozen)
         if selection == 'new_business_source_changed':
@@ -999,7 +999,13 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         assert (cfg.sessions_resolved / loop.session_id / latest['path']).read_bytes() == latest_bytes
         final = read_answer(loop.session_id, restored.accepted_answers[-1])
         assert any(r['source_request'] == original_text for r in final['source_snapshot']['requirements'])
-        assert not [r for r in requests if r['purpose'] == 'execution_authorization']
+        authorization, = [r for r in requests if r['purpose'] == 'execution_authorization']
+        original = json.loads(authorization['messages'][-1]['content'])
+        assert original['current_request']['text'] == original_text
+        original_root = next(r for r in restored.answer_requirements if r['id'] == old_owner)
+        assert original['binding']['request_id'] == original_root['source_message_ref']
+        comparison, = original['proposed_actions'].values()
+        assert comparison['name'] == 'compare_periods' and comparison['action']['arguments']['name'] == 'orders'
         main = next(r for r in requests if r['purpose'] == 'main')
         reasoning_row, = [m for m in main['messages'] if m.get('reasoning_content') == reasoning]
         for call in reasoning_row['tool_calls']:

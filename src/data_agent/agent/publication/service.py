@@ -279,37 +279,6 @@ class PublicationService:
                       for rid, products in prior_products.items()}
         historical_deliveries = [dict(deepcopy(prior), requirement_id=rid)
                                  for rid, req in active.items() for prior in prior_delivery_records(req)]
-        inherited_continuations = {}
-        readback_products = {}
-        for rid, req in active.items():
-            action = req.get('business_request', {})
-            owner = action.get('owner_id')
-            if (req.get('inherited_answer') or prior_delivery_records(req) or action.get('action') != 'continue_analysis'
-                    or action.get('arguments', {}).get('task_id') not in (None, owner)
-                    or any(req.get(key) for key in ('gap', 'gap_context', 'pending_deliveries'))):
-                continue
-            prior = active.get(owner, {})
-            inherited = prior.get('inherited_answer')
-            if (not inherited or inherited['business_requirement_id'] != owner
-                    or inherited['requirement_id'] != prior['id']
-                    or inherited['outcome']['status'] != 'answered'):
-                continue
-            retained = {(row['kind'], row['ref']) for row in inherited['support']}
-            products = {kind: [] for kind in ('claim', 'artifact', 'effect')}
-            for row in inherited['products']:
-                kind, ref = row['kind'], row['ref']
-                if row['role'] == 'rendered' and (kind, ref) in retained:
-                    products[kind].append(ref)
-            if any(products.values()):
-                has_current_content = any(rid in node['requirement_ids'] for node in nodes)
-                historical_deliveries.append({'answer_id': inherited['answer_ref']['answer_id'],
-                    'requirement_id': prior['id'] if has_current_content else rid, 'products': products,
-                    'outcome': {key: inherited['outcome'][key] for key in ('status', 'reason')}})
-                # A readback-only reply can use the exact old products as its
-                # delivery. An authored follow-up still needs its own support.
-                if not has_current_content:
-                    inherited_continuations[rid] = inherited
-                    readback_products[rid] = products
         deferred = {cid for rid, req in active.items() if prior_refs[rid]
                     for cid in req.get('context_claim_ids', req['claim_ids'])}
         needed_now = {cid for part in open_parts for cid in part['claim_refs']}
@@ -331,7 +300,7 @@ class PublicationService:
                 if req.get('execution_boundary'):row['execution_boundary']=deepcopy(req['execution_boundary'])
                 context = req.get('context_claim_ids', req['claim_ids']) if not prior_refs[rid] else [
                     ref for ref in req['claim_ids'] if ref not in prior_refs[rid]]
-                carried = prior_products[rid].get('claim', []) + readback_products.get(rid, {}).get('claim', [])
+                carried = prior_products[rid].get('claim', [])
                 row['claim_refs'] = list(dict.fromkeys(row['claim_refs'] + [ref for ref in context if ref not in deferred] + carried))
         request_parts = list(requests.values())
         if 'submission_trace' in draft:
@@ -379,7 +348,6 @@ class PublicationService:
                 if rid in owners:
                     support.extend(products_by_owner[rid])
                     support.extend(sorted(prior_refs[rid]))
-                    support.extend(ref for refs in readback_products.get(rid, {}).values() for ref in refs)
             part['support_refs'] = list(dict.fromkeys(support))
             if part.get('request_root'):
                 # A missing proof can explain an original result failure. It
@@ -649,7 +617,6 @@ class PublicationService:
             retained_refs = {ref for rid in part['requirement_ids'] for refs in delivered[rid].values() for ref in refs}
             for rid in part['requirement_ids']:
                 retained_refs.update(prior_refs[rid])
-                retained_refs.update(row['ref'] for row in inherited_continuations.get(rid, {}).get('products', ()))
             for check in decisions[part['part_id']].get('obligation_checks', []):
                 if (product_refs & set(check['support_refs'])) - retained_refs:
                     for rid in part['requirement_ids']:
@@ -701,8 +668,7 @@ class PublicationService:
                 fulfilled = (any(claims[cid]["value"] is not None for cid in set(req["claim_ids"]) & own['claim'])
                              or bool(set(req["artifact_ids"]) & own['artifact'])
                              or bool(set(req.get("effect_ids",[])) & own['effect'])
-                             or bool(delivered_purposes[rid]) or own_text or own_context or own_hypothesis or bool(prior_refs[rid])
-                             or (rid in semantic_coverage and rid in readback_products))
+                             or bool(delivered_purposes[rid]) or own_text or own_context or own_hypothesis or bool(prior_refs[rid]))
                 gap = req["gap"]
                 if gap is None and reviewed_source_gaps[rid]:
                     gap={'status':'evidence_insufficient',
@@ -710,18 +676,6 @@ class PublicationService:
                 complete = bool(fulfilled) and not (gap or missing_claims or missing_artifacts or missing_effects or missing_purposes or coverage_gaps[rid])
                 if complete:
                     status,reason = "answered",""
-                    if rid in inherited_continuations and not renderer.body:
-                        # A verified readback still needs a visible, immutable
-                        # reply to persist/export. Do not republish old detail
-                        # or imply any new calculation or product was made.
-                        inherited = inherited_continuations[rid]
-                        from urllib.parse import urlencode
-                        original_url = '/?' + urlencode({'session_id':host['session_id'],
-                            'reply_id':inherited['reply_id']})
-                        renderer.add('本轮没有新增结果。[查看原答的完整结果与图表]('+original_url+')。',
-                            part_id='continuation:'+rid, kind='continuation', ref=rid,
-                            requirement_ids=[rid], reason='准确原接受对象已通过当前继承核验。')
-                        renderer.trace[-1]['answer_ref'] = deepcopy(inherited['answer_ref'])
                 else:
                     reasons = [gap["reason"]] if gap else []
                     reasons.extend(coverage_gaps[rid])

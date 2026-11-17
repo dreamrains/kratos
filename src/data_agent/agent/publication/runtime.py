@@ -1372,6 +1372,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     from .products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in offered_tools})
     context['reusable_answer_policy'] = ('改写用 rewrite_answer 选择一次与本轮请求明确对应的准确原答槽、范围和受众。'
+        '同名且确有多份时提供本轮所有对应槽供原卡选择，等待用户选定。'
         'original_requests 为空的远距条目仅提供身份，须从本轮请求核实实际所指。'
         '获准后从 rewrite_material 和本轮 answer_references 撰写，用 submit_answer 提交正文。'
         '用户明确查阅详情时使用 read_file，沿 answer_details 的路径、SHA 和范围分页。已完成义务无需重算。')

@@ -308,33 +308,72 @@ def test_different_result_goals_cannot_share_one_identical_candidate_mapping(eng
     assert not projected[1]["claim_ids"] and projected[1]["gap"]["status"]=="not_computed"
 
 
-def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine,monkeypatch):
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
-    from tests.support.plan_inputs import declare_original_requirements
-    from data_agent.agent.intent import TurnIntent
-    loop,_=engine
-    request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    execute(loop,"describe_dataset",{"name":"orders"})
-    snapshot=snapshot_for_turn(loop);body,error=publish(loop,draft(snapshot));assert error is None
-    assert commit(loop,{"role":"assistant"},body) is None
-    original=loop._accepted_answer
-    text="给业务同事简短解释"
-    loop.messages.append({"role":"user","content":text,"request_id":"reword_current"})
-    intent=TurnIntent("result_followup","clear","data_loaded","follow_up","answer_directly",requested_outputs=[{"kind":"presentation","exact_span":text}])
-    declare_original_requirements(loop,'reword_current',[dict(op='add',start=0,end=len(text),kind='presentation',source_answer_id=original['answer_id'])]);loop.context.turn_intent=intent
-    new=snapshot_for_turn(loop).as_dict()
-    req=next(r for r in new["requirements"] if r["text"]==text)
-    assert set(req["claim_ids"])=={t["ref"] for t in original["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
-    assert loop.context.analysis_state.answer_requirements[-1]["source_answer_id"]==original["answer_id"]
-    # Deleting only the referenced accepted object cannot choose another latest answer.
-    ref=loop.messages[-2]["answer_ref"]
-    (loop._publication_runtime[1].as_dict())
-    from data_agent.config import get_config
-    (get_config().sessions_resolved/loop.session_id/ref["path"]).unlink()
-    new=snapshot_for_turn(loop).as_dict()
-    req=next(r for r in new["requirements"] if r["text"]==text)
-    assert req["gap"]["status"]=="evidence_insufficient"
+def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, monkeypatch):
+    from copy import deepcopy
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.llm.client import Response, ToolCall
+    from tests.support.execution_authorization import authorization_response, is_authorization_request
+    from tests.support.publication_runtime import NativeRewriteModel, published_refs
+    from tests.test_n2_current_evidence import DirectMain
+    from tests.test_native_business_contracts import seed
+
+    loop, cfg = engine
+    seed(loop)
+    for prompt, arguments in (
+        ('原记录清单，报告 orders 的记录数。', {'name':'orders','record_count':True,'sum_columns':[]}),
+        ('独立金额清单，报告 orders 的 amount 合计。', {'name':'orders','record_count':False,'sum_columns':['amount']}),
+    ):
+        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments)
+        loop.run_turn_structured(prompt)
+    state = loop.context.analysis_state
+    selected, other = deepcopy(state.accepted_answers)
+    original = read_answer(loop.session_id, selected)
+    other_answer = read_answer(loop.session_id, other)
+    receipts = deepcopy(state.tool_receipts)
+
+    class Rewrite(NativeRewriteModel):
+        def __init__(self):
+            super().__init__()
+            self.material = []
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if is_authorization_request(tools):
+                return authorization_response(json.loads(messages[-1]['content']), permitted=(),
+                                              history_answer_id=selected['answer_id'])
+            if '</accepted_answer_contract>\n' not in system:
+                return super().chat(messages, system=system, tools=tools, **kwargs)
+            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+            if material := view.get('rewrite_material'):
+                self.material.append(material)
+                return Response(tool_calls=[ToolCall('exact_submit', 'submit_answer', {'content':[]})])
+            slots = [slot for slot, answer in view['answer_slots'].items() if answer == selected['answer_id']]
+            return Response(tool_calls=[ToolCall('exact_reword', 'rewrite_answer', {
+                'source_answer':slots[0] if slots else 'answer_99999', 'audience':'plain', 'scope':'turn'})])
+
+    model = Rewrite()
+    loop.client = loop.auxiliary_llm_client = model
+    loop.run_turn_structured('请把原记录清单给业务同事简短解释。')
+    rewritten = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert published_refs(rewritten, 'claim') == published_refs(original, 'claim')
+    assert set(published_refs(rewritten, 'claim')).isdisjoint(published_refs(other_answer, 'claim'))
+    material, = model.material
+    assert material['answer_id'] == original['answer_id'] and material['body'] == original['body']
+    assert state.tool_receipts == receipts
+
+    reference_path = cfg.sessions_resolved / loop.session_id / selected['path']
+    before = deepcopy(state.accepted_answers)
+    with monkeypatch.context() as fault:
+        read_bytes = Path.read_bytes
+        def selected_missing(path):
+            if path == reference_path:
+                raise FileNotFoundError(path)
+            return read_bytes(path)
+        fault.setattr(Path, 'read_bytes', selected_missing)
+        loop.run_turn_structured('请再次改写刚才所指的原记录清单。')
+        assert state.accepted_answers == before and state.tool_receipts == receipts
+        assert model.material == [material]
+        assert read_answer(loop.session_id, other) == other_answer
+    assert read_answer(loop.session_id, selected) == original
 
 
 def test_workbench_api_after_restart_reads_same_answer_and_original_saved_data(engine,monkeypatch):

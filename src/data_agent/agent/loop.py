@@ -2456,6 +2456,10 @@ class AgentLoop:
                 binding_current = confirmation_binding_is_current(
                     record, context=self.context, scope=self.__context_operation("refresh"),
                     request_id=getattr(self,"_publication_turn_id",None), explicit_resume=True)
+                from data_agent.agent.publication.answer_source import REWRITE_CHOICE, selected_rewrite_is_current
+                if binding_current and record.source == REWRITE_CHOICE:
+                    selected = service._validate_answer(record, response_text)
+                    binding_current = selected_rewrite_is_current(self, record, selected)
             if not binding_current:
                 service.expire(self.session_id, confirmation_id, record.version,
                     "confirmation_host_binding_changed: 原需求、相关对象版本或原权限已变化，未应用用户回答。")
@@ -2747,6 +2751,10 @@ class AgentLoop:
         self._track_confirmed_result_for_publication(susp)
         resumed_input = self._build_resume_user_input(susp, answer)
         self._append_confirmation_response(susp, answer, record)
+        from data_agent.agent.publication.answer_source import REWRITE_CHOICE, authorize_confirmed_rewrite
+        if record.source == REWRITE_CHOICE:
+            self._auto_save()
+            authorize_confirmed_rewrite(self, record)
         return resumed_input, None
 
     def _append_confirmation_response(self, susp, user_response, record) -> None:
@@ -3467,8 +3475,12 @@ class AgentLoop:
                     yield {"type": "text_delta", "text": body, "turn_id": None}
                     yield {"type": "finalized"}
                     return
-            yield {"type": "error", "code": getattr(exc, 'code', None) or 'execution_authorization_failed',
-                   "message": _provider_failure_detail(exc)}
+            code = getattr(exc, 'code', None) or 'execution_authorization_failed'
+            if code == 'execution_authorization_storage':
+                yield {'type':'error', 'code':code, 'phase':exc.phase, 'path':exc.path,
+                       'message':f'执行授权证据保存失败（{exc.phase}）'}
+            else:
+                yield {"type": "error", "code": code, "message": _provider_failure_detail(exc)}
             return
         # Admission mutates the original domain state even for read-only data tools.
         parallel = not proposal_errors and len(calls) > 1 and all(tc.name in get_read_only_tools(registry,for_parallel=True) for tc in calls)
@@ -3659,6 +3671,9 @@ class AgentLoop:
                 from data_agent.agent.publication.contracts import ContractError
                 try:
                     final_text = prepare_terminal_draft(self, response)
+                    if isinstance(final_text, SuspendedForConfirmation):
+                        yield self._suspended_event(final_text)
+                        return
                     if final_text is None:
                         continue
                 except ContractError as exc:

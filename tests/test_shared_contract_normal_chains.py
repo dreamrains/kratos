@@ -713,44 +713,72 @@ def _count_checks(mean):
 
 
 def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engine, tmp_path):
+    from tests.test_n2_publication_simplification import ReceiptAuthor
+    from tests.test_n2_request_delivery import RemainingReview
+
     _, cfg = engine
-    main = _Main([("start_analysis", {"datasets": ["orders"]}), ("describe_dataset", _COUNT_ARGS)], _COUNT_FILTERS)
-    reviewer = _Reviewer(_COUNT_PROMPT, _count_checks(15), ("tool_search", "load_data", "start_analysis", "describe_dataset"))
+    dataset = "orders-v1"
+    prompt = "分析 orders-v1.csv。统计 orders-v1.csv 的记录数和 amount 均值。说明统计范围。"
+    note = "这些统计量的范围为当前上传的原表。"
+    arguments = dict(_COUNT_ARGS, name=dataset)
+    main = ReceiptAuthor([("start_analysis", {"datasets":[dataset]}), ("describe_dataset", arguments)],
+        lambda product: product.get("target", {}).get("tool") == "describe_dataset"
+        and product["target"].get("statistic") in {"rows", "mean"}
+        and product["target"].get("metric") in {None, "amount"},
+        [{"purpose":"interpretation", "text":note}])
+
+    def check_public_inputs(request):
+        parts = request["parts"]
+        assert all(part.get("text") in {prompt, note} for part in parts.values()), parts
+        assert any(part.get("text") == note for part in parts.values()), parts
+        selected = {row["source"] for row in request["products"].values() if row["kind"] == "claim"}
+        claims = [row for row in request["claims"] if row["id"] in selected]
+        assert len(claims) == 2 and all(row.get("dataset") == dataset for row in claims), claims
+        assert {row["label"]:row["value"] for row in claims} == {"记录数":12, "amount：mean":15}, claims
+
+    class Review(RemainingReview):
+        def chat(self, messages, system="", **kwargs):
+            from data_agent.agent.publication.live_review import INSTRUCTIONS
+            if system == INSTRUCTIONS:
+                check_public_inputs(json.loads(messages[-1]["content"]))
+            return super().chat(messages, system=system, **kwargs)
+
+    reviewer = Review()
     app, manager = _app(main, reviewer)
     sid = "shared_normal_count"
     with app.test_client() as http:
         ticket = _upload(http, "orders-v1.csv")
-        main.tickets = {"orders": ticket}
-        events = _events(http.post("/api/chat", json={"session_id": sid, "message": _COUNT_PROMPT, "uploads": [ticket]}))
+        events = _events(http.post("/api/chat", json={"session_id":sid, "message":prompt, "uploads":[ticket]}))
         loop, saved, answer = _answer(http, manager, sid, events)
+    assert not main.errors
     assert all(o["status"] == "answered" for o in answer["requirement_outcomes"])
     claims = {c["id"]: c for c in answer["source_snapshot"]["claims"]}
     retained = [claims[p["ref"]] for p in answer["render_trace"] if p["kind"] == "claim" and p["disposition"] == "accepted"]
     assert {c["target"]["statistic"]: c["value"] for c in retained} == {"rows": 12, "mean": 15}
-    originals = _receipt_originals(loop, cfg, {"orders": ticket}, [("describe_dataset", _COUNT_ARGS)])
+    originals = _receipt_originals(loop, cfg, {dataset: ticket}, [("describe_dataset", arguments)])
     detail = originals["originals"][0]["detail"]
     amount, = [field for field in detail["field_statistics"] if field["name"] == "amount"]
     assert detail["shape"]["rows"] == 12 and amount["stats"]["sum"] == 180 and amount["stats"]["mean"] == 15
     assert not loop._confirmation_runtime()._store(sid).load_records()
-    # Qualification of this test author uses the actual public review request.
-    # It is separate from product refusal evidence and adds no production call.
+
+    review, = reviewer.wire
+    check_public_inputs(review)
     faults = []
     for fault in ("value", "missing_field", "unknown_part"):
-        request = deepcopy(reviewer.audit_requests[0])
-        mean = next(c for c in request["claims"] if c["target"].get("statistic") == "mean" and c["target"].get("metric") == "amount")
+        request = deepcopy(review)
+        mean = next(c for c in request["claims"] if c["label"] == "amount：mean")
         if fault == "value":
             mean["value"] = 999
         elif fault == "missing_field":
-            mean["target"].pop("metric")
+            mean.pop("dataset")
         else:
-            foreign = deepcopy(request["parts"][0])
-            foreign.update(part_id="unknown_author_part", text="This part has no frozen oracle.", request_root=False)
-            request["parts"].append(foreign)
+            request["parts"]["foreign"] = {"text":"This part has no frozen oracle."}
         with pytest.raises(AssertionError) as rejected:
-            reviewer._decisions(request)
+            check_public_inputs(request)
         faults.append({"fault": fault, "rejected": str(rejected.value)})
     _write(tmp_path, "rows12-mean15", events=events, answer=answer, originals=originals,
-           calls=_calls(main, reviewer), author_faults=faults, cold=_cold_refresh_export(cfg, sid, saved, answer))
+           calls={"authorization":reviewer.authorization_requests, "main":main.views, "review":reviewer.wire},
+           author_faults=faults, cold=_cold_refresh_export(cfg, sid, saved, answer))
 
 
 @pytest.mark.parametrize("missing", [True, False], ids=["None", "zero"])

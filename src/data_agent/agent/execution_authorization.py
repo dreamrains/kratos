@@ -84,6 +84,8 @@ def _create_execution_authorization_owner():
                              '备用附件、否定或来源不明确时不选；只有两项都符合原问才同时选择。')
         if request.get('proposed_rewrite'):
             instructions += ' 本次仅有指定原答和表达范围提议。仅当原问授权这份准确原答及范围时选其 history_answer_id。'
+        if request.get('rewrite_confirmation'):
+            instructions += ' rewrite_confirmation 是本轮原卡的已核用户选择；只核所选原答及本轮表达范围，不再消歧。'
         if request.get('rewrite_material_requested'):
             instructions += ' 所选范围内的同一正式原答将用于本轮改写，不授权读取其他回复或数据。'
         if any('source_identities' in row for row in request.get('prior_business', ())):
@@ -1022,7 +1024,7 @@ def _create_execution_authorization_owner():
                                 '同会话压缩归档不可核，未派发独立许可。') from exc
 
 
-    def _history_projection(loop, history, root, sources, expanded, *, rewrite=None):
+    def _history_projection(loop, history, root, sources, expanded, *, rewrite=None, confirmation=None):
         from data_agent.session.history import request_message_owners
         from .publication.runtime import _answer_origins
         from .publication.turns import AUXILIARY_HISTORY_BYTES, prior_request_context
@@ -1056,6 +1058,11 @@ def _create_execution_authorization_owner():
                 remaining -= _history_row_size(pinned)
                 if remaining < 0:
                     raise ContractError('execution_rewrite_scope', '所选原答的原请求超过本次许可上下文容量。')
+                if confirmation:
+                    from .publication.runtime import answer_sources_current
+                    if not answer_sources_current(loop, origin.answer['source_snapshot']):
+                        raise ContractError('stale_answer_baseline', '同名原答的已选来源版本已变化。')
+                    return [], [pinned], {}, False
             business, remaining, exclude, bindings, incomplete = _prior_business(
                 loop, messages, root, remaining, sources, read_prior)
             if pinned:
@@ -1089,7 +1096,7 @@ def _create_execution_authorization_owner():
                                 '同会话压缩归档不可核，未派发独立许可。') from exc
 
 
-    def authorize_once(loop, *, proposed=(), rewrite=None):
+    def authorize_once(loop, *, proposed=(), rewrite=None, confirmation=None):
         canonical = _canonical(loop)
         existing = _current_record(loop, canonical)
         if existing is not None:
@@ -1104,11 +1111,11 @@ def _create_execution_authorization_owner():
                 history=history, verified_history=projection[0])[0]
             for index, call in enumerate(proposed)
         }
-        for _ in _authorize(loop, canonical, actions, projection, rewrite=rewrite):
+        for _ in _authorize(loop, canonical, actions, projection, rewrite=rewrite, confirmation=confirmation):
             pass
 
 
-    def _authorize(loop, canonical, actions, projection, *, rewrite=None,
+    def _authorize(loop, canonical, actions, projection, *, rewrite=None, confirmation=None,
                    response_frame=None, round_num=None):
         """Seal and dispatch the one exact C14 request for this original."""
         from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
@@ -1126,7 +1133,7 @@ def _create_execution_authorization_owner():
             'current_uploads': current_request_uploads(loop, binding['request_id']),
             'tool_catalog': _catalog_view(catalog)}
         business, prior_context, historical_bindings, incomplete = _history_projection(
-            loop, history, root, sources, expanded, rewrite=rewrite)
+            loop, history, root, sources, expanded, rewrite=rewrite, confirmation=confirmation)
         request['prior_business'] = business
         if incomplete:
             request['history_candidates_incomplete'] = True
@@ -1140,6 +1147,8 @@ def _create_execution_authorization_owner():
         request['proposed_actions'] = actions
         if rewrite:
             request['proposed_rewrite'] = rewrite
+        if confirmation:
+            request['rewrite_confirmation'] = confirmation
         request['reason_sources'] = {'current_request': {
             'source_message_ref':binding['request_id'], 'source_sha256':binding['source_sha256']}}
         execution_state = loop.context.turn_state

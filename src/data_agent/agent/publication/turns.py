@@ -134,11 +134,15 @@ def _replacement_schema(content_item, parts=None):
 def terminal_tool_definition(loop=None, *, rewrite=False):
     """The actual terminal business contract, independent of plan stages."""
     if rewrite:
+        answer_slot = {'type': 'string', 'pattern': r'^answer_[0-9]+$'}
         return {'name': 'rewrite_answer',
-                'description': '选择本次准确原答及范围、受众。宿主核准后提供改写材料。取得材料后使用 submit_answer。',
+                'description': '选择本次准确原答及范围、受众。原问明确指向同一标题而确有多份原答时，提交全部对应槽供原卡确认。宿主核准后提供材料，用 submit_answer 交付。',
                 'parameters': {'type': 'object', 'additionalProperties': False,
-                    'required': ['source_answer', 'audience', 'scope'],
-                    'properties': {'source_answer': {'type': 'string', 'pattern': r'^answer_[0-9]+$'},
+                    'required': ['audience', 'scope'],
+                    'oneOf': [{'required': ['source_answer']}, {'required': ['source_answers']}],
+                    'properties': {'source_answer': answer_slot,
+                                   'source_answers': {'type':'array', 'minItems':2, 'maxItems':8,
+                                                      'uniqueItems':True, 'items':answer_slot},
                                    'audience': {'enum': ['business', 'analyst', 'manager', 'plain', 'technical']},
                                    'scope': {'enum': ['turn', 'session']}}}}
     string = {'type':'string','minLength':1,'maxLength':12000}
@@ -1149,8 +1153,9 @@ def prepare_terminal_draft(loop, response):
     """Keep source/style transitions atomic with complete local admission."""
     from data_agent.utils.atomic_files import rollback_atomic_writes
     with loop._tool_lock:
-        if _select_rewrite_source(loop, response):
-            return None
+        selection = _select_rewrite_source(loop, response)
+        if selection:
+            return None if selection is True else selection
         with terminal_state_transaction(loop):
             prepared = _prepare_terminal_draft(loop, response)
             if loop._terminal_rewrite_staged:
@@ -1224,6 +1229,23 @@ def _select_rewrite_source(loop, response):
     error = next(Draft7Validator(offered['parameters']).iter_errors(arguments), None)
     if error is not None:
         raise ContractError('typed_terminal_schema', '请选择本次原答、范围和受众。该工具不接收正文。', path=list(error.absolute_path))
+    if 'source_answers' in arguments:
+        import json
+        from data_agent.agent.loop import SuspendedForConfirmation
+        from .answer_source import build_rewrite_choice
+
+        frame = response.request_frame
+        root = current_request_root(loop.context.analysis_state, loop.messages)
+        if not root or root.get('request_upload_sources') or root.get('execution_authorization'):
+            raise ContractError('execution_rewrite_scope', '本次请求还有独立来源或已裁定的执行范围。')
+        candidate = build_rewrite_choice(loop, frame, arguments,
+                                         json.loads(frame.view_json), json.loads(frame.products_json))
+        if root['id'] not in loop.context.turn_requirement_ids:
+            loop.context.turn_requirement_ids.append(root['id'])
+        suspended = loop._request_confirmation_candidate(candidate)
+        if not isinstance(suspended, SuspendedForConfirmation):
+            raise ContractError('execution_reference_unresolved', '本次同名原答未成立有效选择卡。')
+        return suspended
     selected = authorize_rewrite(loop, response.request_frame, arguments)
     if selected is None:
         raise ContractError('execution_rewrite_scope', '本次原答选择或当前许可不可核。')

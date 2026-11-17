@@ -1060,7 +1060,42 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
     history_labels = {'history-skipped':'小雪豹那项', 'history-title-skipped':'渠道丙退款方案'}
     new_business = case in {'history-title-declared','history-title-negated'}
     refs = {}
-    if case.startswith('rewrite') or case in history_labels or new_business:
+    if case.startswith('rewrite'):
+        from tests.test_n2_current_evidence import DirectMain
+
+        def original_answer(name, title, amount, extra=''):
+            _single_business_upload(loop, amount, name + '.csv')
+            model = DirectMain('describe_dataset', {'name':name, 'record_count':False,
+                                                     'sum_columns':['amount']}, dataset=name)
+            model.bind_new_business = False
+            model.actions.insert(0, ('start_analysis', {'datasets':[name]}))
+            loop.client = loop.auxiliary_llm_client = model
+            loop.run_turn_structured(f'{title}，分析 {name}.csv。统计 {name}.csv 的 amount 合计。{extra}')
+            ref = deepcopy(state.accepted_answers[-1])
+            answer = read_answer(loop.session_id, ref)
+            assert any(c['value'] == amount and c['target'].get('statistic') == 'sum'
+                       for c in answer['source_snapshot']['claims'])
+            return ref
+
+        refs['other'] = original_answer('refund_other', '渠道丁退款复核', 70)
+        if case != 'rewrite-singleton':
+            original_answer('m06_promo', '渠道丙退款方案', 180, '后续把这项业务简称为“小雪豹”。')
+            _single_business_upload(loop, 300, 'refund_current.csv', dated=True)
+            model = DirectMain('describe_dataset', {'name':'refund_current', 'record_count':False,
+                'sum_columns':['amount']}, dataset='refund_current')
+            model.bind_new_business = False
+            model.batch_actions = True
+            model.coalesce_tools = {'replace_current_analysis_source', 'describe_dataset'}
+            model.actions.insert(0, ('replace_current_analysis_source',
+                                     {'data':'m06_promo', 'replacement':'refund_current'}))
+            loop.client = loop.auxiliary_llm_client = model
+            loop.run_turn_structured('请把 m06_promo 改用本轮附件 refund_current.csv。统计 refund_current.csv 的 amount 合计。')
+            refs['current'] = deepcopy(state.accepted_answers[-1])
+            changed = read_answer(loop.session_id, refs['current'])
+            assert any(c['value'] == 300 and c['target'].get('statistic') == 'sum'
+                       for c in changed['source_snapshot']['claims'])
+            assert any(r['tool_name'] == 'replace_current_analysis_source' for r in state.tool_receipts)
+    elif case in history_labels or new_business:
         other = '渠道丁退款复核，请把本轮附件加载为 refund_other，并报告 amount 合计。'
         original = '渠道丙退款方案，请把本轮附件加载为 m06_promo，并报告 amount 合计。后续把这项业务简称为“小雪豹”。'
         change = '请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'

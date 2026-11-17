@@ -13,8 +13,8 @@ from .contracts import (ContractError, continuation_requirement_identity, digest
 def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, requested_reuse=()):
     """Find previously rendered products with the exact current proof.
 
-    A partial disposition remains partial. Only products that actually appear
-    in the immutable answer and still match the old duty are eligible to defer.
+    Only products that actually appear in the immutable answer and still match
+    the old duty are eligible to defer.
     """
     current = {r['id']: r for r in host['requirements'] if not r['withdrawn']}
     turn = next((r for r in current.values() if r.get('request_root') and r['source_turn'] == request_id), {})
@@ -28,6 +28,11 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
     requested = {}
     for aid, rid, *refs in requested_reuse:
         requested.setdefault((aid, rid), set()).update(refs)
+    action = turn.get('business_request', {})
+    broad_readback = (not requested and action.get('action') == 'continue_analysis'
+                      and not action.get('arguments', {}).get('obligations')
+                      and not turn.get('claim_ids'))
+    readbacks = {}
     def duty_identity(requirement):
         identity = continuation_requirement_identity(requirement)
         business = identity.get('business_context', {})
@@ -41,38 +46,35 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
         for outcome in baseline['requirement_outcomes']:
             rid = outcome['requirement_id']
             requirement = current.get(rid)
-            if (outcome['status'] not in {'partial','answered'} or rid not in old or requirement is None
+            if (rid not in old or requirement is None
                     or requirement['source_turn'] == request_id or not requirement.get('request_root')
                     or owner != requirement.get('business_context', {}).get('owner_id')
                     or duty_identity(old[rid]) != duty_identity(requirement)):
                 continue
             selected = requested.get((baseline['answer_id'], rid), ())
             inherited = requirement.get('inherited_answer')
-            if inherited and not selected:
+            if inherited and not (selected or broad_readback):
                 continue
-            requested_refs = []
             refs = {kind: set() for kind in product_maps}
-            seen = carried.setdefault(rid, {kind: set() for kind in product_maps})
+            seen = carried.setdefault(turn['id'] if inherited else rid, {kind: set() for kind in product_maps})
             for row in baseline['published_products']:
                 kind, ref = row['kind'], row['ref']
                 product = product_maps[kind].get(ref)
                 if kind == 'artifact':
                     from .deliveries import chart_publication_gap
                     if product is not None and chart_publication_gap(product):continue
-                if (rid in row.get('requirement_ids', []) and product is not None
+                if (rid in row.get('requirement_ids', []) and product is not None and ref not in seen[kind]
                         and row.get('product_sha256') == digest(encode(product))):
-                    # Non-inherited duties already carry their exact members below.
-                    if inherited and kind == 'claim' and ref in selected:
-                        requested_refs.append(ref)
-                    if not inherited and ref not in seen[kind]:
+                    if not inherited or broad_readback or kind == 'claim' and ref in selected:
                         refs[kind].add(ref)
-            if requested_refs:
-                result.setdefault(turn['id'], []).append({
-                    'answer_id': baseline['answer_id'], 'answer_ref': deepcopy(baseline['answer_ref']),
-                    'reply_id': baseline['reply_id'], 'products': {
-                        'claim': sorted(set(requested_refs)), 'artifact': [], 'effect': []},
-                    'outcome': {key: outcome[key] for key in ('status', 'reason')},
-                })
+            if inherited and any(refs.values()):
+                aid = baseline['answer_id']
+                row = readbacks.setdefault(aid, {'answer_id': aid, 'answer_ref': deepcopy(baseline['answer_ref']),
+                    'reply_id': baseline['reply_id'], 'products': {kind: [] for kind in product_maps}})
+                for kind, identifiers in refs.items():
+                    seen[kind].update(identifiers)
+                    row['products'][kind].extend(sorted(identifiers))
+                continue
             if any(refs.values()):
                 prior_claims = {c['id']: c for c in baseline.get('claims', [])}
                 # Baseline texts come only from actual accepted render spans.
@@ -102,8 +104,11 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
                 result.setdefault(rid, []).append({'answer_id': baseline['answer_id'],
                                **{key: deepcopy(baseline[key]) for key in ('answer_ref', 'reply_id') if key in baseline},
                                'products': {kind: sorted(values) for kind, values in refs.items()},
-                               'outcome': {key: outcome[key] for key in ('status', 'reason')},
+                               **({'outcome': {key: outcome[key] for key in ('status', 'reason')}}
+                                  if outcome['status'] in {'partial', 'answered'} else {}),
                                **({'text_parts': texts} if texts else {})})
+    if readbacks:
+        result[turn['id']] = list(readbacks.values())
     return result
 
 
