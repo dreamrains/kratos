@@ -1,0 +1,233 @@
+"""M04 sealed round split: candidates in round N, actual tests in round N+1.
+
+The tool-call shapes and arguments are the sealed original diagnostic
+(``artifacts/n2c-m04-v1-diagnostic-20261118``), not a new author's proposal.
+The fixed transport only proves the host accepts this shape; it is not natural
+sign-off.  The first divergence in the sealed run was that the sole C14 was
+consumed by ``propose_hypotheses`` alone, so the later tests had no permission.
+"""
+from copy import deepcopy
+import hashlib
+import io
+import json
+
+import pytest
+
+from data_agent.llm.client import LLMClient, Response, ToolCall
+from data_agent.llm.request_policy import ONE_SHOT
+from data_agent.agent.publication.live_review import INSTRUCTIONS
+from data_agent.agent.publication.runtime import read_answer
+from data_agent.session.history import load_session
+from data_agent.web.agent_manager import AgentManager
+from data_agent.web.app import create_app
+from tests.test_shared_contract_normal_chains import _events
+from tests.test_unknown_first_answer_review import _sdk_transport
+from tests.test_unified_source_admission import M04_PROMPT
+from tests.test_web_upload_binding import isolated_storage
+from tests.support.execution_authorization import authorization_response, is_authorization_request
+
+FIXTURE = b'date,amount\r\n2026-09-01,10\r\n2026-09-02,20\r\n2026-09-03,20\r\n'
+SOURCE_SHA = 'sha256:' + hashlib.sha256(FIXTURE).hexdigest()
+
+# Sealed call #1 of the real diagnostic: registration plus the bounded preview.
+FIRST = [
+    ToolCall('call_553e2d9ad7234e779cd56c1d', 'start_analysis', {
+        'comparison_charts': None, 'datasets': ['M04-hyp-v1'], 'missing_source': None,
+        'obligations': [
+            {'dataset': 'M04-hyp-v1', 'source_text': '提出并检验至少两种竞争性假设'},
+            {'dataset': 'M04-hyp-v1', 'source_text': '使用真实工具记录支持证据、反证、冲突和仍未解决之处'},
+            {'dataset': 'M04-hyp-v1', 'source_text': '只做描述性判断，不写成因果结论'}]}),
+    ToolCall('call_b773bfddedef49c380a6156f', 'preview_data', {'name': 'M04-hyp-v1', 'n': 3}),
+]
+CANDIDATES = [
+    ToolCall('call_42ffaa443b8f4bd184c9ec1b', 'propose_hypotheses', {
+        'data': 'M04-hyp-v1',
+        'candidates': [
+            {'claim_type': 'descriptive',
+             'statement': 'H1 增长假设：amount 随 date 单调严格递增（每个相邻日对的 amount 均高于前一日）',
+             'target_metrics': ['amount']},
+            {'claim_type': 'descriptive',
+             'statement': 'H2 平台假设：amount 先升后稳（首日→次日上升，次日→末日持平，未继续上升）',
+             'target_metrics': ['amount']},
+            {'claim_type': 'descriptive',
+             'statement': 'H3 持平假设：amount 全期基本持平（各日 amount 差异可忽略，接近常数）',
+             'target_metrics': ['amount']},
+            {'claim_type': 'descriptive',
+             'statement': 'H4 回落假设：amount 中途到达高点后下降（末日 amount 低于前一日）',
+             'target_metrics': ['amount']}]}),
+]
+# Sealed call #4: the actual tests.  The real model did not restate candidates.
+TESTS = [
+    ToolCall('call_efee0a777e4b4cf3a39b5e53', 'describe_dataset',
+             {'name': 'M04-hyp-v1', 'record_count': True, 'sum_columns': ['amount']}),
+    ToolCall('call_61d70b8e16fd4678bb10cbbb', 'compare_periods', {
+        'date_col': 'date', 'metrics': ['amount'], 'name': 'M04-hyp-v1',
+        'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}),
+    ToolCall('call_9c89fe23aba54decbeb90cb4', 'compare_periods', {
+        'date_col': 'date', 'metrics': ['amount'], 'name': 'M04-hyp-v1',
+        'period_a': '2026-09-02~2026-09-02', 'period_b': '2026-09-03~2026-09-03'}),
+    ToolCall('call_bef10f2246af43c9b50cb293', 'compare_periods', {
+        'date_col': 'date', 'metrics': ['amount'], 'name': 'M04-hyp-v1',
+        'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-03~2026-09-03'}),
+]
+# A window the sole C14 never saw.  It must stay closed after the decision.
+LATE = [ToolCall('late-window', 'compare_periods', {
+    'date_col': 'date', 'metrics': ['amount'], 'name': 'M04-hyp-v1',
+    'period_a': '2026-09-01~2026-09-02', 'period_b': '2026-09-03~2026-09-03'})]
+
+HYPOTHESIS_RELATIONS = {'H1': 'refuted', 'H2': 'supported', 'H3': 'unresolved', 'H4': 'refuted'}
+
+
+class SplitAuthor:
+    """Sealed round split with the original dates, candidates and windows."""
+
+    def __init__(self, rounds):
+        self.rounds = iter(rounds)
+        self.sequence = []
+        self.authorizations = []
+        self.reviews = []
+
+    def _review(self, request):
+        decisions = {}
+        for slot, part in request['parts'].items():
+            vote = {'disposition': 'accept', 'reason': '本地固定审核见证，证据限当前日期和金额。'}
+            if part['kind'] == 'hypothesis':
+                dates = {}
+                for claim in request['claims']:
+                    if claim['id'] in part['sources'] and claim['label'] in ('amount：前期', 'amount：后期'):
+                        assert claim['dataset'] == 'M04-hyp-v1'
+                        period = 'period_a' if claim['label'] == 'amount：前期' else 'period_b'
+                        start, end = claim['range'][period]
+                        assert start == end
+                        assert dates.setdefault(start, claim['value']) == claim['value']
+                assert sorted(dates.items()) == [('2026-09-01', 10), ('2026-09-02', 20), ('2026-09-03', 20)]
+                vote.update(relation=HYPOTHESIS_RELATIONS[part['text'].split()[0]],
+                            limitations=['描述性样本，范围限当前来源。'])
+            decisions[slot] = vote
+        return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions},
+                                        ensure_ascii=False))
+
+    def chat(self, messages, system='', tools=None, **kwargs):
+        if is_authorization_request(tools):
+            request = json.loads(messages[-1]['content'])
+            self.authorizations.append(deepcopy(request))
+            self.sequence.append('c14')
+            return authorization_response(request, permitted='all')
+        if system.endswith('</accepted_answer_contract>\n') or '</accepted_answer_contract>\n' in system:
+            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+            calls = next(self.rounds, None)
+            if calls is not None:
+                self.sequence.append('main')
+                return Response(tool_calls=calls)
+            self.sequence.append('terminal')
+            return Response(tool_calls=[ToolCall('submit_local', 'submit_answer', {
+                'products': list(view['product_slots']),
+                'content': [{'purpose': 'limitation', 'text': '以上仅为当前三日样本的描述性比较。'}],
+            })])
+        if system == INSTRUCTIONS:
+            request = json.loads(messages[-1]['content'])
+            self.reviews.append(deepcopy(request))
+            return self._review(request)
+        return self._review(json.loads(messages[-1]['content']))
+
+    def for_purpose(self, *args, **kwargs):
+        return self
+
+
+def run_m04(tmp_path, rounds):
+    author = SplitAuthor(rounds)
+    client = LLMClient(model_id='private/m04-local', max_tokens=4096,
+                       transport=_sdk_transport(author), request_policy=ONE_SHOT)
+    manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'm04_split_' + tmp_path.name.replace('.', '_')
+    with app.test_client() as http:
+        upload = http.post('/api/upload', data={'file': (io.BytesIO(FIXTURE), 'M04-hyp-v1.csv')},
+                           content_type='multipart/form-data')
+        assert upload.status_code == 200
+        ticket = upload.get_json()
+        assert ticket['sha256'] == SOURCE_SHA
+        events = _events(http.post('/api/chat', json={
+            'session_id': sid, 'message': M04_PROMPT, 'uploads': [ticket]}))
+        durable = http.get('/api/sessions/' + sid + '/run-state').get_json()
+    loop = manager.get(sid)
+    (tmp_path / 'events.json').write_text(json.dumps(events, ensure_ascii=False, indent=2), 'utf-8')
+    saved = [m for m in load_session(sid)['messages'] if m.get('answer_ref')]
+    answer = read_answer(sid, saved[-1]['answer_ref']) if saved else None
+    return {'author': author, 'events': events, 'durable': durable, 'loop': loop,
+            'saved': saved, 'answer': answer}
+
+
+def _issues(events):
+    return {value['tool_call_id']: value['code'] for kind, value in events if kind == 'tool_issue'}
+
+
+def _receipts(loop, *names):
+    return [row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] in names]
+
+
+def test_m04_split_candidates_round_n_tests_round_n_plus_1_still_one_c14(tmp_path, isolated_storage):
+    run = run_m04(tmp_path, [FIRST, CANDIDATES, TESTS, LATE])
+    author, events, answer = run['author'], run['events'], run['answer']
+
+    # The candidate round recorded a pending proposal and did not spend C14.
+    assert author.sequence == ['main', 'main', 'main', 'c14', 'main', 'terminal'], (
+        author.sequence, events)
+    assert len(author.authorizations) == 1
+
+    # The one C14 lists the carried candidate and the tests of this round.
+    request, = author.authorizations
+    actions = list(request['proposed_actions'].values())
+    assert [row['name'] for row in actions] == [
+        'propose_hypotheses', 'describe_dataset',
+        'compare_periods', 'compare_periods', 'compare_periods']
+    candidate, *tests = actions
+    assert candidate['provenance']['round'] == 2
+    assert all(row['provenance']['round'] == 3 for row in tests)
+    frame_ids = {row['provenance']['frame']['request_id'] for row in actions}
+    assert frame_ids == {request['binding']['request_id']}
+    assert all(row['provenance']['proposed_at'] for row in actions)
+
+    # Only the late window is refused; the candidate round got actionable feedback.
+    assert _issues(events) == {
+        CANDIDATES[0].id: 'study_proposal_pending',
+        LATE[0].id: 'execution_not_authorized',
+    }
+
+    # The carried candidate registered once, before its dependent tests.
+    receipts = _receipts(run['loop'], 'propose_hypotheses', 'describe_dataset', 'compare_periods')
+    names = [row['tool_name'] for row in receipts]
+    assert names.count('propose_hypotheses') == 1
+    assert names.count('describe_dataset') == 1
+    assert names.count('compare_periods') == 3
+    assert names.index('propose_hypotheses') < names.index('describe_dataset')
+    assert max(names.index('propose_hypotheses'), names.index('describe_dataset')) < min(
+        index for index, name in enumerate(names) if name == 'compare_periods')
+
+    # Same business result as the sealed replay: 10/20/20 with the original relations.
+    assert run['durable']['status'] == 'completed'
+    assert len(run['saved']) == 1 and run['saved'][0]['content'] == answer['body']
+    assert len(answer['source_snapshot']['hypotheses']) == 4
+    assert [row['relation'] for row in answer['render_trace'] if row['kind'] == 'hypothesis'] == [
+        'refuted', 'supported', 'unresolved', 'refuted']
+
+
+def test_m04_duplicate_candidate_proposal_grants_no_second_permission_or_receipt(tmp_path, isolated_storage):
+    duplicate = [ToolCall('retry_candidate', CANDIDATES[0].name, deepcopy(CANDIDATES[0].arguments))]
+    run = run_m04(tmp_path, [FIRST, CANDIDATES, [*duplicate, *TESTS]])
+    author, events = run['author'], run['events']
+
+    assert len(author.authorizations) == 1
+    request, = author.authorizations
+    actions = list(request['proposed_actions'].values())
+    # Same canonical action identity is deduplicated; the first proposal keeps
+    # its round and frame, and no second candidate slot is offered.
+    assert [row['name'] for row in actions] == [
+        'propose_hypotheses', 'describe_dataset',
+        'compare_periods', 'compare_periods', 'compare_periods']
+    assert actions[0]['provenance']['round'] == 2
+    receipts = _receipts(run['loop'], 'propose_hypotheses')
+    assert len(receipts) == 1
+    assert _issues(events) == {CANDIDATES[0].id: 'study_proposal_pending'}
+    assert run['durable']['status'] == 'completed'

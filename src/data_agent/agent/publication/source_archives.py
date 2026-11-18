@@ -15,7 +15,7 @@ def _read_operation(context, receipt):
 
 def _reload_archive(context, history, owner, change, dataset, target):
     from data_agent.agent.execution_authorization import verify_recorded_source_change
-    from data_agent.web.blueprints.uploads import _object_ticket
+    from data_agent.session.uploads import _object_ticket
 
     state = context.analysis_state
     request_id = change['source_message_ref']

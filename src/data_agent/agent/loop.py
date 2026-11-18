@@ -1463,7 +1463,7 @@ class AgentLoop:
         scope = self.context.workspace_scope if root is None else None
         projected = tools_for_scope(tools, scope, registry)
         if 'reload_data' in names and root and not root.get('request_upload_sources'):
-            from data_agent.web.blueprints.uploads import historical_reload_offer
+            from data_agent.session.uploads import historical_reload_offer
 
             selected = historical_reload_offer(self, root, self.context.workspace_scope)
             if selected:
@@ -1969,7 +1969,7 @@ class AgentLoop:
                     request.related_task_id, request.related_spec_id, request.measurement_mapping,
                     request.reuse_decision_id, request.necessary_scope)):
                 raise ContractError('upload_object_binding', '附件对象提议不能混用其他确认或状态动作。')
-            from data_agent.web.blueprints.uploads import build_upload_object_binding_candidate
+            from data_agent.session.uploads import build_upload_object_binding_candidate
             from data_agent.agent.publication.turns import RequestFrame
             candidate = build_upload_object_binding_candidate(self, frame or RequestFrame.capture(self),
                 request.upload_object_binding, turn_id=turn_id)
@@ -2044,7 +2044,7 @@ class AgentLoop:
         from data_agent.agent.confirmation.runtime import bind_confirmation_candidate
         if (candidate.source == 'host_upload_object_binding.v1'
                 or candidate.spec_version == 'upload_object_binding.v1'):
-            from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate
+            from data_agent.session.uploads import validate_upload_object_binding_candidate
             from data_agent.agent.publication.contracts import ContractError
             if (candidate.source != 'host_upload_object_binding.v1'
                     or candidate.spec_version != 'upload_object_binding.v1'
@@ -3145,16 +3145,25 @@ class AgentLoop:
                     self._native_admission_state = None
 
     def _invoke_tool(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
-                     _require_permission=_require_execution_permission, *, _admission_error=None):
+                     _require_permission=_require_execution_permission, *, _admission_error=None,
+                     _carried=False):
         """The normal owner and kernel routes share one input cleanup scope."""
         from data_agent.agent.execution_authorization import execution_originals
 
+        before = len(self.messages)
         with execution_originals(), self._input_preparation_transaction(frame, tc) as (retain, finish):
             events = self._invoke_tool_prepared(tc, round_num, frame, _scope_guard,
                 _require_permission, on_input_preparation=retain, _admission_error=_admission_error)
             if not any(e['type'] in {'error','tool_issue','suspended'} for e in events):
                 finish()
-            return events
+        if _carried:
+            # The proposal was authored in an earlier round; its canonical
+            # action is re-executed under the current frame.  No second
+            # assistant tool_call exists, so this result stays an internal
+            # receipt/event rather than an unpaired provider tool message.
+            self.messages[before:] = [message for message in self.messages[before:]
+                                      if message.get('tool_call_id') != tc.id]
+        return events
 
     def _invoke_tool_prepared(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
                      _require_permission=_require_execution_permission, *, on_input_preparation=None, _admission_error=None,
@@ -3400,6 +3409,29 @@ class AgentLoop:
         return {'type':'tool_call','tool_call_id':call.id,'name':call.name,
             'arguments':deepcopy(call.arguments),'round':round_num,'progress_label':label}
 
+    def _dispatch_carried_actions(self, rows, round_num, frame):
+        """Run proposals carried from earlier rounds under the current frame.
+
+        The sole C14 decided their canonical actions.  Dispatch re-checks the
+        same Registry, source version, budget and predecessor effects; the old
+        frame grants no execution right.
+        """
+        from copy import deepcopy
+        from data_agent.agent.publication.contracts import digest, encode
+        from data_agent.llm.client import ToolCall
+
+        for index, row in enumerate(rows):
+            arguments = deepcopy(row['action']['arguments'])
+            identity = digest(encode([row['name'], arguments])).removeprefix('sha256:')[:16]
+            tc = ToolCall('carried_' + identity + '_' + str(index), row['name'], arguments,
+                          raw_arguments=encode(arguments))
+            yield self._tool_progress_event(tc, round_num)
+            events = self._invoke_tool(tc, round_num, frame, _carried=True)
+            yield from (event for event in events if event['type'] != 'tool_call')
+            if any(event['type'] in {'suspended', 'error'} for event in events) or self._interrupt_event.is_set():
+                return True
+        return False
+
     def _process_tool_calls(self, response, round_num, *, _frame_guards=_frame_guard_identity,
                             _frame_guards_code=_frame_guard_identity.__code__):
         """Scheduling only; every call passes through _invoke_tool."""
@@ -3442,48 +3474,103 @@ class AgentLoop:
                 yield {'type': 'finalized'}
             return
         from data_agent.agent.publication.turns import bind_start_obligations
-        denied_registrations = set()
-        for call in calls:
-            if call.name != 'start_analysis' or call.id in proposal_errors:
-                continue
-            invalid = registry.get(call.name).argument_errors(call.arguments)
-            if invalid:
+        def bind_pending_registrations(first):
+            denied = set(self._registration_denied_datasets) if first else set()
+            for call in calls[first:]:
+                if call.name != 'start_analysis':
+                    continue
                 datasets = call.arguments.get('datasets') if isinstance(call.arguments, dict) else None
+                if (call.id not in proposal_errors
+                        and not registry.get(call.name).argument_errors(call.arguments)):
+                    try:
+                        bind_start_obligations(self, response.request_frame, call.arguments)
+                        continue
+                    except ContractError as exc:
+                        proposal_errors[call.id] = exc
                 if isinstance(datasets, list):
-                    denied_registrations.update(str(d) for d in datasets)
-                continue
-            try:
-                bind_start_obligations(self, response.request_frame, call.arguments)
-            except ContractError as exc:
-                proposal_errors[call.id] = exc
-                datasets = call.arguments.get('datasets') if isinstance(call.arguments, dict) else None
-                if isinstance(datasets, list):
-                    denied_registrations.update(str(d) for d in datasets)
-        # Same-batch dependent reads wait for a corrected, actually bound
-        # registration; the dispatch side re-admits on a later bound obligation.
-        self._registration_denied_datasets = frozenset(denied_registrations)
+                    denied.update(str(dataset) for dataset in datasets)
+            self._registration_denied_datasets = frozenset(denied)
+
+        bind_pending_registrations(0)
         from data_agent.agent.execution_authorization import authorize_proposed_actions
-        try:
-            yield from authorize_proposed_actions(self, response.request_frame,
-                [call for call in calls if call.id not in proposal_errors], round_num)
-        except Exception as exc:
-            self._fill_remaining_tool_responses(calls, 0, 'Independent action authorization did not close.')
-            if not self._interrupt_event.is_set():
-                from data_agent.agent.publication.runtime import retain_verified_results
-                body = retain_verified_results(self, '受控动作的独立许可未完成，该动作没有执行。')
-                if body is not None:
-                    yield {"type": "text_delta", "text": body, "turn_id": None}
-                    yield {"type": "finalized"}
-                    return
-            code = getattr(exc, 'code', None) or 'execution_authorization_failed'
-            if code == 'execution_authorization_storage':
-                yield {'type':'error', 'code':code, 'phase':exc.phase, 'path':exc.path,
-                       'message':f'执行授权证据保存失败（{exc.phase}）'}
-            else:
-                yield {"type": "error", "code": code, "message": _provider_failure_detail(exc)}
+        def authorize_pending(first):
+            try:
+                yield from authorize_proposed_actions(self, response.request_frame,
+                    [call for call in calls[first:] if call.id not in proposal_errors], round_num)
+            except Exception as exc:
+                self._fill_remaining_tool_responses(calls, first, 'Independent action authorization did not close.')
+                if not self._interrupt_event.is_set():
+                    from data_agent.agent.publication.runtime import retain_verified_results
+                    body = retain_verified_results(self, '受控动作的独立许可未完成，该动作没有执行。')
+                    if body is not None:
+                        yield {"type": "text_delta", "text": body, "turn_id": None}
+                        yield {"type": "finalized"}
+                        return False
+                code = getattr(exc, 'code', None) or 'execution_authorization_failed'
+                if code == 'execution_authorization_storage':
+                    yield {'type':'error', 'code':code, 'phase':exc.phase, 'path':exc.path,
+                           'message':f'执行授权证据保存失败（{exc.phase}）'}
+                else:
+                    yield {"type": "error", "code": code, "message": _provider_failure_detail(exc)}
+                return False
+            return True
+
+        if not (yield from authorize_pending(0)):
             return
+        carried = list(getattr(self, '_carried_authorized_actions', None) or ())
+        self._carried_authorized_actions = ()
+        if carried:
+            stopped = yield from self._dispatch_carried_actions(carried, round_num, response.request_frame)
+            if stopped:
+                self._fill_remaining_tool_responses(calls, 0, 'Carried proposal stopped the turn')
+                return
+        # One canonical action identity executes at most once per request.  A
+        # restated proposal gets a result without a second receipt.
+        from data_agent.agent.execution_authorization import canonical_action_arguments as _canonical_args
+        from data_agent.agent.publication.contracts import encode as _encode
+
+        def _call_identity(call):
+            try:
+                arguments = _canonical_args(self, call.name, call.arguments)
+            except Exception:
+                arguments = call.arguments
+            return call.name, _encode(arguments)
+
+        executed = {(row['name'], _encode(row['action']['arguments'])) for row in carried}
+        # Earlier receipts of this same request are the real executed identity.
+        # A later round cannot earn a second receipt for the same action on the
+        # same source version.
+        state = self.context.analysis_state
+        request_root = next((row for row in state.answer_requirements if row.get('request_root')
+                             and row.get('source_message_ref') == response.request_frame.request_id), None)
+        if request_root is not None:
+            sources = self.context.workspace._publication_source_identities()
+            for receipt in state.tool_receipts:
+                if (receipt.get('request_requirement_id') != request_root['id']
+                        or receipt.get('exploration_only')):
+                    continue
+                identities = receipt.get('data_identities') or {}
+                if any(sources.get(name) != identity for name, identity in identities.items()):
+                    continue  # A changed source version is a new action.
+                executed.add((receipt['tool_name'], _encode(receipt['arguments'])))
+        duplicates = {}
+        for call in calls:
+            identity = _call_identity(call)
+            if identity in executed:
+                duplicates[call.id] = identity
+            else:
+                executed.add(identity)
+
+        def duplicate_event(call):
+            content = json.dumps({'status': 'already_executed',
+                'message': '同一规范动作已在本请求执行；重复提议不重复执行。'}, ensure_ascii=False)
+            self.messages.append({'role': 'tool', 'tool_call_id': call.id, 'name': call.name,
+                                  'content': content})
+            return {'type': 'tool_result', 'tool_call_id': call.id, 'name': call.name,
+                    'web': {'summary': content, 'status': 'already_executed'}, 'duration_ms': 0}
         # Admission mutates the original domain state even for read-only data tools.
-        parallel = not proposal_errors and len(calls) > 1 and all(tc.name in get_read_only_tools(registry,for_parallel=True) for tc in calls)
+        parallel = (not proposal_errors and not duplicates and len(calls) > 1
+                    and all(tc.name in get_read_only_tools(registry, for_parallel=True) for tc in calls))
         if parallel:
             for tc in calls:
                 yield self._tool_progress_event(tc, round_num)
@@ -3494,6 +3581,9 @@ class AgentLoop:
                     yield from (event for event in future.result() if event['type']!='tool_call')
         else:
             for index, tc in enumerate(calls):
+                if tc.id in duplicates:
+                    yield duplicate_event(tc)
+                    continue
                 yield self._tool_progress_event(tc, round_num)
                 events = self._invoke_tool(tc, round_num, response.request_frame,
                                            _admission_error=proposal_errors.get(tc.id))
@@ -3507,6 +3597,14 @@ class AgentLoop:
                 yield from (event for event in events if event['type']!='tool_call')
                 if exhausted or stopped:
                     return
+                if (index + 1 < len(calls) and tc.name in {
+                        'load_data', 'reload_data', 'start_analysis', 'replace_current_analysis_source', 'preview_data'}):
+                    if tc.name in {'load_data', 'reload_data'}:
+                        bind_pending_registrations(index + 1)
+                    # Reconsider remaining actions after the predecessor's
+                    # actual effect. The request's original C14 cannot reopen.
+                    if not (yield from authorize_pending(index + 1)):
+                        return
         self._auto_save()
 
 

@@ -59,7 +59,9 @@ def current_baseline_metadata_owner(context=None):
     a new request and the active-business cursor cannot inherit this right.
     """
     from data_agent.agent.context import get_current_context
-    from .runtime import _selected_rewrite_basis
+    from data_agent.agent.execution_authorization import verified_rewrite_selection
+    from .runtime import _answer_origins, _selected_rewrite_basis, rewrite_original_targets
+    from data_agent.session.public_messages import _expanded_public_history
     from types import SimpleNamespace
     ctx = context or get_current_context()
     if ctx is None or ctx.analysis_state is None:
@@ -70,12 +72,31 @@ def current_baseline_metadata_owner(context=None):
     state = ctx.analysis_state
     history = load_canonical_history(ctx.session_id)
     proxy = SimpleNamespace(session_id=ctx.session_id, context=ctx)
-    selection = _selected_rewrite_basis(proxy, history, state.answer_requirements)
-    if selection is None:
-        return None
-    ref, answer, roots = selection
     root = current_request_root(state, history.messages)
-    return {'selection_kind': 'registered', 'session_id': ctx.session_id,
+    if root is None:
+        return None
+    selection = _selected_rewrite_basis(proxy, history, state.answer_requirements)
+    kind = 'registered'
+    if selection is None:
+        allowed = verified_rewrite_selection(proxy, root)
+        if not allowed:
+            return None
+        ref = allowed['answer_ref']
+        query = _answer_origins(proxy)
+        expanded = _expanded_public_history(history.messages, ctx.session_id)
+        headers = [header for header in query.headers(expanded, before_request=root['source_message_ref'])
+                   if header[2]['answer_ref'] == ref]
+        if len(headers) != 1:
+            return None
+        answer = query.open(headers[0], strict=True).answer
+        active = {r['id'] for r in state.answer_requirements
+                  if r.get('request_root') and r.get('lifecycle_status') == 'active'}
+        roots = rewrite_original_targets(proxy, history, [r['id'] for r in answer['source_snapshot']['requirements']
+                                                          if r['id'] in active and not r['withdrawn']])
+        selection = ref, answer, roots
+        kind = 'authorized'
+    ref, answer, roots = selection
+    return {'selection_kind': kind, 'session_id': ctx.session_id,
             'request_id': root['source_message_ref'], 'answer_ref': deepcopy(ref),
             'root_ids': [r['id'] for r in roots], 'data_identities': deepcopy(answer['source_snapshot']['data_identities']),
             'history_digest': history.sha256, 'requirement_revision': state.requirement_revision}
@@ -368,11 +389,10 @@ def compact_request_context(view, source):
     if request.get('text') == source['text']:
         request.pop('text')
         request['source_ref'] = source['message_ref']
-    for owner, keys in (('business_task', ('original_request', 'current_request')),
-                        ('business_completion', ('current_request',))):
-        for key in keys:
-            if view.get(owner, {}).get(key) == source['text']:
-                view[owner][key] = {'source_ref': source['message_ref']}
+    business = view.get('business_task', {})
+    for key in ('original_request', 'current_request'):
+        if business.get(key) == source['text']:
+            business[key] = {'source_ref': source['message_ref']}
 
 
 AUXILIARY_HISTORY_BYTES = 12_000
@@ -768,6 +788,9 @@ def ensure_request_root(loop):
             existing['request_upload_sources'] = {
                 u['dataset']: {'filename': u['filename'], 'identity': identities[u['dataset']]}
                 for u in bound_uploads['uploads'] if u['dataset'] in identities}
+        from ..confirmation.runtime import confirmation_order
+        if order := confirmation_order(existing):
+            existing['confirmation_order'] = order
         state.answer_requirements.append(existing)
         state.requirement_revision += 1
         state.save()
@@ -947,7 +970,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                 with task_manager.plan_transaction():
                     if tool.name in INPUT_OPERATIONS:
                         if tool.name == 'reload_data':
-                            from data_agent.web.blueprints.uploads import require_historical_reload_offer
+                            from data_agent.session.uploads import require_historical_reload_offer
 
                             require_historical_reload_offer(loop, frame, arguments)
                         scope = loop.context.workspace_scope
@@ -971,6 +994,9 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                         if tool.name=='withdraw_current_analysis':
                             from data_agent.tools.analysis_flow import _withdrawal
                             _withdrawal(loop,frame,owner,arguments.get('scope'))
+                        if tool.name == 'continue_analysis' and arguments.get('readback') is not None:
+                            from .continuation_view import qualify_prior_readback
+                            qualify_prior_readback(root, owner, arguments)
                         spec=operation_spec(tool.name,arguments)
                         transition = {**deepcopy(spec),'owner_id':owner['id'],'source_message_ref':frame.request_id}
                         if tool.name == 'continue_analysis' and independent_continuation(
@@ -1244,7 +1270,7 @@ def _select_rewrite_source(loop, response):
             loop.context.turn_requirement_ids.append(root['id'])
         suspended = loop._request_confirmation_candidate(candidate)
         if not isinstance(suspended, SuspendedForConfirmation):
-            raise ContractError('execution_reference_unresolved', '本次同名原答未成立有效选择卡。')
+            raise ContractError('execution_reference_unresolved', '本次原答候选未形成有效选择卡。')
         return suspended
     selected = authorize_rewrite(loop, response.request_frame, arguments)
     if selected is None:

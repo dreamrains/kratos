@@ -19,7 +19,7 @@ from data_agent.agent.publication.native import MINIMAL_PRODUCT_CONTRACTS
 def _resolve_source(source: str) -> Path:
     if source.startswith("upload:"):
         from data_agent.agent.context import get_current_context
-        from data_agent.web.blueprints.uploads import resolve_upload_source_reference
+        from data_agent.session.uploads import resolve_upload_source_reference
         return resolve_upload_source_reference(get_current_context(), source[len("upload:"):])
     cfg = get_config()
     from data_agent.session.artifact_paths import ARTIFACT_DIRS, resolve_reference
@@ -520,7 +520,7 @@ def _load_data(
             # Direct calls and registry dispatch share the same last write gate.
             from data_agent.agent.context import get_current_context
             from data_agent.agent.publication.turns import current_turn_owner
-            from data_agent.web.blueprints.uploads import guard_upload_object_replacement
+            from data_agent.session.uploads import guard_upload_object_replacement
             agent_context=get_current_context()
             try:
                 _,frame=current_turn_owner()

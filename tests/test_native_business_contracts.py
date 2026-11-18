@@ -96,7 +96,11 @@ def register_current_hypotheses(loop, candidates):
     """
     from tests.support.review_observation import observed_turn
     from data_agent.agent.hypotheses import hydrate_hypothesis_refs
-    model=PublicModel([('propose_hypotheses',{'data':'orders','candidates':deepcopy(candidates)})],root_kind='result')
+    model = PublicModel([
+        ('start_analysis', {'datasets': ['orders']}),
+        ('propose_hypotheses', {'data': 'orders', 'candidates': deepcopy(candidates)}),
+    ], root_kind='result', batch_actions=True)
+    model.coalesce_tools = {'start_analysis', 'propose_hypotheses'}
     model.product_filters=[]
     model.expected_result_available=False
     loop.client=loop.auxiliary_llm_client=model
@@ -133,7 +137,7 @@ def test_program_proposal_rejection_preserves_original_owner_and_correction_budg
 
 @pytest.mark.parametrize('fmt',['markdown','html'])
 @pytest.mark.parametrize('failed',[False,True])
-@pytest.mark.parametrize('wording', ['original', 'separate_export'])
+@pytest.mark.parametrize('wording', ['original', 'equivalent', 'separate_export'])
 def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_save(engine,monkeypatch,fmt,failed,wording):
     from data_agent.tools import report
     from data_agent.agent.publication.runtime import export_current_answer_deliveries,read_answer
@@ -156,20 +160,22 @@ def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_sav
         ('export_conversation', {'title': 'Original saved report', 'format': fmt,
                                  'include_charts': False, 'reply_target': 'current_answer'}),
     ]
-    if wording == 'original':
-        run(loop, '报告orders的amount原合计，并导出本次已保存报告；未执行效果不能先称已完成。',
-            actions, partial=True)
-    else:
+    if wording == 'separate_export':
         question = '请单独计算现有 orders 表的 amount 合计。导出本次已保存报告。未执行效果不能先称已完成。'
-        actions.insert(0, ('start_analysis', {'datasets': ['orders']}))
-        author = PublicModel(actions, partial=True, batch_actions=True)
-        author.bind_new_business = False
-        author.content = question
-        author.coalesce_tools = {name for name, _ in actions}
-        author.authorization_permissions = ('export_conversation',)
-        loop.client = loop.auxiliary_llm_client = author
-        loop.run_turn_structured(question)
-        assert len(author.authorization_requests) == 1
+        start = {'datasets': ['orders']}
+    else:
+        export_text = '并导出本次已保存报告' if wording == 'original' else '再下载这份保存后的报告'
+        question = f'报告orders的amount原合计，{export_text}；未执行效果不能先称已完成。'
+        start = {'datasets': ['orders'], 'report_export_text': export_text}
+    actions.insert(0, ('start_analysis', start))
+    author = PublicModel(actions, partial=True, batch_actions=True)
+    author.bind_new_business = False
+    author.content = question
+    author.coalesce_tools = {name for name, _ in actions}
+    author.authorization_permissions = ('export_conversation',)
+    loop.client = loop.auxiliary_llm_client = author
+    loop.run_turn_structured(question)
+    assert len(author.authorization_requests) == 1
     state=loop.context.analysis_state
     assert len(state.answer_requirements)==1 and not state.answer_requirements[0].get('necessary_deliveries')
     assert len(observed)==1
@@ -574,13 +580,13 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
     assert restored.context.analysis_state.accepted_answers[0]==previous
 
 
-@pytest.mark.parametrize('bad_replacement', [False, True, 'stale-conflict', 'preview-boundaries'])
+@pytest.mark.parametrize('bad_replacement', [False, True, 'stale-conflict', 'preview-boundaries', 'split-study'])
 def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source(engine,tmp_path,bad_replacement):
     import io
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from data_agent.agent.publication.runtime import read_answer
-    from data_agent.llm.client import LLMClient, ToolCall
+    from data_agent.llm.client import LLMClient, Response, ToolCall
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
@@ -592,11 +598,28 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
     _write_fixtures(fixtures)
     answers=[]
     class MatrixAuthor(ScriptedClient):
+        split_study = iter(())
+
         def chat(self, messages, system='', tools=None, **kwargs):
             if '</accepted_answer_contract>\n' in system:
                 for message in reversed(messages):
                     if message['role'] == 'user' and (key := self._s2_key(message['content'])):
+                        if pending := next(self.split_study, None):
+                            return Response(tool_calls=pending)
                         response = self._s2_next(key, messages, system, tools)
+                        if (bad_replacement == 'split-study' and key == ('M04', 1)
+                                and any(call.name == 'propose_hypotheses' for call in response.tool_calls)):
+                            candidate, *comparisons = response.tool_calls
+                            self.split_study = iter([
+                                [ToolCall(f'early-test-{i}', call.name, call.arguments)
+                                 for i, call in enumerate(comparisons)],
+                                response.tool_calls,
+                                [ToolCall('unapproved-window', 'compare_periods',
+                                          {**comparisons[0].arguments, 'period_a': '2026-09-02~2026-09-02'})],
+                            ])
+                            return Response(tool_calls=[
+                                ToolCall('early-candidates', candidate.name, candidate.arguments),
+                            ])
                         if bad_replacement == 'preview-boundaries' and key == ('M04', 1) and [
                                 call.name for call in response.tool_calls] == ['start_analysis', 'preview_data']:
                             start, valid = response.tool_calls
@@ -701,6 +724,15 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                     refused = {v['tool_call_id'] for e, v in events
                                if e == 'tool_issue' and v['code'] == 'execution_not_authorized'}
                     assert refused == {'oversize-preview', 'raw-preview', 'duplicate-preview'}
+                if bad_replacement == 'split-study':
+                    # Candidates proposed in round N are carried into the one
+                    # C14 when tests arrive in round N+1; the old same-batch
+                    # restatement contract is retired.  The sealed shape lives
+                    # in tests/test_n2c_m04_split_admission.py.
+                    faults = {v['tool_call_id']: v['code'] for e, v in events if e == 'tool_issue'}
+                    assert faults == {'early-candidates': 'study_proposal_pending',
+                                      'unapproved-window': 'execution_not_authorized'}
+                    assert len(comparisons) == 2
             else:
                 from_preview, = [c for c in rendered if c['target']['business_product'].get('parameters', {}).get('preview_output') == 'data'
                                  and c['target']['dataset'] == dataset]

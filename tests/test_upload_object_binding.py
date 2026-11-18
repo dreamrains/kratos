@@ -234,8 +234,10 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
         user = '继续原讨论，不能借历史对象卡选择新目标。'
         loop.messages.append({'role': 'user', 'content': user, 'request_id': 'msg_different_object_request'})
         loop._prepare_analysis_turn(user)
+        from data_agent.llm.client import ToolCall
         from tests.support.execution_authorization import authorize_existing_request
-        author = authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'reload_data'))
+        author = authorize_existing_request(loop, permitted=('reload_data',), proposed=[ToolCall(
+            'new_request_reload', 'reload_data', {'source': 'upload:' + tickets[0].upload_id, 'name': 'other'})])
         assert author.requests[0]['current_uploads'] == {}
         assert loop._current_uploads == previous_uploads
         kernel_request_frame(loop, ['reload_data'])
@@ -253,10 +255,19 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
     import hashlib
     physical = {'path': str(tickets[0].path.resolve()), 'source_id': digest(str(tickets[0].path.resolve())),
                 'sha256': 'sha256:' + hashlib.sha256(payload).hexdigest(), 'size': len(payload)}
-    with pytest.raises(ContractError):
-        with bind_turn_owner(loop, frame):
-            guard_upload_object_replacement(loop.context, tool_name='reload_data',
-                arguments={'source': tickets[0].filename, 'name': 'other'}, input_file=physical)
+    if boundary in {'new_request', 'denied_action'}:
+        # The object resolver can return an association without granting the
+        # requested action. Exercise the owner that can admit a real write.
+        receipts_before = deepcopy(loop.context.analysis_state.tool_receipts)
+        receipt, result = native_tool_receipt(loop, 'registry', 'reload_data',
+            {'source': 'upload:' + tickets[0].upload_id, 'name': 'other'})
+        assert not receipt and 'error' in result, result
+        assert loop.context.analysis_state.tool_receipts == receipts_before
+    else:
+        with pytest.raises(ContractError):
+            with bind_turn_owner(loop, frame):
+                guard_upload_object_replacement(loop.context, tool_name='reload_data',
+                    arguments={'source': tickets[0].filename, 'name': 'other'}, input_file=physical)
     if boundary == 'permission_root':
         monkeypatch.setattr(cfg, 'workspace_dir', original_workspace_dir)
         assert cfg.project_resolved.resolve() == original_permission_root
@@ -449,7 +460,10 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
         actions.append(('start_analysis', {'datasets': [alias]}))
     else:
         actions.append(('replace_current_analysis_source', {'data': previous_alias, 'replacement': alias}))
-    actions.append(('describe_dataset', {'name': alias, 'record_count': True, 'sum_columns': ['amount']}))
+    # The shared prerequisite question asks for the amount total only. An
+    # explicit row count here is an unrequested measurement and under the
+    # exact original binding it blocks the whole describe action.
+    actions.append(('describe_dataset', {'name': alias, 'record_count': False, 'sum_columns': ['amount']}))
     permitted = ('tool_search', *(name for name, _ in actions))
     class Author(_NativeProductModel):
         def chat(self, messages, system='', tools=None, **kwargs):
@@ -499,7 +513,9 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     assert any(b['receipt_id'] == actual['id'] for c in sums for b in c['basis_refs'])
     assert len(model.authorization_requests) == 1
     if 'proposed_actions' in model.authorization_requests[0]:
-        assert {row['name'] for row in model.authorization_requests[0]['proposed_actions'].values()} == {
+        # Locally checked input/measurement actions do not consume C14; the
+        # proposal can only carry the actions that genuinely need the vote.
+        assert {row['name'] for row in model.authorization_requests[0]['proposed_actions'].values()} <= {
             name for name, _ in actions}
     assert not loop._confirmation_runtime()._store(loop.session_id).read_only().records
     return reference, answer
@@ -767,7 +783,7 @@ def _measure_single_business_reads(monkeypatch):
     import hashlib
     import time
     from pathlib import Path
-    import data_agent.web.blueprints.uploads as uploads
+    import data_agent.session.uploads as uploads
     original = uploads._object_single_business_source
     measurements = []
     def measured(*args, **kwargs):

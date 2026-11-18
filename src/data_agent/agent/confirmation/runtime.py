@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 import hashlib
 import json
+import re
 
 from data_agent.agent.confirmation.models import (
     AnswerMode,
@@ -30,6 +31,108 @@ from data_agent.agent.confirmation.actions import (
     ResolutionActionRegistry,
     ResolutionContext,
 )
+
+
+def necessary_scope_pending(loop, root):
+    """Only an applicable necessary-scope selection releases its own dependency."""
+    from data_agent.agent.publication.requirements import load_confirmed_scope_requirements
+    from data_agent.session.history import load_canonical_history
+
+    if not root.get('confirmation_order'):
+        return False
+    history = load_canonical_history(loop.session_id)
+    effective = load_confirmed_scope_requirements(loop.context.analysis_state, history)
+    scope = next((req.get('confirmed_necessary_scope') for req in effective if req['id'] == root['id']), None)
+    if not scope:
+        return True
+    record = loop._confirmation_runtime().get(loop.session_id, scope['confirmation_id'])
+    return not confirmation_binding_is_current(record, context=loop.context, scope=loop.context.workspace_scope)
+
+
+def confirmation_order(root):
+    """Anchor an explicit user-choice prerequisite in this canonical message."""
+    from data_agent.agent.publication.requirements import _without_upload_footer
+
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    match = re.search(r'(?:^|[。；;！？!，,\n])\s*(?:请\s*)?先(?P<choice>[^。；;！？!]+)'
+                      r'[。；;！？!，,\n]+\s*(?:用户)?(?:选择|确认)后[，,\s]*再', original)
+    if match and re.search(r'(?:提出|确认|选择|询问)', match['choice']):
+        return {'start': match.start('choice'), 'end': match.end()}
+
+
+def _cost_option_operands(original, options):
+    """Validate the literal alternative operands, independent of label wording/order."""
+    from data_agent.agent.request_language import affirmative_directive
+
+    first = re.search(r'(?:仅|只)\s*扣(?:除)?(?P<operand>[\w]{1,32}?)成本', original)
+    second = re.search(r'(?:也|或)[^，,。；;]*?扣(?:除)?(?P<operand>[\w]{1,32}?)成本', original)
+    if not first or not second or first['operand'] == second['operand']:
+        return ()
+    names = (first['operand'], second['operand'])
+    matched = {}
+    for option in options:
+        label = re.sub(r'^(?:[A-Za-z][.、]\s*)', '', option.label)
+        if not affirmative_directive(label) or not re.search(r'扣(?:除)?', label):
+            return ()
+        # Only the two exact accounting operands from the positive original
+        # are in scope. Strip each at its actual location before validating
+        # the remaining connectors and expression of the same operation.
+        indexes = [i for i, name in enumerate(names) if name in label]
+        for i in indexes:
+            label = re.sub(re.escape(names[i]) + r'(?:成本)?', '', label, count=1)
+        if not re.fullmatch(r'(?:仅|只|同时|都|均|\s|扣除?|和|及|与|、)*', label):
+            return ()
+        key = tuple(indexes)
+        if key in matched:
+            return ()
+        matched[key] = option
+    return (matched[(0,)], matched[(0, 1)]) if matched.keys() == {(0,), (0, 1)} else ()
+
+
+def canonical_scope_question(loop, arguments):
+    """Bind a natural accounting choice expressed as the original two cost operands."""
+    if (not isinstance(arguments, dict) or arguments.get('confirmation_type') != 'scope_confirmation'
+            or any(arguments.get(key) for key in ('necessary_scope', 'questions', 'multi_select',
+                'state_updates', 'measurement_mapping', 'reuse_decision_id', 'upload_object_binding',
+                'related_task_id', 'related_spec_id'))):
+        return arguments
+    from pandas.api.types import is_numeric_dtype
+    from data_agent.agent.publication.requirements import _without_upload_footer
+    from data_agent.agent.publication.turns import current_request_root
+
+    root = current_request_root(loop.context.analysis_state, loop.messages)
+    uploads = root.get('request_upload_sources', {}) if root else {}
+    options = arguments.get('options')
+    if len(uploads) != 1 or not isinstance(options, list) or len(options) != 2:
+        return arguments
+    original = _without_upload_footer(root['original_text'], uploads)
+    if not root.get('confirmation_order'):
+        return arguments
+    options = _normalise_options(options)
+    scopes = _cost_option_operands(original, options)
+    if not scopes:
+        return arguments
+    dataset, = uploads
+    identity = uploads[dataset]['identity']
+    workspace = loop.context.workspace
+    if identity['role'] != 'analysis' or not workspace._receipt_identity_matches(dataset, identity):
+        return arguments
+    columns = workspace._native_input_schema(dataset) or {}
+    if [column for column, dtype in columns.items() if is_numeric_dtype(dtype)] != ['amount']:
+        return arguments
+
+    choices = []
+    source = getattr(loop, '_publication_request_source', {})
+    if source.get('request_id') != root['source_message_ref']:
+        return arguments
+    source_ref = source['message_ref']
+    total = {'datasets': [dataset], 'quantity': 'sum', 'metrics': ['amount']}
+    for choice in scopes:
+        choices.append({'label': choice.label, 'value': choice.value,
+                        'results': [{'source_ref': source_ref, 'scope': total,
+                                     'meaning': '保留当前销售金额合计，净收益采用此选项的成本口径'}],
+                        'explicit_limit_refs': [source_ref]})
+    return {'necessary_scope': {'choices': choices}}
 
 
 def build_direct_question_candidate(
@@ -1328,7 +1431,7 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None, 
     if record.source=='host_necessary_scope_amendment.v1':
         return scope_amendment_is_current(record,context=context,scope=scope)
     if record.source == 'host_upload_object_binding.v1':
-        from data_agent.web.blueprints.uploads import validate_upload_object_binding_candidate
+        from data_agent.session.uploads import validate_upload_object_binding_candidate
         return validate_upload_object_binding_candidate(context, record)
     if record.source=='host_necessary_scope.v1':
         from data_agent.agent.publication.requirements import (

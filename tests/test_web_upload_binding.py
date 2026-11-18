@@ -294,7 +294,7 @@ def test_metadata_publication_failure_restores_prior_workspace_metadata(
     from data_agent.session.task_manager import task_manager
     from data_agent.session.workspace import workspace
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints import uploads as uploads_module
+    from data_agent.session import uploads as uploads_module
 
     monkeypatch.setattr(task_manager, "_dir", isolated_storage.workspace_resolved / "tasks")
     monkeypatch.setattr(task_manager, "_next_id_val", 0)
@@ -689,7 +689,7 @@ def test_object_mapping_persistence_failure_restores_exact_namespace_metadata_an
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.turns import admit_native_call,bind_turn_owner
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints import uploads as adapter
+    from data_agent.session import uploads as adapter
     from data_agent.session.task_manager import task_manager
     from data_agent.session.history import _session_dir
     from data_agent.session.workspace import workspace,Workspace
@@ -827,7 +827,7 @@ def test_s1_upload_alias_contract_requires_exact_current_identity(isolated_stora
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints import uploads as adapter
+    from data_agent.session import uploads as adapter
     from data_agent.session.task_manager import task_manager
     from tests.test_trusted_publication_runtime import request
     monkeypatch.setattr(task_manager,"_dir",isolated_storage.workspace_resolved/"tasks")
@@ -903,7 +903,7 @@ def test_s2_new_upload_discovers_prior_objects_after_factual_task_finishes(isola
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
     from data_agent.web.app import create_app
-    from data_agent.web.blueprints import uploads as adapter
+    from data_agent.session import uploads as adapter
     from data_agent.session.task_manager import task_manager
     from data_agent.session.workspace import workspace
     from tests.support.workspace_scope import _stage3c0b_task
@@ -952,7 +952,7 @@ def _upload_atomic_root_at(tmp_path,length):
 @pytest.mark.parametrize('length',[140,156])
 @pytest.mark.parametrize('route',['direct','binding','normal'])
 def test_existing_destination_does_not_need_longer_atomic_path_s3_upload_atomic(engine,tmp_path,monkeypatch,length,route):
- from data_agent.web.blueprints import uploads
+ from data_agent.session import uploads
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
@@ -976,7 +976,7 @@ def test_existing_destination_does_not_need_longer_atomic_path_s3_upload_atomic(
 
 @pytest.mark.parametrize('phase',['temporary','replace'])
 def test_upload_atomic_failure_keeps_old_snapshot_and_no_residue_s3_upload_atomic(engine,tmp_path,monkeypatch,phase):
- from data_agent.web.blueprints import uploads
+ from data_agent.session import uploads
  dest=tmp_path/'upload.json';dest.write_bytes(b'{"old":true}');before=dest.read_bytes();original_write=Path.write_text;original_replace=Path.replace;fired=[]
  def write(p,*a,**kw):
   if p.parent==dest.parent and p!=dest and not fired and phase=='temporary':fired.append(phase);p.write_bytes(b'PARTIAL');raise OSError('INJECT_UPLOAD_ATOMIC')

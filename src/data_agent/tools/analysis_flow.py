@@ -163,19 +163,21 @@ def _business_obligations_schema(*, scope_required=False):
 _REQUEST_QUOTE = {'type': 'string', 'minLength': 1, 'maxLength': 12000}
 
 
-@registry.register(name='start_analysis',description='登记本次原问的独立新业务。必要时用 obligations 定位原问片段。原问明确要求每个本轮来源各出比较图时，用 comparison_charts 提出准确的比较句和制图句。核实原问具名对象缺失时，用 missing_source 提出对象引文，并按原问需要提供下一步的引文。引文须逐字来自原问。登记不确认必要范围、不授权执行、不缩小完整原问。',
+@registry.register(name='start_analysis',description='登记本次原问的独立新业务。用 obligations 定位原问片段，comparison_charts 提交逐源制图的原比较句及制图句，missing_source 提交具名缺表及所需下一步的引文。原问同时请求计算和导出本次正式结果时，report_export_text 引用独立导出分句，实际导出仍须提议 export_conversation。引文须逐字来自原问。登记不授权执行、不缩小完整原问。',
     declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'start_analysis'),
     schema_overrides={'datasets':{'type':'array','minItems':1,'maxItems':16,'uniqueItems':True,'items':{'type':'string','minLength':1}},
                       'obligations':_business_obligations_schema(),
                       'comparison_charts': {'type': ['object', 'null'], 'additionalProperties': False,
                           'required': ['comparison_text', 'chart_text'],
                           'properties': {'comparison_text': _REQUEST_QUOTE, 'chart_text': _REQUEST_QUOTE}},
+                      'report_export_text': {**_REQUEST_QUOTE, 'type': ['string', 'null']},
                       'missing_source': {'type': ['object', 'null'], 'additionalProperties': False,
                           'required': ['source_text'], 'properties': {'source_text': _REQUEST_QUOTE,
                               'next_step_text': _REQUEST_QUOTE}}},
     capability={'capability_id':'business.start','category':'analysis_control'})
 def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
-                   comparison_charts: dict | None = None, missing_source: dict | None = None) -> str:
+                   comparison_charts: dict | None = None, missing_source: dict | None = None,
+                   report_export_text: str | None = None) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.turns import current_turn_owner,ensure_request_root
     from data_agent.agent.publication.contracts import ContractError
@@ -199,14 +201,22 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None,
         arguments['obligations'] = obligations
     if comparison_charts is not None:
         arguments['comparison_charts'] = comparison_charts
+    if report_export_text is not None:
+        arguments['report_export_text'] = report_export_text
     return _commit_business_change(loop,frame,mutate,action='start_analysis',arguments=arguments)
 
 
-@registry.register(name='continue_analysis',description='本原请求复用明确原业务及其原义务；可给目录中的task_id，多个任务真歧义时由原确认选择。本轮还有独立业务时，obligations 给出属于该续用业务的原问精确片段、当前来源和拟交付范围。',
+@registry.register(name='continue_analysis',description='本原请求复用明确原业务及其原义务；多个任务真歧义时由原确认选择。只读回单项已交付统计时，用 readback 指定来源、统计量、字段及用户原话中的精确统计片段，例如 amount 合计；记录数的 metric 用 null。继续补充工作时，obligations 给出属于该业务的原问精确片段、当前来源和拟交付范围。',
     declare=lambda context,args:__import__('data_agent.agent.publication.native',fromlist=['operation_deliveries']).operation_deliveries(context,args,'continue_analysis'),
-    schema_overrides={'obligations':_business_obligations_schema(scope_required=True)},
+    schema_overrides={'obligations':_business_obligations_schema(scope_required=True),
+                      'readback': {'type': ['object', 'null'], 'additionalProperties': False,
+                          'required': ['dataset', 'source_text', 'quantity', 'metric'],
+                          'properties': {'dataset': {'type': 'string', 'minLength': 1, 'maxLength': 128},
+                              'source_text': _REQUEST_QUOTE, 'quantity': {'enum': ['rows', 'sum', 'mean']},
+                              'metric': {'type': ['string', 'null'], 'minLength': 1, 'maxLength': 256}}}},
     capability={'capability_id':'business.continue','category':'analysis_control'})
-def continue_analysis(task_id: str | None = None, obligations: list[dict] | None = None) -> str:
+def continue_analysis(task_id: str | None = None, obligations: list[dict] | None = None,
+                      readback: dict | None = None) -> str:
     from copy import deepcopy
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.publication.turns import ensure_request_root
@@ -214,6 +224,9 @@ def continue_analysis(task_id: str | None = None, obligations: list[dict] | None
     loop,frame,owner=_business_owner(task_id=task_id)
     root = ensure_request_root(loop)
     continuation = independent_continuation(root, owner, proposed=obligations is not None)
+    if readback is not None:
+        from data_agent.agent.publication.continuation_view import qualify_prior_readback
+        qualify_prior_readback(root, owner, {'readback': readback, 'obligations': obligations})
     if continuation and obligations is None:
         raise ContractError('business_obligations', '续用业务须提交属于它的原问片段、指标和范围。',
                             fault_scope='call', recoverability='correct_proposal')
@@ -226,6 +239,8 @@ def continue_analysis(task_id: str | None = None, obligations: list[dict] | None
     arguments = {'task_id': task_id}
     if obligations is not None:
         arguments['obligations'] = obligations
+    if readback is not None:
+        arguments['readback'] = readback
     return _commit_business_change(loop,frame,mutate,action='continue_analysis',arguments=arguments,
                                    continuation=continuation,measurement_binding=binding)
 
@@ -235,8 +250,12 @@ def _withdrawal(loop,frame,owner,scope):
     from copy import deepcopy
     from data_agent.agent.publication.deliveries import validate_business_scope
     from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.requirements import withdrawal_directive
     roots=loop.context.analysis_state.answer_requirements
     current=next(r for r in roots if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
+    if current.get('business_withdrawal') or withdrawal_directive(current, scope) is False:
+        raise ContractError('business_withdrawal_scope', '本次原问的有效修订不允许撤回该范围。',
+                            fault_scope='call', recoverability='correct_proposal')
     selected=[r for r in roots if r.get('business_requirement_id')==owner['id'] and r.get('lifecycle_status')=='active'
         and r.get('request_root') and r['id']!=current['id']]
     source_request=None
@@ -307,7 +326,7 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
     from data_agent.agent.publication.requirements import target_datasets
     from data_agent.session.task_manager import task_manager
     loop,frame,owner=_business_owner(data=data)
-    from data_agent.web.blueprints.uploads import guard_upload_object_business_replacement
+    from data_agent.session.uploads import guard_upload_object_business_replacement
     guard_upload_object_business_replacement(loop.context,data=data,replacement=replacement,
         owner=owner,request_id=frame.request_id)
     state=loop.context.analysis_state
@@ -365,6 +384,10 @@ def replace_current_analysis_source(data: str, replacement: str) -> str:
                 task_manager.update(task['id'], status='superseded')
         task_manager.release_idle_execution_cursor(loop.session_id,loop.context.project_name or '')
         _bind_business_request(loop,current,owner)
+        if not affected:
+            from data_agent.agent.publication.requirements import bind_loaded_replacement_measurement
+            bind_loaded_replacement_measurement(loop, current, owner, replacement, replacement_identity,
+                                                reload_receipt_id=reload_receipt_id)
         return {'status':'source_replaced','data':data,'replacement':replacement,'original_request':owner['original_text'],'business_requirement_id':owner['id']}
     return _commit_business_change(loop,frame,mutate,action='replace_current_analysis_source',arguments={'data':data,'replacement':replacement})
 

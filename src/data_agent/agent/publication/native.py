@@ -209,7 +209,8 @@ def operation_spec(action,arguments):
         args = tool.effective_arguments(arguments)
     except TypeError as exc:raise ContractError("operation_arguments",str(exc)) from exc
     if action in {'start_analysis', 'continue_analysis'}:
-        optional = ('obligations', 'comparison_charts', 'missing_source') if action == 'start_analysis' else ('obligations',)
+        optional = (('obligations', 'comparison_charts', 'missing_source', 'report_export_text')
+                    if action == 'start_analysis' else ('obligations', 'readback'))
         for name in optional:
             if args.get(name) is None:
                 args.pop(name, None)
@@ -420,7 +421,7 @@ def capture_operation_binding(context,action,arguments, *, frame=None):
             from data_agent.tools.data_io import _resolve_source
             path=_resolve_source(args['source'])
             before['input_file']={'sha256':_file_state(path)['sha256'],'source_id':digest(str(path.resolve()))}
-            from data_agent.web.blueprints.uploads import guard_upload_object_replacement
+            from data_agent.session.uploads import guard_upload_object_replacement
             selection=guard_upload_object_replacement(context,tool_name=action,arguments=args,
                 input_file=dict(before['input_file'],path=str(path.resolve()),size=path.stat().st_size),frame=frame)
             if selection:before['upload_object_binding']=selection

@@ -5,22 +5,28 @@ import json
 from .publication.contracts import ContractError, digest
 from .publication.requirements import (analysis_obligation_sources, _restricted,
                                        _confirmed_restriction_deliveries, request_analysis_delivery_bindings,
-                                       upload_input_requested)
+                                       upload_input_requested, withdrawal_directive)
 
 _PREVIEW_APPROVALS = json.loads(files(__package__).joinpath('approved_preview_scope.json').read_text(encoding='utf-8'))
 
 
 def approved_preview_scope(root):
-    original = root['original_text'].strip().replace('\r\n', '\n')
-    return next((approval for approval in _PREVIEW_APPROVALS
-                 if digest(original.removesuffix('\n分析文件: ' + approval['source']['filename']))
-                 == approval['request_sha256']), None)
+    """Resolve a named grant's request identity; permission is checked on dispatch."""
+    uploads = root.get('request_upload_sources', {})
+    for approval in _PREVIEW_APPROVALS:
+        source = approval['source']
+        name, filename = source['dataset'], source['filename']
+        if set(uploads) != {name} or uploads[name]['filename'] != filename:
+            continue
+        original = root['original_text'].strip().replace('\r\n', '\n').removesuffix('\n分析文件: ' + filename)
+        if digest(original) == approval['request_sha256']:
+            return approval
+    return None
 
 
 def approved_preview_reservation(loop, root, arguments, approval):
     """Check the approved scope against the actual request, ticket and bytes."""
-    from data_agent.session.history import _session_dir
-    from data_agent.web.blueprints.uploads import current_request_uploads, resolve_upload_source_reference
+    from data_agent.session.uploads import current_request_uploads, resolve_upload_source_reference
 
     expected = approval['source']
     name = expected['dataset']
@@ -38,24 +44,70 @@ def approved_preview_reservation(loop, root, arguments, approval):
             or set(loop.context.workspace._native_input_schema(name) or {}) != set(approval['columns'])):
         deny_action()
     resolve_upload_source_reference(loop.context, uploads[0]['upload_id'])
+    if approval['requires_registration']:
+        from .publication.native import resolve_operation_effect
+
+        registered = [r for r in loop.context.analysis_state.tool_receipts
+                      if r['tool_name'] == 'start_analysis' and r.get('request_requirement_id') == root['id']
+                      and r.get('arguments', {}).get('datasets') == [name]]
+        if len(registered) != 1:
+            deny_action()
+        effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=registered[0]['id'])
+        if (not effect or effect['object']['identity'].get('business_requirement_id') != root['id']
+                or effect['details'].get('source_message_ref') != request_id
+                or root.get('source_data_identities') != {name: identity}):
+            deny_action()
     if any(r.get('source_message_ref') != request_id
            and r.get('request_upload_sources', {}).get(name, {}).get('identity', {}).get('source_origins')
            == identity['source_origins'] for r in loop.context.analysis_state.answer_requirements):
         deny_action()
-    token = digest(uploads[0]['upload_id']).removeprefix('sha256:')
-    marker = _session_dir(loop.session_id) / 'tool_outputs' / (approval['marker_prefix'] + token + '.json')
+    marker = _approved_preview_marker(loop.session_id, approval, uploads[0]['upload_id'])
     if marker.exists():
         deny_action()
     return marker, identity
 
 
+def _approved_preview_marker(session_id, approval, upload_id):
+    from data_agent.session.history import _session_dir
+
+    token = digest(upload_id).removeprefix('sha256:')
+    return _session_dir(session_id) / 'tool_outputs' / (approval['marker_prefix'] + token + '.json')
+
+
 def approved_preview_completed(loop, root, approval):
+    """Release the existing C14 only after the bounded preview actually closed."""
+    from data_agent.session.uploads import current_request_uploads
+    from .publication.facts import load_receipt_result
+
     dataset = approval['source']['dataset']
     identity = analysis_obligation_sources(root).get(dataset)
-    return bool(identity and any(
-        receipt.get('request_requirement_id') == root['id'] and receipt['tool_name'] == 'preview_data'
-        and receipt.get('exploration_only') and receipt.get('data_identities') == {dataset: identity}
-        for receipt in loop.context.analysis_state.tool_receipts))
+    request_id = root['source_message_ref']
+    uploads = current_request_uploads(loop, request_id).get('uploads', [])
+    if (not identity or len(uploads) != 1
+            or not loop.context.workspace._receipt_identity_matches(dataset, identity)):
+        return False
+    receipts = [r for r in loop.context.analysis_state.tool_receipts
+                if r.get('request_requirement_id') == root['id'] and r['tool_name'] == 'preview_data'
+                and r.get('exploration_only') and r.get('data_identities') == {dataset: identity}]
+    if len(receipts) != 1:
+        return False
+    receipt, = receipts
+    rows = receipt.get('arguments', {}).get('n')
+    if type(rows) is not int or not 1 <= rows <= approval['max_rows']:
+        return False
+    try:
+        marker = _approved_preview_marker(loop.session_id, approval, uploads[0]['upload_id'])
+        if json.loads(marker.read_bytes()) != {'request_id': request_id, 'source': identity,
+                                               'name': dataset, 'n': rows, 'columns': approval['columns']}:
+            return False
+        _, _, result, binding = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])
+        data = result.get('data', ())
+        return (binding.get('data_identities') == {dataset: identity} and result.get('dataset') == dataset
+                and result.get('columns') == approval['columns'] and result.get('rows') == len(data) <= rows
+                and result.get('observation', {}).get('requested_rows') == rows
+                and result.get('observation', {}).get('preview_limit') == approval['max_rows'])
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def verified_upload_sources(loop, uploads):
@@ -140,7 +192,7 @@ def _requested_load(root, name, tickets):
 
 
 def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, child_permission=None,
-                                   pending_registration=(), proposed_replacements=(), common_confirmation=None):
+                                   staged_inputs=()):
     """Check the actual inputs even when C14 grants the tool slot."""
     if not isinstance(arguments, dict):
         return
@@ -162,11 +214,11 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
             path = None
         dataset = origins.get(digest(str(path))) if path else None
         if dataset and not upload_input_requested(root, dataset, name, arguments.get('name', 'main')):
-            from data_agent.web.blueprints.uploads import confirmed_upload_input
+            from data_agent.session.uploads import confirmed_upload_input
             if not confirmed_upload_input(loop.context, dataset, arguments.get('name'), action=name):
                 deny_action()
     unauthorized = {dataset for dataset, tickets in input_tickets.items()
-                    if dataset not in original and dataset not in replacement and dataset not in proposed_replacements
+                    if dataset not in original and dataset not in replacement and dataset not in staged_inputs
                     and not _requested_load(root, dataset, tickets)}
     if uploads and name in {'start_analysis', 'describe_dataset'}:
         names = (set(arguments.get('datasets', ())) if name == 'start_analysis'
@@ -174,8 +226,6 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
         affected = unauthorized if name == 'start_analysis' else input_tickets.keys() - original.keys()
         if names.intersection(affected):
             effective = _effective_requirement(loop, root)
-            if common_confirmation and not effective.get('confirmed_necessary_scope'):
-                effective = common_confirmation
             required = effective.get('confirmed_necessary_scope', {}).get('results', [])
             confirmed = effective.get('source_data_identities', {})
             if name == 'start_analysis' and names == confirmed.keys() and required:
@@ -192,7 +242,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
             or original and set(arguments.get('datasets', ())) != original.keys()):
         deny_action()
     if name == 'replace_current_analysis_source' and arguments.get('replacement') in unauthorized:
-        from data_agent.web.blueprints.uploads import confirmed_upload_input
+        from data_agent.session.uploads import confirmed_upload_input
         target = arguments.get('replacement')
         if not all(upload_input_requested(root, ticket, 'reload_data', target)
                    or confirmed_upload_input(loop.context, ticket, arguments.get('data'), action=name)
@@ -202,10 +252,14 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
                 'replace_current_analysis_source'}:
         return
     sources, bindings = request_analysis_delivery_bindings(root)
-    if (name == 'describe_dataset' and arguments.get('name') in original
-            and arguments['name'] not in pending_registration
-            and root.get('business_requirement_id') != root['id']):
-        deny_action()
+    dataset = arguments.get('data' if name == 'create_chart' else 'name')
+    if (name in {'describe_dataset', 'compare_periods', 'create_chart'} and isinstance(dataset, str)
+            and dataset in original
+            and root.get('business_requirement_id') != root['id']
+            and not (name == 'describe_dataset' and original[dataset] == replacement.get(dataset)
+                     and committed_replacement_effect(loop, root, dataset))):
+        raise ContractError('business_binding_required', '该来源须先完成本轮登记，再派发实际计算或制图。',
+                            fault_scope='call', recoverability='correct_proposal')
     historical = root.get('business_continuation', {}).get('measurement_binding', {}).get('bindings', {})
     restricted = {dataset for dataset, binding in bindings.items()
                   if dataset in historical or any(_restricted(m) for m in binding['measurements'])}
@@ -262,15 +316,9 @@ def current_analysis_sources(loop, bound):
 
 
 def awaiting_explicit_scope_selection(loop, root):
-    """Enforce an original instruction to choose the scope before proceeding."""
-    import re
-    from .publication.runtime import current_confirmation_refs
-    from .publication.requirements import _without_upload_footer
+    from .confirmation.runtime import necessary_scope_pending
 
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
-    return (re.search(r'先[^。；;]*?(?:口径|范围)[^。；;]*?[。；;]\s*(?:用户)?(?:选择|确认)后[，,]?\s*再', original)
-            and not any(ref['status'] == 'resolved'
-                        for ref in current_confirmation_refs(loop, current_request=True)))
+    return necessary_scope_pending(loop, root)
 
 
 def current_request_local_permission(loop, root, name, arguments, sources, replaced):
@@ -324,6 +372,25 @@ def check_unit_proposal(loop, name, arguments):
             path=['source_unit_columns'], fault_scope='call', recoverability='correct_proposal')
 
 
+def committed_replacement_effect(loop, root, dataset):
+    """Require the original replacement operation and its verified receipt."""
+    from .publication.native import resolve_operation_effect
+
+    action = root.get('business_request', {})
+    arguments = action.get('arguments', {})
+    if (action.get('action') != 'replace_current_analysis_source'
+            or arguments.get('replacement') != dataset):
+        return False
+    receipts = [r for r in loop.context.analysis_state.tool_receipts
+                if r.get('request_requirement_id') == root['id']
+                and r['tool_name'] == action['action'] and r.get('arguments') == arguments]
+    if len(receipts) != 1:
+        return False
+    effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipts[0]['id'])
+    return bool(effect and effect['details']['source_message_ref'] == root['source_message_ref']
+                and effect['object']['identity']['business_requirement_id'] == action['owner_id'])
+
+
 def replacement_analysis_sources(loop, root):
     """Current attachment assigned by this request's committed source transaction."""
     from .publication.requirements import request_business_owners
@@ -344,18 +411,18 @@ def replacement_analysis_sources(loop, root):
     return current_analysis_sources(loop, bound)
 
 
-def proposed_replacement_input(loop, root, history, arguments):
-    """A separately loaded attachment can have an exact C14 input before rebinding."""
+def staged_replacement_input(loop, root, history, arguments):
+    """Identify a verified upload already present for C14 input binding."""
     from .publication.requirements import business_task_binding, selected_business_task
 
-    data, replacement = arguments['data'], arguments['replacement']
-    ticket = root.get('request_upload_sources', {}).get(replacement)
-    if (data == replacement or not ticket or not upload_input_requested(root, replacement, 'reload_data', data)
-            or not loop.context.workspace._receipt_identity_matches(replacement, ticket['identity'])):
+    old, new = arguments['data'], arguments['replacement']
+    ticket = root.get('request_upload_sources', {}).get(new)
+    if (old == new or not ticket or not upload_input_requested(root, new, 'reload_data', old)
+            or not loop.context.workspace._receipt_identity_matches(new, ticket['identity'])):
         return None
-    binding = business_task_binding(loop.context, data=data, history=history)
+    binding = business_task_binding(loop.context, data=old, history=history)
     owner, _ = selected_business_task(root, binding)
-    return replacement if owner else None
+    return new if owner else None
 
 
 def require_current_formula_source(loop, dataset):
@@ -380,6 +447,23 @@ def require_current_formula_source(loop, dataset):
 
 def local_action_allowed(loop, root, name, args, sources, replaced):
     """Check actual arguments against the original or user-confirmed delivery."""
+    if name == 'withdraw_current_analysis':
+        scope = args.get('scope') if isinstance(args, dict) else None
+        if withdrawal_directive(root, scope) is not True:
+            return False
+        from .publication.requirements import business_task_binding, selected_business_task
+        state = loop.context.analysis_state
+        owner_id, _ = selected_business_task(root, business_task_binding(loop.context))
+        if owner_id is None:
+            return False
+        owner = next(r for r in state.answer_requirements if r['id'] == owner_id)
+        target = scope['datasets'][0]
+        identity = owner.get('source_data_identities', {}).get(target)
+        if not identity or not loop.context.workspace._receipt_identity_matches(target, identity):
+            return False
+        measures = (owner.get('local_analysis_binding') or {}).get(target, {}).get('measurements', [])
+        return any(not _restricted(measure) and measure['quantity'] == scope['quantity']
+                   and measure['metrics'] == scope.get('metrics', []) for measure in measures)
     dataset = args.get('name') if isinstance(args, dict) else None
     if not isinstance(dataset, str):
         return False
@@ -457,7 +541,7 @@ def local_registration_allowed(root, name, arguments, sources):
 def _measurement_arguments(args, measures):
     # describe_dataset computes both sum and mean for each explicitly selected column.
     columns = {metric for measure in measures if measure['quantity'] in {'sum', 'mean'} for metric in measure['metrics']}
-    requested = args.get('sum_columns') or []
+    requested = args.get('sum_columns')
     count = args.get('record_count') is True
     return (isinstance(requested, list) and all(isinstance(metric, str) and metric in columns for metric in requested)
             and (not count or any(m['quantity']=='rows' for m in measures)) and bool(count or requested))

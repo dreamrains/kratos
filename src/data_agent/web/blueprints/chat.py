@@ -248,7 +248,7 @@ def chat():
         _restore_execution_workspace(manager, agent_loop, turn_id, runs)
     upload_turn_context = ""
     try:
-        from data_agent.web.blueprints.uploads import (
+        from data_agent.session.uploads import (
             UploadBindingError,
             UploadIngestionError,
             bind_uploads_to_session,
