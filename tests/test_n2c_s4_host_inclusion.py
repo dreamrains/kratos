@@ -74,6 +74,8 @@ def test_required_difference_is_included_without_model_selection(engine):
     # The early workbench projection carries the same one required product.
     live = '\n'.join(row['rendered_content'] for row in main.live)
     assert '70' in live
+    early_reply = '\n'.join(row.get('reply_content') or '' for row in main.live)
+    assert '70' in early_reply, (early_reply, main.live)
     defaults = {slot['ref'] for slot in main.offered.values() if slot.get('included_by_default')}
     assert defaults == selected, (defaults, selected, main.offered)
     # The one narrow review sees the original request and its actual product.
