@@ -1082,8 +1082,17 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         rows = [replacements.get(row['id'], row) for row in rows]
     rows, delivery_projection = project_deliveries(scoped.answer_requirements, claims, artifacts,
         effects=effects, product_gaps=gaps, rows=rows, amendment_ownership=amendment_ownership)
+    from .continuation_view import (bare_continuation_without_readback, explicit_cumulative_readback,
+                                    partial_delivery_refs, prior_measurement_demand,
+                                    prior_measurement_operand)
+    requested_measurement = prior_measurement_operand(root)
+    missing_readback = (requested_measurement is None
+                        and bare_continuation_without_readback(root)
+                        and prior_measurement_demand(root)
+                        and not explicit_cumulative_readback(root))
     bindings = bind_requirements(scoped, claims, artifacts, effects=effects, source_answers=source_answers,
-        product_gaps=gaps, catalogue_projection=(rows, delivery_projection), request_id=last_request)
+        product_gaps=gaps, catalogue_projection=(rows, delivery_projection), request_id=last_request,
+        allow_original_duties=not missing_readback)
     source_status = {}
     identities = loop.context.workspace._publication_source_identities()
     for req in scoped.answer_requirements:
@@ -1248,15 +1257,25 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                 raise ContractError('hypothesis_execution_context', '冻结前原计划执行适用性未核。')
     if any(part.get('execution_context') is not None for part in hypothesis_parts) and encode(state.analysis_plan) != execution_plan:
         raise ContractError('hypothesis_execution_context', '冻结前当前计划或整步骤已变化。')
-    from .continuation_view import partial_delivery_refs, prior_measurement_operand
-    requested_measurement = prior_measurement_operand(root)
+    from .continuation_view import (bare_continuation_without_readback, explicit_cumulative_readback,
+                                    partial_delivery_refs, prior_measurement_operand)
     delivery_baselines = [dict(baseline, answer_ref=headers[aid][2]['answer_ref'],
                                reply_id=headers[aid][2]['reply_id']) for aid, baseline in baselines.items()]
-    prior_deliveries = partial_delivery_refs({'requirements': projected, 'claims': claims,
+    prior_deliveries = {} if missing_readback else partial_delivery_refs(
+        {'requirements': projected, 'claims': claims,
         'artifacts': artifacts, 'effects': effects}, last_request,
         delivery_baselines,
         rule_context=getattr(loop,'_effective_rule_context',{}), requested_measurement=requested_measurement,
         rewrite_origins=rewrite_origins_by_requirement)
+    if missing_readback:
+        # No structured readback means no old member is read.  Keep a named
+        # gap with the legal shape instead of expanding the full prior
+        # projection and letting the review vote on unrelated deliveries.
+        current_turn = next((req for req in projected if req['id'] == root['id']), None)
+        if current_turn is not None and current_turn.get('gap') is None and not claims:
+            current_turn['gap'] = {'status': 'evidence_insufficient',
+                'reason': ('未提交 readback，未读取任何旧成员。请按 dataset、source_text、'
+                           'quantity、metric 提交要读回的精确统计。')}
     if requested_measurement:
         projected = [req for req in projected if req['source_turn'] == last_request]
         current_ids = {req['id'] for req in projected}

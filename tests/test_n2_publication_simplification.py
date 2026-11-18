@@ -406,6 +406,12 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     if scenario == 'M03' and chart_purpose == 'evidence':
         assert {row['ref'] for row in defaults if row['kind'] == 'artifact'} >= set(published_refs(answer, 'artifact'))
         assert all(row['kind'] == 'artifact' or comparison(row) for row in defaults)
+    elif scenario == 'M03':
+        # Host-verified comparison tables are necessary results even when the
+        # charts are exploratory; exploration charts never become formal
+        # products by default.
+        assert not published_refs(answer, 'artifact')
+        assert defaults and all(comparison(row) for row in defaults)
     else:
         assert not defaults
     if review_budget is None:
@@ -863,7 +869,10 @@ def test_saved_unconfirmed_description_has_no_candidate_or_default_authority(eng
             'kind':'table','scope':{'datasets':['foreign'],'quantity':'ratio',
                                   'parameters':{'period_a':'wrong-window'}}}]}}
         after = presentation_products(old, rows, state.tool_receipts)
-        assert before == after and before[0] and not before[1]
+        # A saved historical description changes nothing.  (This projection
+        # reads the snapshot rows, so the live request binding is exercised by
+        # tests/test_n2c_s4_host_inclusion.py.)
+        assert before == after and before[0]
         assert {c['id'] for c in snapshot['claims'] if c['target'].get('statistic') in {'rows','sum'}} <= set(after[0])
 
     _observe_original_m05_terminal(monkeypatch, observe)
@@ -888,7 +897,10 @@ def test_only_difference_and_negated_total_do_not_select_other_eligible_products
     assert len(selected) == 1 and selected[0]['value'] == 70
     assert selected[0]['target']['business_product']['quantity'] == 'difference'
     assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
-    assert not any(p['included_by_default'] for p in main.views[-1]['product_slots'].values())
+    # The bound difference is a required result: the host includes exactly it
+    # in the early/default composition.  Optional sums never become defaults.
+    defaults = [p for p in main.views[-1]['product_slots'].values() if p['included_by_default']]
+    assert len(defaults) == 1 and defaults[0]['target']['business_product']['quantity'] == 'difference'
 
 
 @pytest.mark.parametrize('fault', [None,'source','unit','limit','value'])
@@ -954,15 +966,13 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
             (tmp_path/'retention-failure.txt').write_text(traceback.format_exc(),encoding='utf-8')
             raise
     monkeypatch.setattr(runtime,'_retain_unchanged_deliveries',observed_retention)
-    narrow = runtime._without_invalid_artifacts
-    def observed_narrowing(*args, **kwargs):
-        try:
-            return narrow(*args, **kwargs)
-        except Exception:
-            import traceback
-            (tmp_path/'narrowing-failure.txt').write_text(traceback.format_exc(), encoding='utf-8')
-            raise
-    monkeypatch.setattr(runtime, '_without_invalid_artifacts', observed_narrowing)
+    build_snapshot = runtime.snapshot_for_turn
+    narrowed_refs = []
+    def observe_snapshot(*args, **kwargs):
+        if kwargs.get('excluded_artifacts'):
+            narrowed_refs.append((kwargs['excluded_artifacts'], set(kwargs['issued_receipts'])))
+        return build_snapshot(*args, **kwargs)
+    monkeypatch.setattr(runtime, 'snapshot_for_turn', observe_snapshot)
     changed=[]
     active = False
     collect = runtime.collect_products
@@ -993,7 +1003,9 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
     monkeypatch.setattr(runtime,'_commit',invalidate_one_actual_chart)
     _,_,answer,_,review=run_original(engine,tmp_path,'M03',reduced=True)
     assert len(review.wire)==1 and len(changed)==1
-    assert not reads
+    (excluded, issued), = narrowed_refs
+    assert excluded == {changed[0]} and issued
+    assert reads == [issued]
     assert len(answer['artifact_refs'])==5 and changed[0] not in {a['id'] for a in answer['artifact_refs']}
     assert len(published_refs(answer,'claim'))==6
     assert all(r['status']=='partial' for r in answer['requirement_outcomes'])

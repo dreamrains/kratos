@@ -1,0 +1,162 @@
+"""M03 six-source chart duties follow the structured proposal, not wording.
+
+The comparison part is the sealed M03 original prompt.  Only the final chart
+sentence varies between the two original witnesses: the curve wording was
+saved ``answered`` with zero charts, while the "配一张" wording was ``partial``
+with one aggregate chart gap.  Both now carry the same structured proposal and
+must settle the same way; omitting the field must ask for it instead of
+completing without a chart decision.
+"""
+import io
+import json
+
+import pytest
+
+from data_agent.agent.publication.runtime import read_answer
+from data_agent.session.history import load_session
+from tests.support.publication_runtime import published_refs
+from tests.test_n2_publication_simplification import ReceiptAuthor, comparison
+from tests.test_n2_request_delivery import RemainingReview
+from tests.test_shared_contract_normal_chains import _app, _answer, _events
+
+
+COMPARISON = ('请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。'
+              '正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，'
+              '请明确列出未展开项并保证导出可访问完整事实。')
+COMPARISON_TEXT = '请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。'
+CHART_WORDINGS = {
+    'curve': '请为每份附件各画一幅表示变化的曲线，保留原单位与来源身份。',
+    'figure': '请给每份附件配一张反映变化的图，保留原单位与来源身份。',
+}
+SOURCES = [f'M03-source-{i}' for i in (1, 4, 3, 2, 5, 6)]
+
+
+def prompt(wording):
+    files = ''.join(f'\n分析文件: {name}.csv' for name in SOURCES)
+    return COMPARISON + files + '\n' + CHART_WORDINGS[wording]
+
+
+def source_bytes(name):
+    number = int(name.rsplit('-', 1)[1])
+    return f'date,amount\r\n2026-09-01,{10 * number}\r\n2026-09-02,{11 * number}\r\n'.encode()
+
+
+def registration(proposal, wording='curve'):
+    arguments = {'datasets': SOURCES}
+    if proposal == 'object':
+        arguments['comparison_charts'] = {
+            'comparison_text': COMPARISON_TEXT, 'chart_text': CHART_WORDINGS[wording]}
+    elif proposal == 'null':
+        arguments['comparison_charts'] = None
+    return ('start_analysis', arguments)
+
+
+def comparisons():
+    return [('compare_periods', {
+        'name': name, 'date_col': 'date', 'metrics': ['amount'],
+        'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02',
+    }) for name in SOURCES]
+
+
+def charts():
+    return [('create_chart', {
+        'data': name, 'chart_type': 'line', 'x_col': 'date', 'y_col': 'amount',
+        'purpose': 'evidence', 'scale_mode': 'raw', 'title': name,
+    }) for name in SOURCES]
+
+
+def run_m03(tmp_path, proposal, wording='curve', with_charts=False):
+    actions = [registration(proposal, wording), *comparisons()]
+    if with_charts:
+        actions += charts()
+    chooser = (lambda row: comparison(row) or row['kind'] == 'artifact') if with_charts else comparison
+    author = ReceiptAuthor(actions, chooser,
+                           [{'purpose': 'limitation', 'text': '两日样本仅作描述性比较；单位未声明。'}])
+    if with_charts:
+        author.coalesce_tools = {'compare_periods', 'create_chart'}
+    reviewer = RemainingReview()
+    reviewer.authorization_permissions = 'all'
+    app, manager = _app(author, reviewer)
+    sid = 'm03_charts_' + wording + '_' + str(proposal) + '_' + tmp_path.name.replace('.', '_')
+    with app.test_client() as http:
+        tickets = []
+        for name in SOURCES:
+            upload = http.post('/api/upload',
+                               data={'file': (io.BytesIO(source_bytes(name)), name + '.csv')},
+                               content_type='multipart/form-data')
+            assert upload.status_code == 200
+            tickets.append(upload.get_json())
+        author.tickets = {name: ticket for name, ticket in zip(SOURCES, tickets)}
+        events = _events(http.post('/api/chat', json={
+            'session_id': sid, 'message': prompt(wording), 'uploads': tickets}))
+        loop = manager.get(sid)
+        saved = [m for m in load_session(sid)['messages'] if m.get('answer_ref')]
+        answer = read_answer(sid, saved[-1]['answer_ref']) if saved else None
+    (tmp_path / 'events.json').write_text(json.dumps(events, ensure_ascii=False, indent=2), 'utf-8')
+    return author, reviewer, events, loop, answer
+
+
+def _issues(events):
+    return {value['tool_call_id']: value['code'] for kind, value in events if kind == 'tool_issue'}
+
+
+def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp_path):
+    author, reviewer, events, loop, answer = run_m03(tmp_path, 'object', with_charts=True)
+
+    # One decision carries the comparisons first and the bound charts after
+    # them; no second C14 is created for the charts.
+    request, = reviewer.authorization_requests
+    names = [row['name'] for row in request['proposed_actions'].values()]
+    assert names.count('compare_periods') == 6 and names.count('create_chart') == 6
+    assert names.index('create_chart') > names.index('compare_periods')
+
+    assert not _issues(events)
+    receipts = [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]
+    assert receipts.count('create_chart') == 6
+    assert receipts.index('compare_periods') < receipts.index('create_chart')
+    assert len(answer['artifact_refs']) == 6
+    assert all(o['status'] == 'answered' for o in answer['requirement_outcomes']), answer['requirement_outcomes']
+
+
+@pytest.mark.parametrize('wording', sorted(CHART_WORDINGS))
+def test_same_proposal_settles_both_chart_wordings_as_partial_with_six_gaps(tmp_path, wording):
+    author, reviewer, events, loop, answer = run_m03(tmp_path, 'object', wording)
+
+    # The registration carried the verified comparison and chart quotes.
+    start, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
+    assert start['arguments']['comparison_charts']['chart_text'] == CHART_WORDINGS[wording]
+    assert len([r for r in loop.context.analysis_state.tool_receipts
+                if r['tool_name'] == 'compare_periods']) == 6
+    assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'create_chart']
+
+    # Six comparisons survive; the missing charts are named, never ignored.
+    assert not _issues(events)
+    assert answer is not None
+    failures = [o for o in answer['requirement_outcomes'] if o['status'] != 'answered']
+    assert failures, answer['requirement_outcomes']
+    assert any('图' in (o.get('reason') or '') for o in failures), failures
+    assert {c['target']['dataset'] for c in answer['source_snapshot']['claims']
+            if c['id'] in published_refs(answer, 'claim')} == set(SOURCES)
+
+
+def test_explicit_null_declines_charts_and_still_delivers_six_comparisons(tmp_path):
+    author, reviewer, events, loop, answer = run_m03(tmp_path, 'null')
+
+    assert not _issues(events)
+    assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'create_chart']
+    assert all(o['status'] == 'answered' for o in answer['requirement_outcomes']), answer['requirement_outcomes']
+    assert not [g for g in answer['issues'] if g.get('code') == 'chart']
+    assert {c['target']['dataset'] for c in answer['source_snapshot']['claims']
+            if c['id'] in published_refs(answer, 'claim')} == set(SOURCES)
+
+
+def test_omitted_chart_field_is_refused_before_registration_and_comparisons(tmp_path):
+    author, reviewer, events, loop, answer = run_m03(tmp_path, 'missing')
+
+    issues = _issues(events)
+    # The registration is refused first; every later comparison in that batch
+    # has no business binding and cannot complete the request.
+    assert 'comparison_charts_pending' in issues.values(), issues
+    assert not [r for r in loop.context.analysis_state.tool_receipts
+                if r['tool_name'] in {'start_analysis', 'compare_periods'}]
+    assert answer is None or all(o['status'] != 'answered' for o in answer['requirement_outcomes'])

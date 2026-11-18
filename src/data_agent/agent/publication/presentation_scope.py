@@ -3,7 +3,32 @@
 No prose classifier selects products, grants an exemption or settles meaning.
 The original request remains the denominator for the one semantic review.
 """
+import re
 from copy import deepcopy
+
+_SOLE_DIFFERENCE = re.compile(r'(?:只|仅|只需|只要|仅需)\s*(?:报告|给出|要|需)?\s*(?:差值|差额)')
+
+
+def _sole_difference_scope(root, receipts):
+    """The request asks only for the difference and one compare receipt proves it."""
+    from .requirements import _without_upload_footer, analysis_obligation_sources
+
+    original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
+    if not original or not _SOLE_DIFFERENCE.search(original):
+        return None
+    sources = analysis_obligation_sources(root)
+    if len(sources) != 1:
+        return None
+    name, identity = next(iter(sources.items()))
+    matched = [row for row in receipts
+               if row.get('tool_name') == 'compare_periods' and not row.get('exploration_only')
+               and row.get('data_identities') == {name: identity}]
+    if len(matched) != 1:
+        return None
+    arguments = matched[0].get('arguments') or {}
+    return {'datasets': [name], 'metrics': list(arguments.get('metrics') or ()),
+            'quantity': 'difference',
+            'parameters': {key: arguments[key] for key in ('period_a', 'period_b') if key in arguments}}
 
 
 
@@ -26,7 +51,7 @@ def row_quantity(row):
     return 'rows' if row.get('quantity') == 'count' else row.get('quantity')
 
 
-def presentation_products(root, rows, receipts, *, business=None, receipt_owners=None):
+def presentation_products(root, rows, receipts, *, business=None, receipt_owners=None, request_id=None):
     """One projection for live, author, final and cold readers.
 
     Unconfirmed descriptions, including saved historical response_projection,
@@ -35,16 +60,36 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
     """
     if not root:
         return [], []
-    from .deliveries import matches, matches_withdrawn_scope
-    from .requirements import confirmed_delivery
+    from .deliveries import delivery_candidates, matches, matches_withdrawn_scope
+    from .requirements import analysis_obligation_sources, confirmed_delivery, request_measurement_scope
     business = business or root
     expected = business.get('source_data_identities', {})
     confirmed = root.get('confirmed_necessary_scope') or root.get('necessary_scope')
     obligations = [item for result in (confirmed or {}).get('results', [])
                    if (item := confirmed_delivery(result)) is not None]
+    bound_scopes = []
+    if not confirmed and (request_id is None or root.get('source_message_ref') == request_id):
+        # The original request's bound measurements are the host's required
+        # results.  The matching receipt row is included without a model
+        # selection; unbound optional products stay author-selected.
+        for name in analysis_obligation_sources(root):
+            binding = root.get('local_analysis_binding', {}).get(name) or {}
+            for measure in binding.get('measurements', ()):
+                if measure.get('quantity'):
+                    bound_scopes.append(request_measurement_scope(name, measure))
+        if not bound_scopes and (scope := _sole_difference_scope(root, receipts)):
+            # "只报告差值": the sole verified comparison receipt proves the
+            # requested difference even before the author selects a product.
+            bound_scopes.append(scope)
     current = {row['id']: row for row in receipts if not row.get('exploration_only')}
+    if root.get('business_request', {}).get('action') == 'replace_current_analysis_source':
+        # A restored version can reproduce an identical result. Prefer the
+        # verified receipt of this replacement before deduplicating equal facts.
+        rows = sorted(rows, key=lambda row: not all(
+            current.get(rid, {}).get('request_requirement_id') == root['id']
+            for rid in row['receipt_ids']))
     amended = root.get('recorded_scope_amendments', [])
-    allowed, direct = [], []
+    visible, matching = [], {item['id']: [] for item in obligations}
     for row in rows:
         if row['kind'] in {'hypothesis', 'operation'}:
             continue
@@ -64,14 +109,52 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
         if changed and not any(matches({'id': '', 'kind': row['kind'], 'scope': scope}, row, expected, explicit=True)
                                for entry in changed for scope in entry['effective_after']):
             continue
-        exact = any(matches(item, row, expected, explicit=True) for item in obligations)
+        exact = [item for item in obligations if matches(item, row, expected, explicit=True)]
         if confirmed and not exact and not _companion_comparison(row, obligations, owners, expected):
             continue
-        refs = row['claim_ids'] + row['artifact_ids']
-        allowed.extend(refs)
-        if exact:
+        visible.append(row)
+        if not row.get('completion_gap'):
+            for item in exact:
+                matching[item['id']].append(row)
+    direct = []
+    for candidates in matching.values():
+        groups = delivery_candidates(candidates, current)
+        if len(groups) == 1:
+            direct.extend(ref for row in groups[0] for ref in row['claim_ids'] + row['artifact_ids'])
+    if bound_scopes:
+        # A bound request measurement names one verified result independently
+        # of the synthetic obligation id; the row identity still decides.
+        for refs in (_measure_refs(scope, visible, expected) for scope in bound_scopes):
             direct.extend(refs)
+    allowed = [ref for group in delivery_candidates(visible, current)
+               for row in group for ref in row['claim_ids'] + row['artifact_ids']]
     return list(dict.fromkeys(allowed)), list(dict.fromkeys(direct))
+
+
+def _measure_refs(scope, rows, expected):
+    """Direct refs for one host-bound measurement, only when it is unambiguous."""
+    datasets = set(scope.get('datasets') or ())
+    metrics = set(scope.get('metrics') or ())
+    window_keys = ('period_a', 'period_b', 'start_date', 'end_date', 'filters')
+    candidates = []
+    for row in rows:
+        if (row.get('completion_gap') or row['kind'] not in {'table', 'measurement'}
+                or row.get('quantity') != scope.get('quantity')
+                or set(row.get('metrics') or ()) != metrics
+                or set(row.get('data_identities') or ()) != datasets
+                or any(row['data_identities'].get(name) != expected.get(name) for name in datasets)):
+            continue
+        parameters = row.get('parameters') or {}
+        if any(parameters.get(key) != value for key, value in scope.get('parameters', {}).items()):
+            continue
+        if any(parameters.get(key) not in (None, '', [], {}) and key not in scope.get('parameters', {})
+               for key in window_keys):
+            continue
+        candidates.append(row)
+    if len(candidates) != 1:
+        return []
+    row, = candidates
+    return list(dict.fromkeys(row['claim_ids'] + row['artifact_ids']))
 
 
 def _companion_comparison(row, obligations, owners, expected):

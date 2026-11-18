@@ -113,9 +113,14 @@ def _first_six_source_answer(http, manager, author, sid, prompt):
     return loop, reply['answer_ref'], answer
 
 
-def _six_source_author(*, charts):
+def _six_source_author(*, charts, prompt=None):
     names = [f'M03-source-{i}' for i in range(1, 7)]
-    actions = [('start_analysis', {'datasets': names})]
+    # The structured field states the chart decision even when it declines.
+    proposal = None
+    if charts and prompt:
+        proposal = {'comparison_text': prompt.partition('。')[0] + '。',
+                    'chart_text': prompt.rsplit('\n', 1)[-1]}
+    actions = [('start_analysis', {'datasets': names, 'comparison_charts': proposal})]
     actions.extend(('compare_periods', {'name': name, 'date_col': 'date', 'metrics': ['amount'],
         'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for name in names)
     if charts:
@@ -267,7 +272,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
     assert case['product_slot_count'] == 72 and case['model_view_issue']['code'] == 'publication_context_size'
     _, cfg = engine
     original_prompts = json.loads(MATRIX.read_bytes())['scenario_inputs']['M03']['prompts']
-    first, review = _six_source_author(charts=True), RemainingReview()
+    first, review = _six_source_author(charts=True, prompt=original_prompts[0]), RemainingReview()
     sdk = []
     app, manager = _app(fixed_client(first, sdk), fixed_client(review, sdk))
     sid = 'six_sources_actual_third'

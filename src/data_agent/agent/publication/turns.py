@@ -856,7 +856,7 @@ def current_business_owner(loop):
     return next(iter(request_business_owners(state, root).values()), None)
 
 
-def bind_start_obligations(loop, frame, arguments):
+def bind_start_obligations(loop, frame, arguments, *, chart_field_present=None):
     """Retain the proposed original duties before independent action permission."""
     from .requirements import analysis_obligation_sources, bind_proposed_analysis_obligations
     frame.validate_admission(loop)
@@ -870,7 +870,8 @@ def bind_start_obligations(loop, frame, arguments):
            encode([root['id'], root.get('request_upload_sources'), old, root.get('local_analysis_binding')]))
     if key in frame.checked_starts:
         return
-    sources, obligations = bind_proposed_analysis_obligations(loop, root, arguments)
+    sources, obligations = bind_proposed_analysis_obligations(
+        loop, root, arguments, chart_field_present=chart_field_present)
     if not sources:
         return
     if old:
@@ -939,7 +940,8 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     root = ensure_request_root(loop)
     state = loop.context.analysis_state
     if tool.name == 'start_analysis':
-        bind_start_obligations(loop, frame, arguments)
+        bind_start_obligations(loop, frame, arguments,
+                               chart_field_present='comparison_charts' in (call.arguments or {}))
     from .requirements import business_input_current, independent_continuation, request_business_owners
     owners = request_business_owners(state, root)
     before = deepcopy(state.__dict__)

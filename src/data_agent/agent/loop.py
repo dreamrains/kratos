@@ -1316,6 +1316,8 @@ class AgentLoop:
         self._turn_goal_refs = {}
         self._turn_delivery_declarations = {}
         self._active_request_frame = None
+        self._carried_authorized_actions = ()
+        self._authorized_action_order = None
         self._publication_rule_context = {}
         self._native_admission_state = None
         self._turn_tools_used = []
@@ -3409,6 +3411,25 @@ class AgentLoop:
         return {'type':'tool_call','tool_call_id':call.id,'name':call.name,
             'arguments':deepcopy(call.arguments),'round':round_num,'progress_label':label}
 
+    def _ordered_dispatch_calls(self, calls):
+        """Follow the one C14's decided order for actions in this same batch."""
+        order = getattr(self, '_authorized_action_order', None) or []
+        if not order or len(calls) < 2:
+            return calls
+        from data_agent.agent.execution_authorization import canonical_action_arguments
+
+        def rank(call):
+            try:
+                arguments = canonical_action_arguments(self, call.name, call.arguments)
+            except Exception:
+                arguments = call.arguments
+            for index, (name, decided) in enumerate(order):
+                if name == call.name and decided == arguments:
+                    return index
+            return len(order)
+
+        return sorted(calls, key=rank)
+
     def _dispatch_carried_actions(self, rows, round_num, frame):
         """Run proposals carried from earlier rounds under the current frame.
 
@@ -3438,7 +3459,7 @@ class AgentLoop:
         from contextvars import copy_context
         from concurrent.futures import ThreadPoolExecutor
         from data_agent.tools.registry import get_read_only_tools
-        calls = response.tool_calls
+        calls = self._ordered_dispatch_calls(response.tool_calls)
         from data_agent.agent.publication.contracts import ContractError
         # Inspect the whole batch before any proposal can write. Each dispatch
         # below still repeats admission; no preflight result grants trust.
@@ -3483,7 +3504,8 @@ class AgentLoop:
                 if (call.id not in proposal_errors
                         and not registry.get(call.name).argument_errors(call.arguments)):
                     try:
-                        bind_start_obligations(self, response.request_frame, call.arguments)
+                        bind_start_obligations(self, response.request_frame, call.arguments,
+                                               chart_field_present='comparison_charts' in call.arguments)
                         continue
                     except ContractError as exc:
                         proposal_errors[call.id] = exc

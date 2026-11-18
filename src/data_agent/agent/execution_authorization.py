@@ -1493,11 +1493,11 @@ def _create_execution_authorization_owner():
     # Proposals without any real effect.  They may be recorded for this
     # request, but never make the permission set ready by themselves.
     NON_EFFECT_TOOLS = frozenset({'propose_hypotheses', 'preview_data', 'ask_user_question',
-        'read_file', 'list_files', 'tool_search'})
+        'tool_search'})
     # Source operations, exports and withdrawals do have real effects, but they
     # are not the study tests an M04-style bounded preview is waiting for.
-    NON_TEST_TOOLS = NON_EFFECT_TOOLS | frozenset({'export_conversation', 'load_data',
-        'reload_data', 'replace_current_analysis_source', 'withdraw_current_analysis'})
+    NON_TEST_TOOLS = NON_EFFECT_TOOLS | frozenset({'export_conversation', 'load_data', 'reload_data',
+        'replace_current_analysis_source', 'withdraw_current_analysis', 'read_file', 'list_files'})
 
     def _pending_store(loop):
         store = getattr(loop, '_pending_execution_proposals', None)
@@ -1529,7 +1529,7 @@ def _create_execution_authorization_owner():
                           'sources_sha256': digest(getattr(frame, 'sources_json', '{}'))}}
 
     def _order_pending_proposals(rows):
-        """Deduplicate by canonical identity and keep candidates before tests."""
+        """Deduplicate by identity; candidates first, bound charts last."""
         ordered, seen = [], set()
         for row in rows:
             identity = _proposal_identity(row)
@@ -1537,8 +1537,9 @@ def _create_execution_authorization_owner():
                 continue
             seen.add(identity)
             ordered.append(row)
-        return [row for row in ordered if row['name'] == 'propose_hypotheses'] + [
-            row for row in ordered if row['name'] != 'propose_hypotheses']
+        return ([row for row in ordered if row['name'] == 'propose_hypotheses']
+                + [row for row in ordered if row['name'] not in {'propose_hypotheses', 'create_chart'}]
+                + [row for row in ordered if row['name'] == 'create_chart'])
 
     def _pending_study_candidates(rows, dataset):
         return [row for row in rows if row['name'] == 'propose_hypotheses'
@@ -1548,6 +1549,43 @@ def _create_execution_authorization_owner():
     def _registered_study_candidates(loop, root, dataset):
         return any(ref.get('business_requirement_id') == root['id'] and ref.get('dataset') == dataset
                    for ref in loop.context.analysis_state.hypothesis_sets)
+
+    def _bound_chart_proposal(loop, root, arguments):
+        """Pre-receipt check for a chart proposed with its bound comparison."""
+        from .publication.requirements import bound_comparison_charts, comparison_chart_prohibited
+
+        if comparison_chart_prohibited(root):
+            return False
+        name = arguments.get('data')
+        comparison = (root.get('local_analysis_binding', {}).get(name) or {}).get('comparison') or {}
+        return bool(name in bound_comparison_charts(root)
+                    and arguments.get('purpose') == 'evidence'
+                    and arguments.get('chart_type') in {'bar', 'line'}
+                    and arguments.get('scale_mode') in (None, '', 'raw')
+                    and (arguments.get('x_col'), arguments.get('y_col'))
+                        == (comparison.get('date_column'), comparison.get('metric')))
+
+    def _comparison_receipt(loop, root, name):
+        return any(receipt.get('request_requirement_id') == root['id']
+                   and receipt['tool_name'] == 'compare_periods'
+                   and not receipt.get('exploration_only')
+                   and name in (receipt.get('data_identities') or {})
+                   for receipt in loop.context.analysis_state.tool_receipts)
+
+    def _chart_dependencies_ready(loop, root, rows):
+        """A bound chart waits for its comparison receipt, in this set or earlier."""
+        for index, row in enumerate(rows):
+            if row['name'] != 'create_chart':
+                continue
+            if not _bound_chart_proposal(loop, root, row['action']['arguments']):
+                continue  # An ordinary evidence chart keeps its original path.
+            name = row['action']['arguments'].get('data')
+            produced = any(prior['name'] == 'compare_periods'
+                           and prior['action']['arguments'].get('name') == name
+                           for prior in rows[:index])
+            if not produced and not _comparison_receipt(loop, root, name):
+                return False
+        return True
 
     def _authorization_ready(loop, root, approval, rows):
         """At least one real test, local dependencies held, nothing waiting."""
@@ -1572,6 +1610,8 @@ def _create_execution_authorization_owner():
                        if row['name'] == 'preview_data'}
             if not pending <= offered:
                 return False
+        if not _chart_dependencies_ready(loop, root, rows):
+            return False
         return True
 
 
@@ -1786,7 +1826,10 @@ def _create_execution_authorization_owner():
             if tool is None or tool.argument_errors(arguments):
                 continue
             try:
-                if call.name == 'create_chart':
+                if call.name == 'create_chart' and not _bound_chart_proposal(loop, root, arguments):
+                    # Keep the original path for non-evidence or unbound charts:
+                    # exploratory charts stay admissible through this C14 while
+                    # a chart with no bound duty keeps its original denial.
                     _bounded_chart_license(loop, root, arguments, None)
                 child, replacement = _check_action_scope(loop, root, source, call.name, arguments,
                                                          staged_inputs=staged_inputs,
@@ -1833,6 +1876,10 @@ def _create_execution_authorization_owner():
                                   projection, response_frame=frame, round_num=round_num)
             _accept_authorization_frame(loop, frame)
             loop._carried_authorized_actions = carried
+            # Dispatch follows this decision's order, so a bound chart waits
+            # for its comparison receipt inside the same batch.
+            loop._authorized_action_order = [(row['name'], deepcopy(row['action']['arguments']))
+                                             for row in ordered]
 
 
     def authorize_rewrite(loop, frame, arguments):
@@ -2004,7 +2051,8 @@ def _create_execution_authorization_owner():
          canonical_action_arguments, _action, _check_action_scope, _scoped_permitted, _advance_input_sources,
          _parse_decisions, _allowed, _request_input_identities, _record_identity,
          _pending_for, _save_pending, _proposal_identity, _order_pending_proposals,
-         _pending_study_candidates, _registered_study_candidates, _authorization_ready))
+         _pending_study_candidates, _registered_study_candidates, _authorization_ready,
+         _bound_chart_proposal, _comparison_receipt, _chart_dependencies_ready))
     return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, verify_recorded_source_change, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection
 
 

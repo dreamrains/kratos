@@ -5,12 +5,101 @@ selection; current obligations and deliberately read evidence keep their values.
 Canonical history, workbench products and publication proofs are unchanged.
 """
 from copy import deepcopy
+import re
 
-from .contracts import (ContractError, continuation_requirement_identity, digest, encode,
+from .contracts import (ContractError, continuation_requirement_identity, digest, encode, fields,
                         prior_delivery_products, prior_delivery_records)
+from .deliveries import chart_publication_gap
 
 
-def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, requested_reuse=()):
+def validate_prior_measurement(root, sources, proposal):
+    """Verify the exact operand of a readback on the selected business."""
+    from .requirements import _affirmative_clause_span, _literal_measurement, _without_upload_footer
+
+    fields(proposal, {'dataset', 'source_text', 'quantity', 'metric'})
+    dataset, quote = proposal['dataset'], proposal['source_text']
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    measure = _literal_measurement(quote) if isinstance(quote, str) and quote else None
+    metrics = [proposal['metric']] if proposal['metric'] is not None else []
+    if (dataset not in sources or not measure or not _affirmative_clause_span(original, quote)
+            or measure['quantity'] != proposal['quantity'] or measure['metrics'] != metrics
+            or ('restriction' in measure and 'day' not in measure)):
+        raise ContractError('prior_measurement_origin', '读回须绑定所选原业务、当前原文中的精确统计量与已核范围。',
+                            path=['readback'], fault_scope='call', recoverability='correct_proposal')
+    return {**measure, 'dataset': dataset}
+
+
+def qualify_prior_readback(root, owner, arguments):
+    if (proposal := arguments.get('readback')) is None:
+        return
+    from .requirements import independent_continuation
+
+    if arguments.get('obligations') is not None or independent_continuation(root, owner):
+        raise ContractError('prior_measurement_scope', '单项读回与待办计算须分别声明。',
+                            fault_scope='call', recoverability='correct_proposal')
+    validate_prior_measurement(root, owner['source_data_identities'], proposal)
+
+
+def prior_measurement_operand(root):
+    """Read only the proposal committed by the current continuation transaction."""
+    selection = root.get('business_request', {}) if root else {}
+    proposal = selection.get('arguments', {}).get('readback')
+    if (proposal is not None and selection.get('action') == 'continue_analysis'
+            and selection.get('source_message_ref') == root['source_message_ref']
+            and selection.get('owner_id') == root.get('business_requirement_id')):
+        return validate_prior_measurement(root, root.get('source_data_identities', {}), proposal)
+    return None
+
+
+_CUMULATIVE_READBACK = re.compile(r'全部|累计|都|两轮|三轮|各自|分别|一并|连同|一起列出|一起给')
+# An explicit old-measurement demand: a reported statistic plus a reference to
+# an already delivered result.  A plain "好的，继续。" is not such a demand.
+_OLD_MEASUREMENT_REFERENCE = re.compile(r'之前|已经|已交付|已发布|重述|再给|原来|刚才|上一轮|前两轮|前几轮')
+_MEASUREMENT_TERM = re.compile(r'合计|总额|总数|求和|均值|平均值|记录数|行数|差值|差额')
+
+
+def bare_continuation_without_readback(root):
+    """A continuation that names neither new work nor a precise prior read."""
+    selection = root.get('business_request', {}) if root else {}
+    if (selection.get('action') != 'continue_analysis'
+            or selection.get('source_message_ref') != root['source_message_ref']):
+        return False
+    arguments = selection.get('arguments') or {}
+    return arguments.get('readback') is None and arguments.get('obligations') is None
+
+
+def prior_measurement_demand(root):
+    """The current request asks to read back a previously delivered statistic."""
+    from .requirements import _without_upload_footer
+
+    original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
+    return bool(original and _OLD_MEASUREMENT_REFERENCE.search(original) and _MEASUREMENT_TERM.search(original))
+
+
+def explicit_cumulative_readback(root):
+    """Only an explicit all/cumulative request may take several old members."""
+    from .requirements import _without_upload_footer
+
+    original = _without_upload_footer(root.get('original_text') or '', root.get('request_upload_sources', {}))
+    return bool(original and _CUMULATIVE_READBACK.search(original))
+
+
+def matches_prior_measurement(claim, measure):
+    target = claim.get('target', {})
+    if measure.get('dataset', target.get('dataset')) != target.get('dataset'):
+        return False
+    if 'restriction' in measure:
+        day = measure.get('day')
+        parameters = target.get('business_product', {}).get('parameters', {})
+        if not day or parameters.get('start_date') != day or parameters.get('end_date') != day:
+            return False
+    return (claim.get('value') is not None and not target.get('completion_gap')
+            and target.get('statistic') == measure['quantity']
+            and ([target['metric']] if target.get('metric') else []) == measure['metrics'])
+
+
+def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, requested_measurement=None,
+                          rewrite_origins=None):
     """Find previously rendered products with the exact current proof.
 
     Only products that actually appear in the immutable answer and still match
@@ -19,69 +108,76 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
     current = {r['id']: r for r in host['requirements'] if not r['withdrawn']}
     turn = next((r for r in current.values() if r.get('request_root') and r['source_turn'] == request_id), {})
     owner = turn.get('business_context', {}).get('owner_id')
-    if not owner:
+    if not (owner or rewrite_origins):
         return {}
     product_maps = {kind: {row['id']: row for row in host.get(key, [])} for kind, key in
                     (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
     result = {}
     carried = {}
-    requested = {}
-    for aid, rid, *refs in requested_reuse:
-        requested.setdefault((aid, rid), set()).update(refs)
-    action = turn.get('business_request', {})
-    broad_readback = (not requested and action.get('action') == 'continue_analysis'
-                      and not action.get('arguments', {}).get('obligations')
-                      and not turn.get('claim_ids'))
-    readbacks = {}
+    checked = {}
+
     def duty_identity(requirement):
         identity = continuation_requirement_identity(requirement)
         business = identity.get('business_context', {})
         # A replacement invalidates each dependent product below, rather than
         # discarding unchanged products from every other source in the task.
-        for key in ('source_data_identities', 'source_changes'):
+        for key in ('source_data_identities', 'source_changes', 'scope_amendments'):
             business.pop(key, None)
         return identity
     for baseline in reversed(baselines):
-        old = {r['id']: r for r in baseline['requirements']}
-        for outcome in baseline['requirement_outcomes']:
-            rid = outcome['requirement_id']
+        for original in baseline['requirements']:
+            rid = original['id']
             requirement = current.get(rid)
-            if (rid not in old or requirement is None
-                    or requirement['source_turn'] == request_id or not requirement.get('request_root')
-                    or owner != requirement.get('business_context', {}).get('owner_id')
-                    or duty_identity(old[rid]) != duty_identity(requirement)):
+            if (requirement is None or requirement['source_turn'] == request_id
+                    or not requirement.get('request_root') or duty_identity(original) != duty_identity(requirement)):
                 continue
-            selected = requested.get((baseline['answer_id'], rid), ())
-            inherited = requirement.get('inherited_answer')
-            if inherited and not (selected or broad_readback):
+            if rewrite_origins:
+                if baseline['answer_id'] not in rewrite_origins.get(rid, ()):
+                    continue
+            elif owner != requirement.get('business_context', {}).get('owner_id'):
                 continue
+            display = requirement.get('display_product_refs')
             refs = {kind: set() for kind in product_maps}
-            seen = carried.setdefault(turn['id'] if inherited else rid, {kind: set() for kind in product_maps})
+            changed_products = set()
+            readback = bool(requested_measurement)
+            seen = carried.setdefault(turn['id'] if readback else rid, {kind: set() for kind in product_maps})
             for row in baseline['published_products']:
+                if rid not in row.get('requirement_ids', ()):
+                    continue
                 kind, ref = row['kind'], row['ref']
                 product = product_maps[kind].get(ref)
-                if kind == 'artifact':
-                    from .deliveries import chart_publication_gap
-                    if product is not None and chart_publication_gap(product):continue
-                if (rid in row.get('requirement_ids', []) and product is not None and ref not in seen[kind]
-                        and row.get('product_sha256') == digest(encode(product))):
-                    if not inherited or broad_readback or kind == 'claim' and ref in selected:
-                        refs[kind].add(ref)
-            if inherited and any(refs.values()):
+                if requested_measurement and (kind != 'claim' or product is None
+                                              or not matches_prior_measurement(product, requested_measurement)):
+                    continue
+                if (product is None or row.get('product_sha256') != digest(encode(product))
+                        or kind in {'claim', 'artifact'} and display is not None and ref not in display
+                        or kind == 'artifact' and chart_publication_gap(product)):
+                    changed_products.add(ref)
+                    continue
+                if ref not in seen[kind]:
+                    refs[kind].add(ref)
+            if readback and any(refs.values()):
                 aid = baseline['answer_id']
-                row = readbacks.setdefault(aid, {'answer_id': aid, 'answer_ref': deepcopy(baseline['answer_ref']),
-                    'reply_id': baseline['reply_id'], 'products': {kind: [] for kind in product_maps}})
                 for kind, identifiers in refs.items():
                     seen[kind].update(identifiers)
-                    row['products'][kind].extend(sorted(identifiers))
+                result.setdefault(turn['id'], []).append({
+                    'answer_id': aid, 'answer_ref': deepcopy(baseline['answer_ref']),
+                    'reply_id': baseline['reply_id'], 'origin_requirement_id': rid,
+                    'products': {kind: sorted(values) for kind, values in refs.items()},
+                })
                 continue
             if any(refs.values()):
                 prior_claims = {c['id']: c for c in baseline.get('claims', [])}
                 # Baseline texts come only from actual accepted render spans.
                 # Supporting facts must still have the exact original proof;
                 # publishing an old explanation never grants a result vote.
+                # Historic trace formats do not record every semantic
+                # dependency of a paragraph. A changed companion product
+                # therefore leaves its old prose readable at the exact reply
+                # but unqualified as current review evidence.
                 texts = [deepcopy(t) for t in baseline.get('published_text', ())
-                    if rid in t['requirement_ids'] and all(
+                    if not changed_products
+                    and rid in t['requirement_ids'] and all(
                         ref in product_maps['claim'] and prior_claims.get(ref) == product_maps['claim'][ref]
                         for ref in t.get('claim_refs', ()))]
                 # Contextual claim_refs prove the quoted facts, not the
@@ -101,14 +197,25 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, req
                 texts = valid_texts
                 for kind, identifiers in refs.items():
                     seen[kind].update(identifiers)
+                offered = set().union(*refs.values()) | {part['part_id'] for part in texts}
+                spans = checked.setdefault(rid, [])
+                checks = []
+                if (continuation_requirement_identity(original) == continuation_requirement_identity(requirement)
+                        and baseline.get('rule_context', {}) == (rule_context or {})):
+                    for check in baseline.get('published_checks', {}).get(rid, ()):
+                        source = check['source']
+                        span = source['start'], source['end']
+                        if (set(check['support_refs']) <= offered and not any(
+                                span[0] < right and left < span[1] for left, right in spans)):
+                            spans.append(span)
+                            checks.append(deepcopy(check))
                 result.setdefault(rid, []).append({'answer_id': baseline['answer_id'],
                                **{key: deepcopy(baseline[key]) for key in ('answer_ref', 'reply_id') if key in baseline},
                                'products': {kind: sorted(values) for kind, values in refs.items()},
-                               **({'outcome': {key: outcome[key] for key in ('status', 'reason')}}
-                                  if outcome['status'] in {'partial', 'answered'} else {}),
-                               **({'text_parts': texts} if texts else {})})
-    if readbacks:
-        result[turn['id']] = list(readbacks.values())
+                               **({'text_parts': texts} if texts else {}),
+                               **({'obligation_checks': checks} if checks else {})})
+    if requested_measurement and len(carried.get(turn['id'], {}).get('claim', ())) != 1:
+        return {}  # More than one actual measurement is a real readback ambiguity.
     return result
 
 
@@ -145,6 +252,26 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
         expected = parameters(arguments)
     except (ValueError, TypeError):
         return  # The original producer owns malformed parameter diagnostics.
+    wanted = set()
+    if tool.name == 'describe_dataset':
+        from .requirements import request_analysis_delivery_bindings, _restricted
+
+        # The legacy full profile is also proposed by an omitted sum_columns.
+        # On a selected continuation, an explicit count in that broad proposal
+        # must still reuse the exact previously published count. New sums can
+        # be proposed independently with their actual columns.
+        if expected['record_count'] and expected['sum_columns'] is None and not expected['source_unit_columns']:
+            wanted.add(('rows', None))
+        _, bindings = request_analysis_delivery_bindings(root)
+        for measure in bindings.get(source, {}).get('measurements', ()):
+            if _restricted(measure):
+                continue
+            if measure['quantity'] == 'rows' and expected['record_count']:
+                wanted.add(('rows', None))
+            if measure['quantity'] in {'sum', 'mean'}:
+                wanted.update((measure['quantity'], column) for column in measure['metrics']
+                              if column in (expected['sum_columns'] or ()))
+
     receipts, grouped = set(), set()
     for receipt in state.tool_receipts:
         if receipt['tool_name'] != tool.name or receipt.get('request_requirement_id') not in members:
@@ -153,7 +280,9 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
             earlier = parameters(receipt['arguments'])
         except (ValueError, TypeError):
             continue
-        if earlier == expected:
+        if earlier == expected or (wanted and earlier['name'] == expected['name']
+                and earlier['source_unit_columns'] == expected['source_unit_columns']
+                and receipt.get('data_identities') == {source: identity}):
             receipts.add(receipt['id'])
         elif (tool.name == 'compare_periods' and not expected['dimensions'] and not expected['metric_formulas']
                 and earlier['dimensions'] and dict(earlier, dimensions=expected['dimensions']) == expected):
@@ -167,22 +296,24 @@ def reject_repeated_calculation(loop, frame, tool, arguments):
                if not claim.get('target', {}).get('completion_gap')
                and (any(proof['receipt_id'] in receipts for proof in claim['basis_refs'])
                     or grouped and _covers_whole_comparison(claim, host['claims'], grouped, expected['metrics']))}
+    if wanted:
+        quantities = {claim['id']: (claim['target'].get('statistic'), claim['target'].get('metric'))
+                      for claim in host['claims'] if claim['id'] in current}
+        current.intersection_update(ref for ref, quantity in quantities.items() if quantity in wanted)
     for req in host['requirements']:
         rid = req['id']
-        if rid not in members:
-            continue
-        inherited = req.get('inherited_answer', {})
-        refs = {row['ref'] for row in inherited.get('support', ())
-                if row['kind'] == 'claim' and row.get('rendered_sha256')}
-        origins = [(prior['answer_id'], prior['products']['claim']) for prior in prior_delivery_records(req)]
-        if inherited:
-            origins.append((inherited['answer_ref']['answer_id'], refs))
-        for answer_id, products in origins:
+        origins = [(prior.get('origin_requirement_id', rid), prior['answer_id'], prior['products']['claim'])
+                   for prior in prior_delivery_records(req)]
+        for origin_id, answer_id, products in origins:
+            if origin_id not in members:
+                continue
             if not (matches := current.intersection(products)):
                 continue
+            if wanted and {quantities[ref] for ref in matches} != wanted:
+                continue
             raise ContractError('calculation_already_delivered',
-                '相同来源、版本及参数的计算已交付在本次可读取的原答。请保留旧结果，只继续真正未决的义务。',
-                path=['prior_delivery', answer_id, rid, *sorted(matches)],
+                '相同来源、版本及统计量的结果已交付在本次可读取的原答。请保留旧结果，明确提议尚未交付的计算及范围。',
+                path=['prior_delivery', answer_id, origin_id, *sorted(matches)],
                 fault_scope='call', recoverability='correct_proposal')
 
 
@@ -210,10 +341,24 @@ def answer_summary(baseline):
 
 
 def completed_requirement_ids(host, request_id, baselines):
+    """Inspect the legacy inheritance field in stored historical snapshots."""
     original_ids = {row['answer_id'] for row in baselines}
     return {r['id'] for r in host['requirements']
             if not r['withdrawn'] and r['source_turn'] != request_id
             and r.get('inherited_answer', {}).get('answer_ref', {}).get('answer_id') in original_ids}
+
+
+def remaining_request_ranges(original, checks):
+    ranges = []
+    cursor = 0
+    ordered = sorted((check['source'] for check in checks), key=lambda span: span['start'])
+    for span in [*ordered, {'start': len(original), 'end': len(original)}]:
+        end = span['start']
+        if original[cursor:end].strip():
+            ranges.append({'id': f'r{len(ranges)}', 'source': {'start': cursor, 'end': end},
+                           'text': original[cursor:end]})
+        cursor = span['end']
+    return ranges
 
 
 def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()):
@@ -223,37 +368,24 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
     to avoid loading unrelated detail. Admission still validates every product.
     """
     requirements = {r['id']: r for r in host['requirements'] if not r['withdrawn']}
-    completed = completed_requirement_ids(host, request_id, baselines)
     partial = {rid: prior_delivery_products(req) for rid, req in requirements.items()
                if prior_delivery_records(req)}
     refs = {kind: set() for kind in ('claim', 'artifact', 'effect')}
-    for baseline in baselines:
-        # A partially completed answer cannot hide its unfinished products.
-        owners = {r['id'] for r in baseline['requirements'] if not r['withdrawn'] and r.get('request_root')}
-        if owners and owners.issubset(completed):
-            for product in baseline['published_products']:
-                refs[product['kind']].add(product['ref'])
-    for rid in completed:
-        r = requirements[rid]
-        refs['claim'].update(r.get('context_claim_ids', r['claim_ids']))
-        refs['artifact'].update(r.get('artifact_ids', []) + r.get('product_artifact_ids', []))
-        refs['effect'].update(r.get('effect_ids', []) + r.get('product_effect_ids', []))
-    for rid, previous in partial.items():
+    for previous in partial.values():
         for kind, ids in previous.items():
             refs[kind].update(ids)
-    # Unfinished old requirements and explicit current products remain fully
-    # available. The new root's broad context is not itself a fresh obligation.
-    for r in requirements.values():
+    for rid, requirement in requirements.items():
+        checks = [check for row in prior_delivery_records(requirement)
+                  for check in row.get('obligation_checks', ())]
+        if (checks and not remaining_request_ranges(requirement['source_request'], checks)
+                and not requirement.get('gap') and not requirement.get('pending_deliveries')):
+            refs['claim'].update(requirement.get('context_claim_ids', ()))
+            refs['artifact'].update(requirement.get('product_artifact_ids', ()))
+            refs['effect'].update(requirement.get('product_effect_ids', ()))
+    for rid, requirement in requirements.items():
         for kind, key in (('claim', 'claim_ids'), ('artifact', 'artifact_ids'), ('effect', 'effect_ids')):
-            if r['id'] not in completed:
-                previous = partial.get(r['id'], {}).get(kind, [])
-                needed = [ref for ref in r.get(key, []) if ref not in previous]
-                if r['id'] not in partial:
-                    needed += r.get('direct_product_refs', [])
-                # Context supports explanation; it is not another delivery.
-                # An old readback with no own products must not reopen every
-                # completed product merely because its broad context persists.
-                refs[kind].difference_update(needed)
+            needed = set(requirement.get(key, ())) - set(partial.get(rid, {}).get(kind, ()))
+            refs[kind].difference_update(needed)
     roots = {r['id'] for r in state.answer_requirements if r.get('source_message_ref') == request_id}
     current = [r for r in state.tool_receipts if r.get('request_requirement_id') in roots]
     receipt_ids = {r['id'] for r in current}

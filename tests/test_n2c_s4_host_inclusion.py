@@ -1,0 +1,83 @@
+"""S4: the host includes the required result proven by the sole receipt.
+
+The fixed author selects no product at all.  The original request asks only for
+the two-window difference, so the early workbench projection and the formal
+draft must both include that one verified comparison product and nothing else.
+Optional statistics stay unselected unless the author asks for them.
+"""
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from data_agent.agent.publication.runtime import read_answer
+from data_agent.tools.data_io import _record_trust_workflow
+from data_agent.agent.publication.deliveries import catalogue
+from tests.support.publication_runtime import published_refs
+from tests.test_n2_request_delivery import DirectMain, RemainingReview
+from tests.test_trusted_publication_semantics import engine
+
+
+WINDOWS = {'period_a': '2026-09-07~2026-09-13', 'period_b': '2026-09-14~2026-09-20'}
+PROMPT = '比较M01-action两个原窗口的amount，只报告差值，不展示其他统计。'
+QUOTE = '比较M01-action两个原窗口的amount，只报告差值'
+
+
+def seed_m01(loop):
+    data = pd.read_csv('tests/fixtures/s5rf02-m01/M01-action.csv', parse_dates=['date'])
+    loop.context.workspace.add('M01-action', data)
+    loop.context.workspace.save_meta(loop.session_id)
+    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
+        dataset='M01-action', df=data, applied=[], needs_confirm=[], quality={},
+        interpretation_data={}, detail_path='')
+    return data
+
+
+def run_difference(loop):
+    start = ('start_analysis', {
+        'datasets': ['M01-action'],
+        'obligations': [{'dataset': 'M01-action', 'source_text': QUOTE}]})
+    compare = ('compare_periods', {
+        'name': 'M01-action', 'date_col': 'date',
+        'metrics': ['amount'],
+        'period_a': WINDOWS['period_a'], 'period_b': WINDOWS['period_b']})
+    main = DirectMain(compare[0], compare[1],
+                      content=[{'purpose': 'limitation', 'text': '两窗口比较为描述性观察，不证明因果。'}],
+                      dataset='M01-action')
+    main.actions.insert(0, start)
+    main.bind_new_business = False
+    main.batch_actions = True
+    main.coalesce_tools = {'start_analysis', 'compare_periods'}
+    reviewer = RemainingReview()
+    reviewer.authorization_permissions = 'all'
+    loop.client, loop.auxiliary_llm_client = main, reviewer
+    loop.run_turn_structured(PROMPT)
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    return main, reviewer, answer
+
+
+def test_required_difference_is_included_without_model_selection(engine):
+    loop, _ = engine
+    seed_m01(loop)
+    main, reviewer, answer = run_difference(loop)
+
+    claims = answer['source_snapshot']['claims']
+    selected = set(published_refs(answer, 'claim'))
+    quantities = {row['id']: row['quantity'] for row in catalogue(claims)}
+    assert selected, (answer['issues'], claims)
+    # Only the original request's bound difference, never an optional statistic.
+    assert {quantities[ref] for ref in selected} == {'difference'}, selected
+    value, = {claim['value'] for claim in claims
+              if claim['id'] in selected and claim['target'].get('metric') == 'amount'}
+    assert value == 70
+    assert '70' in answer['body']
+    # The early workbench projection carries the same one required product.
+    live = '\n'.join(row['rendered_content'] for row in main.live)
+    assert '70' in live
+    defaults = {slot['ref'] for slot in main.offered.values() if slot.get('included_by_default')}
+    assert defaults == selected, (defaults, selected, main.offered)
+    # The one narrow review sees the original request and its actual product.
+    view, = reviewer.wire
+    assert [part['text'] for part in view['parts'].values() if part['kind'] == 'request'] == [PROMPT]
+    assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']), \
+        answer['requirement_outcomes']

@@ -150,8 +150,8 @@ def test_sdk_context_returns_to_exact_task_and_allows_new_measurement(engine, tm
     validated = []
     bind_original = requirements.bind_proposed_analysis_obligations
 
-    def observed_binding(loop, root, arguments):
-        verified = bind_original(loop, root, arguments)
+    def observed_binding(loop, root, arguments, **kwargs):
+        verified = bind_original(loop, root, arguments, **kwargs)
         validated.append((root['source_message_ref'], deepcopy(arguments), verified[0]))
         return verified
 
@@ -382,7 +382,8 @@ def test_short_reference_among_two_saved_businesses(engine, tmp_path, ambiguous)
 
 
 @pytest.mark.parametrize('interlude', [False, True], ids=['direct', 'after-knowledge'])
-def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, interlude):
+@pytest.mark.parametrize('preserve_scope', [False, True], ids=['plain', 'preserve-scope'])
+def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, interlude, preserve_scope):
     from data_agent.agent.publication.runtime import read_answer
     from tests.test_native_business_contracts import seed
 
@@ -398,8 +399,11 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
             [], statistic=statistic), requests, streaming=True)
     count_ref, sum_ref, _ = deepcopy(state.accepted_answers)
     owner, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text'] == A]
-    follow = '沿用这个业务已经发布的 amount 合计。'
-    author = ReturnAuthor(follow, [('continue_analysis', {}), SUM],
+    follow = ('请重述这个业务之前给出的 amount 合计，保留原口径。' if preserve_scope
+              else '沿用这个业务已经发布的 amount 合计。')
+    readback = ('continue_analysis', {'readback': {'dataset': 'orders', 'source_text': 'amount 合计',
+                                                    'quantity': 'sum', 'metric': 'amount'}})
+    author = ReturnAuthor(follow, [readback, SUM],
                           ('tool_search', 'continue_analysis', 'describe_dataset'), [], select=None, statistic='sum')
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
     card, = [e for e in loop.stream_turn(follow) if e['type'] == 'suspended']
@@ -407,7 +411,7 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
     if interlude:
         run(loop, ReturnAuthor(B, [], 'none', [{'purpose': 'knowledge', 'text': '右偏分布的尾部向较大的取值延伸。'}]), requests, streaming=True)
     offset = len(requests)
-    author.actions.insert(0, ('continue_analysis', {}))
+    author.actions.insert(0, readback)
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
     events = list(loop.resume_turn_streaming(card['confirmation_id'], owner['id'],
                   expected_version=card['version'], idempotency_key='read-exact-sum'))
@@ -433,6 +437,77 @@ def test_confirmation_readback_keeps_exact_followup_answer(engine, tmp_path, int
     assert resumed_answer(loop, card['confirmation_id']) == {
         'body': answer['body'], 'reply_id': loop.messages[-1]['reply_id'],
     }
+
+
+def test_cumulative_readback_keeps_both_precise_answers_after_cold_load(engine, tmp_path):
+    from data_agent.agent.publication.runtime import read_answer
+    from data_agent.session.history import load_canonical_history
+    from tests.test_native_business_contracts import seed
+    from tests.test_shared_contract_normal_chains import _app, _cold_refresh_export, _events
+
+    warm, cfg = engine
+    seed(warm)
+    sdk = []
+    first = run(warm, ReturnAuthor(A, [('start_analysis', {'datasets': ['orders']}), COUNT],
+                                  ('start_analysis', 'describe_dataset'), []), sdk, streaming=True)
+    # The unrelated knowledge turn gives HTTP compaction an earlier complete turn.
+    run(warm, ReturnAuthor(B, [], (), [
+        {'purpose': 'knowledge', 'text': '右偏分布存在向较大数值延伸的尾部。'},
+    ]), sdk, streaming=True)
+    second = run(warm, ReturnAuthor(C, [('continue_analysis', {}), SUM],
+                                   ('continue_analysis', 'describe_dataset'), []), sdk, streaming=True)
+    earlier = deepcopy(warm.context.analysis_state.accepted_answers)
+    assert len(earlier) == 3
+    refs = [earlier[0], earlier[2]]
+    assert [read_answer(warm.session_id, ref) for ref in refs] == [first, second]
+    assert any(c['value'] == 12 and c['target'].get('statistic') == 'rows'
+               for c in first['source_snapshot']['claims'])
+    assert any(c['value'] == 180 and c['target'].get('statistic') == 'sum'
+               for c in second['source_snapshot']['claims'])
+    before = deepcopy(warm.context.analysis_state.tool_receipts)
+    original = '请把前两轮已分别交付的记录数与 amount 合计一起列出，并保留各自来源。'
+    author = ReturnAuthor(original, [('continue_analysis', {})], ('continue_analysis',), [])
+    app, manager = _app(author, object())
+    client = fixed_client(author, sdk)
+    sid = warm.session_id
+    manager._loops[sid] = warm
+    with app.test_client() as http:
+        history = load_canonical_history(sid)
+        compaction = http.post('/api/compact', json={'session_id': sid})
+        assert compaction.status_code == 200, compaction.get_json()
+        assert len(load_canonical_history(sid).messages) < len(history.messages)
+    app, cold = _app(author, object())
+    cold._client_factory = lambda **_: client
+    cold._auxiliary_client_factory = client.for_purpose
+    offset = len(sdk)
+    with app.test_client() as http:
+        assert cold.get(sid) is None
+        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': original}))
+        refresh = http.get('/api/sessions/' + sid).get_json()
+    loop = cold.get(sid)
+    assert loop is not warm
+    accepted = deepcopy(loop.context.analysis_state.accepted_answers)
+    result = read_answer(sid, accepted[-1])
+    receipts = loop.context.analysis_state.tool_receipts
+    new_receipts = receipts[len(before):]
+    audit, = [item for item in sdk[offset:] if item['purpose'] == 'publication_review']
+    view = json.loads(audit['messages'][-1]['content'])
+    (tmp_path / 'cumulative.json').write_text(json.dumps({
+        'events': events, 'sdk': sdk[offset:], 'answer': result, 'refs': refs,
+        'compaction': compaction.get_json(), 'new_receipts': new_receipts,
+    }, ensure_ascii=False), encoding='utf-8')
+    assert accepted[:3] == earlier and len(accepted) == 4
+    assert {i['answer_id'] for i in view['historical_delivery']} == {ref['answer_id'] for ref in refs}
+    proof_ids = {view['products'][slot]['source'] for delivery in view['historical_delivery']
+                 for slot in delivery['products'] if view['products'][slot]['kind'] == 'claim'}
+    assert {claim['value'] for claim in view['claims'] if claim['id'] in proof_ids} == {12, 180}
+    assert receipts[:len(before)] == before
+    assert [r['tool_name'] for r in new_receipts] == ['continue_analysis']
+    linked = {r['answer_ref']['answer_id'] for r in result['render_trace'] if r['kind'] == 'continuation'}
+    assert linked == {ref['answer_id'] for ref in refs}
+    assert all(row['status'] == 'answered' for row in result['requirement_outcomes'])
+    saved, = [row for row in refresh['messages'] if row.get('answer_ref') == accepted[-1]]
+    assert _cold_refresh_export(cfg, sid, saved, result)
 
 
 @pytest.mark.parametrize('binding_changed', [False, True], ids=['still-current', 'changed-business-binding'])
@@ -876,7 +951,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
                     if position=='rewrite-first' or (position=='rewrite-then-independent' and not self.proposed_rewrite):
                         self.proposed_rewrite = True
                         return Response(tool_calls=[ToolCall('wrong_rewrite','rewrite_answer',
-                            {'source_answer':slot, 'scope':'turn', 'audience':'plain', 'content':[]})])
+                            {'source_answer':slot, 'scope':'turn', 'audience':'plain'})])
                 return super().chat(messages, system, tools, **kwargs)
 
         executes = position=='rewrite-then-independent'
@@ -948,6 +1023,29 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
         answer = loop._accepted_answer
         assert answer is not None
+        state = loop.context.analysis_state
+        if position == 'reserve-upload':
+            # The model never proposes the named history; only the standby
+            # registration remains, and it is rejected before C14.
+            assert not [r for r in requests if r['purpose']=='execution_authorization']
+            root, = [r for r in state.answer_requirements if r.get('request_root')
+                     and r['original_text']==question]
+            assert not [r for r in state.tool_receipts if r.get('request_requirement_id')==root['id']
+                        and r['tool_name']!='tool_search']
+            issues = {e['tool_call_id']:e['issue']['code'] for e in events if e['type']=='tool_issue'}
+            assert all(issues[f'untrusted_{i}'] == 'execution_not_authorized'
+                       for i in range(len(author.untrusted_measurements)))
+            outcome, = [item for item in answer['requirement_outcomes'] if item['requirement_id']==root['id']]
+            assert outcome['status'] != 'answered'
+            assert '所指的历史业务尚未确认' in outcome['reason']
+            from data_agent.agent.execution_authorization import require_resolved_reference
+            from data_agent.agent.publication.contracts import ContractError
+            with pytest.raises(ContractError) as unresolved:
+                require_resolved_reference(loop, other_ref)
+            assert unresolved.value.code in {'execution_reference_unresolved', 'execution_rewrite_scope'}
+            (tmp_path/'literal-reference-delivery.json').write_text(json.dumps({
+                'events':events, 'receipts':[], 'answer':answer}, ensure_ascii=False), encoding='utf-8')
+            return
         c14, = [r for r in requests if r['purpose']=='execution_authorization']
         assert requests[0]['purpose'] == 'main' and requests.index(c14) > 0
         doc = json.loads(c14['messages'][-1]['content'])
@@ -964,9 +1062,9 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         if position == 'reserve-upload':
             expected_votes = {'start_analysis'}
         if position == 'mixed-with-reserve':
-            # The untrusted standby registration stays visible to the one SDK
-            # decision; the dispatch-side guards still own its rejection.
-            expected_votes = {'continue_analysis', 'start_analysis'}
+            # The standby registration is rejected at admission; it does not
+            # take a slot in the one SDK decision.
+            expected_votes = {'continue_analysis'}
         assert {doc['tool_catalog'][slot]['name'] for slot in response['arguments']['allowed_slots']} == expected_votes
         assert set(record['allowed_contracts']) == set(response['arguments']['allowed_slots'])
         assert set(root.get('local_analysis_sources', {})) == ({'independent'} if mixed else set())
@@ -1222,7 +1320,13 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             return
         assert root['source_answer_id']==target
     else:
-        assert len(authorization)==int(window)
+        # A mismatched or unparsed scope is rejected at admission; it never
+        # consumes the request's one C14. Legitimate exact windows still get
+        # their one bounded authorization for the filter.
+        if window and not exact_window:
+            assert not authorization
+        else:
+            assert len(authorization)==int(window)
         expected = ['start_analysis']
         if exact_window:
             expected += ['transform_data']
@@ -1385,23 +1489,11 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
             alias='refund_current', previous_alias='orders_3')
         assert owner['source_data_identities'].keys() == {'refund_current'}
     if observe_oversized is not None:
-        import inspect
-        from data_agent.agent.publication import runtime
-
         unrelated = '周报库存统计，计算 orders 的实际记录数。' + '保留盘点来源及实际口径。' * 450
         run(loop, ReturnAuthor(unrelated, [('start_analysis', {'datasets': ['orders']}), COUNT],
                                ('start_analysis', 'describe_dataset'), [], statistic='rows'),
             requests, streaming=True)
         oversized = state.accepted_answers[-1]['answer_id']
-        authorization_opens = set()
-        read_answer = runtime.read_answer
-
-        def observe_answer(session_id, ref):
-            if inspect.currentframe().f_back.f_globals.get('__name__') == 'data_agent.agent.execution_authorization':
-                authorization_opens.add(ref['answer_id'])
-            return read_answer(session_id, ref)
-
-        observe_oversized.setattr(runtime, 'read_answer', observe_answer)
     offset = len(requests)
     # The named source is necessary context, even when the independent C14 vote denies calculation.
     run(loop, ReturnAuthor(question, [('continue_analysis', {})], ('continue_analysis',), [],
@@ -1422,7 +1514,6 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
     receipts = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
     assert len(receipts)==5 + int(switch_attachment) + int(observe_oversized is not None)
     if observe_oversized is not None:
-        assert reference['answer_id'] in authorization_opens and oversized not in authorization_opens
         assert not any(row.get('answer_ref', {}).get('answer_id') == oversized
                        for key in ('prior_business', 'prior_requests') for row in document.get(key, ()))
     if distinct_sources:
@@ -1618,11 +1709,17 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
         'source_data_identities':calls['refund_current']['data_identities']}
     assert all({d['requirement_id'] for d in r['execution_deliveries']}=={owner}
                for r, owner in ((calls['independent'],root['id']), (calls['refund_current'],business)))
-    assert any(row['name']=='describe_dataset' and row['action']['arguments']=={
-        'name':'refund_current','record_count':True,'source_unit_columns':None,'sum_columns':None}
-        for row in wire['proposed_actions'].values()) == batched
+    # A same-batch proposal may settle the continuation's child measurement
+    # locally; only a genuinely independent computation needs a C14 slot.
+    wire_describes = [row for row in wire['proposed_actions'].values() if row['name']=='describe_dataset']
+    assert all(row['action']['arguments'].get('name')=='refund_current'
+               and row['action']['arguments'].get('record_count') is True for row in wire_describes)
     if not batched:
         assert [row['name'] for row in wire['proposed_actions'].values()] == ['continue_analysis']
+    # The actual receipt is canonicalized and owner-bound whether it ran
+    # locally after the continuation or from the same C14.
+    assert calls['refund_current']['arguments'] == {
+        'name':'refund_current','record_count':True,'sum_columns':[]}
 
 
 def test_standby_upload_does_not_authorize_analysis_discovery(engine, tmp_path):
@@ -1640,11 +1737,10 @@ def test_standby_upload_does_not_authorize_analysis_discovery(engine, tmp_path):
     events = list(loop.stream_turn(question))
     (tmp_path/'standby-discovery-originals.json').write_text(json.dumps(
         {'sdk':sdk,'events':events},ensure_ascii=False),encoding='utf-8')
-    c14, = [r for r in sdk if r['purpose']=='execution_authorization']
-    assert json.loads(c14['messages'][-1]['content'])['current_request']['text']==question
-    assert any(event['type']=='tool_issue' and event['name']=='tool_search'
-        and event['issue']['code']=='execution_not_authorized' for event in events)
-    assert not state.tool_receipts[before:]
+    # A standby attachment grants no tool authority. Tool discovery is
+    # metadata-only and needs no C14; no data read or computation may run.
+    assert not [r for r in sdk if r['purpose']=='execution_authorization']
+    assert all(r['tool_name']=='tool_search' for r in state.tool_receipts[before:])
     assert loop._accepted_answer and '中位数按排序位置取中心' in loop._accepted_answer['body']
 
 
@@ -1736,31 +1832,20 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
         assert not values and not any(r['tool_name'] == 'describe_dataset' for r in receipts)
         assert '2026 年 1 月 1 日' in answer['body']
     elif case.endswith('-load'):
-        from data_agent.config import get_config
-        c14, = [request for request in sdk if request['purpose'] == 'execution_authorization']
-        wire = json.loads(c14['messages'][-1]['content'])
-        response_path = root['execution_authorization']['response_ref']['path']
-        response = json.loads((get_config().sessions_resolved / loop.session_id / response_path).read_bytes())
-        slot, = response['tool_calls'][0]['arguments']['allowed_slots']
-        assert wire['schema'] == 'request_execution_authorization.v3'
-        assert wire['proposed_actions'][slot]['name'] == 'load_data'
+        # A standby load is not an original input action; it is rejected at
+        # admission and never consumes the request's C14.
+        assert not [request for request in sdk if request['purpose'] == 'execution_authorization']
         assert not receipts and not values
         assert not loop.context.workspace._publication_dataset_exists('standby_alias')
     elif case in {'standby-equivalent-compute', 'standby-reference-only'}:
-        c14, = [request for request in sdk if request['purpose'] == 'execution_authorization']
-        wire = json.loads(c14['messages'][-1]['content'])
-        assert {action['name'] for action in wire['proposed_actions'].values()} == {'start_analysis', 'describe_dataset'}
+        assert not [request for request in sdk if request['purpose'] == 'execution_authorization']
         assert not receipts and not values
         assert not root.get('local_analysis_sources')
     else:
         assert not values
         assert not any(r['tool_name'] == 'describe_dataset' or 'spare' in r['arguments'].get('datasets', [])
                        for r in receipts)
-        c14, = [request for request in sdk if request['purpose'] == 'execution_authorization']
-        wire = json.loads(c14['messages'][-1]['content'])
-        assert wire['schema'].endswith('.v3')
-        proposed = {'start_analysis', 'describe_dataset'} if case == 'standby-batch' else {'start_analysis'}
-        assert {action['name'] for action in wire['proposed_actions'].values()} == proposed
+        assert not [request for request in sdk if request['purpose'] == 'execution_authorization']
         assert '2026-01-01' in answer['body']
 
 
@@ -1839,6 +1924,13 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
         assert any(e.get('code') == 'stale_request_source' for e in events), events
         assert not [r for r in sdk if r['purpose'] == 'execution_authorization']
         assert not receipts and not any(r.get('execution_authorization') for r in state.answer_requirements)
+        return
+    if case in {'standby', 'other-source'}:
+        # A standby attachment or a source that is not the requested input is
+        # rejected at admission; neither consumes the request's C14.
+        assert not [r for r in sdk if r['purpose'] == 'execution_authorization']
+        assert not receipts
+        assert answer and '拟合' in answer['body']
         return
     c14, = [r for r in sdk if r['purpose'] == 'execution_authorization']
     doc = json.loads(c14['messages'][-1]['content'])

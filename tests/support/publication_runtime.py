@@ -1027,7 +1027,8 @@ def _context_claim_ids(requirement, claims, owned):
 
 
 def bind_pre_root_requirements(state, claims, artifacts=(), *, effects=(), source_answers=None,
-                               product_gaps=(), catalogue_projection=None, request_id=None):
+                               product_gaps=(), catalogue_projection=None, request_id=None,
+                               allow_original_duties=True):
     """Evaluate the pre-root shapes used by the original component fixtures."""
     from data_agent.agent.publication.contracts import rendered_product_refs
     from data_agent.agent.publication.deliveries import OPEN_KINDS, project_deliveries
@@ -1039,7 +1040,8 @@ def bind_pre_root_requirements(state, claims, artifacts=(), *, effects=(), sourc
     source_answers = source_answers or {}
     rendered = {aid: rendered_product_refs(answer) for aid, answer in source_answers.items()}
     bindings = bind_requirements(state, claims, artifacts, effects=effects, source_answers=source_answers,
-        product_gaps=product_gaps, catalogue_projection=catalogue_projection, request_id=request_id)
+        product_gaps=product_gaps, catalogue_projection=catalogue_projection, request_id=request_id,
+        allow_original_duties=allow_original_duties)
     for req in state.answer_requirements:
         if (req.get('lifecycle_status') != 'active' or req.get('request_root')
                 or req.get('presentation_role') == 'constraint'):

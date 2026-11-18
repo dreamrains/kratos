@@ -1285,8 +1285,9 @@ def project_current_uses(state, bindings, delivery_projection):
 
 
 def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=(),catalogue_projection=None,
-                      request_id=None):
-    from .deliveries import (matches_withdrawn_scope, project_comparison_charts, project_deliveries,
+                      request_id=None, allow_original_duties=True):
+    from .deliveries import (matches_withdrawn_scope, project_comparison_charts, project_original_comparisons,
+                             project_deliveries,
                              project_original_measurements, OPEN_KINDS)
     if catalogue_projection is None:
         catalogue_projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,
@@ -1330,10 +1331,20 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             # A selected revision can retain the original delivery identity.
             explicit = [projection[d['id']] for d in req.get('necessary_deliveries', []) if d['kind'] not in OPEN_KINDS]
             explicit.extend(projection[need] for need in req.get('necessary_delivery_refs', []))
+            resolved = [p for p in explicit if not p['gap'] and not p['has_alternatives']]
             for key in ('claim_ids', 'artifact_ids', 'effect_ids'):
-                binding[key] = list(dict.fromkeys(ref for p in explicit for ref in p[key]))
+                binding[key] = list(dict.fromkeys(ref for p in resolved for ref in p[key]))
             original_duties = project_original_measurements(req, owner_receipts,
-                catalogue_rows, projection, product_gaps) if req['source_message_ref'] == request_id else None
+                catalogue_rows, projection, product_gaps) if (
+                    req['source_message_ref'] == request_id and allow_original_duties) else None
+            if (not allow_original_duties and req['source_message_ref'] == request_id
+                    and binding.get('gap') is None):
+                # A continuation with no structured readback reads no old
+                # member.  The named gap carries the legal shape for the next
+                # proposal instead of letting an old product complete it.
+                binding['gap'] = {'status': 'evidence_insufficient',
+                    'reason': ('未提交 readback，未读取任何旧成员。请按 dataset、source_text、'
+                               'quantity、metric 提交要读回的精确统计。')}
             if original_duties:
                 excluded = original_duties['excluded_claims']
                 binding['context_claim_ids'] = [ref for ref in binding['context_claim_ids'] if ref not in excluded]
@@ -1343,6 +1354,12 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 if original_duties['gap']:
                     binding['gap'] = original_duties['gap']
             if req['source_message_ref'] == request_id:
+                comparison_refs, comparison_gaps = project_original_comparisons(req, claims, catalogue_rows, owned)
+                binding['claim_ids'].extend(ref for ref in comparison_refs if ref not in binding['claim_ids'])
+                if comparison_gaps:
+                    binding.setdefault('pending_deliveries', []).extend(comparison_gaps)
+                    binding['gap'] = binding.get('gap') or {
+                        'status': 'not_computed', 'reason': '原问要求的逐源比较尚有未交付项。'}
                 chart_refs, chart_gaps = project_comparison_charts(req, artifacts, owned)
                 binding['artifact_ids'].extend(ref for ref in chart_refs if ref not in binding['artifact_ids'])
                 if chart_gaps:
@@ -1360,13 +1377,13 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             visible = allowed | set(binding['product_artifact_ids'])
             from .presentation_scope import presentation_products
             display, direct = presentation_products(req, catalogue_rows, owner_receipts, business=original,
-                                                    receipt_owners=receipt_owners)
+                                                    receipt_owners=receipt_owners, request_id=request_id)
             binding['display_product_refs'] = [ref for ref in display if ref in visible]
             binding['direct_product_refs'] = list(dict.fromkeys(ref for ref in
-                [*direct, *(ref for p in explicit if not p['gap'] and not p['has_alternatives']
+                [*direct, *(ref for p in resolved
                              for key in ('claim_ids', 'artifact_ids') for ref in p[key]),
                  *(original_duties['claim_ids'] if original_duties else ()),
-                 *(chart_refs if req['source_message_ref'] == request_id else ())]
+                 *((comparison_refs + chart_refs) if req['source_message_ref'] == request_id else ())]
                 if ref in visible))
             if unavailable and not (binding['context_claim_ids'] or binding['product_artifact_ids']):
                 # A real attempted original product failed its current source
@@ -1376,13 +1393,19 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 # are never published as usable claims or durable proof grants.
                 failed_rows=[g['_source_product'] for g in unavailable if '_source_product' in g]
                 _,requested_failed=presentation_products(req,failed_rows,owner_receipts,business=original,
-                                                         receipt_owners=receipt_owners)
+                                                         receipt_owners=receipt_owners, request_id=request_id)
                 if requested_failed:
                     binding['gap']={'status':'evidence_insufficient',
                         'reason':'原请求所需实际产物的当前来源证明不可核，不能把未核原件当作可用结果。'}
             gaps = [p['gap'] for p in explicit if p['gap']]
             if gaps:
                 binding['gap'] = {'status': 'evidence_insufficient', 'reason': '；'.join(g['reason'] for g in gaps)}
+            alternatives = [p['label'] for p in explicit if p['has_alternatives']]
+            if alternatives:
+                reason = '同一必要范围存在多个有效候选，结果尚未确定：' + '、'.join(alternatives) + '。'
+                if binding.get('gap'):
+                    reason = binding['gap']['reason'] + reason
+                binding['gap'] = {'status': 'evidence_insufficient', 'reason': reason}
             # Available products cannot create either a mandatory knowledge
             # paragraph or an unconditional requirement to compute. The
             # original request's one review judges conditional unknowns too.
@@ -1744,7 +1767,7 @@ def validate_scope_amendment_view(entries):
         for key in ('confirmation_id','response_id','owner_requirement_id'):text(entry[key],limit=128)
 
 
-_ATTACHMENT = r'本轮(?:独立)?附件|新附件|(?:本轮|新|当前)上传的|this attachment'
+_ATTACHMENT = r'本轮(?:独立)?附件|本次附件|新附件|(?:本轮|新|当前)上传的|this attachment'
 _CLAUSES = re.compile(r'[^。；;！？!\n]+(?:[。；;！？!]|$)')
 _REQUEST = r'(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:单独\s*)?'
 _REPORT = r'(?:[仅只]\s*)?报告'
@@ -1762,19 +1785,21 @@ _SCOPE_CLAUSE = re.compile(r'(?:^|[，,。；;\n])\s*(?P<scope>(?:请\s*)?'
 
 def _literal_measurement(text):
     match = re.fullmatch(r'(?:(?:(?:当前\s*)?(?:记录数|行数)|row count|record count)|'
+                         r'(?:(?:新版|新版本|当前版|原始|原)\s*)?'
                          r'[`“"]?([^\s`“”"，,。；;]+?)[`”"]?(?:\s+列|(?<=[`”"])列)?'
-                         r'\s*(?:的\s*)?(?:合计|总额|求和|(?P<mean>均值|平均值)))'
+                         r'\s*(?:的\s*)?(?:原(?:始)?)?(?:合计|总额|求和|(?P<mean>均值|平均值)))'
                          r'(?P<scope>[\s\S]*)', text, re.IGNORECASE)
     if not match:
         return None
     metric = match[1]
     quantity = 'mean' if match['mean'] else 'sum' if metric else 'rows'
     measure = {'quantity':quantity, 'metrics':[metric] if metric else []}
-    if not match['scope'].strip():
+    suffix = match['scope'].strip()
+    if not suffix:
         return measure
     # Recognition of a metric and proof of its scope are separate. A suffix
     # the host cannot translate still belongs to the original measurement.
-    measure['restriction'] = match['scope'].lstrip(' \t\r\n，,。；;：:、') or match['scope'].strip()
+    measure['restriction'] = suffix.lstrip(' \t\r\n，,。；;：:、') or suffix
     _record_day(measure, _DAY_SCOPE.fullmatch(measure['restriction']))
     return measure
 
@@ -1795,10 +1820,18 @@ _IMPLICIT_ACTION = re.compile(
 _IMPLICIT_SOURCE_MENTION = re.compile(r'来源|数据集|数据表|附件|文件')
 
 
+def missing_source_clauses(root, name):
+    """Locate the exact named operand of a proposed or failed source operation."""
+    from ..request_language import affirmative_directive
+
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    operand = re.compile(r'(?<![A-Za-z0-9_.-])' + _source_operand(name))
+    return [m[0].strip() for m in _DIRECTIVE_CLAUSES.finditer(original)
+            if operand.search(m[0]) and affirmative_directive(m[0])]
+
+
 def check_missing_source_proposal(loop, root, datasets, proposal):
     """Settle an attributed absence and a proposed next step without reading data."""
-    from ..request_language import keyword_group_state
-
     fields(proposal, {'source_text'}, {'next_step_text'})
     original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
     quote = text(proposal['source_text'])
@@ -1807,16 +1840,16 @@ def check_missing_source_proposal(loop, root, datasets, proposal):
     if len(datasets) != 1 or _clause_span(original, quote) is None:
         raise invalid
     name, = datasets
-    if (not re.search(r'(?<![A-Za-z0-9_.-])' + _source_operand(name), quote)
-            or keyword_group_state(original, (name,)) == 'negated'
+    if (not any(quote in clause for clause in missing_source_clauses(root, name))
+            or not re.search(r'(?<![A-Za-z0-9_.-])' + _source_operand(name), quote)
             or loop.context.workspace._publication_dataset_exists(name)):
         raise invalid
     gap = {'datasets': [name]}
     if 'next_step_text' in proposal:
         step = text(proposal['next_step_text'])
-        if (_clause_span(original, step) is None
-                or keyword_group_state(step, ('下一步', 'next step')) != 'affirmative'
-                or keyword_group_state(original, ('下一步', 'next step')) != 'affirmative'):
+        # The typed proposal supplies the step's meaning. The host checks a
+        # complete, positive clause from the original and the actual absence.
+        if step == quote or not _affirmative_clause_span(original, step, whole=True):
             raise ContractError('missing_source_next_step', '下一步须有本轮原问的明确依据。',
                                 path=['missing_source', 'next_step_text'], fault_scope='call',
                                 recoverability='correct_proposal')
@@ -1827,52 +1860,120 @@ def check_missing_source_proposal(loop, root, datasets, proposal):
     raise missing
 
 
-def comparison_charts_forbidden(root):
-    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
-    return bool(re.search(r'(?:^|[，,。；;\n])\s*(?:请\s*)?(?:(?:本轮|此次|这次)\s*)?(?:不要|无需|不用|不需要)\s*'
-                          r'(?:绘图|画图|制图|(?:展示|绘制|生成|提供)(?:任何)?图表)(?=[，,。；;\n]|$)', original))
+_DIRECTIVE_CLAUSES = re.compile(r'[^，,。；;！？!?\r\n]+')
+# Only a later explicit cancellation matters.  The words themselves never
+# create or remove a chart duty; the structured proposal owns that decision.
+_CHART_CANCELLATION = re.compile(r'(?:图(?:表)?\s*(?:先|暂时)?别|(?:先|暂时)?别\s*(?:画|做|出|展示|绘制).*(?:图|可视化))')
 
 
-def _bind_comparison_chart_proposal(root, proposal, datasets, sources, shared, request_text):
-    """Verify the proposed per-source obligation against exact original spans."""
-    from datetime import date
+def preview_forbidden(root):
+    """An exact original directive can forbid the bounded exploration read."""
     from ..request_language import keyword_group_state
 
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    if keyword_group_state(original, ('预览',)) == 'negated':
+        return True
+    # "先别预览" is an exact clause-level directive; a bare 别 inside another
+    # word (特别/分别) never starts the clause.
+    directive = re.compile(r'(?:^|[，,。；;！？!?\n])\s*(?:请\s*)?(?:这次\s*|本次\s*)?'
+                           r'(?:先\s*)?(?:别|不用|无须)\s*(?:先\s*)?(?:分别\s*)?预览')
+    return bool(directive.search(original))
+
+
+def comparison_chart_prohibited(root):
+    """Only the registered structured decision can decline the chart duty."""
+    return any((row.get('comparison_chart') or {}).get('declined')
+               for row in root.get('local_analysis_binding', {}).values())
+
+
+def original_comparison_windows(shared):
+    """Resolve two exact calendar dates on a shared comparison operand."""
+    from datetime import date
+
+    pairs = {}
+    for clause in sorted(shared):
+        operand = re.match(_REQUEST + r'(?:分别)?(?:比较|对比)\s*当前[^，,。；;\n]+?来源\s*在\s*'
+                           r'(\d{4}-\d{2}-\d{2})\s*(?:与|和|及)\s*(\d{4}-\d{2}-\d{2})\s*的', clause)
+        if not operand:
+            continue
+        days = operand.groups()
+        try:
+            if date.fromisoformat(days[0]) != date.fromisoformat(days[1]):
+                pairs.setdefault(days, clause)
+        except ValueError:
+            continue
+    if len(pairs) == 1:
+        days, clause = next(iter(pairs.items()))
+        return {'dates': list(days), 'comparison_text': clause}
+    return None
+
+
+def _comparison_chart_scope(comparison, request_text, proposal):
+    """The typed proposal supplies per-source intent; the host verifies the quote.
+
+    The structured field, not a chart vocabulary, decides whether the request
+    carries a per-source duty: an object binds it, ``null`` declines it and an
+    omitted field is refused by the caller.  Exact comparison quote, source
+    spans, values and the later explicit cancellation still decide validity.
+    """
+    from ..request_language import affirmative_directive
+
+    if comparison is None:
+        if proposal is not None:
+            raise ContractError('comparison_chart_origin', '逐源制图须绑定本轮全体原票和比较原句。',
+                                path=['comparison_charts'], fault_scope='call',
+                                recoverability='correct_proposal')
+        return None
+    if proposal is None:
+        return {'declined': True}
     fields(proposal, {'comparison_text', 'chart_text'})
-    comparison = text(proposal['comparison_text'])
-    chart = text(proposal['chart_text'])
-    count = len(datasets)
-    source_counts = {str(count)}
-    if count < 10:
-        source_counts.add('零一二三四五六七八九'[count])
-    if count == 2:
-        source_counts.add('两')
-    explicit_counts = set(re.findall(r'(\d+|[一二三四五六七八九十两])\s*个来源', chart))
-    if (not sources or sources.keys() != root.get('request_upload_sources', {}).keys()
-            or sources.keys() != set(datasets) or comparison not in shared
-            or _clause_span(request_text, comparison) is None or _clause_span(request_text, chart) is None
-            or chart not in {m[0].strip() for m in _CLAUSES.finditer(request_text)}
-            or keyword_group_state(chart, ('图', 'chart', 'plot')) != 'affirmative'
-            or not re.search(r'每(?:一)?个来源|来源各自|逐来源|\b(?:each|per)\s+source\b', chart, re.I)
-            or explicit_counts - source_counts
-            or comparison_charts_forbidden(root)):
-        raise ContractError('comparison_chart_origin', '逐源制图须绑定本轮全体原票、比较原句和逐源制图原句。',
+    card = proposal['chart_text']
+    span = _clause_span(request_text, card) if isinstance(card, str) and card else None
+    clauses = [clause for clause in _DIRECTIVE_CLAUSES.finditer(request_text)
+               if span and clause.start() < span[1] and span[0] < clause.end()]
+    later_cancel = next((clause for clause in _DIRECTIVE_CLAUSES.finditer(request_text)
+                         if span and clause.start() >= span[1]
+                         and _CHART_CANCELLATION.search(clause[0])), None)
+    if (proposal['comparison_text'] != comparison['comparison_text']
+            or _clause_span(request_text, comparison['comparison_text']) is None
+            or span is None or not clauses or later_cancel is not None
+            or any(not affirmative_directive(clause[0].strip()) for clause in clauses)):
+        raise ContractError('comparison_chart_origin',
+                            '逐源制图须绑定本轮全体原票、比较原句和有效的肯定制图原句；后来的明确取消优先。',
                             path=['comparison_charts'], fault_scope='call', recoverability='correct_proposal')
-    dates = re.findall(r'(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)', comparison)
-    try:
-        if len(dates) == 2 and date.fromisoformat(dates[0]) != date.fromisoformat(dates[1]):
-            return {'dates': dates, 'comparison_text': comparison, 'chart_text': chart}
-    except ValueError:
-        pass
-    raise ContractError('comparison_chart_windows', '逐源制图须对应比较原句中的两个准确日期。',
-                        path=['comparison_charts', 'comparison_text'], fault_scope='call',
-                        recoverability='correct_proposal')
+    return {**comparison, 'chart_text': card}
 
 
 def bound_comparison_charts(root):
     """Read the verified obligation already established by registration."""
     return {name: tuple(chart['dates']) for name in analysis_obligation_sources(root)
-            if (chart := root['local_analysis_binding'][name].get('comparison_chart'))}
+            if (chart := root['local_analysis_binding'][name].get('comparison_chart')) and 'dates' in chart}
+
+
+def bound_comparison_preview(root):
+    """Read a literal ordered preview of the already bound comparison inputs."""
+    sources = analysis_obligation_sources(root)
+    intake = root.get('request_upload_sources', {})
+    if not sources or len(sources) < 2 or sources.keys() != intake.keys():
+        return {}
+    shared = set.intersection(*(set(original_analysis_clauses(root, name)) for name in sources))
+    if not original_comparison_windows(shared):
+        return {}
+    original = _without_upload_footer(root['original_text'], intake)
+    count = len(sources)
+    cardinal = f'{count}|{"零一二三四五六七八九"[count]}' if count < 10 else str(count)
+    requests = list(re.finditer(r'(?:^|[。；;！？!\n])\s*' + _REQUEST
+        + rf'先\s*分别\s*预览\s*(?:{cardinal})个来源的前\s*([1-9]\d?|[一二两三四五六七八九])行'
+        + r'\s*[，,]\s*然后\s*再(?:执行下面的)?比较(?=[。；;！？!\n]|$)', original))
+    if len(requests) != 1:
+        return {}
+    match, = requests
+    later = original[match.end():]
+    if re.search(r'(?:不要|无需|不用|先别)\s*(?:分别\s*)?预览', later):
+        return {}
+    value = match[1]
+    rows = int(value) if value.isascii() else '零一二三四五六七八九'.index(value.replace('两', '二'))
+    return {name: rows for name in sources} if rows <= 50 else {}
 
 
 def implicit_operand_clauses(root, known_names=(), *, request_text=None):
@@ -1905,6 +2006,19 @@ def _clause_span(request_text, clause):
     return None if offset < 0 or request_text.find(clause, offset + 1) >= 0 else (offset, offset + len(clause))
 
 
+def _affirmative_clause_span(original, quote, *, whole=False):
+    from ..request_language import affirmative_directive
+
+    span = _clause_span(original, quote)
+    if span is not None:
+        for clause in _DIRECTIVE_CLAUSES.finditer(original):
+            if (clause.start() <= span[0] and span[1] <= clause.end()
+                    and (not whole or clause[0].strip() == quote)
+                    and affirmative_directive(clause[0].strip())):
+                return span
+    return None
+
+
 def _attributed_clause(clauses, spans, offset):
     """Use the shortest uniquely located clause containing the original quote."""
     return min(((clause, span) for clause in clauses
@@ -1912,7 +2026,40 @@ def _attributed_clause(clauses, spans, offset):
                key=lambda candidate: len(candidate[0]), default=None)
 
 
-def bind_proposed_analysis_obligations(loop, root, arguments):
+def _implicit_order_measurements(workspace, intake, request_text):
+    """Resolve an unnamed order operand and exact literal results independently."""
+    if len(intake) != 1 or not re.match(_REQUEST + r'(?:先\s*)?基于\s*当前订单(?=给出|[，,。；;\s]|$)', request_text):
+        return None, None, []
+    clauses = [match[0].strip() for match in _CLAUSES.finditer(request_text)]
+    results = []
+    for clause in clauses:
+        # Resolve the measurement list, regardless of the preceding summary
+        # wording. The operand clause cannot identify a numeric field.
+        parts = re.split(r'[，,]\s*(?:明确\s*)?(?:计算|统计)(?:并列出)?\s*', clause)
+        if len(parts) != 2:
+            continue
+        terms = re.split(r'\s*(?:以及|和|及|与)\s*', parts[1].rstrip('。！？!；;'))
+        measures = [_literal_measurement(term.removeprefix('订单') if term == '订单记录数' else term)
+                    for term in terms]
+        if measures and all(measure and not _restricted(measure) for measure in measures):
+            results.append((clause, measures))
+    if len(results) != 1:
+        return None, None, []
+    (anchor, measures), = results
+    uploaded_name, = intake
+    uploaded_identity = intake[uploaded_name]['identity']
+    candidates = [
+        name for name, identity in workspace._publication_source_identities().items()
+        if 'order_id' in (workspace._native_input_schema(name) or {})
+        and not (identity['role'] == 'raw'
+                 and identity['version_id'] in uploaded_identity['parent_version_ids']
+                 and identity['source_origins'] == uploaded_identity['source_origins'])
+    ]
+    source = uploaded_name if candidates == [uploaded_name] else None
+    return source, anchor, measures
+
+
+def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_present=None):
     """Check the actual start action against its proposed original source spans."""
     intake = root.get('request_upload_sources', {})
     datasets = arguments['datasets']
@@ -1921,6 +2068,13 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
         raise ContractError('business_obligations', '原问义务提议必须为有界清单。', recoverability='correct_proposal')
     original = root['original_text']
     request_text = _without_upload_footer(original, intake)
+    export_span = None
+    if (export_text := arguments.get('report_export_text')) is not None:
+        export_span = _affirmative_clause_span(request_text, export_text, whole=True)
+        if (export_span is None or not re.search(r'导出|下载|保存为|\bexport\b', export_text, re.IGNORECASE)
+                or _SCOPE_CLAUSE.search(export_text)):
+            raise ContractError('report_export_origin', '保存后导出须引用原问中独立、肯定的导出分句。',
+                                path=['report_export_text'], fault_scope='call', recoverability='correct_proposal')
     # A uniquely named operand in the bounded original request still belongs
     # to that request if the proposed business drops it or adds a standby.
     # This only retains the original obligation. Actual start/read admission
@@ -1928,31 +2082,20 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
     clauses_by_name = {name: original_analysis_clauses(root, name, request_text=request_text)
                        for name in dict.fromkeys([*datasets, *intake])}
     workspace = loop.context.workspace
-    # An unnamed current order object must resolve independently of the
-    # proposed dataset. The measurement clause can have different framing.
-    order_clause = re.search(
-        r'(?:^|[，,。；;\n])\s*(?:明确\s*)?计算(?:并列出)?\s*订单记录数\s*(?:以及|和|及|与)\s*(?P<metric>[^。；;！？!\n]+)',
-        request_text)
-    order_measure = _literal_measurement(order_clause['metric'].strip()) if order_clause else None
-    order_source, order_anchor = None, None
-    if order_measure and len(intake) == 1 and re.match(r'(?:请\s*)?(?:先\s*)?基于当前订单', request_text):
-        inventory = workspace._publication_source_identities()
-        uploaded_name, = intake
-        uploaded_identity = intake[uploaded_name]['identity']
-        raw_name = uploaded_name + '__raw'
-        candidates = [name for name, identity in inventory.items()
-                      if not (name == raw_name and identity['role'] == 'raw'
-                              and identity['version_id'] in uploaded_identity['parent_version_ids']
-                              and identity['source_origins'] == uploaded_identity['source_origins'])
-                      and 'order_id' in (workspace._native_input_schema(name) or {})]
-        if len(candidates) == 1 and candidates[0] in intake:
-            order_source = candidates[0]
-            order_anchor = next((m[0].strip() for m in _CLAUSES.finditer(request_text)
-                                 if m.start() <= order_clause.start() < m.end()), None)
-            if order_anchor is not None:
-                clauses_by_name[order_source] = [order_anchor]
-        else:
-            return {}, {}  # An ambiguous current order operand cannot become a sole-upload default.
+    loaded_upload = None
+    if len(datasets) == 1:
+        alias, = datasets
+        alias_identity = workspace._publication_data_identity(alias)
+        loaded_upload = _verified_loaded_request_upload(loop, root, alias, alias_identity)
+        if loaded_upload:
+            measures = _loaded_request_measurements(loop, root, alias, alias_identity, preserve_suffix=False)
+            if measures:
+                return {alias: alias_identity}, {alias: {'filename': loaded_upload['filename'], 'measurements': measures}}
+    order_source, order_anchor, order_measures = _implicit_order_measurements(workspace, intake, request_text)
+    if order_anchor:
+        if order_source is None:
+            return {}, {}
+        clauses_by_name[order_source] = [order_anchor]
     named = [name for name, upload in intake.items() if any(_verify_source_measurements(clause, upload['filename'], False, dataset=name)
              for clause in clauses_by_name[name])]
     original_operand = order_source or (named[0] if len(named) == 1 else None)
@@ -2014,11 +2157,20 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
             raise ContractError('business_obligation_version', '本轮附件版本已变化。', recoverability='correct_proposal')
         anchor_clause, (anchor_offset, anchor_end) = anchor
         if name == order_source and anchor_clause == order_anchor:
-            measures = [_literal_measurement('记录数'), order_measure.copy()]
+            measures = deepcopy(order_measures)
         else:
-            measures = _verify_source_measurements(anchor_clause, filename, sole_upload, dataset=name)
+            measurement_clause = anchor_clause
+            if (export_span and anchor_offset < export_span[0] < export_span[1] <= anchor_end
+                    and not request_text[export_span[1]:anchor_end].strip('。！？!?；; \t')):
+                measurement_clause = request_text[anchor_offset:export_span[0]].rstrip('，, \t')
+            measures = _verify_source_measurements(measurement_clause, filename, sole_upload, dataset=name)
+            if measurement_clause != anchor_clause:
+                for measure in measures:
+                    measure.setdefault('measurement_text', measurement_clause)
         sources[name] = identity
         bound = bindings.setdefault(name, {'filename':filename, 'measurements':[]})
+        if export_span:
+            bound['report_export_text'] = export_text
         if not measures or not upload and all(not m['quantity'] and not m.get('restriction') for m in measures):
             continue  # An open method still needs an actual C14 slot.
         for measure in measures:
@@ -2037,10 +2189,34 @@ def bind_proposed_analysis_obligations(loop, root, arguments):
         for measure in measures:
             if measure not in bound['measurements']:
                 bound['measurements'].append(measure)
-    if (chart := arguments.get('comparison_charts')) is not None:
-        scope = _bind_comparison_chart_proposal(root, chart, datasets, sources, shared, request_text)
+    comparison = original_comparison_windows(shared) if sources and sources.keys() == intake.keys() else None
+    if comparison and re.search(r'的\s*(?:金额|amount)\s*变化', comparison['comparison_text'], re.IGNORECASE):
+        from pandas.api.types import is_datetime64_any_dtype, is_numeric_dtype
+
+        for name, binding in bindings.items():
+            schema = workspace._native_input_schema(name) or {}
+            dates = [column for column,dtype in schema.items() if is_datetime64_any_dtype(dtype)]
+            amounts = [column for column,dtype in schema.items()
+                       if column.casefold() in {'amount', '金额'} and is_numeric_dtype(dtype)]
+            if len(dates) == len(amounts) == 1:
+                binding['comparison'] = {'dates': comparison['dates'], 'date_column': dates[0], 'metric': amounts[0]}
+    chart = None
+    if comparison:
+        present = ('comparison_charts' in arguments if chart_field_present is None
+                   else chart_field_present)
+        if not present:
+            raise ContractError(
+                'comparison_charts_pending',
+                '多源比较请求须显式提交 comparison_charts：逐源制图对象，或 null 表示明确不要图。',
+                path=['comparison_charts'], fault_scope='call', recoverability='correct_proposal')
+        chart = _comparison_chart_scope(comparison, request_text, arguments.get('comparison_charts'))
+    if chart:
         for binding in bindings.values():
-            binding['comparison_chart'] = scope.copy()
+            binding['comparison_chart'] = chart.copy()
+    if not sources and loaded_upload:
+        # Register only the proven object. An open formula or method still
+        # uses its own contract and permissions.
+        return {alias: alias_identity}, {alias: {'filename': loaded_upload['filename'], 'measurements': []}}
     return sources, bindings
 
 
@@ -2059,6 +2235,92 @@ def _bind_measurement_columns(measure, columns):
             measure['parameters'] = {'start_date':day, 'end_date':day, 'filters':{'date_column':dates[0]}}
 
 
+def _verified_loaded_request_upload(loop, root, alias, identity, *, reload_receipt_id=None):
+    """Verify the named current upload against its same-request actual input effect."""
+    from .native import resolve_operation_effect
+
+    intake = root.get('request_upload_sources', {})
+    if len(intake) != 1 or identity.get('role') != 'analysis':
+        return None
+    name, = intake
+    ticket = intake[name]
+    action = 'reload_data' if reload_receipt_id else 'load_data'
+    if (identity.get('source_origins') != ticket['identity'].get('source_origins')
+            or not upload_input_requested(root, name, action, alias)):
+        return None
+    receipts = [r for r in loop.context.analysis_state.tool_receipts
+                if r['tool_name'] == action and r.get('request_requirement_id') == root['id']
+                and r.get('data_identities', {}).get(alias) == identity
+                and (reload_receipt_id is None or r['id'] == reload_receipt_id)]
+    if len(receipts) != 1:
+        return None
+    try:
+        effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipts[0]['id'])
+    except (ContractError, OSError):
+        return None
+    if not effect or effect['object']['name'] != alias or effect['object']['identity'] != identity:
+        return None
+    return ticket
+
+
+def _loaded_request_measurements(loop, root, alias, identity, *, preserve_suffix, reloaded=False):
+    original = _without_upload_footer(root['original_text'], root['request_upload_sources'])
+    if _SCOPE_CLAUSE.search(original) or _INLINE_DAY.search(original):
+        return None
+    pattern = re.compile(r'(?:^|[，,。；;！？!\n])\s*(?:(?:并|并且|以及|同时)\s*)?(?P<text>' + _REQUEST
+                         + rf'(?:重新\s*)?(?:计算|统计|给出|{_REPORT})\s*(?P<operand>[^，,。；;！？!\n]+))')
+    matches = list(pattern.finditer(original))
+    # A trailing instruction may itself start with the report verb ("报告应
+    # 保留来源与复核条件"). Only clauses that actually carry a measurement
+    # keyword are measurement candidates; prose clauses are ignored.
+    measure_keyword = re.compile(r'合计|总额|求和|均值|平均值|记录数|行数|row count|record count',
+                                 re.IGNORECASE)
+    candidates = [(match, match['operand'].strip()) for match in matches
+                  if measure_keyword.search(match['operand'])]
+    if len(candidates) != 1:
+        return None
+    match, operand = candidates[0]
+    source_end = match.end('text')
+    following = original[source_end:].strip()
+    if reloaded:
+        if not re.fullmatch(r'(?:[，,]\s*保留旧答案)?[。！？!?；;]?', following):
+            return None
+    elif following.startswith(('，', ',')):
+        full_rows = re.fullmatch(r'[，,]\s*使用全\s*([1-9][0-9]*)\s*行原值[。！？!?；;]?', following)
+        if full_rows:
+            metadata = loop.context.workspace.list_datasets().get(alias, {})
+            if (metadata.get('data_identity') != identity
+                    or metadata.get('rows') != int(full_rows[1])):
+                return None
+            source_end = len(original.rstrip())
+        # Other trailing instructions (alias, preservation, explanation) do
+        # not erase an explicit, exact measurement clause. Scope clauses and
+        # negations are rejected above; a second measurement yields two
+        # matches and is rejected below.
+    terms = re.split(r'\s*(?:以及|和|及|与)\s*', operand)
+    measures = [_literal_measurement(term) for term in terms]
+    if any(measure is None or _restricted(measure) for measure in measures):
+        return None
+    columns = loop.context.workspace._native_input_schema(alias) or {}
+    for measure in measures:
+        measure.update(original_text=original[match.start('text'):source_end], source_start=match.start('text'))
+        _bind_measurement_columns(measure, columns)
+        if _restricted(measure):
+            return None
+    return measures
+
+
+def bind_loaded_replacement_measurement(loop, root, owner, replacement, identity, *, reload_receipt_id):
+    if (root.get('local_analysis_binding')
+            or owner.get('source_data_identities') != {replacement: identity}):
+        return
+    upload = _verified_loaded_request_upload(loop, root, replacement, identity, reload_receipt_id=reload_receipt_id)
+    if upload and (measures := _loaded_request_measurements(loop, root, replacement, identity,
+                                    preserve_suffix=not reload_receipt_id, reloaded=bool(reload_receipt_id))):
+        root.update(local_analysis_binding_version=4, local_analysis_sources={replacement: deepcopy(identity)},
+                    local_analysis_binding={replacement: {'filename': upload['filename'], 'measurements': measures}})
+
+
 def _upload_reference_lines(intake):
     return {'分析文件: ' + ticket['filename'] for ticket in intake.values()}
 
@@ -2068,6 +2330,58 @@ def _without_upload_footer(original, intake):
     footers = _upload_reference_lines(intake)
     return ''.join(re.sub(r'[^\r\n]', ' ', line) if line.rstrip('\r\n') in footers else line
                    for line in original.splitlines(keepends=True))
+
+
+_WITHDRAWAL = re.compile(_REQUEST + r'(?:只\s*)?(?:(?P<deny>先?不要|不得|禁止|不能|别|先别|无需)\s*)?'
+                         r'(?:撤回|撤销|不再要求|不再需要|去掉|取消|删除|停止要求)\s*(?P<operand>.*)')
+_PRESERVE = re.compile(_REQUEST + r'(?:继续)?保留\s*(?P<operand>.+)')
+_NAMED_MEASURE = re.compile(r'[\x60“「"]?([\w.-]+?)[\x60”」"]?\s*的\s*(.+)')
+
+
+def withdrawal_directive(root, scope):
+    """Resolve literal edits of a measured obligation against the proposed scope."""
+    if scope is not None and not isinstance(scope, dict):
+        return False
+    original = _without_upload_footer(root['original_text'], root.get('request_upload_sources', {}))
+    allows, blocks = set(), set()
+    for match in _DIRECTIVE_CLAUSES.finditer(original):
+        clause = match[0].strip()
+        edit = _WITHDRAWAL.fullmatch(clause)
+        edited = edit or _PRESERVE.fullmatch(clause)
+        if edited is None:
+            continue
+        operand = edited['operand'].strip()
+        denied = edit is None or edit['deny']
+        if not operand or re.fullmatch(r'(?:本|当前)?(?:整个|整项)?业务(?:分析|义务)?', operand):
+            if denied:
+                return False
+            continue  # A whole task or historical request still requires semantic permission.
+        operand = re.sub(r'^(?:尚未计算的|还没计算的|全表|原)\s*', '', operand).removesuffix('义务').strip()
+        source = None
+        named = _NAMED_MEASURE.fullmatch(operand)
+        measure = _literal_measurement(operand)
+        if named and (remainder := _literal_measurement(named[2])):
+            source, measure = named[1], remainder
+        if measure and not _restricted(measure):
+            key = source, measure['quantity'], tuple(measure['metrics'])
+            (blocks if denied else allows).add(key)
+        elif denied and edit is not None:
+            return False  # An unresolved explicit prohibition cannot authorize an effect.
+    if scope is None or 'source_request' in scope:
+        return False if allows or blocks else None
+    datasets = scope.get('datasets', [])
+    metrics = scope.get('metrics', [])
+    if (not isinstance(datasets, list) or not isinstance(metrics, list)
+            or any(not isinstance(name, str) for name in datasets + metrics)
+            or scope.get('quantity') is not None and not isinstance(scope['quantity'], str)):
+        return False
+    key = datasets[0] if len(datasets) == 1 else None, scope.get('quantity'), tuple(metrics)
+    equivalent = {key, (None, *key[1:])}
+    if equivalent & blocks:
+        return False
+    if allows:
+        return bool(equivalent & allows) and len(datasets) == 1 and not scope.get('parameters')
+    return False if blocks else None
 
 
 def _uncovered_measurement_spans(root, measures):
@@ -2177,6 +2491,8 @@ def upload_input_requested(root, name, action, target=None):
         requested = (operand + r'(?:\s*请先)?\s*' + load + _source_operand(target)
                      + r'|(?:加载|载入|导入)\s*' + named_operand
                      + r'\s*(?:把|将)其命名为\s*' + _source_operand(target)
+                     + r'|(?:加载|载入|导入)\s*' + named_operand
+                     + r'\s*(?:为|到|至|成)\s*' + _source_operand(target)
                      + r'|' + change + r'\s*[，,]\s*' + load + _source_operand(target))
     else:
         if len(uploads) == 1:
@@ -2185,8 +2501,9 @@ def upload_input_requested(root, name, action, target=None):
         requested = (r'(?:(?:把|将)\s*)?' + operand + r'\s*(?:替换|更新|回载|恢复到|载入|加载)|'
                      + operand + r'\s*作为同一业务对象的(?:新数据版本|新版)\s*(?:载入|加载)|'
                      + change + r'|' + operand + r'\s*是[^，,。；;]*新版')
-        if action == 'reload_data' and target:
-            requested += r'|同一\s*' + _source_operand(target) + r'\s*业务\s*改用\s*' + operand
+        if target and action in {'reload_data', 'replace_current_analysis_source'}:
+            same_business = r'同一\s*' + _source_operand(target) + r'\s*业务\s*改用\s*' + operand
+            requested = same_business if action == 'replace_current_analysis_source' else requested + '|' + same_business
     return bool(re.search(r'(?:^|[，,。；;！？!\n])\s*' + _REQUEST + r'(?:现在\s*)?(?:(?:把|将)\s*)?(?:' + requested + r')', original, re.IGNORECASE))
 
 
@@ -2251,6 +2568,11 @@ def analysis_obligation_sources(root):
         return {}
     sources = root.get('local_analysis_sources', {})
     return sources if sources.keys() == root['local_analysis_binding'].keys() else {}
+
+
+def bound_report_export(root):
+    return any(root['local_analysis_binding'][name].get('report_export_text')
+               for name in analysis_obligation_sources(root))
 
 
 def request_analysis_delivery_bindings(root):
