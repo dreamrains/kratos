@@ -177,7 +177,7 @@ def test_original_classifier_inputs_survive_current_lossless_source_contract(ori
     assert 'original_context' in original and original['original_nodes']
 
 
-@pytest.mark.parametrize('fault', ['offset', 'different_whole', 'missing_whole'])
+@pytest.mark.parametrize('fault', ['offset', 'different_whole', 'missing_whole', 'old_shape'])
 def test_public_source_contract_rejects_positional_corruption(fault):
     from data_agent.agent.publication.turns import request_source_view, public_request_source, expand_request_source
     from data_agent.agent.publication.contracts import ContractError
@@ -188,8 +188,11 @@ def test_public_source_contract_rejects_positional_corruption(fault):
         source['spans'][0]['end'] = len(question)+1
     elif fault == 'different_whole':
         next(r for r in source['spans'] if r['ref']==source['message_ref'])['text'] = '缩小'
-    else:
+    elif fault == 'missing_whole':
         source['spans'] = [r for r in source['spans'] if r['ref']!=source['message_ref']]
+    else:
+        for row in source['spans']:
+            row['text'] = question[row.pop('start'):row.pop('end')]
     with pytest.raises(ContractError) as error:
         expand_request_source(source)
     assert error.value.code == 'request_source_view'

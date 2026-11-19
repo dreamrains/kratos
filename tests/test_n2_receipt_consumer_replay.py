@@ -47,7 +47,6 @@ def test_explicit_comparison_survives_scope_proposal_about_unobserved_action(eng
     with ZipFile(ORIGINALS) as archive:
         captured = json.loads(archive.read('provider-requests/0011-request.json'))
     view = json.loads(captured['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
-    from data_agent.agent.publication.turns import expand_request_source
     # The sealed original is a read-only v1 view; only the new kernel frame
     # below executes the current public protocol.
     prompt = view['answer_request']['text']
@@ -56,7 +55,7 @@ def test_explicit_comparison_survives_scope_proposal_about_unobserved_action(eng
     loop.context.workspace.add('M01-action', pd.read_csv('tests/fixtures/s5rf02-m01/M01-action.csv'))
     native_operation_request(loop, prompt, ['ask_user_question'])
     frame = kernel_request_frame(loop, ['ask_user_question'])
-    old = {row['ref']: row['text'] for row in expand_request_source(view['request_source'])['spans']}
+    old = {row['ref']: row['text'] for row in view['request_source']['spans']}
     new = {row['text']: row['ref'] for row in json.loads(frame.request_source_json)['spans']}
     proposal = json.loads(original_call('456479081bf5', 'ask_user_question', scope=True)['necessary_scope'])
     for choice in proposal['choices']:

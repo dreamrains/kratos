@@ -362,15 +362,12 @@ def expand_request_source(source):
         raise ContractError('request_source_view', '实际提供的完整原问缺失。')
     rows = []
     for row in source['spans']:
-        if 'start' in row or 'end' in row:
-            start, end = row.get('start'), row.get('end')
-            if type(start) is not int or type(end) is not int or not 0 <= start <= end <= len(whole):
-                raise ContractError('request_source_view', '原文引用区间越界。')
-            value = whole[start:end]
-            if 'text' in row and row['text'] != value:
-                raise ContractError('request_source_view', '原文引用不等于完整原问的该区间。')
-        else:
-            value = row['text']  # Historical public view, read-only decoder.
+        start, end = row.get('start'), row.get('end')
+        if type(start) is not int or type(end) is not int or not 0 <= start <= end <= len(whole):
+            raise ContractError('request_source_view', '原文引用区间越界。')
+        value = whole[start:end]
+        if 'text' in row and row['text'] != value:
+            raise ContractError('request_source_view', '原文引用不等于完整原问的该区间。')
         rows.append({'ref': row['ref'], 'text': value})
     return {'message_ref': source['message_ref'], 'spans': rows}
 
@@ -797,9 +794,9 @@ def ensure_request_root(loop):
         state.save()
         if pending_uploads is not None:
             loop._current_uploads = pending_uploads
-    elif (existing['original_text'] != message['content'] or existing['lifecycle_status'] != 'active'
+    elif (current_request_root(state, history.messages) is not existing
             or existing.get('consultation_only', False)):
-        raise ContractError('request_origin', '原请求已变化或撤回。')
+        raise ContractError('request_origin', '原请求已变化、撤回或执行绑定已退出，请重新发起请求。')
     loop.context.turn_requirement_ids = list(dict.fromkeys([rid] + list(loop.context.turn_requirement_ids)))
     loop.context.requirement_revision = state.requirement_revision
     return existing
@@ -837,13 +834,15 @@ def current_request_message(session_id, messages):
 
 def current_request_root(state, messages):
     """Pure canonical ownership, also used by cold session projections."""
+    from .requirements import LOCAL_ANALYSIS_BINDING_VERSION
     message = current_request_message(state.session_id, messages)
     if not message:
         return None
     roots = [r for r in state.answer_requirements if r.get('request_root')
              and r.get('source_message_ref') == message['request_id'] and r.get('lifecycle_status') == 'active']
     if (len(roots) != 1 or roots[0].get('original_text') != message.get('content')
-            or roots[0].get('source_start') != 0 or roots[0].get('source_end') != len(message.get('content', ''))):
+            or roots[0].get('source_start') != 0 or roots[0].get('source_end') != len(message.get('content', ''))
+            or roots[0].get('local_analysis_binding_version', LOCAL_ANALYSIS_BINDING_VERSION) != LOCAL_ANALYSIS_BINDING_VERSION):
         return None
     return roots[0]
 
@@ -859,7 +858,7 @@ def current_business_owner(loop):
 
 def bind_start_obligations(loop, frame, arguments, *, chart_field_present=None):
     """Retain the proposed original duties before independent action permission."""
-    from .requirements import analysis_obligation_sources, bind_proposed_analysis_obligations
+    from .requirements import analysis_obligation_sources, bind_proposed_analysis_obligations, LOCAL_ANALYSIS_BINDING_VERSION
     frame.validate_admission(loop)
     root = ensure_request_root(loop)
     # This binds original spans and current ticket metadata only. The actual
@@ -883,7 +882,7 @@ def bind_start_obligations(loop, frame, arguments, *, chart_field_present=None):
     state = loop.context.analysis_state
     revision, updated = state.requirement_revision, state.updated_at
     keys = {'local_analysis_sources': sources, 'local_analysis_binding': obligations,
-            'local_analysis_binding_version': 4}
+            'local_analysis_binding_version': LOCAL_ANALYSIS_BINDING_VERSION}
     before = deepcopy(root)
     try:
         root.update(keys)

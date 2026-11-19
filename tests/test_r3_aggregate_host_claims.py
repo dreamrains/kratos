@@ -3,7 +3,6 @@ from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
 from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
-from data_agent.agent.publication.contracts import PreparedDraft
 from tests.support.publication_runtime import audit_reasons
 """Current grouped frames keep source grain, methods and version identity."""
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
@@ -47,7 +46,10 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
     _safe_path(loop.context.analysis_state.tool_receipts[-2]["detail_ref"]["path"]).write_text("corrupt",encoding="utf-8")
     changed=component_snapshot(loop);body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(draft(changed)).get('sections', []));assert error is None
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in changed.as_dict()["claims"])
-    assert has_number(body, 'amount：后期', 11) and "保留分组各计数和金额：证据不足" in body
+    assert has_number(body, 'amount：后期', 11) and "结果表（sales）：证据不足" in body
+    grouped_req=next(r for r in changed.as_dict()['requirements'] if r['text']=='保留分组各计数和金额')
+    assert next(o for o in loop._accepted_answer['requirement_outcomes']
+                if o['requirement_id']==grouped_req['id'])['status']!='answered'
 
 
 def test_grouped_values_keep_count_size_nunique_and_source_rows(engine):
@@ -68,10 +70,16 @@ def test_grouped_values_keep_count_size_nunique_and_source_rows(engine):
     assert "非空值个数" in body and "组内行数" in body and "非空唯一值个数" in body
     assert "单位未知" in body
     assert (has_pair(body, '派生表 by_channel 记录数', '2 条') or '派生表 by_channel 记录数：2 条' in visible_text(body)) and has_number(body, 'rows', 4)
-    forged=json.loads(draft(snap)); forged["sections"][0]["parts"][0]["value"]=99
-    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(json.dumps(forged,ensure_ascii=False)).get('sections', [])); assert error is None
+    from data_agent.agent.publication.turns import terminal_tool_definition
+    from data_agent.tools.registry import ToolDefinition
+    terminal=ToolDefinition(**terminal_tool_definition(),func=lambda **kwargs:None)
+    assert not terminal.argument_errors({'content':[]})
+    assert terminal.argument_errors({'content':[],'value':99})
+    forged=json.loads(draft(snap)); forged["sections"][0]["parts"][0]['ref']='c_forged_99'
+    body,error=component_candidate(loop,snapshot=snap,sections=forged['sections']); assert error is None
     assert not getattr(loop,"_turn_finalization_recovery_used",False)
-    assert any(i["code"]=="invalid_fields" for i in loop._accepted_answer["issues"])
+    assert not any(t.get('ref')=='c_forged_99' and t['disposition']=='accepted'
+                   for t in loop._accepted_answer['render_trace'])
     assert has_number(body, 'amount_sum', 20.0)
 
 
@@ -160,7 +168,7 @@ def test_confirmed_partial_result_keeps_observation_and_itemizes_missing_result(
     component_ids=list(loop.context.turn_requirement_ids)
     request(loop,"判断促销增量是否成立",kind="gap")
     loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
-    snap=confirmed_component_snapshot(loop);body,error=_publication_owner.publish(loop,PreparedDraft(draft(snap),snap.digest,snapshot=snap));assert error is None
+    snap=confirmed_component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
     assert result["measurement_records"]==[{"channel":"all","order_amount_sum":120}]
     assert has_number(body, 'order_amount_sum', 120) and "账面净收益：未计算" in body and "判断促销增量是否成立：证据不足" in body
     assert not any(c.get("target",{}).get("statistic")=="accounting_net" for c in snap.as_dict()["claims"])
@@ -228,10 +236,10 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both" if choice in {"missing_cost","old_version"} else choice,missing=choice=="missing_cost")
     if choice=="old_version":
         frame=loop.context.workspace.get("promo");frame.loc[0,"order_amount"]+=1;loop.context.workspace.add("promo",frame)
-    snap=confirmed_component_snapshot(loop);body,error=_publication_owner.publish(loop,PreparedDraft(draft(snap),snap.digest,snapshot=snap));assert error is None
+    snap=confirmed_component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
     owned=[c for c in snap.as_dict()["claims"] if c.get("target",{}).get("statistic")=="accounting_net"]
     if expected is None:
-        assert not owned and ("账面净收益：证据不足" if choice=="old_version" else "账面净收益：未计算") in body
+        assert not owned and ("测量结果（promo / 账面净收益 / 值）：证据不足" if choice=="old_version" else "账面净收益：未计算") in body
         if choice!="old_version": assert any(isinstance(c["value"],list) and c["value"]==result["measurement_records"] for c in snap.as_dict()["claims"])
     else:
         assert len(owned)==1 and float(owned[0]["value"])==expected and owned[0]["unit"] is None
@@ -243,7 +251,7 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
         assert "账面净收益："+str(expected) in body and "不授予增量、促销因果" in body and not has_number(body, 'order_amount_sum', 120)
         assert any(c["value"]==result["measurement_records"] for c in snap.as_dict()["claims"])
         forged=json.loads(draft(snap));forged["sections"][0]["parts"].append({"kind":"claim","ref":"c_forged_net"})
-        body,error=_publication_owner.publish(loop,PreparedDraft(json.dumps(forged),snap.digest,snapshot=snap));assert error is None
+        body,error=component_candidate(loop,snapshot=snap,sections=forged['sections']);assert error is None
         assert "c_forged_net" not in [t["ref"] for t in loop._accepted_answer["render_trace"] if t["disposition"]=="accepted"]
         assert "账面净收益："+str(expected) in body
 
@@ -341,7 +349,10 @@ def test_proven_old_source_is_local_gap_beside_current_grouped_result(engine):
     assert claims and all(c["basis_refs"][0]["receipt_id"]==rid for c in claims)
     assert not any(c["basis_refs"][0]["receipt_id"]==old_rid for c in claims)
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
-    assert has_number(body, 'amount_sum', 20.0) and "保留分组各计数、原始行数和观测日期：证据不足" in body
+    assert has_number(body, 'amount_sum', 20.0) and "结果表（sales）：证据不足" in body
+    old_req=next(r for r in snap.as_dict()['requirements'] if r['text']=='保留分组各计数、原始行数和观测日期')
+    assert next(o for o in loop._accepted_answer['requirement_outcomes']
+                if o['requirement_id']==old_req['id'])['status']=='not_computed'
     assert "current_sales" in visible_text(body)
 
 

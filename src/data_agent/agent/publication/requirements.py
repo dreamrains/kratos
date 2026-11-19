@@ -13,6 +13,7 @@ from .contracts import ContractError, rendered_product_refs, fields, text, encod
 
 KINDS = {"result", "knowledge", "presentation", "conditional_action", "gap", "request"}
 ORIGIN = "canonical_requirement.v4"
+LOCAL_ANALYSIS_BINDING_VERSION = 5
 NECESSARY_SCOPE_SPEC = 'necessary_scope.v2'
 
 
@@ -2365,7 +2366,7 @@ def bind_loaded_replacement_measurement(loop, root, owner, replacement, identity
     upload = _verified_loaded_request_upload(loop, root, replacement, identity, reload_receipt_id=reload_receipt_id)
     if upload and (measures := _loaded_request_measurements(loop, root, replacement, identity,
                                     preserve_suffix=not reload_receipt_id, reloaded=bool(reload_receipt_id))):
-        root.update(local_analysis_binding_version=4, local_analysis_sources={replacement: deepcopy(identity)},
+        root.update(local_analysis_binding_version=LOCAL_ANALYSIS_BINDING_VERSION, local_analysis_sources={replacement: deepcopy(identity)},
                     local_analysis_binding={replacement: {'filename': upload['filename'], 'measurements': measures}})
 
 
@@ -2698,7 +2699,7 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
 
 
 def analysis_obligation_sources(root):
-    if not root or root.get('local_analysis_binding_version') != 4:
+    if not root or root.get('local_analysis_binding_version') != LOCAL_ANALYSIS_BINDING_VERSION:
         return {}
     sources = root.get('local_analysis_sources', {})
     return sources if sources.keys() == root['local_analysis_binding'].keys() else {}

@@ -333,7 +333,7 @@ def test_scope_card_and_continuation_expand_when_context_exists(engine):
     root = next(r for r in state.answer_requirements if r.get('request_root')
                 and r['original_text'] == '请继续按同一口径计算。')
     root['business_requirement_id'] = 'rq_existing_business'
-    root['local_analysis_binding_version'] = 4
+    root['local_analysis_binding_version'] = 5
     root['local_analysis_sources'] = {'orders': {'version_id': 'dv_x'}}
     root['local_analysis_binding'] = {'orders': {'filename': 'orders',
         'measurements': [{'quantity': 'sum', 'metrics': ['amount'], 'restriction': '仅 2026-01-01',

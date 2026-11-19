@@ -148,7 +148,7 @@ def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
     quote = '报告orders的' + quotes[0] + 'A合计和B' + quotes[1] + '合计'
     measures = _verify_source_measurements(quote, 'orders.csv', False, dataset='orders')
     assert measures == [{'quantity': 'sum', 'metrics': ['A合计和B']}]
-    root = {'local_analysis_binding_version': 4,
+    root = {'local_analysis_binding_version': 5,
             'local_analysis_sources': {'orders': loop.context.workspace._publication_data_identity('orders')},
             'local_analysis_binding': {'orders': {'measurements': measures}}}
     sources = bound_analysis_sources(root)
@@ -198,7 +198,7 @@ def test_joint_measurement_limit_never_grants_an_unbounded_sibling(engine, suffi
     identity = loop.context.workspace._publication_data_identity('orders')
     measures = _verify_source_measurements(
         '报告orders的amount合计和记录数' + suffix, 'orders.csv', False, dataset='orders')
-    root = {'local_analysis_binding_version': 4, 'local_analysis_sources': {'orders': identity},
+    root = {'local_analysis_binding_version': 5, 'local_analysis_sources': {'orders': identity},
             'local_analysis_binding': {'orders': {'measurements': measures}}}
     assert measures and all(_restricted(m) for m in measures)
     assert bound_analysis_sources(root) == {}

@@ -526,13 +526,15 @@ def local_action_allowed(loop, root, name, args, sources, replaced):
         scope = args.get('scope') if isinstance(args, dict) else None
         if withdrawal_directive(root, scope) is not True:
             return False
-        from .publication.requirements import business_task_binding, selected_business_task
+        from .publication.requirements import business_task_binding, selected_business_task, analysis_obligation_sources
         state = loop.context.analysis_state
         owner_id, _ = selected_business_task(root, business_task_binding(loop.context))
         if owner_id is None:
             return False
         owner = next(r for r in state.answer_requirements if r['id'] == owner_id)
         target = scope['datasets'][0]
+        if target not in analysis_obligation_sources(owner):
+            return False
         identity = owner.get('source_data_identities', {}).get(target)
         if not identity or not loop.context.workspace._receipt_identity_matches(target, identity):
             return False

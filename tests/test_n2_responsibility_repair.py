@@ -269,6 +269,8 @@ class ProjectionMain(DirectMain):
     def __init__(self,*args,only_count=False,**kwargs):
         super().__init__(*args,**kwargs)
         self.only_count=only_count
+        if only_count:
+            self.batch_actions=False
         self.projection_pending=False
 
     def chat(self, messages, system='', **kwargs):
@@ -312,11 +314,24 @@ class ProjectionReview(ExplicitUnitReview):
 
 def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_other_facts(engine,tmp_path):
     from tests.support.publication_runtime import published_refs
-    loop, _ = engine
+    from tests.test_native_business_contracts import run
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop, cfg = engine
     seed(loop)
+    run(loop,'报告orders的amount原合计。',[
+        ('start_analysis',{'datasets':['orders']}),
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
+    previous_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    previous=read_answer(loop.session_id,previous_ref)
+    previous_raw=(cfg.sessions_resolved/loop.session_id/previous_ref['path']).read_bytes()
+    previous_receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+    receipt_originals={r[key]['path']:(cfg.sessions_resolved/loop.session_id/r[key]['path']).read_bytes()
+                       for r in previous_receipts for key in ('detail_ref','product_ref') if key in r}
+    assert any(c['value']==180 for c in previous['source_snapshot']['claims']
+               if c['id'] in published_refs(previous,'claim'))
     original = '只报告orders记录数。'
-    # The producer's all-field profile can still contain its actual sum.
-    # Only the independent publication choice limits the display to rows.
+    # The earlier explicitly requested SUM remains an actual historical
+    # product. A retired projection cannot authorize it in this rows request.
     author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True}, only_count=True)
     review = ProjectionReview(original)
     loop.client, loop.auxiliary_llm_client = author, review
@@ -327,8 +342,14 @@ def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_o
     facts = {row['id']: row for row in answer['source_snapshot']['claims']}
     shown = published_refs(answer, 'claim')
     assert {facts[ref]['value'] for ref in shown} == {12}
-    assert any(row['value'] == 180 for row in facts.values()), 'Rejected presentation cannot destroy the actual product.'
-    root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert not any(row['value'] == 180 for row in facts.values())
+    assert read_answer(loop.session_id,previous_ref)==previous
+    assert (cfg.sessions_resolved/loop.session_id/previous_ref['path']).read_bytes()==previous_raw
+    assert loop.context.analysis_state.tool_receipts[:len(previous_receipts)]==previous_receipts
+    assert all((cfg.sessions_resolved/loop.session_id/path).read_bytes()==raw
+               for path,raw in receipt_originals.items())
+    root = next(r for r in loop.context.analysis_state.answer_requirements
+                if r.get('request_root') and r['original_text']==original)
     assert root['original_text'] == original and not root.get('confirmed_necessary_scope')
     assert all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
 
