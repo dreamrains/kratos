@@ -201,4 +201,3 @@ def _snapshot_current_identities(snapshot, *, claims=None):
     # Unknown and all old non-filter identities retain their original guard.
     return {name:identity for name,identity in snapshot['data_identities'].items()
             if name not in historical or name in current}
-
