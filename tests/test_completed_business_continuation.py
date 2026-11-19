@@ -346,10 +346,11 @@ def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
 
 
 class ExactContinuationRewrite(_NativeProductModel):
-    def __init__(self, answer):
+    def __init__(self, answer, *, paragraph):
         super().__init__('', None, None, None, [], expected_root_kind='presentation',
             authorization_permissions=('tool_search','read_file'))
         self.answer = answer
+        self.paragraph = paragraph
 
     def chat(self, messages, system='', tools=None, **kwargs):
         from tests.support.execution_authorization import authorization_response, is_authorization_request
@@ -387,8 +388,8 @@ class ExactContinuationRewrite(_NativeProductModel):
         assert visible_text(material['body']).count('180') == 1
         # Submit the actual open paragraph; the existing host owns historical
         # navigation. The complete original material remains unchanged.
-        text = '原合计为180；本轮只复述原结果，不新增计算。'
-        assert material['body'].startswith(text)
+        self.source_material = deepcopy(material)
+        text = self.paragraph
         self.submitted_text = text
         start = text.index('180')
         return Response(tool_calls=[ToolCall('rewrite_exact_continuation','submit_answer',{
@@ -422,13 +423,15 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
         assert carried, row
         anchors.append({'answer_ref': carried[0]['answer_ref']})
         assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
-    model = ExactContinuationRewrite(answer)
+    model = ExactContinuationRewrite(answer,
+        paragraph='原合计为180；本轮只复述原结果，不新增计算。')
     loop.client = loop.auxiliary_llm_client = model
     message_count = len(loop.messages)
     receipts_before = deepcopy(loop.context.analysis_state.tool_receipts)
     result = observed_turn(loop,'仅将刚才的复述按原口径重新表述，不新增计算。')
     rewritten = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert rewritten['answer_id'] != answer['answer_id'] and len(model.audit_requests)==1, result
+    assert model.source_material['body'].startswith(model.paragraph)
     assert model.submitted_text in rewritten['body']
     assert any(part['kind']=='text' and part['disposition']=='accepted'
                and part['rendered_text']==model.submitted_text for part in rewritten['render_trace'])

@@ -291,11 +291,17 @@ def test_exact_original_rewrite_excludes_a_later_unpublished_python_result(engin
     assert produced['id'] not in {b['receipt_id'] for c in intermediate['source_snapshot']['claims']
         if c['id'] in published_refs(intermediate,'claim') for b in c['basis_refs']}
     before=[r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']!='read_file']
-    author=ExactContinuationRewrite(old)
+    author=ExactContinuationRewrite(old,paragraph='原amount合计为180；按原口径保留原结果与来源。')
     loop.client=loop.auxiliary_llm_client=author
+    message_count=len(loop.messages)
     result=observed_turn(loop,'按原口径简述原答，保留原结果与来源，不新增计算。')
     latest=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in latest['requirement_outcomes']),result
+    assert author.source_material['body']==old['body']
+    assert author.submitted_text in latest['body']
+    assert any(part['kind']=='text' and part['disposition']=='accepted'
+               and part['rendered_text']==author.submitted_text for part in latest['render_trace'])
+    assert 'unbound_text_quantity' not in json.dumps(loop.messages[message_count:],ensure_ascii=False)
     assert set(published_refs(latest,'claim'))==set(published_refs(old,'claim'))
     assert produced['id'] not in {b['receipt_id'] for c in latest['source_snapshot']['claims'] for b in c['basis_refs']}
     assert [r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']!='read_file']==before
