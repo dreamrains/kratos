@@ -383,8 +383,13 @@ class ExactContinuationRewrite(_NativeProductModel):
         ref, = [key for key, row in view['answer_references'].items()
                 if row.get('claim_id') in sum_ids and row.get('path') == []]
         assert view['answer_references'][ref]['value'] == 180
-        text = material['body']
-        assert text.count('180') == 1
+        from tests.support.rendered_text import visible_text
+        assert visible_text(material['body']).count('180') == 1
+        # Submit the actual open paragraph; the existing host owns historical
+        # navigation. The complete original material remains unchanged.
+        text = '原合计为180；本轮只复述原结果，不新增计算。'
+        assert material['body'].startswith(text)
+        self.submitted_text = text
         start = text.index('180')
         return Response(tool_calls=[ToolCall('rewrite_exact_continuation','submit_answer',{
             'content':[{'purpose':'interpretation','text':text,
@@ -392,10 +397,17 @@ class ExactContinuationRewrite(_NativeProductModel):
         })])
 
 
-def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor(engine):
+def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor(engine, monkeypatch):
     from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_canonical_history
+    from data_agent.session import public_messages
+    from types import SimpleNamespace
+    import uuid
+    # Valid opaque reply identities deliberately contain the business value.
+    # The real host still creates, saves and links every reply normally.
+    monkeypatch.setattr(public_messages, 'uuid', SimpleNamespace(
+        uuid4=lambda: uuid.UUID(hex='180' + uuid.uuid4().hex[3:])))
     loop, cfg = engine
     _, owner, reference, old, old_bytes = completed_original(loop, cfg)
     anchors = []
@@ -404,6 +416,7 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
         loop.client = loop.auxiliary_llm_client = model
         observed_turn(loop,prompt)
         answer = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert '?session_id=' in answer['body'] and 'reply_id=reply_180' in answer['body']
         row = next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
         carried = row.get('prior_deliveries') or []
         assert carried, row
@@ -411,9 +424,17 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
         assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
     model = ExactContinuationRewrite(answer)
     loop.client = loop.auxiliary_llm_client = model
+    message_count = len(loop.messages)
+    receipts_before = deepcopy(loop.context.analysis_state.tool_receipts)
     result = observed_turn(loop,'仅将刚才的复述按原口径重新表述，不新增计算。')
     rewritten = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert rewritten['answer_id'] != answer['answer_id'] and len(model.audit_requests)==1, result
+    assert model.submitted_text in rewritten['body']
+    assert any(part['kind']=='text' and part['disposition']=='accepted'
+               and part['rendered_text']==model.submitted_text for part in rewritten['render_trace'])
+    assert 'unbound_text_quantity' not in json.dumps(loop.messages[message_count:],ensure_ascii=False)
+    assert not any(r['tool_name'] in {'describe_dataset','transform_data','run_python','compare_periods'}
+                   for r in loop.context.analysis_state.tool_receipts[len(receipts_before):])
     rewritten_row = next(r for r in rewritten['source_snapshot']['requirements'] if r['id']==owner)
     assert rewritten_row.get('prior_deliveries'), rewritten_row
     anchors.append({'answer_ref': rewritten_row['prior_deliveries'][0]['answer_ref']})
@@ -426,6 +447,7 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
     query = CanonicalAnswerOrigins(loop.context.analysis_state,
         lambda ref: read_answer(loop.session_id, ref), sessions_root=cfg.sessions_resolved)
     original_reply = next(i for i, m in enumerate(messages) if m.get('answer_ref') == reference)
+    assert '/?session_id='+loop.session_id+'&reply_id='+messages[original_reply]['reply_id'] in rewritten['body']
     later_reply = next(i for i, m in enumerate(messages)
                        if m.get('answer_id') == answer['answer_id'] and m.get('answer_ref'))
     assert any(origin.message == messages[later_reply] for origin in query.scan(messages))
