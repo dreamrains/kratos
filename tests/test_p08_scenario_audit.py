@@ -295,6 +295,28 @@ class TestRulerCalibrationGaps:
         failed = [c["check"] for c in v1["checks"] if c["blocking"] and not c["passed"]]
         assert "confirmations_authorized" in failed
 
+    @pytest.mark.parametrize('fault', [None, 'different-scenario', 'wrong-source', 'wrong-formula'])
+    def test_m06_audits_the_current_typed_formula_card(self, tmp_path, fault):
+        costs = [['coupon_cost'], ['coupon_cost', 'channel_cost']]
+        record = {
+            'source': 'host_measurement_mapping.v1', 'answer_mode': 'single_select',
+            'question': '请确认账面净收益公式。', 'continuation_context': {'request_id': 'request-one'},
+            'resolution_params': {'decision_kind': 'metric_definition', 'measurement_mapping': {
+                'dataset': 'm06_promo', 'column': 'incremental_revenue',
+                'source_message_ref': 'other-request' if fault == 'wrong-source' else 'request-one',
+                'exact_span': '账面净收益', 'cost_scopes': costs,
+            }},
+            'options': [{'value': json.dumps({
+                'dataset': 'm06_promo', 'effect_column': 'sales' if fault == 'wrong-formula' else 'incremental_revenue',
+                'cost_columns': scope, 'schema_version': 'metric_scope_formula.v1',
+            })} for scope in costs] + [{'value': 'unconfirmed'}],
+        }
+        session = _make_session(tmp_path, 's_typed_m06', summary='请分析名为 missing_orders',
+                                confirmations={'records': {'c1': record}})
+        audit = audit_session(session, scenario='M01' if fault == 'different-scenario' else 'M06', actions=[])
+        check, = [row for row in audit['checks'] if row['check'] == 'confirmations_authorized']
+        assert check['passed'] is (fault is None)
+
 
 class TestYoyReceiptBinding:
     """P1-6：同比标签的跨年判定来自 compare_periods 回执，不再挖散文年份。"""
@@ -373,7 +395,7 @@ def test_browser_assessment_requires_bound_current_visual_receipt(tmp_path,defec
     (tmp_path/"http-matrix.jsonl").write_text("\n".join(json.dumps(r) for r in rows),encoding="utf-8")
     if defect=="checks_list":
         from scripts.testing import run_p08_http_matrix as driver
-        monkeypatch.setattr(driver,"_ledger_state",lambda *_args:{"started":0})
+        monkeypatch.setattr(driver, "_ledger_state", lambda *_args, **_kwargs: {"started": 0})
         reply={k:v for k,v in row.items() if k in {"scenario","session_id","checkpoint","visual_status","evidence_path","evidence_sha256"}}
         monkeypatch.setattr("builtins.input",lambda:json.dumps(reply))
         with pytest.raises(RuntimeError,match="checks must be an object"):

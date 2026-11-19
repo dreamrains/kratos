@@ -69,10 +69,9 @@ def test_explicit_subquestion_requires_visible_result_or_specific_gap(engine):
 
 
 def test_streaming_finalization_persists_without_exposing_the_verified_appendix(engine,monkeypatch):
-    from tests.test_trusted_publication_runtime import AppClient,intent_for_app
+    from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
     loop,_=engine;content="计算当前记录数"
-    intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'quantity': 'rows'})
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
     events=list(loop.stream_turn(content));body="".join(e["text"] for e in events if e["type"]=="text_delta")
     assert not [e for e in events if e["type"]=="error"]
@@ -81,11 +80,10 @@ def test_streaming_finalization_persists_without_exposing_the_verified_appendix(
 
 
 def test_streaming_corrects_one_invalid_proposal_and_never_projects_rejected_narrative(engine,monkeypatch):
-    from tests.test_trusted_publication_runtime import AppClient,intent_for_app
+    from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.public_messages import assistant_replies
     from data_agent.llm.client import Response
     loop,_=engine;content="计算当前记录数"
-    intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'quantity': 'rows'})
     class RepairClient(AppClient):
         def chat(self,*a,**k):
             from tests.support.fixed_compaction import SUMMARY_SYSTEM
@@ -201,13 +199,12 @@ def _v2_confirmed_without_result(engine,content):
 
 
 def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=False):
-    from tests.test_trusted_publication_runtime import AppClient,intent_for_app
+    from tests.test_trusted_publication_runtime import AppClient
     from data_agent.agent.intent import TurnIntent
     from tests.support.publication_runtime import snapshot_for_turn
     from data_agent.llm.client import Response
     import pandas as pd
     loop,_=engine
-    intent_for_app(monkeypatch,"result","计算当前金额",{'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'})
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
     original_body=loop.run_turn_structured("计算当前金额").content
     original=loop.context.analysis_state.accepted_answers[-1]

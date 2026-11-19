@@ -57,8 +57,16 @@ def test_input_producer_checks_the_actual_selected_ticket_and_target(engine, tmp
     ticket = tickets[1] if fault == 'other_ticket' else tickets[0]
     target = 'm06_promo' if fault == 'other_ticket' else 'other'
     with bind_turn_owner(loop, frame):
-        result = _reload_producer(route, {'source': 'upload:' + ticket.upload_id, 'name': target})
-    assert result['code'] == 'upload_object_target' and result['phase'] == 'admission'
+        if route == 'registry':
+            from data_agent.agent.publication.contracts import ContractError
+            with pytest.raises(ContractError) as rejected:
+                _reload_producer(route, {'source': 'upload:' + ticket.upload_id, 'name': target})
+            result = rejected.value.as_tool_error(phase='admission')
+            assert result['code'] == 'execution_not_authorized'
+        else:
+            result = _reload_producer(route, {'source': 'upload:' + ticket.upload_id, 'name': target})
+            assert result['code'] == 'upload_object_target'
+    assert result['phase'] == 'admission' and result['recoverability'] == 'correct_proposal'
     assert _unchanged_state(loop, cfg) == before
 
 
@@ -77,6 +85,15 @@ def test_real_reload_receipt_consumes_choice_before_the_original_business_replac
                  and r.get('source_data_identities', {}).get('m06_promo') == identities['m06_promo']]
     assert len(old_owner) == 1
     ticket = tickets[0]
+    # Both exact operations belong to this one decision. A later kernel call
+    # cannot expand a C14 which approved only the reload.
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import kernel_request_frame
+    kernel_request_frame(loop, ['reload_data', 'replace_current_analysis_source'], proposed=[
+        ToolCall('replace_input', 'reload_data', {'source': str(ticket.path), 'name': 'm06_promo'}),
+        ToolCall('replace_business', 'replace_current_analysis_source',
+                 {'data': 'm06_promo', 'replacement': 'm06_promo'}),
+    ])
     rid, result = native_tool_receipt(loop, 'automatic', 'reload_data',
                                     {'source': str(ticket.path), 'name': 'm06_promo'})
     assert rid and result['status'] == 'loaded'
@@ -99,7 +116,7 @@ def test_real_reload_receipt_consumes_choice_before_the_original_business_replac
 
     replacement_id, replacement = native_tool_receipt(loop, 'automatic', 'replace_current_analysis_source',
                                                       {'data': 'm06_promo', 'replacement': 'm06_promo'})
-    assert replacement_id and replacement['status'] == 'source_replaced'
+    assert replacement_id and replacement['status'] == 'source_replaced', replacement
     assert replacement['business_requirement_id'] == old_owner[0]['id']
     owner = next(r for r in loop.context.analysis_state.answer_requirements if r['id'] == old_owner[0]['id'])
     assert owner['source_data_identities']['m06_promo'] == new_identity
@@ -144,7 +161,8 @@ def _assert_native_plan_task_cursor(loop, native_plan):
     return cursor
 
 
-def _authorize_existing_plan_input(loop, tool):
+def _authorize_existing_plan_input(loop, tool, arguments):
+    from data_agent.llm.client import ToolCall
     from data_agent.session.task_manager import task_manager
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_tool_receipt
@@ -152,7 +170,10 @@ def _authorize_existing_plan_input(loop, tool):
     scope = loop.context.workspace_scope
     owner = loop.context.analysis_state.active_business_requirement_id
     assert scope.phase == 'synthesis' and owner
-    authorize_existing_request(loop, permitted=('tool_search', 'continue_analysis', tool))
+    authorize_existing_request(loop, permitted=('tool_search', 'continue_analysis', tool), proposed=[
+        ToolCall('continue_original', 'continue_analysis', {'task_id': owner}),
+        ToolCall('actual_input', tool, arguments),
+    ])
     rid, result = native_tool_receipt(loop, 'automatic', 'continue_analysis', {'task_id': owner})
     assert rid and result['status'] == 'continued'
     assert result['business_requirement_id'] == owner
@@ -217,7 +238,7 @@ def test_existing_plan_input_success_or_real_failure_preserves_original_authorit
     named_input = database.name+': '+arguments['query'] if tool=='load_sql' else source.name
     content = 'Continue the original m06_promo business, then '+tool+' '+named_input+' into '+target+'; keep all original data, versions and answers.'
     current = prepare_original_request(loop, content)
-    _authorize_existing_plan_input(loop, tool)
+    _authorize_existing_plan_input(loop, tool, arguments)
     receipt_id, result = native_tool_receipt(loop, route, tool, arguments)
     assert _original_answers(loop, cfg) == originals
     if failed_input:
@@ -256,7 +277,7 @@ def test_real_external_upload_after_frame_rejects_input_without_another_transiti
     _single_business_publish(loop, first, 100, initial=True)
     source = cfg.workspace_resolved/'input-transaction.csv';source.write_bytes(b'amount\n200\n')
     prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+' and retain every original answer.')
-    _authorize_existing_plan_input(loop, 'reload_data')
+    _authorize_existing_plan_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
     frame = kernel_request_frame(loop, ['reload_data'])
     external = _single_business_upload(loop, 300, 'external-input.csv')
     identities = deepcopy(loop.context.workspace._publication_source_identities())
@@ -292,7 +313,7 @@ def test_external_upload_during_input_is_retained_without_restoring_old_plan_aut
     originals = _original_answers(loop, cfg)
     source = cfg.workspace_resolved/'input-transaction.csv';source.write_bytes(b'amount\n200\n')
     prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+' and retain every original answer.')
-    _authorize_existing_plan_input(loop, 'reload_data')
+    _authorize_existing_plan_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
     definition = registry.get('reload_data');producer = definition.func;external=[];loaded=[]
     read_csv = data_io.pd.read_csv
     @wraps(read_csv)
@@ -365,7 +386,7 @@ def test_existing_plan_real_persistence_failure_rolls_back_input_files_state_and
     originals = _original_answers(loop, cfg)
     source = cfg.workspace_resolved/'input-persistence.csv';source.write_bytes(b'amount\n200\n')
     current = prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+'; keep the original source, plan and answers if persistence fails.')
-    _authorize_existing_plan_input(loop, 'reload_data')
+    _authorize_existing_plan_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
     sdir = cfg.sessions_resolved/loop.session_id
     trust_fields = ('dataset_contracts','cleaning_logs','preview_digests','route_proposals',
                     'data_understanding_bundles','data_requirements','data_pool','dataset_bundles','file_relationships')

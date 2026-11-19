@@ -236,10 +236,9 @@ def chat():
     runs = getattr(manager, "runs", None)
     try:
         if runs is not None:
-            runs.begin(sid, turn_id)
-        clear = getattr(agent_loop, "clear_interrupt", None)
-        if callable(clear):
-            clear()
+            runs.begin(sid, turn_id, prepare=getattr(agent_loop, 'clear_interrupt', None))
+        else:
+            agent_loop.clear_interrupt()
         agent_loop._web_interrupt_prepared = True
     except SessionBusy as exc:
         return jsonify({"error": str(exc), "session_id": sid}), 409
@@ -337,10 +336,9 @@ def resume_chat():
     runs = getattr(manager, "runs", None)
     try:
         if runs is not None:
-            runs.begin(sid, turn_id)
-        clear = getattr(agent_loop, "clear_interrupt", None)
-        if callable(clear):
-            clear()
+            runs.begin(sid, turn_id, prepare=getattr(agent_loop, 'clear_interrupt', None))
+        else:
+            agent_loop.clear_interrupt()
     except SessionBusy as exc:
         return jsonify({"error": str(exc), "session_id": sid}), 409
 
@@ -370,6 +368,7 @@ def interrupt_chat():
     """Request interrupt of the current turn."""
     data = request.get_json(force=True)
     session_id = data.get("session_id", "")
+    target_turn = data.get("turn_id")
 
     manager = current_app.config["agent_manager"]
     agent_loop = manager.get(session_id)
@@ -377,9 +376,12 @@ def interrupt_chat():
         return jsonify({"error": f"Session {session_id} not found"}), 404
 
     runs = getattr(manager, "runs", None)
-    state = runs.cancelling(session_id) if runs is not None else {}
+    if runs is not None:
+        return jsonify(runs.request_stop(session_id, target_turn, agent_loop.request_interrupt))
+    if target_turn:
+        return jsonify({'status': 'stale', 'run_state': {}})
     agent_loop.request_interrupt()
-    return jsonify({"status": "cancelling", "run_state": state})
+    return jsonify({"status": "cancelling", "run_state": {}})
 
 
 @chat_bp.get("/models")

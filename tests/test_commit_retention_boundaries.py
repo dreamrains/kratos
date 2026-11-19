@@ -1,42 +1,61 @@
 """Commit retention must deliver an original, independently valid product."""
 from copy import deepcopy
 import pytest
-from tests.test_trusted_publication_semantics import engine, execute
+from tests.test_trusted_publication_semantics import engine
 from tests.test_publication_runtime_files import _file_spec
-from tests.support.publication_runtime import request, draft, published_refs
+from tests.support.publication_runtime import _NativeProductModel, published_refs
+from tests.test_shared_contract_normal_chains import _app, _events
 
 
 @pytest.mark.parametrize('lost', ['left', 'right', 'both'])
-def test_commit_retains_only_the_original_independent_file_delivery(engine, lost):
-    from data_agent.agent.publication.runtime import read_answer
-    from tests.support.publication_runtime import snapshot_for_turn
-    from tests.support.publication_runtime import publish, commit
+def test_commit_retains_only_the_original_independent_file_delivery(engine, lost, monkeypatch):
+    from data_agent.agent.publication import runtime
     from data_agent.session.history import load_canonical_history
-    loop, cfg = engine
+    _, cfg = engine
     root = cfg.project_resolved
     root.mkdir(parents=True, exist_ok=True)
-    for name in ['left', 'right']:
+    files = ['left', 'right']
+    for name in files:
         (root / (name + '.txt')).write_text(name + '-original', encoding='utf-8')
-    for name in ['left', 'right']:
-        request(loop, '交付原文件' + name + '.txt，保持来源。',
-                _file_spec('read_file', path=name + '.txt'))
-        execute(loop, 'read_file', {'path': name + '.txt'})
-    snapshot = snapshot_for_turn(loop)
-    body, error = publish(loop, draft(snapshot))
-    assert error is None and 'left-original' in body and 'right-original' in body
-    candidate = deepcopy(loop._accepted_answer)
-    service = loop._publication_service
-    before = load_canonical_history(loop.session_id)
-    for name in ['left', 'right'] if lost == 'both' else [lost]:
-        (root / (name + '.txt')).write_text(name + '-changed', encoding='utf-8')
-    refusal = commit(loop, {'role': 'assistant'}, body)
+    tool = 'read_file'
+    paths = [{'path': f'{name}.txt'} for name in files]
+    prompt = '请读取 left.txt 和 right.txt，分别交付两个文件的原文并保留来源。'
+    author = _NativeProductModel(prompt, None, tool, paths[1],
+                                 [_file_spec(tool, **p) for p in paths], [(tool, paths[0])],
+                                 batch_actions=True)
+    author.bind_new_business = False
+    app, manager = _app(author, deepcopy(author))
+    original_commit = runtime._commit
+    attempted = []
+
+    def invalidate_before_commit(loop, message, body):
+        assert not attempted and 'left-original' in body and 'right-original' in body
+        candidate = deepcopy(loop._accepted_answer)
+        service = loop._publication_service
+        before = load_canonical_history(loop.session_id)
+        for name in files if lost == 'both' else [lost]:
+            (root / (name + '.txt')).write_text(name + '-changed', encoding='utf-8')
+        refusal = original_commit(loop, message, body)
+        attempted.append((candidate, refusal))
+        if lost == 'both':
+            assert refusal and not loop.context.analysis_state.accepted_answers
+            assert loop._accepted_answer == candidate and loop._publication_service is service
+            assert load_canonical_history(loop.session_id).messages == before.messages
+        return refusal
+
+    monkeypatch.setattr(runtime, '_commit', invalidate_before_commit)
+    session_id = 'independent_file_commit'
+    with app.test_client() as http:
+        events = _events(http.post('/api/chat', json={'session_id': session_id, 'message': prompt}))
+    terminal, = [data for event, data in events if event == 'turn_end']
+    assert attempted, events
+    (candidate, refusal), = attempted
+    loop = manager.get(session_id)
     if lost == 'both':
-        assert refusal and not loop.context.analysis_state.accepted_answers
-        assert loop._accepted_answer == candidate and loop._publication_service is service
-        assert load_canonical_history(loop.session_id).messages == before.messages
+        assert terminal['status'] == 'failed' and not loop.context.analysis_state.accepted_answers
         return
-    assert refusal is None
-    accepted = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    assert refusal is None and terminal['status'] == 'completed'
+    accepted = runtime.read_answer(session_id, loop.context.analysis_state.accepted_answers[-1])
     survivor = 'right' if lost == 'left' else 'left'
     assert survivor + '-original' in accepted['body']
     assert lost + '-original' not in accepted['body'] and '-changed' not in accepted['body']

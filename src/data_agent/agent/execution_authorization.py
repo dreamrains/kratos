@@ -893,7 +893,8 @@ def _create_execution_authorization_owner():
         return True
 
 
-    def _check_action_scope(loop, root, source, name, arguments, *, staged_inputs=(), pending=()):
+    def _check_action_scope(loop, root, source, name, arguments, *, staged_inputs=(), pending=(),
+                            authorized_sources=None):
         from .local_analysis_permission import (approved_preview_reservation, approved_preview_scope,
             check_scoped_analysis_proposal, check_unit_proposal, deny_action,
             replacement_analysis_sources, scoped_child_permission)
@@ -992,8 +993,20 @@ def _create_execution_authorization_owner():
         child = scoped_child_permission(loop, root, name, arguments)
         if child is False:
             deny_action()
+        planned_sources = set()
+        for proposal in pending:
+            producer, args = proposal['name'], proposal['action']['arguments']
+            target = None
+            if producer == 'transform_data':
+                target = args.get('save_as')
+            elif producer == 'derive_field':
+                from data_agent.tools.data_understand import derived_field_output_name
+                target = derived_field_output_name(args['name'], args['field_name'])
+            if target and not loop.context.workspace._publication_dataset_exists(target):
+                planned_sources.add(target)
         check_scoped_analysis_proposal(loop, root, name, arguments, replacement,
-                                       child_permission=child, staged_inputs=staged_inputs)
+            child_permission=child, staged_inputs=staged_inputs, authorized_sources=authorized_sources,
+            planned_sources=planned_sources)
         if name in {'start_analysis', 'preview_data', 'describe_dataset'}:
             # Explicit ordering belongs to the original request. A proposed
             # card or a quoted reply cannot stand in for a resolved card.
@@ -1384,28 +1397,49 @@ def _create_execution_authorization_owner():
                        for slot in allowed) for operation in operations)
 
 
-    def _advance_input_sources(loop, root, record, current):
-        from .publication.native import INPUT_OPERATIONS, resolve_operation_effect
+    def _advance_request_sources(loop, root, record, current):
+        """Replay only successful, exactly approved source writes in receipt order."""
+        from .publication.native import INPUT_OPERATIONS, DATASET_OPERATIONS, resolve_operation_effect
+        from .local_analysis_permission import recorded_local_input_allowed
 
         original = record['request_original']
         expected = dict(original['source_identities_original'])
         inputs = [original['input']['proposed_actions'][slot]['action'] for slot in record['allowed_contracts']
-                  if original['input']['proposed_actions'][slot]['name'] in INPUT_OPERATIONS]
-        if expected == current or not inputs:
+                  if original['input']['proposed_actions'][slot]['name'] in INPUT_OPERATIONS | DATASET_OPERATIONS]
+        if expected == current:
             return expected
         for receipt in loop.context.analysis_state.tool_receipts:
             binding = receipt.get('operation_binding') or {}
             action = binding.get('operation')
-            if receipt.get('request_requirement_id') != root['id'] or action not in inputs:
+            if (receipt.get('request_requirement_id') != root['id']
+                    or root['id'] not in receipt.get('requirement_ids', ()) or receipt.get('exploration_only')
+                    or binding.get('session_id') != loop.session_id):
                 continue
-            target = action['arguments']['name']
-            if expected.get(target, {}) != binding.get('target_before') or current.get(target) == expected.get(target):
+            name = receipt['tool_name']
+            if action not in inputs and not (name in INPUT_OPERATIONS
+                                            and recorded_local_input_allowed(loop, root, receipt)):
+                continue
+            try:
+                same_action = _action(name, receipt['arguments']) == action
+            except ContractError:
+                continue
+            if not same_action:
+                continue
+            if name in INPUT_OPERATIONS:
+                if expected.get(action['arguments']['name'], {}) != binding.get('target_before'):
+                    continue
+            elif (not binding.get('source_data_identities') or any(
+                    expected.get(n) != identity for n, identity in binding['source_data_identities'].items())):
                 continue
             try:
                 effect = resolve_operation_effect(session_id=loop.session_id, receipt_id=receipt['id'])
             except ContractError:
                 continue
-            writes = effect.get('source_writes', {}) if effect else {}
+            if not effect:
+                continue
+            writes = (effect.get('source_writes', {}) if name in INPUT_OPERATIONS else
+                      {effect['object']['name']: effect['object']['identity']}
+                      if effect and effect['object']['kind'] == 'dataset' else {})
             if writes and all(current.get(name) == identity for name, identity in writes.items()):
                 expected.update(writes)
         return expected
@@ -1674,9 +1708,13 @@ def _create_execution_authorization_owner():
             arguments = canonical_action_arguments(loop, name, arguments)
         _apply_budget(loop, record)
         tool = registry.get(name)
+        current = loop.context.workspace._publication_source_identities()
+        before = _advance_request_sources(loop, root, record, current) if record and record['status'] == 'decided' else {}
+        produced = {n: identity for n, identity in before.items()
+                    if record['request_original']['source_identities_original'].get(n) != identity}
         comparison_chart = name == 'create_chart' and isinstance(arguments, dict) and _bounded_chart_license(
             loop, root, arguments, record)
-        child, replacement = _check_action_scope(loop, root, source, name, arguments)
+        child, replacement = _check_action_scope(loop, root, source, name, arguments, authorized_sources=produced)
         if record is None and isinstance(arguments, dict) and _named_same_alias_replacement(loop, root, name, arguments):
             raise ContractError('source_replacement_inputs_pending',
                 '同名业务换版请在同次提议先给出本轮票据的 reload_data，再给出同名 replace_current_analysis_source。'
@@ -1731,9 +1769,7 @@ def _create_execution_authorization_owner():
                         # The admission owner advances this view only after an
                         # actual operation effect from this same response.
                         frame.validate_admission(loop)
-                        before = json.loads(frame.admitted_sources(loop))
-                    else:
-                        before = _advance_input_sources(loop, root, record, current)
+                    before = _advance_request_sources(loop, root, record, current)
                     inputs = _request_input_identities(loop, root, record)
                     registered = (root.get('source_data_identities', {})
                                   if root.get('business_requirement_id') == root['id']
@@ -1947,7 +1983,12 @@ def _create_execution_authorization_owner():
 
     def verified_rewrite_selection(loop, root):
         """Project only the current C14 decision for the exact rewrite proposal."""
-        if root.get('execution_authorization', {}).get('status') != 'decided':
+        stored = root.get('execution_authorization') or {}
+        if stored.get('status') != 'decided':
+            return None
+        if stored.get('schema') != SCOPED_SCHEMA:
+            # A historical named permit stays read-only. It grants no selection
+            # in this frame, while sourcing still reads the original answer.
             return None
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
@@ -2048,7 +2089,7 @@ def _create_execution_authorization_owner():
     permission_owner_codes = tuple((fn, fn.__code__) for fn in
         (permission_identity, inspect_permission, _validate_permission_owner, require_tool_permission,
          _canonical, _current_record, _read_original, _tool_contract, _same_tool_contract,
-         canonical_action_arguments, _action, _check_action_scope, _scoped_permitted, _advance_input_sources,
+         canonical_action_arguments, _action, _check_action_scope, _scoped_permitted, _advance_request_sources,
          _parse_decisions, _allowed, _request_input_identities, _record_identity,
          _pending_for, _save_pending, _proposal_identity, _order_pending_proposals,
          _pending_study_candidates, _registered_study_candidates, _authorization_ready,

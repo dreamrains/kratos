@@ -1774,16 +1774,22 @@ _REPORT = r'(?:[仅只]\s*)?报告'
 _DAY_CLAUSE = (r'(?:请\s*)?(?:仅|只)(?:统计|计算)\s*(\d{4}-\d{2}-\d{2})'
                r'\s*(?:(?:当天|当日)\s*)?(?:的记录)?')
 _DAY_SCOPE = re.compile(_DAY_CLAUSE)
-_EXPLANATION = re.compile(r'(?:[，,。；;]\s*|(?:并|并且|以及)\s*)(?:请\s*)?(?:解释|说明)')
 _MEASUREMENT_PRESENTATION = re.compile(
     r'[，,]\s*(?:并\s*)?(?:保持|保留)(?:(?:原始数值及|源)?(?:未知单位|单位未知)边界|原(?:始)?(?:数据)?来源(?:信息)?)[。！？!?]?\s*$')
 _INLINE_DAY = re.compile(r'在\s*(\d{4}-\d{2}-\d{2})\s*(?:当天|当日)\s*的\s*')
 _SCOPE_CLAUSE = re.compile(r'(?:^|[，,。；;\n])\s*(?P<scope>(?:请\s*)?'
                            r'(?:(?:仅|只)(?:统计|计算|取|保留|纳入|包含)|仅限(?:于)?|(?:统计|计算)范围(?:为|是)|'
                            r'(?:仅|只)\s*(?=\d)|only\s+(?:include|count|sum)\b)[\s\S]+)', re.IGNORECASE)
+_MEASUREMENT_EXPLANATION = re.compile(
+    r'(?:[，,]\s*(?:并\s*)?|\s*并\s*)(?:解释|说明)'
+    r'(?:(?:当前|仍未核验|解释|限制|口径|单位未知|未知单位|及其|和|与|及|的|、)\s*)+[。！？!?]?\s*$')
 
 
 def _literal_measurement(text):
+    # Recognize only a complete trailing explanation made of these literal
+    # nouns. A comma, date, filter or another action after it cannot match;
+    # those bytes must remain an unresolved measurement restriction.
+    text = _MEASUREMENT_EXPLANATION.sub('', text)
     match = re.fullmatch(r'(?:(?:(?:当前\s*)?(?:记录数|行数)|row count|record count)|'
                          r'(?:(?:新版|新版本|当前版|原始|原)\s*)?'
                          r'[`“"]?([^\s`“”"，,。；;]+?)[`”"]?(?:\s+列|(?<=[`”"])列)?'
@@ -2113,12 +2119,14 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_pre
         if name in datasets and (clauses := clauses_by_name[name] or implicit):
             resolved[name] = clauses
     unresolved = []
+    explicit = set()
     for proposal in proposals or ():
         fields(proposal, {'dataset', 'source_text'})
         name = text(proposal['dataset'], limit=128)
         text(proposal['source_text'], limit=128000)
         if name not in datasets:
             raise ContractError('business_obligation_origin', '义务对象不属于拟登记业务。', recoverability='correct_proposal')
+        explicit.add((name, proposal['source_text']))
         if name not in resolved:
             unresolved.append(proposal)
     proposals = unresolved + [{'dataset': name, 'source_text': clause}
@@ -2151,6 +2159,14 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_pre
         anchor = _attributed_clause(clauses_by_name.get(name, ()), clause_spans, offset)
         if anchor is None and name in intake:
             anchor = _attributed_clause(implicit, clause_spans, offset)
+        if anchor is None and (name, quote) in explicit:
+            # The model interpreted the semantics and located the original
+            # span; the host still verified the verbatim text, the ticket,
+            # the version and the bound columns. A clause already attributed
+            # to another dataset cannot be re-used here.
+            if not any(other != name and _attributed_clause(rows, clause_spans, offset)
+                       for other, rows in clauses_by_name.items()):
+                anchor = (quote, quote_span)
         if not identity or anchor is None:
             continue
         if not workspace._receipt_identity_matches(name, identity):
@@ -2160,13 +2176,12 @@ def bind_proposed_analysis_obligations(loop, root, arguments, *, chart_field_pre
             measures = deepcopy(order_measures)
         else:
             measurement_clause = anchor_clause
-            if (export_span and anchor_offset < export_span[0] < export_span[1] <= anchor_end
-                    and not request_text[export_span[1]:anchor_end].strip('。！？!?；; \t')):
-                measurement_clause = request_text[anchor_offset:export_span[0]].rstrip('，, \t')
+            if export_span and anchor_offset < export_span[0] < export_span[1] <= anchor_end:
+                # Only the independently verified action span is excluded.
+                # Limits and later measurements remain owned by the original.
+                measurement_clause = (request_text[anchor_offset:export_span[0]].rstrip('，, \t')
+                    + request_text[export_span[1]:anchor_end]).strip().rstrip('。！？!?；;，,')
             measures = _verify_source_measurements(measurement_clause, filename, sole_upload, dataset=name)
-            if measurement_clause != anchor_clause:
-                for measure in measures:
-                    measure.setdefault('measurement_text', measurement_clause)
         sources[name] = identity
         bound = bindings.setdefault(name, {'filename':filename, 'measurements':[]})
         if export_span:
@@ -2410,6 +2425,29 @@ def _attachment_operand(subject, *, implicit=False):
     return (r'(?:' + named + r'|(?:' + _ATTACHMENT + r')(?!\s*[`“「"]?[\w.-]+\.[A-Za-z0-9]+))' if implicit else named)
 
 
+_CN_COUNT = {'一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5,
+             '六': 6, '七': 7, '八': 8, '九': 9, '十': 10}
+
+
+def _positional_alias_binding(original, uploads):
+    """Map a named alias list onto this request's tickets by upload order."""
+    if len(uploads) < 2:
+        return None
+    match = re.search(r'(?:^|[。；;！？!\n])\s*' + _REQUEST
+                      + r'(?:现在\s*)?(?:把|将)?\s*(?:加载|载入|导入)\s*'
+                      + r'(?P<names>[^。；;！？!\n:：]+?)\s*'
+                      + r'(?P<count>[一二两三四五六七八九十]|\d+)\s*(?:个|份)附件', original)
+    if match is None:
+        return None
+    names = [name.strip() for name in re.split(r'[、,，和及与]', match['names']) if name.strip()]
+    raw = match['count']
+    count = int(raw) if raw.isdigit() else _CN_COUNT.get(raw, 0)
+    if (count != len(names) or count != len(uploads) or len(set(names)) != len(names)
+            or not all(re.fullmatch(r'[A-Za-z0-9_-]+', name) for name in names)):
+        return None
+    return dict(zip(names, uploads))
+
+
 def _positive_source_clause(clause, name, attachment):
     named = _attachment_operand(_source_operand(name), implicit=attachment)
     return bool(re.match(_REQUEST + rf'(?:计算|统计|分析|读取|查看|{_REPORT}|对比|比较|汇总|calculate|compute|analyze)\s*'
@@ -2487,6 +2525,11 @@ def upload_input_requested(root, name, action, target=None):
                 if (len(assignments) == len(uploads) and set(assignments) == uploads.keys()
                         and re.fullmatch(syntax + rf'(?:\s*(?:和|及|与|、)\s*{syntax})+', aliases[1].strip())):
                     return True
+        # A named alias list binds the i-th alias to the i-th ticket of this
+        # request. It cannot skip, reorder or reuse a ticket.
+        binding = _positional_alias_binding(original, uploads)
+        if target and binding is not None and binding.get(target) == name:
+            return True
         named_operand = rf'(?:{operand}|附件)' if len(uploads) == 1 else operand
         requested = (operand + r'(?:\s*请先)?\s*' + load + _source_operand(target)
                      + r'|(?:加载|载入|导入)\s*' + named_operand
@@ -2536,7 +2579,7 @@ def _verify_source_measurements(quote, filename, sole_upload, *, dataset=None):
                       + source + r'\s*', quote, re.IGNORECASE)
     if not prefix:
         return []
-    measurement_text = _MEASUREMENT_PRESENTATION.sub('', _EXPLANATION.split(quote, maxsplit=1)[0])
+    measurement_text = _MEASUREMENT_PRESENTATION.sub('', quote)
     tail = re.sub(r'^\s*(?:表|数据集)?\s*(?:的\s*)?(?:实际\s*)?', '', measurement_text[prefix.end():])
     tail = tail.strip().rstrip('。！？!?；;，,').strip()
     day = _INLINE_DAY.match(tail)

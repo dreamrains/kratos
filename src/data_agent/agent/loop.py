@@ -561,6 +561,22 @@ def _provider_failure_detail(exc: BaseException, limit: int = 300) -> str:
     return f"{name}: {text}" if text else name
 
 
+def catalogue_text(registry) -> str:
+    """One line per capability: name, origin, description and truncation only.
+
+    The same facts the JSON form carried, without repeating four keys eighty
+    times on every request. A description cannot break the line format, so its
+    newlines become single spaces. Discovery, names and first availability are
+    unchanged.
+    """
+    rows = []
+    for row in registry.catalogue():
+        description = ' '.join(str(row['description']).split())
+        rows.append(f"- {row['name']} [{row['origin']}]: {description}"
+                    + ('…' if row['description_truncated'] else ''))
+    return chr(10).join(rows)
+
+
 class AgentLoop:
     """Agent 主循环，管理对话、工具调度和上下文。"""
 
@@ -1119,7 +1135,7 @@ class AgentLoop:
             if hint:
                 prompt += f"\n\n<execution_control>\n{hint}\n</execution_control>"
             prompt += "\n\n<execution_permission>\n" + _permission_hint(self) + "\n</execution_permission>"
-            prompt += '\n\n<tool_catalogue>\n' + json.dumps(registry.catalogue(), ensure_ascii=False) + (
+            prompt += '\n\n<tool_catalogue>\n' + catalogue_text(registry) + (
                 '\n仅为当前权限域的能力目录，不授执行权。搜索零命中时按目录中的精确名称调用tool_search取详情；'
                 '实际SDK合同以当前阶段工具面为准，继续执行仍走原许可/来源/方法/预算。\n</tool_catalogue>')
             return prompt + "\n\n" + publication_prompt(self, base_prompt=prompt)
@@ -1476,8 +1492,6 @@ class AgentLoop:
                     parameters['properties'][key]['enum'] = [value]
                 parameters['required'] = list(dict.fromkeys([*parameters['required'], 'name']))
                 projected.append(reload_tool)
-            elif self.context.workspace_scope is not None and self.context.workspace_scope.phase == 'synthesis':
-                projected = [tool for tool in projected if tool['name'] != 'reload_data']
         return projected
 
     def _tool_source_version(self, tool_name: str, args: dict) -> str:

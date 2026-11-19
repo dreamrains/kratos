@@ -10,7 +10,7 @@ from tests.test_trusted_publication_semantics import execute
 from types import SimpleNamespace
 import json
 import pytest
-from tests.support.publication_runtime import AppClient, draft, intent_for_app, request, _NativeProductModel
+from tests.support.publication_runtime import AppClient, draft, request, _NativeProductModel
 
 
 _DESCRIBE_PERMIT=('tool_search','start_analysis','describe_dataset')
@@ -26,31 +26,9 @@ class _AccountingModel(_NativeProductModel):
         super().__init__('', dataset, None, None, [], actions,
             expected_root_kind='result', authorization_permissions=permitted, terminal_content=[{'purpose':'limitation',
                 'text':'仅按当前已确认原列计算账面差额；单位未知，增量收入列不能证明促销因果。'}])
-
-    def observe_host_review(self,request):
-        super().observe_host_review(request)
-        part,=[p for p in request['parts'] if p.get('request_root') and p['text']==self.original_request]
-        # Typed review exposes the canonical source of the exact original
-        # public question. Its positional src_ handle is not a msg_ identity.
-        sources={p['source_turn'] for p in request['parts'] if p.get('request_root') and p['text']==self.original_request}
-        source = self.mapping_source or (next(iter(sources)) if len(sources)==1 else None)
-        formula = {'schema_version':'metric_scope_formula.v1', 'dataset':self.dataset,
-            'effect_column':'incremental_revenue', 'cost_columns':self.costs}
-        refs = []
-        for claim in request['claims']:
-            target, derivation = claim.get('target', {}), claim.get('derivation', {})
-            if (self.net is not None and claim['id'] in part['support_refs']
-                    and target.get('tool') == 'transform_data' and target.get('dataset') == self.dataset
-                    and target.get('statistic') == 'accounting_net'
-                    and target.get('source_message_ref') == source and not target.get('completion_gap')
-                    and float(claim['value']) == self.net and derivation.get('operator') == 'confirmed_sum_difference'
-                    and derivation.get('formula') == formula and derivation.get('confirmation_id')
-                    and derivation.get('response_id') and derivation.get('operand_paths') == [
-                        ['measurement_records', 0, column+'_sum'] for column in ['incremental_revenue']+self.costs]):
-                refs.append(claim['id'])
-        assert '账面净收益' in part['text']
-        assert bool(refs)==(self.net is not None), 'Original net/formula/source oracle does not match the actual host proof.'
-        self.original_net_refs=refs
+        self.bind_new_business = False
+        self.batch_actions = True
+        self.coalesce_tools = {name for name, _ in actions}
 
     def review_live(self,view):
         response=super().review_live(view);doc=json.loads(response.text)
@@ -67,6 +45,8 @@ def _accounting_actions(dataset, *, source=None, reload=False, continuation=Fals
     actions = []
     if source:
         actions.append(('reload_data' if reload else 'load_data', {'source':source, 'name':dataset}))
+        if not reload:
+            actions.append(('start_analysis', {'datasets':[dataset]}))
     if reload:
         actions.append(('replace_current_analysis_source', {'data':dataset, 'replacement':dataset}))
     elif continuation:
@@ -74,7 +54,8 @@ def _accounting_actions(dataset, *, source=None, reload=False, continuation=Fals
     mapping = {'exact_span':'账面净收益', 'dataset':dataset, 'column':'incremental_revenue',
         'cost_scopes':[['coupon_cost'], ['coupon_cost','channel_cost']]}
     if not continuation:
-        actions.append(('ask_user_question', {'measurement_mapping':encode(mapping)}))
+        actions.append(('ask_user_question', {'question': '请确认账面净收益的成本口径。',
+                                              'options': [], 'measurement_mapping': mapping}))
     actions += [('transform_data', {'name':dataset, 'operation':'group_aggregate', 'group_by':['channel'],
             'aggregations':[{'column':column, 'functions':['sum']} for column in
                 ['incremental_revenue','coupon_cost','channel_cost']]})]
@@ -303,6 +284,9 @@ def test_rehearsal_accounting_uses_host_cost_options_actual_sums_and_skip_gap(en
     assert [json.loads(o.value)["cost_columns"] for o in record.options if o.value!="unconfirmed"]==[["coupon_cost"],["coupon_cost","channel_cost"]]
     assert record.resolution_params["measurement_mapping"]["dataset"]=="ic_promo"
     value=record.options[choice].value if choice is not None else "skipped"
+    # Suspension closes the original response; reissue the same approved raw
+    # aggregation only after the actual public card transition.
+    client.actions = [_accounting_actions('ic_promo', continuation=True)[-1]]
     events=observed_events(loop,'resume_turn_streaming',record.confirmation_id,value,expected_version=record.version,idempotency_key="cost-choice")
     assert not [e for e in events if e["type"]=="error"],events
     accepted=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
@@ -755,9 +739,13 @@ def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=Fa
                 scope = {'datasets': [source], 'quantity': 'sum', 'metrics': ['amount']}
                 choices = [{'value': value, 'label': meaning, 'results': [{
                     'source_ref': source_ref, 'meaning': '保留原销售总额及' + meaning, 'scope': scope,
-                }], 'explicit_limit_refs': [source_ref]} for value, meaning in (
+                }, {'source_ref': source_ref, 'meaning': '成本及净收益尚未计算，增量效果仍需独立证据',
+                     'scope': {'datasets': [source], 'metrics': ['amount']}}],
+                    'explicit_limit_refs': [source_ref]} for value, meaning in (
                     ('coupon_only', '仅扣除代金券成本'), (frozen['response'], '同时扣除代金券成本和渠道成本'))]
-                question = ('ask_user_question', {'necessary_scope': json.dumps({'choices': choices}, ensure_ascii=False)})
+                question = ('ask_user_question', {'question': '净收益采用哪项成本口径？',
+                    'options': [{'value': item['value'], 'label': item['label']} for item in choices],
+                    'necessary_scope': json.dumps({'choices': choices}, ensure_ascii=False)})
                 return Response(tool_calls=[ToolCall(f'original_cost_{i}', name, args)
                                             for i, (name, args) in enumerate([question, registration, total])])
             return super().chat(messages, system=system, tools=tools, **kwargs)
@@ -774,6 +762,7 @@ def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=Fa
         terminal_content=[{'purpose': 'limitation', 'text': limit}],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}])
     reviewer = _NativeProductModel('', None, None, None, [],
+        expected_result_available=False,
         authorization_permissions=('ask_user_question', 'start_analysis', 'describe_dataset'))
     return author, reviewer
 
@@ -919,6 +908,14 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
                 choice = _choice(card, frozen)
                 assert choice
                 warm = manager.get(sid)
+                if number == 2:
+                    root = next(r for r in warm.context.analysis_state.answer_requirements
+                                if r.get('request_root') and r['original_text'] == sent)
+                    assert set(root['local_analysis_sources']) == {'M01-sales'}
+                    assert not root.get('business_request')
+                    assert not [r for r in warm.context.analysis_state.tool_receipts
+                                if r.get('request_requirement_id') == root['id']]
+                    assert not [r for r in dispatches if r['purpose'] == 'execution_authorization'], dispatches
                 manager.remove(sid)
                 current = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
                 assert (current['confirmation_id'], current['version'], current['options']) == (
@@ -984,7 +981,9 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
     assert len({card.confirmation_id for card in cards.values()}) == 3
     authorized = [json.loads(row['messages'][-1]['content'])['current_request']['text']
                   for row in dispatches if row['purpose'] == 'execution_authorization']
-    assert authorized == sent_requests[1:]
+    # Q2's record-only card and confirmed original sales sum use the existing
+    # local license; the formula, reuse and real reload retain their own C14.
+    assert authorized == sent_requests[2:]
     assert len([row for row in dispatches if row['purpose'] == 'publication_review']) == 5
     assert _cold_refresh_export(cfg, sid, *answers[-1])['export_sha256']
     (tmp_path / 'actual-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')

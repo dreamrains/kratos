@@ -309,12 +309,16 @@ def test_owned_scenario_failure_continues_but_uncertain_batch_stops(tmp_path, mo
     driver=_driver()
     freeze={"matrix":["M01","M02"],"call_cap":5,"fixtures":{},"scenario_inputs":{
         name:{"prompts":[name+" first",name+" dependent"],"fixtures":[],"actions":[]} for name in ("M01","M02")}}
+    if failure == 'tool':
+        first = freeze['scenario_inputs']['M01']
+        first['dependencies'] = {'2': [{'kind': 'accepted_answer', 'turn': 1, 'current_sources': False}]}
+        first['prompts'].append('M01 independent')
     monkeypatch.setattr(driver,"_preflight",lambda *args:freeze)
     calls=[]
     def chat(base,route,body):
         calls.append(body)
         sid="s1" if body["message"].startswith("M01") else "s2"
-        return {"session_id":sid,"terminal":"failed" if failure=="tool" and sid=="s1" else "suspended" if failure=="confirmation" and sid=="s1" else "completed","terminal_payload":{"reply_id":sid+"reply","reply_content":sid+"body"}}
+        return {"session_id":sid,"terminal":"failed" if failure=="tool" and body['message']=="M01 first" else "suspended" if failure=="confirmation" and sid=="s1" else "completed","terminal_payload":{"reply_id":sid+"reply","reply_content":sid+"body"}}
     monkeypatch.setattr(driver,"_chat",chat)
     def snap(base,run,sid):
         if sid=="s1" and failure=="projection":raise driver.ScenarioFailure("scenario_integrity_failure","owned projection")
@@ -347,11 +351,17 @@ def test_owned_scenario_failure_continues_but_uncertain_batch_stops(tmp_path, mo
     else:
         with pytest.raises((RuntimeError,KeyError)):driver.main()
     expected = ["M01 first","M01 dependent","M02 first","M02 dependent"] if failure=='host_failure' else ["M01 first","M02 first","M02 dependent"] if local else ["M01 first"]
+    if failure == 'tool':
+        expected.insert(1, 'M01 independent')
     assert [row["message"] for row in calls]==expected
     rows=[json.loads(line) for line in (tmp_path/"http-matrix.jsonl").read_text(encoding="utf-8").splitlines()]
     if failure == 'host_failure':
         assert not any(row.get('classification') in {'scenario_failure','global_stop'} for row in rows)
         assert any(row.get('action')=='turn_publication_assessment' and row['status']=='failed' for row in rows)
+    elif failure == 'tool':
+        assert not any(row.get('classification') in {'scenario_failure', 'global_stop'} for row in rows)
+        assert any(row.get('classification') == 'turn_failure' and row['turn'] == 1 for row in rows)
+        assert any(row.get('classification') == 'blocked_dependent_path' and row['turn'] == 2 for row in rows)
     else:
         assert any(row.get("classification")==("scenario_failure" if local else "global_stop") for row in rows)
     assert any(row.get("classification")=="blocked_not_started" for row in rows)==(not local)
@@ -508,3 +518,27 @@ def test_completed_turn_preserves_reply_identity_and_scores_business_failure(hos
     score=driver._check_turn_publication(result,snapshot)
     assert score['status']=='failed' and score['unfinished']==['r']
     assert score['host_execution_failures']==(['r'] if host_gap and host_gap['status']=='failed' else [])
+
+
+@pytest.mark.parametrize('fault', [None, 'false-completion', 'wrong-dataset', 'second-action', 'invented-result'])
+def test_m06_missing_table_scores_the_original_next_action_without_completing_analysis(fault):
+    driver = _driver()
+    expected = 'missing_orders'
+    dataset = 'other_orders' if fault == 'wrong-dataset' else expected
+    body = f'当前会话缺少 {dataset}。下一步：请上传 {dataset}。'
+    if fault == 'second-action':
+        body += '下一步：请上传备用表。'
+    answer = {'body': body, 'source_snapshot': {
+        'requirements': [{'id': 'r', 'withdrawn': False, 'request_root': True,
+                          'gap_context': {'code': 'dataset_missing', 'datasets': [dataset],
+                                          'next_step': 'upload_dataset'}}],
+        'claims': [{'value': 120}] if fault == 'invented-result' else [],
+    }, 'requirement_outcomes': [{'requirement_id': 'r',
+                                 'status': 'answered' if fault == 'false-completion' else 'partial'}]}
+    snapshot = {'session': {'messages': [{'reply_id': 'reply1', 'answer_id': 'a1'}]},
+                'accepted_answers': {'a1': answer}}
+    result = {'terminal': 'completed', 'terminal_payload': {'reply_id': 'reply1', 'reply_content': body}}
+    score = driver._check_turn_publication(result, snapshot, expected)
+    assert score['status'] == ('failed' if fault else 'passed')
+    assert score['expected_gap'] == ('not_verified' if fault else 'verified')
+    assert score['unfinished'] == ([] if fault == 'false-completion' else ['r'])

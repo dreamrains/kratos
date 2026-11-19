@@ -817,6 +817,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
         product_filters=[dict(kind='claim',tool='describe_dataset',dataset='reconciliation',statistic='sum',metric=metric)
             for metric in report_order],terminal_content=[dict(purpose='interpretation',text=interpretation)],
         batch_actions=True)
+    main.coalesce_tools = {'propose_hypotheses', 'describe_dataset'}
     class IndependentReview:
         def __init__(self):
             self.front=FixedAuthorizationClient(permitted=('start_analysis','propose_hypotheses','describe_dataset'))

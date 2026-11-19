@@ -274,7 +274,6 @@ def product_admissions(requirements, available):
         cid for req in active for cid in req['claim_ids']}
     admissions = {}
     for req in active:
-        inherits = bool(req.get('inherited_answer'))
         carried = prior_delivery_products(req)
         display = req.get('display_product_refs')
         for kind, products in available.items():
@@ -311,7 +310,7 @@ def product_admissions(requirements, available):
                     roles.add('candidate')
                 if selectable:
                     roles.add('selected')
-                    if offered and not inherits and ref in direct and ref not in prior:
+                    if offered and ref in direct and ref not in prior:
                         roles.add('default')
     return admissions
 
@@ -471,6 +470,43 @@ def record_chart_delivery_failure(context, binding, arguments, structured_data, 
             raise
 
 
+def delivery_receipt_signature(receipt):
+    """Identify a proven execution by its effective arguments and result."""
+    from .contracts import encode
+    from data_agent.tools.registry import registry
+
+    if not receipt.get('structured_result_sha256'):
+        return receipt.get('id')
+    tool = registry.get(receipt.get('tool_name'))
+    arguments = receipt.get('arguments')
+    if tool is not None and isinstance(arguments, dict) and not tool.argument_errors(arguments):
+        arguments = tool.effective_arguments(arguments)
+    return encode([receipt.get('tool_name'), arguments, receipt.get('data_identities'),
+                   receipt['structured_result_sha256']])
+
+
+def delivery_candidates(rows, receipts):
+    """Keep one producing group for each proven result and its exact inputs."""
+    from .contracts import encode
+
+    groups = {}
+    for row in rows:
+        group = tuple(sorted(row['receipt_ids']))
+        groups.setdefault(group, []).append(row)
+    distinct = {}
+    for group, members in groups.items():
+        # Charts and operation effects retain their physical identities.
+        if any(row['artifact_ids'] or row.get('effect_ids') for row in members):
+            distinct[group] = members
+            continue
+        proofs = [delivery_receipt_signature(receipts[rid]) if rid in receipts else rid for rid in group]
+        scopes = [encode({key: row.get(key) for key in
+            ('kind', 'quantity', 'metrics', 'data_identities', 'parameters', 'source_scope')})
+                  for row in members]
+        distinct.setdefault((tuple(sorted(proofs)), tuple(sorted(scopes))), members)
+    return list(distinct.values())
+
+
 def project_deliveries(requirements, claims, artifacts=(), *, effects=(), product_gaps=(),
                        state=None, _trust_read_proof=None, rows=None, amendment_ownership=None):
     if rows is None:
@@ -523,7 +559,8 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                 and paths[r["id"]][:len(paths[other["id"]])]==paths[other["id"]] for other in candidates)]
             if trust_gap:
                 candidates = []
-            gaps=[r["completion_gap"] for r in candidates if r["completion_gap"]]
+            successful = [row for row in candidates if not row['completion_gap']]
+            gaps = [] if successful else [row['completion_gap'] for row in candidates if row['completion_gap']]
             if trust_gap:
                 gaps.append(trust_gap)
             if delivery["kind"]=="hypothesis":
@@ -567,7 +604,8 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             if len(gaps)>1:gaps=[{"status":"failed" if any(g["status"]=="failed" for g in gaps) else "evidence_insufficient","reason":"；".join(dict.fromkeys(g["reason"] for g in gaps))}]
             # Distinct executions retain their identities. Their number is
             # presentation metadata, not another original completion duty.
-            producer_groups = {tuple(sorted(row['receipt_ids'])) for row in candidates}
+            producer_groups = delivery_candidates(successful or candidates, receipts)
+            candidates = [row for group in producer_groups for row in group]
             result[delivery["id"]]={"requirement_id":req["id"],"kind":delivery["kind"],"label":delivery["label"],
                 "catalogue_ids":[r["id"] for r in candidates],
                 "has_alternatives":len(producer_groups) > 1,
@@ -609,7 +647,7 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
         binding = bindings[name]
         for measure in binding['measurements'] or ([None] if not candidates else []):
             if measure is None:
-                pending.append((name, None))
+                pending.append((name, None, False))
                 continue
             scoped = _restricted(measure)
             opaque = 'unresolved_operand' in measure
@@ -619,7 +657,7 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
                          for claim in deliveries[need]['claim_ids']} if parameters is None else set()
             delivery = None if parameters is None else {
                 'id': '', 'kind': 'measurement', 'scope': request_measurement_scope(name, measure)}
-            matches_by_receipt = {}
+            matched_rows = []
             for row in candidates:
                 if row.get('completion_gap') or row['kind']!='measurement':
                     continue
@@ -629,21 +667,20 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
                 if (delivery is not None and (scoped or not row['source_scope'])
                         and matches(delivery, row, {name: bound[name]}, explicit=True)
                         or refs and set(refs) <= confirmed):
-                    receipt_group = tuple(sorted(row['receipt_ids']))
-                    matches_by_receipt.setdefault(receipt_group, set()).update(refs)
+                    matched_rows.append(row)
                     compatible.update(refs)
                 elif scoped:
                     incompatible.update(refs)
-            if len(matches_by_receipt) == 1:
-                matched, = matches_by_receipt.values()
-                required.extend(sorted(matched))
+            groups = delivery_candidates(matched_rows, current)
+            if len(groups) == 1:
+                required.extend(sorted({ref for row in groups[0] for ref in row['claim_ids']}))
                 settled_scope_spans.update(measure.get('unverified_scope', ()))
             else:
-                pending.append((name, measure))
+                pending.append((name, measure, len(groups) > 1))
     failed = {name for gap in gaps if gap.get('code') == 'source_trust' and gap.get('receipt_id') in current
               for name in gap.get('datasets', ())}
-    missing, labels = [], []
-    for index, (name, measure) in enumerate(pending):
+    missing, labels, ambiguous = [], [], []
+    for index, (name, measure, alternatives) in enumerate(pending):
         day = measure.get('day') if measure else None
         if measure is None:
             labels.append(bindings[name]['filename'])
@@ -651,10 +688,11 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
             metric = '测量描述待核' if 'unresolved_operand' in measure else (
                 '记录数' if measure['quantity'] == 'rows' else
                 '、'.join(measure['metrics']) + (' 均值' if measure['quantity'] == 'mean' else ' 合计'))
-            labels.append(bindings[name]['filename'] + ' 的 ' + metric + (f'（仅 {day}）' if day else ''))
+            (ambiguous if alternatives else labels).append(
+                bindings[name]['filename'] + ' 的 ' + metric + (f'（仅 {day}）' if day else ''))
         missing.append({'id': root['id']+'-local-'+str(index), 'kind':'measurement', 'datasets':[name],
             'metrics':measure['metrics'] if measure else [], 'quantity':measure['quantity'] if measure else None,
-            'status':'evidence_insufficient' if measure is None and name in failed else 'not_computed',
+            'status':'evidence_insufficient' if alternatives or measure is None and name in failed else 'not_computed',
             'hypothesis_ids':[], **({'day':day} if day else {}),
             **({'measurement_unverified':True} if measure and 'unresolved_operand' in measure and not measure['quantity'] else {}),
             **({'restriction_unverified':True} if measure and not day and
@@ -666,17 +704,75 @@ def project_original_measurements(root, receipts, products, deliveries, gaps):
     uncovered = [span for span in _uncovered_measurement_spans(root, measures)
                  if span not in settled_scope_spans] if measures else []
     reason = ('尚无可核的同版计算结果：' + '、'.join(labels) + '。' if labels else '')
+    if ambiguous:
+        reason += '同一必要范围尚有多个有效候选：' + '、'.join(ambiguous) + '。'
     return {'claim_ids':list(dict.fromkeys(required)),
         'excluded_claims':incompatible - compatible, 'pending_deliveries':missing, 'uncovered_request_spans':uncovered,
         'gap': {'status': 'evidence_insufficient' if any(d['status'] == 'evidence_insufficient' for d in missing)
                 else 'not_computed', 'reason':reason} if reason else None}
 
 
+def project_original_comparisons(root, claims, rows, owned):
+    """Select each verified comparison and its original two window counts."""
+    from .contracts import digest
+    from .requirements import analysis_obligation_sources, request_analysis_delivery_bindings
+
+    sources = analysis_obligation_sources(root)
+    if not sources:
+        return [], []
+    _, bindings = request_analysis_delivery_bindings(root)
+    duties = {name: binding['comparison'] for name,binding in bindings.items()
+              if name in sources and 'comparison' in binding}
+    if not duties:
+        return [], []
+    receipts = {rid: receipt for rid, (receipt, _) in owned.items()
+                if receipt.get('request_requirement_id') == root['id'] and receipt['tool_name'] == 'compare_periods'}
+    by_receipt = {}
+    for claim in claims:
+        basis = claim.get('basis_refs', ())
+        if len(basis) == 1 and basis[0]['receipt_id'] in receipts and basis[0]['result_path'] in (
+                ['period_a','rows'], ['period_b','rows']):
+            by_receipt.setdefault(basis[0]['receipt_id'], {}).setdefault(basis[0]['result_path'][0], []).append(claim)
+    supplied, missing = [], []
+    for name, duty in duties.items():
+        windows = [day + '~' + day for day in duty['dates']]
+        candidates = []
+        for row in rows:
+            if (row['kind'] != 'table' or row.get('completion_gap') or len(row['receipt_ids']) != 1
+                    or row['metrics'] != [duty['metric']] or row['data_identities'] != {name: sources[name]}):
+                continue
+            rid, = row['receipt_ids']
+            params = row['parameters']
+            counts = by_receipt.get(rid, {})
+            if (rid in receipts and params.get('comparison_output') == 'comparison'
+                    and params.get('comparison_date_col') == duty['date_column']
+                    and [params.get('period_a'),params.get('period_b')] == windows
+                    and not any(params.get(field) for field in ('comparison_dimensions','comparison_formulas','filters'))
+                    and set(counts) == {'period_a','period_b'} and all(
+                        len(group) == 1 and type(group[0]['value']) is int and not group[0]['target'].get('completion_gap')
+                        for group in counts.values())):
+                candidates.append(row)
+        groups = delivery_candidates(candidates, receipts)
+        if len(groups) == 1:
+            # The formal comparison table renders the verified window counts
+            # from the same receipt alongside its metrics.
+            supplied.extend(ref for row in groups[0] for ref in row['claim_ids'])
+        else:
+            missing.append({'id': root['id'] + '-comparison-' + digest(name)[7:19],
+                'kind': 'table', 'datasets': [name], 'metrics': [duty['metric']], 'quantity': None,
+                'status': 'evidence_insufficient' if groups else 'not_computed', 'hypothesis_ids': []})
+    return list(dict.fromkeys(supplied)), missing
+
+
 def project_comparison_charts(root, artifacts, receipts):
+    from data_agent.agent.context import get_current_context
+    from data_agent.tools.visualization import comparison_chart_input
     from .requirements import bound_comparison_charts, analysis_obligation_sources
+    from .runtime import read_chart_metadata
 
     duties = bound_comparison_charts(root)
     sources = analysis_obligation_sources(root)
+    context = get_current_context()
     qualified = {}
     for artifact in artifacts:
         target = artifact.get('target', {})
@@ -685,9 +781,27 @@ def project_comparison_charts(root, artifacts, receipts):
                 or target.get('tool') != 'create_chart' or chart_publication_gap(artifact)
                 or target.get('data_identities') != {name: sources[name]}):
             continue
-        qualified.setdefault(name, artifact['id'])
-    missing = [comparison_chart_gap(root['id'], name, 'not_computed') for name in duties if name not in qualified]
-    return qualified.values(), missing
+        receipt, _ = receipts[target['receipt_id']]
+        chart = target['chart_binding']
+        try:
+            if context is None:
+                continue
+            metadata, _ = read_chart_metadata(context.session_id, chart['metadata_ref'], chart['metadata_sha256'])
+            producer = metadata.get('result_binding', {}).get('receipt_id')
+        except (ValueError, TypeError, KeyError, OSError):
+            continue
+        if producer not in receipts:
+            continue
+        if comparison_chart_input(context, root, receipt['arguments'], producer_id=producer) is None:
+            continue
+        qualified.setdefault(name, []).append(artifact['id'])
+    missing = [comparison_chart_gap(root['id'], name, 'evidence_insufficient' if name in qualified else 'not_computed')
+               for name in duties if len(qualified.get(name, ())) != 1]
+    if not duties and sources and any(row.get('comparison_chart', {}).get('scope_pending')
+                                      for row in root['local_analysis_binding'].values()):
+        gap = comparison_chart_gap(root['id'], '', 'evidence_insufficient')
+        missing.append({**gap, 'datasets': sorted(sources)})
+    return [refs[0] for refs in qualified.values() if len(refs) == 1], missing
 
 
 def comparison_chart_gap(requirement_id, dataset, status):

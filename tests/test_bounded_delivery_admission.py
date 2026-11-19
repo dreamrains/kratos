@@ -23,6 +23,16 @@ M06_PROMPT = MATRIX_DATA['M06']['prompts'][0]
 M03_SOURCES = ['M03-source-1', 'M03-source-2', 'M03-source-3', 'M03-source-4', 'M03-source-5', 'M03-source-6']
 
 
+@pytest.fixture
+def html_charts(monkeypatch):
+    from plotly.graph_objects import Figure
+
+    def unavailable(*args, **kwargs):
+        raise OSError('Optional static image renderer unavailable')
+
+    monkeypatch.setattr(Figure, 'to_image', unavailable)
+
+
 def _upload(http, name):
     raw = sealed_file(name + '.csv')
     response = http.post('/api/upload', data={'file': (io.BytesIO(raw), name + '.csv')},
@@ -49,7 +59,7 @@ class _M03Author(ReceiptAuthor):
             'name': n, 'date_col': 'date', 'metrics': ['amount'],
             'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in sources]
         start = (comparison_registration(sources, chart_request) if chart_request
-                 else ('start_analysis', {'datasets': sources}))
+                 else ('start_analysis', {'datasets': sources, 'comparison_charts': None}))
         super().__init__([start] + comparisons,
                          lambda row: row.get('target', {}).get('tool') in {'compare_periods', 'create_chart'}
                          and (row.get('kind') != 'claim' or row.get('target', {}).get('statistic') in {'sum', 'rows', 'difference'}),
@@ -81,7 +91,7 @@ class _M03Author(ReceiptAuthor):
 
 
 @pytest.mark.parametrize('chart_mode', ['explicit_raw', 'omitted_scale', 'missing'])
-def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, isolated_storage, chart_mode):
+def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, isolated_storage, html_charts, chart_mode):
     app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
     sid = 'm03_bounded_charts_' + tmp_path.name
     author = _M03Author(M03_SOURCES, raw_scale=chart_mode == 'explicit_raw',
@@ -136,22 +146,52 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
 
 
 
-@pytest.mark.parametrize('mode', ['synonym', 'synonym_missing', 'forbidden', 'unproposed'])
-def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, isolated_storage, mode):
+@pytest.mark.parametrize('mode', ['synonym', 'each_attachment', 'synonym_missing', 'reenabled',
+                                 'forbidden', 'forbidden_late', 'unproposed', 'partial_chart'])
+def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, isolated_storage, html_charts, mode):
     original = '请同时展示六个来源各自的图表，保留原单位与来源身份。'
     assert M03_PROMPT.count(original) == 1
     request = M03_PROMPT.replace(original,
-        '本轮不要绘图。' if mode == 'forbidden' else '请给每个来源画一张图，保留原单位与来源身份。')
+        '本轮不要绘图。' if mode == 'forbidden' else '请为六个来源分别制作一幅对比图，保留原单位与来源身份。')
+    if mode in {'each_attachment', 'unproposed'}:
+        request = M03_PROMPT.replace(original, '请给每份附件配一张反映变化的图，保留原单位与来源身份。')
+    if mode == 'reenabled':
+        request = request.replace('请为六个来源', '先不要画图。更正一下，请为六个来源')
+    if mode == 'forbidden_late':
+        request += '\n更新一下，图先别画，其他比较和展示要求照旧。'
+    # The proposal quotes the latest effective instruction, never a stitched
+    # cancellation/revision sentence or the upload annotation.
+    chart_request = request
+    if mode == 'reenabled':
+        chart_request = request.replace('先不要画图。更正一下，', '')
     model = _M03Author(M03_SOURCES, raw_scale=False, render_charts=mode != 'synonym_missing',
-                       chart_request=request if mode in {'synonym', 'synonym_missing'} else None)
-    if mode in {'forbidden', 'unproposed'}:
+                       chart_request=chart_request if mode not in {'forbidden', 'forbidden_late'} else None)
+    if mode == 'unproposed':
+        # Preserve the original missing-field refusal, then submit the legal
+        # structured duty after feedback. No chart is authored for this duty.
+        from copy import deepcopy
+        legal = deepcopy(model.actions[0])
+        model.actions[0][1].pop('comparison_charts')
+        model.charts = []
+        model.batch_actions = False
+        real_chat = model.chat
+        def after_feedback(messages, system='', tools=None, **kwargs):
+            if (getattr(model, '_reproposed', False) is False and model.actions
+                    and model.actions[0][0] == 'compare_periods'
+                    and any('comparison_charts_pending' in str(m.get('content', '')) for m in messages)):
+                model._reproposed = True
+                model.actions.insert(0, deepcopy(legal))
+                model.batch_actions = True
+            return real_chat(messages, system=system, tools=tools, **kwargs)
+        model.chat = after_feedback
+    if mode in {'forbidden', 'forbidden_late', 'unproposed', 'partial_chart'}:
         model.charts = model.charts[:1]
     class Review(RemainingReview):
         def chat(self, messages, system='', **kwargs):
             from data_agent.agent.publication.live_review import INSTRUCTIONS
             from data_agent.llm.client import Response
             response = super().chat(messages, system=system, **kwargs)
-            if mode != 'unproposed' or system != INSTRUCTIONS:
+            if mode not in {'unproposed', 'partial_chart'} or system != INSTRUCTIONS:
                 return response
             body = json.loads(response.text)
             for slot, part in self.wire[-1]['parts'].items():
@@ -180,29 +220,87 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
     c14, = reviewer.authorization_requests
     assert {slot['name'] for slot in c14['proposed_actions'].values()} == {'compare_periods'}
     pending = answer['source_snapshot']['requirements'][0]['pending_deliveries']
-    missing = {d['datasets'][0] for d in pending if d['kind'] == 'chart'}
+    missing = {name for d in pending if d['kind'] == 'chart' for name in d['datasets']}
     accepted = [a for a in answer['source_snapshot']['artifacts'] if a['id'] in published_refs(answer, 'artifact')]
     outcome, = answer['requirement_outcomes']
     (tmp_path / 'm03-chart-directive.json').write_text(json.dumps({
         'request': request, 'events': events, 'authorization': c14, 'answer': answer,
         'chart_receipts': charts, 'comparison_receipts': comparisons,
     }, ensure_ascii=False), encoding='utf-8')
-    if mode == 'synonym':
+    if mode in {'synonym', 'each_attachment', 'reenabled'}:
         assert len(charts) == len(accepted) == 6 and not missing
         assert outcome['status'] == 'answered'
+    elif mode == 'partial_chart':
+        chart, = charts
+        artifact, = accepted
+        assert chart['arguments']['data'] == artifact['target']['dataset'] == M03_SOURCES[0]
+        assert missing == set(M03_SOURCES[1:]) and outcome['status'] == 'partial'
     else:
         assert not charts and not accepted
-        if mode == 'synonym_missing':
+        if mode in {'synonym_missing', 'unproposed'}:
             assert missing == set(M03_SOURCES) and outcome['status'] == 'partial'
         else:
             assert not missing
-            assert outcome['status'] == ('partial' if mode == 'unproposed' else 'answered')
+            assert outcome['status'] == 'answered'
             assert any(name == 'tool_issue' and event.get('name') == 'create_chart'
                        and event.get('code') == 'execution_not_authorized' for name, event in events)
 
 
+def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_storage):
+    from data_agent.llm.client import Response, ToolCall
+
+    class PreviewAfterFeedback(_M03Author):
+        attempted_preview = False
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if ('</accepted_answer_contract>\n' not in system or not self.actions
+                    or self.actions[0][0] != 'compare_periods'):
+                return super().chat(messages, system, tools, **kwargs)
+            offered = {tool.get('function', tool)['name'] for tool in tools or []}
+            for name in ('preview_data', 'compare_periods'):
+                if name not in offered:
+                    return Response(tool_calls=[ToolCall('find-' + name, 'tool_search', {'keyword': name})])
+            previews = [ToolCall('preview-' + name, 'preview_data', {'name': name, 'n': 2}) for name in M03_SOURCES]
+            if not self.attempted_preview:
+                self.attempted_preview = True
+                return Response(tool_calls=[ToolCall('first-split-preview', previews[0].name, previews[0].arguments)])
+            compares = [ToolCall('compare-' + args['name'], name, args) for name, args in self.actions]
+            self.actions.clear()
+            return Response(tool_calls=[*previews, *compares])
+
+    request = '先分别预览六个来源的前两行，然后再执行下面的比较。\n' + M03_PROMPT
+    author = PreviewAfterFeedback(M03_SOURCES, chart_request=M03_PROMPT, render_charts=False)
+    author.batch_actions = False
+    review = RemainingReview()
+    review.authorization_permissions = ('preview_data', 'compare_periods')
+    app, manager = _app(author, review)
+    sid = 'm03_preview_feedback'
+    with app.test_client() as http:
+        author.tickets = {name: _upload(http, name) for name in M03_SOURCES}
+        events = _events(http.post('/api/chat', json={
+            'session_id': sid, 'message': request, 'uploads': list(author.tickets.values()),
+        }))
+        loop, _, answer = _answer(http, manager, sid, events)
+    assert any(kind == 'tool_issue' and row['tool_call_id'] == 'first-split-preview'
+               and row['code'] == 'comparison_preview_pending' for kind, row in events)
+    c14, = review.authorization_requests
+    actions = c14['proposed_actions']
+    assert len(actions) == 12
+    assert {(proposal['name'], proposal['action']['arguments']['name']) for proposal in actions.values()} == {
+        (action, dataset) for action in ('preview_data', 'compare_periods') for dataset in M03_SOURCES}
+    receipts = loop.context.analysis_state.tool_receipts
+    assert [r['arguments']['name'] for r in receipts if r['tool_name'] == 'preview_data'
+            and r['arguments']['n'] == 2] == M03_SOURCES
+    assert [r['arguments']['name'] for r in receipts if r['tool_name'] == 'compare_periods'] == M03_SOURCES
+    assert [r['tool_name'] for r in receipts if r['tool_name'] in {'preview_data', 'compare_periods'}] == (
+        ['preview_data'] * 6 + ['compare_periods'] * 6)
+    assert answer['requirement_outcomes'][0]['status'] == 'partial'
+    (tmp_path / 'm03-preview-feedback-wire.json').write_text(json.dumps(
+        {'request': request, 'events': events, 'authorization': c14, 'answer': answer}, ensure_ascii=False), 'utf-8')
+
+
 @pytest.mark.parametrize('fault', ['metric', 'window'])
-def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_storage, fault):
+def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_storage, html_charts, fault):
     app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
     sid = 'm03_chart_negative_' + tmp_path.name
 
@@ -243,10 +341,17 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
 
 
 @pytest.mark.parametrize('new_manager', [False, True])
-def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isolated_storage, new_manager):
+@pytest.mark.parametrize('equivalent_step', [False, True])
+def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isolated_storage, new_manager, equivalent_step):
     app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
     sid = 'm06_missing_next_' + tmp_path.name
     actions = [missing_orders_action()]
+    request = M06_PROMPT
+    if equivalent_step:
+        step = actions[0][1]['missing_source']
+        alternative = '找不到这张表就只说现在该先做什么'
+        request = request.replace(step['next_step_text'], alternative)
+        step['next_step_text'] = alternative
     author = ReceiptAuthor(actions, lambda row: False,
                            [{'purpose': 'knowledge', 'text': '尚未取得该数据集；原分析未完成。'}])
     review = RemainingReview()
@@ -254,7 +359,7 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
     with app.test_client() as http:
         manager._client_factory = lambda **_: author
         manager._auxiliary_client_factory = lambda: review
-        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': M06_PROMPT}))
+        events = _events(http.post('/api/chat', json={'session_id': sid, 'message': request}))
         assert not author.errors, author.errors
         _, _, answer = _answer(http, manager, sid, events)
         loop = manager.get(sid)

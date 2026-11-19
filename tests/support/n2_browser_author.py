@@ -28,7 +28,18 @@ class N2BrowserAuthor(ReceiptAuthor):
         rid=view['request_source']['message_ref']
         if rid in self.configured:return
         self.configured.add(rid)
+        import re as _re
+        def _bare(text):
+            # The browser always appends its file annotation; the frozen matrix
+            # carries it only where the original wording did. Compare without it.
+            return _re.sub(r'\n分析文件: [^\n]+', '', str(text)).strip()
         q=answer_request_text(view)
+        if not any(q == row for rows in self.matrix.values() for row in rows['prompts']):
+            for rows in self.matrix.values():
+                for candidate in rows['prompts']:
+                    if _bare(candidate) == _bare(q):
+                        q = candidate
+                        break
         self.actions=[];self.terminal_content=[]
         self.choose=lambda row:bool(row.get('members')) or row['kind']=='artifact'
         m=self.matrix
@@ -54,12 +65,12 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.actions=[comparison_registration(names, q)]
             self.actions += [('compare_periods',{'name':n,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for n in names]
             self.actions += [('create_chart',{'data':n,'chart_type':'line','x_col':'date','y_col':'amount','purpose':'evidence','scale_mode':'raw','title':n}) for n in names]
-            self.choose=lambda row:row['kind']=='artifact' or row.get('target',{}).get('tool')=='compare_periods' and row['target']['business_product']['kind']=='measurement' and not self._missing(row)
+            self.choose=lambda row:row['kind']=='artifact'
             self.terminal_content=[{'purpose':'interpretation','text':'各来源后期金额均高于前期；这里只比较各源自身变化，不作跨源合计。相邻两日观测不足以判断长期趋势或干预效果。'}]
         elif q==m['M03']['prompts'][1]:
             self.actions=[('continue_analysis',{})]
-            self.choose=self._missing
-            self.terminal_content=[{'purpose':'interpretation','text':'本轮补齐旧答缺失的原值与变化率，完整保留各源原比较和正式图，未重复计算。'}]
+            self.choose=lambda row:False
+            self.terminal_content=[{'purpose':'interpretation','text':'各源原比较与正式图仍可从原答查看，本轮沿用原口径。'}]
         else:raise AssertionError('N2 fixed browser input is outside the frozen original questions')
         if q==m['M01']['prompts'][3] and self.terminal_probe!='normal':
             code=("result={'value':1}" if self.terminal_probe=='read-set' else
@@ -71,21 +82,28 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.terminal_content=[]
         self.trace.append('n2_author_configured',request_id=rid,original=q,actions=deepcopy(self.actions))
 
-    @staticmethod
-    def _missing(row):
-        return (row.get('target',{}).get('dataset'),row.get('label')) in {
-            ('M03-source-2','amount：前期'),('M03-source-4','amount：相对变化')}
-
     def review_live(self, view):
         from data_agent.llm.client import Response
         self.audit_requests.append(deepcopy(view))
         selected={p['source'] for p in view['products'].values() if p['kind']=='claim'}
         delivered=[c for c in view['claims'] if c['id'] in selected]
-        missing=any(not any(c.get('dataset')==dataset and c['label']==label for c in delivered)
-            for dataset,label in [('M03-source-2','amount：前期'),('M03-source-4','amount：相对变化')])
         reason=('本次原问与实际产品、来源和边界均已核对。'*100 if any(c.get('dataset')=='M02-retention' for c in delivered) else '固定本地作者核对保留组成；不签自然语义。')
-        decisions={slot:{'disposition':'gap' if part['kind']=='request' and part['text']==self.matrix['M03']['prompts'][0] and missing else 'accept','reason':reason}
-            for slot,part in view['parts'].items()}
+        decisions={}
+        for slot, part in view['parts'].items():
+            disposition = 'accept'
+            if part['kind']=='request' and part['text']==self.matrix['M03']['prompts'][0]:
+                part_sources = {view['products'][ref]['source'] for ref in part['products']
+                                if view['products'][ref]['kind']=='claim'}
+                exact = {c['dataset']: c['value']['amount'] for c in delivered if c['id'] in part_sources
+                         and c['label']=='完整时段比较（含真实有效范围）'}
+                complete = all(
+                    (metric := exact.get(f'M03-source-{i}', {})).get('exact_aggregates') ==
+                    {'period_a':10*i,'period_b':11*i,'diff':i} and metric.get('change_pct') == 10
+                    for i in range(1,7))
+                charts = sum(view['products'][ref]['kind']=='artifact' for ref in part['products'])
+                if not complete or charts != 6:
+                    disposition = 'gap'
+            decisions[slot] = {'disposition':disposition, 'reason':reason}
         self.trace.append('n2_review',view=view,returned=decisions,provider_calls=0,provider_usage=None)
         return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
 
@@ -200,8 +218,6 @@ class M06MatrixAuthor:
         ticket, = view['current_uploads']['uploads']
         assert ticket['filename'] == ('M06-promo.csv' if index == 2 else 'M06-promo-v2.csv')
         actions = _accounting_actions('m06_promo', source='upload:'+ticket['upload_id'], reload=index==4)
-        if index == 2:
-            actions.insert(1, ('start_analysis', {'datasets':['m06_promo']}))
         dispatch = model.chat
         proposed = False
 

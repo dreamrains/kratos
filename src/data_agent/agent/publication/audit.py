@@ -226,6 +226,8 @@ def _admit_segment(request, part, row, corrected, evidence):
                 and pending and not unmeasured_knowledge_candidate(request, part)):
             raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
         _text_trace(request, retained, decision, bindings, roles)
+        if row.get('segment_sources_only') is True:
+            decision['segment_sources_only'] = True
         if corrected is not None:
             decision['correction'] = {'text': corrected['text'], 'original_sha256': digest(part['text']),
                 'source': deepcopy(part.get('text_origin') or {'part_id': part['part_id'], 'start': 0, 'end': len(part['text'])})}

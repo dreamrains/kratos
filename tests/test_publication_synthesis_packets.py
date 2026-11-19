@@ -101,11 +101,10 @@ def test_structured_result_preview_does_not_duplicate_raw_json_into_publication(
 
 
 def test_loop_persists_packet_without_exposing_receipts_after_finalization(engine,monkeypatch):
-    from tests.test_trusted_publication_runtime import AppClient,intent_for_app
+    from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     loop,_=engine;content="计算当前记录数"
-    intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'quantity': 'rows'})
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
     body=loop.run_turn_structured(content).content
     message=load_session(loop.session_id)["messages"][-1]

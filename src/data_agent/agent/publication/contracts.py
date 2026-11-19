@@ -361,11 +361,17 @@ class HostSnapshot:
                 raise ContractError('prior_delivery', '历史交付须按准确原答逐项绑定。')
             origins = set()
             for prior in priors:
-                fields(prior, {'answer_id', 'products'}, {'text_parts', 'outcome', 'answer_ref', 'reply_id'})
+                fields(prior, {'answer_id', 'products'}, {'text_parts', 'outcome', 'answer_ref', 'reply_id',
+                                                           'origin_requirement_id', 'obligation_checks'})
                 answer_id = text(prior['answer_id'], limit=128)
-                if answer_id in origins:
+                origin_id = text(prior.get('origin_requirement_id', req['id']), limit=128)
+                identity = (answer_id, origin_id)
+                if identity in origins:
                     raise ContractError('prior_delivery', '同一历史交付原答重复。')
-                origins.add(answer_id)
+                origins.add(identity)
+                if origin_id != req['id'] and (req.get('business_request', {}).get('action') != 'continue_analysis'
+                                               or any(k in prior for k in ('outcome', 'text_parts', 'obligation_checks'))):
+                    raise ContractError('prior_delivery', '当前续问仅可引用旧义务的实际产品。')
                 if 'prior_deliveries' in req:
                     reference = prior.get('answer_ref')
                     fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'},
@@ -388,14 +394,33 @@ class HostSnapshot:
                 if (not req.get('request_root') or req['withdrawn'] or req.get('inherited_answer')
                         or not carried):
                     raise ContractError('prior_delivery', '已交付产品不属于同一有效原请求。')
+                checks = prior.get('obligation_checks', [])
+                original = req.get('source_request', '')
                 parts = prior.get('text_parts', [])
                 if not isinstance(parts, list) or len(parts) > 256:
                     raise ContractError('prior_delivery', '旧实际文字须有界并绑定准确原答。')
+                support = carried | {part['part_id'] for part in parts
+                                     if isinstance(part, dict) and isinstance(part.get('part_id'), str)}
+                if not isinstance(checks, list) or len(checks) > 128:
+                    raise ContractError('prior_delivery', '旧原问证明须为有界逐段清单。')
+                for check in checks:
+                    fields(check, {'source', 'kind', 'outcome', 'support_refs', 'reason'})
+                    span = check['source']
+                    fields(span, {'start', 'end'})
+                    if (type(span['start']) is not int or type(span['end']) is not int
+                            or not 0 <= span['start'] < span['end'] <= len(original)
+                            or check['outcome'] != 'satisfied' or not check['support_refs']
+                            or not set(refs(check['support_refs'], limit=2048)) <= support):
+                        raise ContractError('prior_delivery', '旧原问证明须绑定实际交付的原段和成员。')
+                    text(check['kind'], limit=128)
+                    text(check['reason'], limit=2048)
                 for part in parts:
-                    if (part.get('kind') != 'text' or part.get('disposition') != 'accepted'
+                    if (not isinstance(part, dict) or part.get('kind') != 'text' or part.get('disposition') != 'accepted'
                             or part.get('semantic_reviewed') is not True or req['id'] not in part.get('requirement_ids', ())):
                         raise ContractError('prior_delivery', '旧文字不是同一原问的实际已审核交付。')
                     text(part.get('rendered_text'), limit=16000)
+                    if checks:
+                        text(part.get('part_id'), limit=128)
             required = req.get('required_delivery_contracts', [])
             if not isinstance(required, list) or len(required) > 32:
                 raise ContractError('required_delivery_contracts', '原必要交付定义须为有界清单。')

@@ -110,7 +110,8 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
                                for entry in changed for scope in entry['effective_after']):
             continue
         exact = [item for item in obligations if matches(item, row, expected, explicit=True)]
-        if confirmed and not exact and not _companion_comparison(row, obligations, owners, expected):
+        if (confirmed and not exact and not _companion_comparison(row, obligations, owners, expected)
+                and not _derived_companion(row, obligations, expected)):
             continue
         visible.append(row)
         if not row.get('completion_gap'):
@@ -129,6 +130,31 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
     allowed = [ref for group in delivery_candidates(visible, current)
                for row in group for ref in row['claim_ids'] + row['artifact_ids']]
     return list(dict.fromkeys(allowed)), list(dict.fromkeys(direct))
+
+
+def _derived_companion(row, obligations, expected):
+    """Keep verified descendants of confirmed whole inputs author-selectable.
+
+    Admission has already checked the same-business receipt chain and native
+    product bytes. This supplies no default, new obligation or execution right.
+    A restricted input still requires its exact scope proof above.
+    """
+    scopes = [item['scope'] for item in obligations]
+    if not scopes or any(scope.get('parameters') for scope in scopes):
+        return False
+    names = {name for scope in scopes for name in scope.get('datasets', ())}
+    inputs = [expected.get(name) for name in names]
+    if not inputs or any(not identity for identity in inputs):
+        return False
+    versions = {identity['version_id'] for identity in inputs}
+    from .contracts import encode
+    origins = {encode(origin) for identity in inputs for origin in identity.get('source_origins', ())}
+    identities = row.get('data_identities', {})
+    return bool(origins and identities) and all(
+        name not in expected and versions.intersection(identity.get('ancestor_version_ids', ()))
+        and identity.get('source_origins')
+        and {encode(origin) for origin in identity['source_origins']} <= origins
+        for name, identity in identities.items())
 
 
 def _measure_refs(scope, rows, expected):
@@ -238,7 +264,10 @@ def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effec
     original = requirement.get('source_request', '')
     spans = ([{'id': 'r0', 'source': {'start': 0, 'end': len(original)}, 'text': original}]
              if original.strip() else [])
-    if (not spans or not requirement.get('necessary_scope') or requirement.get('gap')
+    from .requirements import confirmed_delivery
+    scope = requirement.get('necessary_scope') or {}
+    if (not spans or not scope or any(confirmed_delivery(result) is None for result in scope.get('results', ()))
+            or requirement.get('gap')
             or requirement.get('pending_deliveries') or requirement.get('answer_style')):
         return [], spans
     required = {ref for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in requirement.get(key, ())}

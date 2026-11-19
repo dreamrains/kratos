@@ -106,7 +106,7 @@ def test_progress_recovery_is_bound_to_current_running_turn(engine):
     assert 'progress_message' not in runs.snapshot(sid)
     runs.progress(sid,'current','已处理：时段比较；正在整理结果。')
     assert runs.snapshot(sid)['progress_message']=='已处理：时段比较；正在整理结果。'
-    runs.cancelling(sid)
+    runs.request_stop(sid, None, lambda: None)
     runs.progress(sid,'current','迟到进度')
     assert runs.snapshot(sid)['status']=='cancelling' and runs.snapshot(sid)['progress_message']!='迟到进度'
     runs.finish(sid,'current','cancelled')
@@ -131,6 +131,11 @@ def test_partial_replacement_invalidates_only_its_actual_dependent_members():
     carried=partial_delivery_refs(host,'now',[baseline])
     original, = carried['r']
     assert original['products']=={'claim':['b'],'artifact':[],'effect':[]}
-    assert original['outcome']=={'status':'partial','reason':'原来源 A 的必要交付尚未完成。'}
+    # Current carry records retain exact members, never inherit the old
+    # aggregate verdict as a new coverage decision. The original stays partial.
+    assert 'outcome' not in original
+    assert baseline['requirement_outcomes'][0] == {
+        'requirement_id': 'r', 'source_turn': 'old', 'status': 'partial',
+        'reason': '原来源 A 的必要交付尚未完成。'}
     host['requirements'][0]['text']='已修改的业务义务'
     assert partial_delivery_refs(host,'now',[baseline])=={}

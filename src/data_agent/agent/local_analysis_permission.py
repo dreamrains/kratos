@@ -192,7 +192,7 @@ def _requested_load(root, name, tickets):
 
 
 def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, child_permission=None,
-                                   staged_inputs=()):
+                                   staged_inputs=(), authorized_sources=None, planned_sources=()):
     """Check the actual inputs even when C14 grants the tool slot."""
     if not isinstance(arguments, dict):
         return
@@ -217,9 +217,20 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
             from data_agent.session.uploads import confirmed_upload_input
             if not confirmed_upload_input(loop.context, dataset, arguments.get('name'), action=name):
                 deny_action()
+        if (name == 'load_data' and dataset and isinstance(arguments.get('name'), str)
+                and arguments['name'] != dataset
+                and arguments['name'] in (loop.context.workspace.list_datasets() or {})):
+            # A positional alias may only introduce this ticket's own name; it
+            # never re-labels or overwrites an object that already exists.
+            deny_action()
     unauthorized = {dataset for dataset, tickets in input_tickets.items()
                     if dataset not in original and dataset not in replacement and dataset not in staged_inputs
                     and not _requested_load(root, dataset, tickets)}
+    # These identities come from the C14 owner's verified, ordered receipt
+    # effects. Inventory or a proposed output name alone cannot supply them.
+    produced = {n: i for n, i in (authorized_sources or {}).items()
+                if loop.context.workspace._receipt_identity_matches(n, i)}
+    unauthorized.difference_update(produced)
     if uploads and name in {'start_analysis', 'describe_dataset'}:
         names = (set(arguments.get('datasets', ())) if name == 'start_analysis'
                  else {arguments.get('name')})
@@ -252,6 +263,7 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
                 'replace_current_analysis_source'}:
         return
     sources, bindings = request_analysis_delivery_bindings(root)
+    sources = {**sources, **produced}
     dataset = arguments.get('data' if name == 'create_chart' else 'name')
     if (name in {'describe_dataset', 'compare_periods', 'create_chart'} and isinstance(dataset, str)
             and dataset in original
@@ -271,10 +283,16 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, replacement, *, 
     tool = registry.get(name)
     if tool is None or tool.argument_errors(arguments):
         return
-    declarations = tool.declare(loop.context, arguments) if tool.declare else []
     inputs = set(dataset_arguments_for_tool(registry, name, arguments))
+    # A declarer reads actual columns/products. A future dependency can be
+    # proposed to C14 before those exist; dispatch runs this same guard again
+    # without prospective names and requires the real producer declaration.
+    declarations = (tool.declare(loop.context, arguments)
+                    if tool.declare and not inputs.intersection(planned_sources) else [])
     inputs.update(dataset for declaration in declarations for dataset in declaration['scope'].get('datasets', []))
-    if child_permission is not True and (inputs & unauthorized or scoped and inputs - sources.keys()):
+    # Prospective names only permit submitting an exact dependent action to
+    # C14. Dispatch supplies no planned_sources and requires actual effects.
+    if child_permission is not True and (inputs & unauthorized or scoped and inputs - sources.keys() - set(planned_sources)):
         deny_action()
     if any(not loop.context.workspace._receipt_identity_matches(dataset, sources[dataset])
            for dataset in inputs & sources.keys()):
@@ -321,6 +339,52 @@ def awaiting_explicit_scope_selection(loop, root):
     return necessary_scope_pending(loop, root)
 
 
+def local_upload_load_allowed(loop, root, arguments):
+    """Loading this request's own named ticket needs no model permission."""
+    from data_agent.agent.context import use_agent_context
+    from data_agent.tools.data_io import _resolve_source
+
+    try:
+        with use_agent_context(loop.context):
+            path = _resolve_source(arguments.get('source')).resolve()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    dataset = _upload_origins(root.get('request_upload_sources', {})).get(digest(str(path)))
+    alias = arguments.get('name')
+    if not dataset or not isinstance(alias, str):
+        return False
+    if not upload_input_requested(root, dataset, 'load_data', alias):
+        return False
+    # A positional alias may only introduce this ticket; it never re-labels an
+    # object that already exists.
+    return alias == dataset or alias not in (loop.context.workspace.list_datasets() or {})
+
+
+def recorded_local_input_allowed(loop, root, receipt):
+    """Recheck an existing local load grant at its actual pre-write boundary."""
+    if receipt.get('tool_name') != 'load_data':
+        return False
+    from data_agent.agent.context import use_agent_context
+    from data_agent.tools.data_io import _resolve_source
+    arguments = receipt.get('arguments') or {}
+    try:
+        with use_agent_context(loop.context):
+            path = _resolve_source(arguments.get('source')).resolve()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    dataset = _upload_origins(root.get('request_upload_sources', {})).get(digest(str(path)))
+    alias = arguments.get('name')
+    binding = receipt.get('operation_binding') or {}
+    origins = [origin for origin in root.get('request_upload_sources', {}).get(dataset, {}).get('identity', {}).get('source_origins', ())
+               if origin.get('source_id') == digest(str(path))]
+    return bool(dataset and isinstance(alias, str)
+                and len(origins) == 1
+                and binding.get('input_file') == {'source_id': origins[0]['source_id'],
+                                                 'sha256': origins[0]['file_sha256']}
+                and upload_input_requested(root, dataset, 'load_data', alias)
+                and (alias == dataset or not binding.get('target_before')))
+
+
 def current_request_local_permission(loop, root, name, arguments, sources, replaced):
     """The same named local rule for collecting proposals and dispatching them."""
     if name == 'tool_search':
@@ -330,7 +394,9 @@ def current_request_local_permission(loop, root, name, arguments, sources, repla
         replaced = current_analysis_sources(loop, replaced)
     return (bool(replaced) and name == 'ask_user_question'
             and isinstance(arguments, dict) and bool(arguments.get('necessary_scope'))
-        or local_registration_allowed(root, name, arguments, sources)
+        or local_registration_allowed(loop, root, name, arguments, sources)
+        or name == 'load_data' and isinstance(arguments, dict)
+            and local_upload_load_allowed(loop, root, arguments)
         or local_action_allowed(loop, root, name, arguments, sources, replaced))
 
 
@@ -524,7 +590,22 @@ def _confirmed_comparison_scope(loop, dataset, args):
             'parameters':{key:params[key] for key in ('period_a', 'period_b')}}
 
 
-def local_registration_allowed(root, name, arguments, sources):
+def request_loaded_sources(loop, root):
+    """Datasets actually loaded from this request's verified upload tickets."""
+    from .publication.requirements import _positional_alias_binding, _without_upload_footer
+
+    uploads = root.get('request_upload_sources', {})
+    if not uploads:
+        return set()
+    origins = _upload_origins(uploads)
+    binding = _positional_alias_binding(_without_upload_footer(root['original_text'], uploads), uploads)
+    allowed = set(binding) if binding else set(uploads)
+    return {dataset for dataset, identity in
+            (loop.context.workspace._publication_source_identities() or {}).items()
+            if dataset in allowed and _source_tickets(identity, origins)}
+
+
+def local_registration_allowed(loop, root, name, arguments, sources):
     """Register source metadata or invoke the existing host-owned object card."""
     if (name == 'ask_user_question' and (not root.get('request_upload_sources') or analysis_obligation_sources(root))
             and isinstance(arguments, dict) and arguments.get('necessary_scope')):
@@ -534,8 +615,17 @@ def local_registration_allowed(root, name, arguments, sources):
         # The card builder verifies the actual frame, all options and ticket
         # versions. Its record-only selection cannot run an action.
         return bool(arguments['upload_object_binding'])
-    return (name == 'start_analysis' and bool(sources) and isinstance(arguments, dict)
-            and set(arguments.get('datasets', ())) == set(sources))
+    if name != 'start_analysis' or not isinstance(arguments, dict):
+        return False
+    datasets = arguments.get('datasets')
+    if not isinstance(datasets, list):
+        return False
+    if sources:
+        return set(datasets) == set(sources)
+    # Before registration the only local sources are this request's tickets
+    # that were already loaded; the proposal may not name anything else.
+    loaded = request_loaded_sources(loop, root)
+    return bool(loaded) and set(datasets) == loaded
 
 
 def _measurement_arguments(args, measures):

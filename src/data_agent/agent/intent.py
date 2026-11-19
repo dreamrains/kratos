@@ -53,32 +53,9 @@ class TurnIntent:
 
 # Historical metadata labels.
 
-_LEGACY_INTENT_MAP: dict[str, IntentType] = {
-    "chat": "simple_response",
-    "operation": "data_operation",
-    "analysis_guidance": "analysis_consultation",
-    "data_requirement": "data_requirement",
-    "direct_analysis": "directed_analysis",
-    "report": "comprehensive_report",
-}
-
-_PROMPT_LEVEL_MAP: dict[IntentType, str] = {
-    "simple_response": "conversation",
-    "knowledge_qa": "conversation",
-    "analysis_consultation": "conversation",
-    "result_followup": "conversation",
-    "intent_negotiation": "guidance",
-    "data_requirement": "guidance",
-    "data_operation": "quick",
-    "directed_analysis": "analysis",
-    "comprehensive_report": "analysis",
-}
 
 
-def infer_data_state(session_context: str = "") -> DataState:
-    if session_context and ("rows" in session_context or "columns:" in session_context):
-        return "data_loaded"
-    return "no_data"
+
 
 
 def plan_turn_intent(
@@ -93,44 +70,8 @@ def plan_turn_intent(
     raise RuntimeError("Intent classification was retired. Use the normal AgentLoop request.")
 
 
-def _stage_for(intent_type: str, data_state: str, readiness: str | None = None) -> str:
-    readiness = readiness or ("ready" if data_state == "data_loaded" else "missing_data")
-    if intent_type in ("simple_response", "knowledge_qa", "analysis_consultation", "result_followup"):
-        return "follow_up"
-    if intent_type in ("intent_negotiation", "data_requirement"):
-        return "scope" if data_state == "no_data" else "discover"
-    if intent_type == "data_operation":
-        return "execute"
-    if intent_type == "directed_analysis":
-        return "execute" if readiness == "ready" else "scope"
-    if intent_type == "comprehensive_report":
-        return "report" if readiness == "ready" else "scope"
-    return "discover"
 
 
-def _action_for(intent_type: str, data_state: str, readiness: str | None = None) -> str:
-    readiness = readiness or ("ready" if data_state == "data_loaded" else "missing_data")
-    if intent_type in ("simple_response", "knowledge_qa", "analysis_consultation", "result_followup"):
-        return "answer_directly"
-    if intent_type in ("intent_negotiation",):
-        return "guide_analysis"
-    if intent_type == "data_requirement":
-        return "request_data"
-    if intent_type == "data_operation":
-        return "execute_operation"
-    if intent_type == "directed_analysis":
-        if readiness == "ready":
-            return "run_analysis"
-        if readiness == "pending_load":
-            return "load_then_analyze"
-        return "request_data"
-    if intent_type == "comprehensive_report":
-        if readiness == "ready":
-            return "synthesize_analysis"
-        if readiness == "pending_load":
-            return "load_then_analyze"
-        return "request_data"
-    return "guide_analysis"
 
 
 def _try_llm_classify(text: str, session_context: str, *, client=None):

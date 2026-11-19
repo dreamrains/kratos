@@ -748,9 +748,9 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
          {'product':'product_9999999'}])
     reviewer = RemainingReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
-    loop.run_turn_structured('报告orders记录数并说明解释和限制。')
+    result = loop.run_turn_structured('报告orders记录数并说明解释和限制。')
     answer = loop._accepted_answer
-    assert answer and len(main.repairs) == len(reviewer.wire) == 1
+    assert answer and len(main.repairs) == len(reviewer.wire) == 1, (result, main.errors)
     assert good in answer['body'] and (repaired in answer['body']) is (outcome == 'fixed')
     assert any(c['value'] == 12 for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim'))
     assert _read_meta_file(_session_dir(loop.session_id))['terminal_recovery']['used'] is True
@@ -781,12 +781,21 @@ def test_rewrite_repair_wire_admits_only_parts_that_can_merge_into_the_original(
 
     from data_agent.agent.publication.turns import _assemble_part_repair, terminal_tool_definitions
 
-    original = {'source_answer': 'answer_0', 'audience': 'business', 'scope': 'turn', 'content': [
+    original = {'content': [
         {'purpose': 'interpretation', 'text': '原有效段保留。'},
         {'purpose': 'limitation', 'runs': []},
     ]}
-    repair = {'token': 'same-draft', 'channel': 'rewrite_answer', 'parts': ['content:1'], 'arguments': original}
-    repair_schema = terminal_tool_definitions(SimpleNamespace(_terminal_repair=repair))[0]['parameters']
+    # Exact rewrite selection is now a handoff. Its prose is submitted and
+    # repaired through the one current submit contract, never a second body
+    # contract on rewrite_answer.
+    rewrite = next(tool for tool in terminal_tool_definitions() if tool['name'] == 'rewrite_answer')
+    assert not Draft7Validator(rewrite['parameters']).is_valid({
+        'source_answer':'answer_0', 'audience':'business', 'scope':'turn', **original})
+    repair = {'token': 'same-draft', 'channel': 'submit_answer', 'parts': ['content:1'], 'arguments': original}
+    from data_agent.agent.analysis_state import AnalysisSessionState
+    repair_schema = terminal_tool_definitions(SimpleNamespace(
+        _terminal_repair=repair, context=SimpleNamespace(analysis_state=AnalysisSessionState('repair_wire')),
+        messages=[]))[0]['parameters']
     replacement = {'repair_of': repair['token'], 'replacements': [
         {'part_id': 'content:1', 'content': {'purpose': 'limitation', 'text': '仅覆盖当前快照。'}},
     ]}

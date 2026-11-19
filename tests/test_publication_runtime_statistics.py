@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import hashlib
 import json
 import pytest
-from tests.support.publication_runtime import AppClient, draft, intent_for_app, request
+from tests.support.publication_runtime import AppClient, draft, request
 
 @pytest.mark.parametrize("values,total",[([10]*12,120),([22400,0.051,0.01417],22400.06517),([9007199254740993,1],9007199254740994),([9000000000000000000,9000000000000000000],18000000000000000000),([None,None],None)])
 def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_missing_value_grant(engine,values,total):
@@ -243,7 +243,6 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     loop,_=engine
     loop.context.workspace.add("orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
     content="计算账面净收益"
-    intent_for_app(monkeypatch,"result",content,{"datasets":["orders"],"metrics":["账面净收益"],"quantity":"value"})
     mapping={"exact_span":"账面净收益","dataset":"orders","column":"amount","cost_scopes":[["coupon"],["coupon","channel"]]}
     if prior_message:
         from data_agent.session.history import save_session
@@ -422,7 +421,6 @@ def test_pure_consultation_blocks_unrequested_execution_before_registry(engine,m
     from data_agent.agent.publication.runtime import read_answer
     loop,_=engine
     content="只解释相关与因果，不计算我的数据"
-    intent_for_app(monkeypatch,"knowledge",content)
     executed=[]
     original=registry.execute
     def spy(name,parameters):

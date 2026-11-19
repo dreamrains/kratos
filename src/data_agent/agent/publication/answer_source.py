@@ -14,26 +14,24 @@ VIEW = 'accepted_answer_source_view.v1'
 REWRITE_CHOICE = 'rewrite_answer_choice.v1'
 
 
-def _rewrite_choice_rows(context, original, title):
-    """Resolve same-title canonical reply identities without opening their bodies."""
-    from data_agent.agent.request_language import literal_business_title
+def _rewrite_choice_rows(context, original, answer_ids):
+    """Verify the proposed canonical reply identities without opening their bodies."""
     from data_agent.config import get_config
     from data_agent.session.history import load_canonical_history
     from data_agent.session.public_messages import _expanded_public_history
     from .history_origins import CanonicalAnswerOrigins
-    from .runtime import read_answer
+    from .accepted_answers import read_answer
 
     history = load_canonical_history(context.session_id)
     messages = _expanded_public_history(history.messages, context.session_id, strict=True)
     requests = [m for m in messages if m.get('role') == 'user' and m.get('request_id') == original]
-    if len(requests) != 1 or title.casefold() not in requests[0]['content'].casefold():
+    if len(requests) != 1:
         return None, []
     origins = CanonicalAnswerOrigins(context.analysis_state, lambda ref: read_answer(context.session_id, ref),
                                      sessions_root=get_config().sessions_resolved)
     rows = []
     for root, _, reply, _ in origins.headers(messages, before_request=original):
-        label = literal_business_title(root['original_text'])
-        if root.get('lifecycle_status') == 'active' and label and label[1].strip().casefold() == title.casefold():
+        if root.get('lifecycle_status') == 'active' and reply['answer_ref']['answer_id'] in answer_ids:
             rows.append({'answer_ref': deepcopy(reply['answer_ref']), 'reply_id': reply['reply_id'],
                          'request_text': root['original_text'], 'request_id': root['source_message_ref']})
     return requests[0]['content'], rows
@@ -49,23 +47,18 @@ def _rewrite_options(rows):
 
 def build_rewrite_choice(loop, frame, arguments, view, products):
     from data_agent.agent.confirmation.models import AnswerMode, QuestionCandidate
-    from data_agent.agent.request_language import literal_business_title
 
     frame.validate(loop)
     ids = {view.get('answer_slots', {}).get(slot) for slot in arguments['source_answers']}
     baselines = products.get('baseline_views', {})
-    originals = [row['original_requests'][0] for row in view.get('reusable_answers', ())
-                 if row['answer_id'] in ids and len(row.get('original_requests', ())) == 1]
-    titles = {label[1].strip().casefold() for original in originals if (label := literal_business_title(original))}
-    if len(originals) != len(ids) or len(titles) != 1:
-        raise ContractError('execution_reference_unresolved', '候选原答没有同一项可核的具名歧义。')
-    title, = titles
-    original, rows = _rewrite_choice_rows(loop.context, frame.request_id, title)
+    if None in ids or len(ids) < 2 or len(ids) != len(arguments['source_answers']):
+        raise ContractError('execution_reference_unresolved', '请提供本轮不同的原答候选。')
+    original, rows = _rewrite_choice_rows(loop.context, frame.request_id, ids)
     if (original is None or any(aid in original for aid in ids) or len(rows) != len(ids)
             or {row['answer_ref']['answer_id'] for row in rows} != ids
             or any(baselines.get(row['answer_ref']['answer_id'], {}).get('answer_ref') != row['answer_ref'] for row in rows)):
-        raise ContractError('execution_reference_unresolved', '本次同名原答的完整候选及准确身份不可核。')
-    binding = {'request_id': frame.request_id, 'request_sha256': digest(original), 'title': title, 'answers': rows,
+        raise ContractError('execution_reference_unresolved', '本次候选及准确原答身份不可核。')
+    binding = {'request_id': frame.request_id, 'request_sha256': digest(original), 'answers': rows,
                'scope': arguments['scope'], 'audience': arguments['audience']}
     version = digest(encode(binding))
     return QuestionCandidate(confirmation_id='rewrite_'+version[-24:], session_id=loop.session_id,
@@ -74,16 +67,18 @@ def build_rewrite_choice(loop, frame, arguments, view, products):
         decision_impact='选择决定本轮要保留的准确结果与口径。', answer_mode=AnswerMode.SINGLE_SELECT,
         options=_rewrite_options(rows), blocking_surfaces=('publication',), skippable=False,
         resolution_action='record_confirmation_answer', data_version=version, spec_version=REWRITE_CHOICE,
-        resolution_params={'decision_kind':'goal_choice', 'missing_value':'同名原答',
+        resolution_params={'decision_kind':'goal_choice', 'missing_value':'确切原答',
                            'affected_operations':['rewrite_answer'], 'rewrite_choice': binding})
 
 
 def rewrite_choice_is_current(context, record):
     try:
         binding = record.resolution_params['rewrite_choice']
-        original, rows = _rewrite_choice_rows(context, binding['request_id'], binding['title'])
+        answer_ids = {row['answer_ref']['answer_id'] for row in binding['answers']}
+        original, rows = _rewrite_choice_rows(context, binding['request_id'], answer_ids)
         return (record.session_id == context.session_id and record.spec_version == REWRITE_CHOICE
                 and original is not None and digest(original) == binding['request_sha256']
+                and len(answer_ids) >= 2 and len(rows) == len(answer_ids)
                 and rows == binding['answers'] and record.options == _rewrite_options(rows)
                 and record.data_version == digest(encode(binding)))
     except (OSError, ValueError, KeyError, TypeError):
@@ -91,7 +86,7 @@ def rewrite_choice_is_current(context, record):
 
 
 def selected_rewrite_is_current(loop, record, selected):
-    from .runtime import answer_sources_current, read_answer
+    from .accepted_answers import answer_sources_current, read_answer
 
     refs = [row['answer_ref'] for row in record.resolution_params['rewrite_choice']['answers']
             if row['answer_ref']['answer_id'] == selected]
@@ -113,7 +108,7 @@ def authorize_confirmed_rewrite(loop, record):
     binding = record.resolution_params['rewrite_choice']
     if (record.status != ConfirmationStatus.RESOLVED or not rewrite_choice_is_current(loop.context, record)
             or current_request_message(loop.session_id, loop.messages).get('request_id') != binding['request_id']):
-        raise ContractError('execution_reference_unresolved', '同名原答尚未取得本次有效选择。')
+        raise ContractError('execution_reference_unresolved', '尚未取得本次有效的原答选择。')
     refs = [row['answer_ref'] for row in binding['answers'] if row['answer_ref']['answer_id'] == record.response]
     if len(refs) != 1:
         raise ContractError('execution_reference_unresolved', '确认回答未选中本次提供的准确原答。')
@@ -166,7 +161,7 @@ def source_page(context, path, *, expected_sha256, source_answer, scope, offset,
     Actual dispatch separately qualifies its offered slot through RequestFrame;
     a historical read receipt itself grants neither data access nor fact trust.
     """
-    from .runtime import read_answer
+    from .accepted_answers import read_answer
     refs = [r for r in context.analysis_state.accepted_answers
             if r['path'] == path and r['sha256'].removeprefix('sha256:') == expected_sha256.removeprefix('sha256:')]
     if len(refs) != 1 or not source_answer:
@@ -193,44 +188,43 @@ def source_page(context, path, *, expected_sha256, source_answer, scope, offset,
             'text_view': '准确公开来源视图；SHA绑定私有原件，view_sha256另绑定完整视图；offset按Unicode字符计算。'}
 
 
-def inherited_source_read(loop, frame, root, arguments):
-    """Bind a continuation page to the accepted answer or its exact receipt."""
+def carried_source_read(loop, frame, root, arguments):
+    """Bind explicit paging to the selected business's actual delivered members."""
+    from .contracts import prior_delivery_records
+
     if not frame or not isinstance(arguments, dict):
         return False
     transition = root.get('business_request', {})
-    if transition.get('action') != 'continue_analysis':
+    if (transition.get('action') != 'continue_analysis'
+            or transition['source_message_ref'] != frame.request_id):
         return False
-    view = json.loads(frame.view_json)
-    completion = view.get('business_completion', {})
     owner = transition['owner_id']
-    slot = arguments.get('source_answer')
-    answer = view.get('answer_slots', {}).get(slot)
-    detail = view.get('answer_details', {}).get(slot, {})
-    anchors = {item['answer_id'] for item in completion.get('inherited_prior', [])
-               if item['requirement_id'] == owner and item['status'] == 'answered'}
+    carried = [prior for requirement in json.loads(frame.bindings_json)
+               if not requirement['withdrawn'] and requirement['source_turn'] != frame.request_id
+               and requirement.get('business_context', {}).get('owner_id') == owner
+               for prior in prior_delivery_records(requirement) if prior.get('answer_ref')]
+    path = arguments.get('path')
     checksum = arguments.get('expected_sha256')
-    if (completion.get('business_requirement_id') != owner or len(anchors) != 1
-            or not isinstance(checksum, str) or not checksum):
+    if not carried or not isinstance(checksum, str) or not checksum:
         return False
     checksum = checksum.removeprefix('sha256:')
-    if arguments.get('view') == MODE:
-        return (anchors == {answer}
-            and answer is not None and detail.get('path') == arguments.get('path')
-            and detail.get('expected_sha256') == checksum
-            and arguments.get('scope','turn') in detail.get('source_view', {}).get('scopes', ()))
-    if arguments.get('view', 'raw') != 'raw':
+    exact = {prior['answer_id'] for prior in carried if prior['answer_ref']['path'] == path
+             and prior['answer_ref']['sha256'].removeprefix('sha256:') == checksum}
+    mode = arguments.get('view', 'raw')
+    if mode == MODE:
+        view = json.loads(frame.view_json)
+        slot = arguments.get('source_answer')
+        details = view.get('answer_details', {}).get(slot, {})
+        return (view.get('answer_slots', {}).get(slot) in exact
+                and arguments.get('scope', 'turn') in details.get('source_view', {}).get('scopes', ()))
+    if mode != 'raw':
         return False
-    from .runtime import read_answer
-    refs = [ref for ref in loop.context.analysis_state.accepted_answers if ref['answer_id'] in anchors]
-    if len(refs) != 1:
-        return False
-    if arguments.get('path') == refs[0]['path']:
-        return checksum == refs[0]['sha256'].removeprefix('sha256:')
-    original = read_answer(loop.session_id, refs[0])
-    rendered = {row['ref'] for row in accepted_render_rows(original, {'claim'}) if owner in row['requirement_ids']}
-    receipt_ids = {proof['receipt_id'] for claim in original['source_snapshot']['claims'] if claim['id'] in rendered
-                   for proof in claim['basis_refs']}
-    return any(r['id'] in receipt_ids and r.get('detail_ref', {}).get('path') == arguments.get('path')
+    if exact:
+        return len(exact) == 1
+    claims = json.loads(frame.products_json).get('claim', {})
+    receipt_ids = {proof['receipt_id'] for prior in carried for ref in prior['products']['claim']
+                   for proof in claims.get(ref, {}).get('basis_refs', ())}
+    return any(r['id'] in receipt_ids and r.get('detail_ref', {}).get('path') == path
                and r['detail_ref']['sha256'].removeprefix('sha256:') == checksum
                for r in loop.context.analysis_state.tool_receipts)
 
@@ -416,9 +410,15 @@ def complete_reads(loop, request_id):
     return complete
 
 
-def source_context(loop, complete, canonical_claims, read, *, rewrite=None):
-    """Use verified presentation operands from exact reads or a C14-selected rewrite."""
-    from .runtime import _baseline_expected_views, answer_sources_current
+def source_context(loop, complete, canonical_claims, read, *, rewrite=None, baseline_views=None):
+    """Use verified presentation operands from exact reads or a C14-selected rewrite.
+
+    baseline_views is the current-snapshot owner's product settlement. The
+    source side decides which historical members are readable; it never decides
+    whether those products are currently trustworthy.
+    """
+    from .accepted_answers import answer_sources_current
+    expected_views, product_views = baseline_views
     claims, catalogs, selections, read_paths = {}, {}, [], set()
     sources = [(*source, False) for source in sorted(complete)]
     material = None
@@ -441,11 +441,14 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None):
             raise ContractError('answer_source_changed', '来源视图与完整读取证明不一致。')
         if not answer_sources_current(loop, answer['source_snapshot']):
             continue  # The closed read is still historical; it offers no current operands.
-        expected = _baseline_expected_views(loop, refs[0], answer=answer)['claim']
         ids = {row['claim_id'] for row in catalog.values() if row.get('claim_id')}
-        if any(cid not in expected or canonical_claims.get(cid) != expected[cid]
-               for cid in ids):
-            continue  # Qualify the entire read before publishing any of its context.
+        if selected_rewrite:
+            expected = product_views(loop, refs[0], answer=answer,
+                members={('claim', cid) for cid in ids})['claim']
+        else:
+            expected = expected_views(loop, refs[0], answer=answer)['claim']
+            if any(cid not in expected or canonical_claims.get(cid) != expected[cid] for cid in ids):
+                continue  # Qualify the entire read before publishing any of its context.
         claims.update((cid, expected[cid]) for cid in ids)
         for ref, operand in catalog.items():
             if ref in catalogs and catalogs[ref] != operand:
@@ -455,6 +458,7 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None):
                            'answer_ref': refs[0], 'view_sha256': actual_sha})
         if selected_rewrite:
             selections[-1]['authorization'] = 'rewrite_selection'
+            selections[-1]['audience'] = rewrite['audience']
             material = {'answer_id': answer['answer_id'], 'scope': scope, 'audience': rewrite['audience'],
                         'body': view['body'], 'outcomes': deepcopy(answer['requirement_outcomes'])}
         if scope == 'raw':

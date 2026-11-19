@@ -805,7 +805,7 @@ def _resolve_conversation_effect(session_id,args,before,result):
     from data_agent.tools.report import _conversation_source,_conversation_reports_root,_conversation_outputs
     def reject():raise ContractError("operation_conversation","导出文件、参数或原会话/答案/图表来源与执行前绑定不一致。")
     if args.get("reply_target")=="current_answer":
-        from .runtime import read_answer
+        from .accepted_answers import read_answer
         from data_agent.session.history import load_canonical_history
         source=before.get("source_reply")
         if (before.get("permission_scope")!="current_session_reply_export" or not isinstance(source,dict)

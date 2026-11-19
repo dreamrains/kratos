@@ -186,44 +186,44 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     assert model.calls.count('read_file')>0 and model.read_original['answer_id']==old['answer_id']
     assert len(model.audit_requests) == 1
     assert len(model.repairs) == (1 if followup=='rejected_prose' else 0)
-    completion = model.main_views[-1]['business_completion']
-    assert completion['business_requirement_id']==owner and completion['prior_requirements_complete'] is True
+    # The business_completion view is retired; the same facts are durable in
+    # the saved answer. The owner obligation stays answered on the exact old
+    # answer and the carried delivery names that answer.
     from data_agent.agent.publication.turns import answer_request_text
-    assert completion['requires_current_review']==[]
-    assert completion['current_request']=={'source_ref': model.main_views[-1]['request_source']['message_ref']}
     assert answer_request_text(model.main_views[-1])==current
-    assert any(r['requirement_id']==owner and r['answer_id']==old['answer_id'] for r in completion['inherited_prior'])
+    saved_now = read_answer(loop.session_id, state.accepted_answers[-1])
+    owner_row = next(r for r in saved_now['source_snapshot']['requirements'] if r['id']==owner)
+    assert any(row['answer_ref']['answer_id']==old['answer_id']
+               for row in owner_row.get('prior_deliveries') or ()), owner_row
+    assert next(o for o in saved_now['requirement_outcomes']
+                if o['requirement_id']==owner)['status']=='answered'
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
     (tmp_path/'continuation-original.json').write_text(json.dumps({'original':old,'current':current,'main_views':model.main_views,'host_reviews':model.host_review_requests,'model_reviews':model.audit_requests,'answer':latest},ensure_ascii=False,indent=2),encoding='utf-8')
     assert latest['answer_id'] != old['answer_id']
     old_outcome = next(o for o in old['requirement_outcomes'] if o['requirement_id'] == owner)
     assert next(o for o in latest['requirement_outcomes'] if o['requirement_id'] == owner) == old_outcome
-    inherited = next(r for r in latest['source_snapshot']['requirements'] if r['id'] == owner)['inherited_answer']
-    assert inherited['answer_ref'] == reference and inherited['source_snapshot_digest'] == old['snapshot_digest']
-    assert inherited['business_requirement_id'] == owner and inherited['outcome'] == old_outcome
-    assert inherited['support'] and inherited['products']
-    from tests.support.publication_runtime import public_inherited_answer
-    original_inherited = deepcopy(inherited)
-    public = public_inherited_answer(inherited)
-    assert inherited == original_inherited and set(public) == {'answer_id','reply_id','content_sha256',
-        'source_snapshot_digest','business_requirement_id','requirement_id','source_turn','outcome','obligations'}
-    assert public['answer_id'] == old['answer_id'] and public['content_sha256'] == old['content_sha256']
-    assert public['outcome'] == old_outcome and public['obligations']
-    assert 'products' not in public and 'support' not in public
-    original_traces = {t['part_id']:t for t in old['render_trace']}
-    from data_agent.agent.publication.contracts import digest
-    for support in inherited['support']:
-        trace = original_traces[support['part_id']]
-        assert trace['disposition'] == 'accepted' and owner in trace['requirement_ids']
-        assert {k:support[k] for k in ('kind','ref','start','end')} == {k:trace.get(k) for k in ('kind','ref','start','end')}
-        assert support['rendered_sha256'] == (digest(trace['rendered_text']) if trace.get('rendered_text') is not None else None)
-        if 'obligation_checks' in support:
-            assert support['obligation_checks'] == trace['obligation_checks']
+    # Whole-answer inheritance is retired; the carried prior delivery is the
+    # durable anchor and it must name the exact original answer.
+    carried, = next(r for r in latest['source_snapshot']['requirements']
+                    if r['id'] == owner)['prior_deliveries']
+    assert carried['answer_ref'] == reference
+    assert carried['answer_id'] == old['answer_id']
+    assert carried['obligation_checks'] and carried.get('products')
+    assert next(o for o in latest['requirement_outcomes']
+                if o['requirement_id'] == owner) == old_outcome
+    # Every carried product must be an accepted original trace of this owner.
+    carried_refs = {ref for kind in ('claim', 'artifact', 'effect')
+                    for ref in carried['products'].get(kind, ())}
+    assert carried_refs
+    assert carried_refs <= {t['ref'] for t in old['render_trace']
+                            if t['kind'] in {'claim', 'artifact', 'effect'}
+                            and t['disposition'] == 'accepted' and owner in t['requirement_ids']}
     audit = model.host_review_requests[0]
     assert all(owner not in p['requirement_ids'] for p in audit['parts'] if p['kind'] == 'request')
     assert any(p['kind'] == 'request' and p['text'] == current for p in audit['parts'])
     history, = model.audit_requests[0]['historical_delivery']
-    assert history['answer_id']==old['answer_id'] and history['outcome']['status']=='answered'
+    assert history['answer_id']==old['answer_id'] and history['products']
+    assert history['requirement_id']==owner and history.get('text') is not None
     selected={t['ref'] for t in latest['render_trace'] if t['kind'] in {'claim','artifact','effect'} and t['disposition']=='accepted'}
     sum_ids={c['id'] for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount'}
     assert len(sum_ids)==1
@@ -252,7 +252,7 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     current_message = next(m for m in saved['messages'] if m.get('answer_id') == latest['answer_id'])
     assert old_message['content'] == old['body'] and old_message['answer_ref'] == reference
     assert current_message['content'] == latest['body']
-    assert current_message['reply_id'] != old_message['reply_id'] == inherited['reply_id']
+    assert current_message['reply_id'] != old_message['reply_id'] == carried['reply_id']
     exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=old_message['reply_id'],
         title='Original completed delivery', include_charts=False)
     assert not exported.get('error'), exported
@@ -276,7 +276,7 @@ def test_completed_continuation_does_not_reuse_changed_source(engine, monkeypatc
     loop.client = loop.auxiliary_llm_client = model
     observed_turn(loop,'好的，继续。')
     before = snapshot_for_turn(loop)
-    assert next(r for r in before.as_dict()['requirements'] if r['id'] == owner).get('inherited_answer')
+    assert next(r for r in before.as_dict()['requirements'] if r['id'] == owner).get('prior_deliveries')
     session = cfg.sessions_resolved / loop.session_id
     backups = [path for path in (session/'data/orders.parquet', session/'data/orders.pkl') if path.is_file()]
     assert len(backups)==1
@@ -369,6 +369,14 @@ class ExactContinuationRewrite(_NativeProductModel):
         view = json.loads(system.split(marker,1)[1])
         slots = [slot for slot, aid in view['answer_slots'].items() if aid == self.answer['answer_id']]
         assert len(slots) == 1
+        if not view.get('rewrite_material'):
+            # The current contract: propose the exact rewrite, then the host
+            # supplies the material for the terminal write.
+            resubmitted = getattr(self, '_rewrite_proposed', False)
+            self._rewrite_proposed = True
+            assert not resubmitted, 'the host did not supply rewrite material after the decision'
+            return Response(tool_calls=[ToolCall('rewrite_exact_proposal', 'rewrite_answer', {
+                'source_answer': slots[0], 'audience': 'plain', 'scope': 'turn'})])
         # Read the exact selected presentation through its complete public view;
         # the host owns its original completion anchor and private proof graph.
         response, original = read_selected_answer(self, messages, view, slots[0], tools, page_batch=48, source_view=True)
@@ -382,8 +390,7 @@ class ExactContinuationRewrite(_NativeProductModel):
         text = original['body']  # actual complete public source, not the fixture's private body
         assert text.count('180') == 1
         start = text.index('180')
-        return Response(tool_calls=[ToolCall('rewrite_exact_continuation','rewrite_answer',{
-            'source_answer':slots[0], 'audience':'plain', 'scope':'turn',
+        return Response(tool_calls=[ToolCall('rewrite_exact_continuation','submit_answer',{
             'content':[{'purpose':'interpretation','text':text,
                         'literal_references':[{'start':start,'end':start+3,'value':{'ref':ref}}]}]
         })])
@@ -401,14 +408,19 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
         loop.client = loop.auxiliary_llm_client = model
         observed_turn(loop,prompt)
         answer = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
-        anchors.append(next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)['inherited_answer'])
+        row = next(r for r in answer['source_snapshot']['requirements'] if r['id']==owner)
+        carried = row.get('prior_deliveries') or []
+        assert carried, row
+        anchors.append({'answer_ref': carried[0]['answer_ref']})
         assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
     model = ExactContinuationRewrite(answer)
     loop.client = loop.auxiliary_llm_client = model
     result = observed_turn(loop,'仅将刚才的复述按原口径重新表述，不新增计算。')
     rewritten = read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert rewritten['answer_id'] != answer['answer_id'] and len(model.audit_requests)==1, result
-    anchors.append(next(r for r in rewritten['source_snapshot']['requirements'] if r['id']==owner)['inherited_answer'])
+    rewritten_row = next(r for r in rewritten['source_snapshot']['requirements'] if r['id']==owner)
+    assert rewritten_row.get('prior_deliveries'), rewritten_row
+    anchors.append({'answer_ref': rewritten_row['prior_deliveries'][0]['answer_ref']})
     assert all(anchor == anchors[0] and anchor['answer_ref']==reference for anchor in anchors)
     assert all(o['status']=='answered' for o in rewritten['requirement_outcomes']), rewritten['requirement_outcomes']
     assert read_answer(loop.session_id,reference)==old
@@ -566,8 +578,11 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
     assert added_count['basis_refs'][0]['receipt_id'] == produced['id']
     assert current['required_delivery_contracts']==prior['required_delivery_contracts']
     assert continuation_requirement_identity(current)==continuation_requirement_identity(prior)
-    assert current['inherited_answer']['answer_ref']==reference
-    assert current['inherited_answer']['outcome']==next(o for o in old['requirement_outcomes'] if o['requirement_id']==owner)
+    carried_current, = current['prior_deliveries']
+    assert carried_current['answer_ref']==reference
+    assert next(o for o in latest['requirement_outcomes']
+                if o['requirement_id']==owner)==next(o for o in old['requirement_outcomes']
+                                                    if o['requirement_id']==owner)
     assert next(o for o in latest['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
     assert all(owner not in p['requirement_ids'] for p in model.host_review_requests[0]['parts'] if p['kind']=='request')
     assert not any(t['kind'] in {'claim','artifact','effect'} and t['disposition']=='accepted' for t in latest['render_trace'])
@@ -579,7 +594,7 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
         lambda ref: read_answer(loop.session_id, ref), sessions_root=cfg.sessions_resolved)
     source = {prior['source_turn']}
     origin, = query.scan(messages, request_sources=source)
-    assert origin.message['answer_ref']==reference and origin.message['reply_id']==current['inherited_answer']['reply_id']
+    assert origin.message['answer_ref']==reference and origin.message['reply_id']==carried_current['reply_id']
     index, = [i for i, message in enumerate(messages) if message.get('role')=='user'
         and not message.get('request_id') and message.get('confirmation_display')]
     raw = messages[index]['content']

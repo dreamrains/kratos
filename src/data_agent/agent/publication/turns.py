@@ -861,10 +861,9 @@ def bind_start_obligations(loop, frame, arguments, *, chart_field_present=None):
     from .requirements import analysis_obligation_sources, bind_proposed_analysis_obligations
     frame.validate_admission(loop)
     root = ensure_request_root(loop)
-    from data_agent.agent.local_analysis_permission import awaiting_explicit_scope_selection
-    if awaiting_explicit_scope_selection(loop, root):
-        raise ContractError('confirmation_pending', '原问要求先确认口径；当前登记须等待有效选择。',
-                            fault_scope='call', recoverability='correct_proposal')
+    # This binds original spans and current ticket metadata only. The actual
+    # start/read guards still wait for the real choice; blocking this producer
+    # would also prevent the existing record-only card from ever becoming ready.
     old = analysis_obligation_sources(root)
     key = (encode(arguments), frame.admitted_sources(loop),
            encode([root['id'], root.get('request_upload_sources'), old, root.get('local_analysis_binding')]))

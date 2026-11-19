@@ -41,9 +41,11 @@ def _assembly_origin(node):
     return origin
 
 
+
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 prior_context=None):
+                 prior_context=None, retained_text=()):
+        self.retained_text = retained_text
         self.snapshot = snapshot
         self.auditor = auditor
         self.prior_context = prior_context or {}
@@ -160,6 +162,10 @@ class PublicationService:
                     else:
                         node["requirement_ids"] = owners
                 elif part["kind"] == "text":
+                    if part['purpose'] == 'conditional_action' and all(
+                            active[rid].get('gap_context', {}).get('next_step') == 'upload_dataset'
+                            and not active[rid].get('claim_ids') for rid in rids):
+                        continue  # The gap renderer owns the requested single action.
                     supported_rids = supported_open_goals(active,rids,part['purpose'],pure_consultation=pure_consultation)
                     if not supported_rids:
                         error = ("unrequested_purpose","片段不属于当前需求的开放交付。")
@@ -190,25 +196,8 @@ class PublicationService:
                     issues.append({"code":error[0],"reason":error[1],"part_id":pid,"requirement_ids":rids})
                     node["error"] = error[1]
                 nodes.append(node)
-        # Partial/revoked whole-answer prose has no independent current vote.
-        # It enters the same once-review as new prose, with its exact original
-        # identity. Facts are still carried independently through their owners.
-        prior_nodes = {}
-        for rid, previous in ((rid, prior) for rid, req in active.items()
-                              for prior in prior_delivery_records(req)):
-            for part in previous.get('text_parts', ()):
-                key = (previous['answer_id'], part['part_id'])
-                if key in prior_nodes:
-                    prior_nodes[key]['requirement_ids'].append(rid)
-                    continue
-                node = {'kind':'text', 'part_id':'prior:'+key[0]+':'+key[1],
-                        'requirement_ids':[rid], 'purpose':part['purpose'],
-                        'text':part['rendered_text'], 'claim_refs':list(part.get('claim_refs', [])),
-                        'host_bindings':deepcopy(part.get('host_bindings', [])),
-                        'prior_answer_id':key[0], 'prior_part_id':key[1]}
-                prior_nodes[key] = node
-                nodes.append(node)
-                open_parts.append(node)
+        # Retained historical text remains on its exact accepted answer and in
+        # review context. A current semantic decision covers the current composition.
         if len(open_parts) > 256:
             raise ContractError('parts_size', '当前开放文字与旧适用文字仍须遵守原256节点上限。')
         # A correction can cite an independently selected claim. Its inline
@@ -258,7 +247,8 @@ class PublicationService:
             for aid, (prior, owners) in carried_answers.items():
                 original_url = '/?' + urlencode({'session_id': host['session_id'], 'reply_id': prior['reply_id']})
                 target.add('[查看已交付的结果与口径](' + original_url + ')。',
-                           part_id='prior_delivery:' + aid, kind='continuation', ref=aid, requirement_ids=owners)
+                           part_id='prior_delivery:' + aid, kind='continuation', ref=aid,
+                           requirement_ids=list(dict.fromkeys(owners)))
                 target.trace[-1]['answer_ref'] = deepcopy(prior['answer_ref'])
 
         def add_text(target, node, *, value, reason='', disposition='accepted', reviewed=False):
@@ -285,8 +275,6 @@ class PublicationService:
         needed_now.update(ref for kind, ref in product_owners if kind == 'claim')
         deferred.difference_update(needed_now)
         for rid, req in active.items():
-            if req.get('inherited_answer'):
-                continue
             if req.get('source_request') and not (req.get('answer_style') or req.get('answer_constraint')):
                 row = requests.setdefault(req['source_turn'], {'part_id':'request:'+req['source_turn'],
                     'kind':'request', 'purpose':'request_coverage', 'text':req['source_request'],
@@ -336,8 +324,22 @@ class PublicationService:
             for rid,req in active.items() if req.get('answer_style')]
         # Facts required by an active owner are always rendered below, even if
         # the model omits their nodes. Context-only facts are not public support.
+        carried_for_request = {}
         for part in request_parts + constraint_parts + style_parts:
             owners = set(part['requirement_ids'])
+            for rid in part['requirement_ids']:
+                requirement = active[rid]
+                transition = requirement.get('business_request', {})
+                business = requirement.get('business_context', {}).get('owner_id')
+                if (part['kind'] == 'request' and business and transition.get('action') == 'continue_analysis'
+                        and not transition.get('arguments', {}).get('obligations')
+                        and not requirement.get('business_continuation', {}).get('measurement_binding')
+                        and not (prior_refs[rid] or requirement['claim_ids'] or requirement.get('pending_deliveries'))):
+                    carried_for_request[part['part_id']] = {
+                        ref for other, old in active.items()
+                        if old['source_turn'] != requirement['source_turn']
+                        and old.get('business_context', {}).get('owner_id') == business
+                        for ref in prior_refs[other]}
             if part['kind']=='constraint':
                 source_turns={active[rid]['source_turn'] for rid in owners}
                 owners.update(rid for rid,req in active.items() if req['source_turn'] in source_turns)
@@ -348,6 +350,7 @@ class PublicationService:
                 if rid in owners:
                     support.extend(products_by_owner[rid])
                     support.extend(sorted(prior_refs[rid]))
+            support.extend(sorted(carried_for_request.get(part['part_id'], ())))
             part['support_refs'] = list(dict.fromkeys(support))
             if part.get('request_root'):
                 # A missing proof can explain an original result failure. It
@@ -362,21 +365,37 @@ class PublicationService:
                 hypothesis_parts.append(dict(deepcopy(candidate), requirement_ids=owners))
         for part in request_parts:
             part['support_refs'].extend(p['part_id'] for p in hypothesis_parts if set(p['requirement_ids']).intersection(part['requirement_ids']))
+        from .continuation_view import remaining_request_ranges
         from .presentation_scope import mechanical_settlements
-        host_checks, review_requests = {}, []
+        host_checks, carried_checks, review_requests = {}, {}, []
         for part in request_parts:
             owners = [active[rid] for rid in part['requirement_ids']]
             settled, remainder = (mechanical_settlements(owners[0], list(claims.values()),
                 set(products_by_owner[owners[0]['id']]) | prior_refs[owners[0]['id']], artifacts=artifacts.values(), effects=effects.values())
                 if len(owners) == 1 and not part.get('retained_obligations')
                 else ([], []))
-            if len(owners) == 1 and not part.get('retained_obligations'):
-                part['unsettled_ranges'] = remainder
-                if remainder and (spans := owners[0].get('uncovered_request_spans')):
-                    part['uncovered_request_spans'] = spans
+            pid = part['part_id']
             if settled:
-                host_checks[part['part_id']] = settled
-            if not settled or remainder:
+                host_checks[pid] = settled
+            if len(owners) == 1:
+                previous = []
+                for prior in prior_delivery_records(owners[0]):
+                    text_ids = {part.get('part_id') for part in prior.get('text_parts', ())}
+                    for check in prior.get('obligation_checks', ()):
+                        # Stored segment IDs belong to the old answer. The
+                        # current trace names its exact retained reply link.
+                        support = list(dict.fromkeys('prior_delivery:' + prior['answer_id'] if ref in text_ids else ref
+                                                     for ref in check['support_refs']))
+                        previous.append(dict(check, support_refs=support))
+                if previous and not settled:
+                    carried_checks[pid] = previous
+                    remainder = remaining_request_ranges(part['text'], previous)
+                    part.pop('retained_obligations', None)
+                if not part.get('retained_obligations'):
+                    part['unsettled_ranges'] = remainder
+                    if remainder and (spans := owners[0].get('uncovered_request_spans')):
+                        part['uncovered_request_spans'] = spans
+            if not (settled or pid in carried_checks) or remainder:
                 review_requests.append(part)
         audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts
         if not audit_parts:
@@ -446,14 +465,16 @@ class PublicationService:
         # They enter the same formal request trace and are fenced again by the
         # actual retained render trace below; there is no completion ledger.
         for part in request_parts:
-            settled = host_checks.get(part['part_id'], [])
+            pid = part['part_id']
+            settled = host_checks.get(pid, []) + carried_checks.get(pid, [])
             if not settled:
                 continue
             if part['part_id'] not in decisions:
                 decisions[part['part_id']] = {'disposition':'accept', 'reason':'原机械义务由宿主核定。',
                     'evidence_refs':[], 'obligation_checks':[]}
             decision = decisions[part['part_id']]
-            decision['obligation_checks'] = settled + decision.get('obligation_checks', [])
+            decision['obligation_checks'] = sorted(settled + decision.get('obligation_checks', []),
+                                                   key=lambda check: check['source']['start'])
             decision['evidence_refs'] = list(dict.fromkeys(decision.get('evidence_refs', [])
                 + [ref for check in settled for ref in check['support_refs']]))
         reviewed_parts = [node for node in nodes if node['kind'] == 'text' and node['part_id'] in decisions]
@@ -480,15 +501,14 @@ class PublicationService:
         # Semantic decisions cannot add, remove or select these effects.
         from .requirements import require_business_effects
         for rid, requirement in active.items():
-            if requirement.get('inherited_answer'):
-                continue
             try: require_business_effects(requirement, effects.values())
             except ContractError as exc:
                 coverage_gaps[rid].append(str(exc))
                 issues.append({'code':exc.code,'reason':str(exc),'requirement_ids':[rid]})
         open_reasons = {rid:[] for rid in active}
         unreviewed_purposes = {rid:set() for rid in active}
-        semantic_coverage = {rid for part in review_requests if decisions[part['part_id']]['disposition'] == 'accept'
+        semantic_coverage = {rid for part in request_parts if decisions[part['part_id']]['disposition'] == 'accept'
+                             and (part in review_requests or part['part_id'] in carried_checks)
                              for rid in part['requirement_ids']}
         for part in request_parts:
             decision = decisions[part['part_id']]
@@ -513,7 +533,8 @@ class PublicationService:
                 for rid in owners:coverage_gaps[rid].append(decision['reason'])
             renderer.add(None,part_id=part['part_id'],kind='request',requirement_ids=part['requirement_ids'],
                 disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
-                reason=decision['reason'],semantic_reviewed=bool(part in review_requests and decision['disposition']=='accept'))
+                reason=decision['reason'],semantic_reviewed=bool(part in review_requests and not decision.get('issue')
+                    and (decision['disposition'] == 'accept' or decision.get('obligation_checks'))))
             if part['part_id'] in host_checks:
                 renderer.trace[-1]['host_obligation_checks'] = deepcopy(host_checks[part['part_id']])
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
@@ -589,6 +610,8 @@ class PublicationService:
                     professional_status=reviewed.get('professional_status','unassessed'),
                     semantic_sources=deepcopy(reviewed.get('semantic_sources',[])),
                     mechanical_sources=deepcopy(reviewed.get('mechanical_sources',{})))
+                if disposition == 'accepted' and reviewed.get('segment_sources_only') is True:
+                    parent_trace['segment_sources_only'] = True
         from .renderer import hypothesis_text
         for part in hypothesis_parts:
             decision = decisions[part['part_id']]
@@ -600,6 +623,18 @@ class PublicationService:
                 relation=decision.get('relation') if accepted else 'unassessed',
                 evidence_refs=list(decision.get('evidence_refs', [])),
                 limitations=list(decision.get('limitations', [])))
+        for part in self.retained_text:
+            owners = part['requirement_ids']
+            renderer.add(part['rendered_text'], part_id='retained:' + part['part_id'], kind='text',
+                         requirement_ids=owners, purpose=part['purpose'], claim_refs=part.get('claim_refs', ()),
+                         semantic_reviewed=True, reason=part['reason'],
+                         source_turns=[active[rid]['source_turn'] for rid in owners])
+            renderer.trace[-1].update({key: deepcopy(part[key]) for key in
+                ('host_bindings','semantic_sources','mechanical_sources','professional_proofs','professional_status',
+                 'segment_sources_only')
+                if key in part})
+            for rid in owners:
+                delivered_purposes[rid].add(part['purpose'])
         # Host facts remain deliverable even when the model omits or corrupts
         # its draft. A withdrawn-only binding is not revived by this recovery.
         add_remaining(renderer, published, inline_delivered)
@@ -615,6 +650,7 @@ class PublicationService:
         product_refs = claims.keys() | artifacts.keys() | effects.keys()
         for part in request_parts:
             retained_refs = {ref for rid in part['requirement_ids'] for refs in delivered[rid].values() for ref in refs}
+            retained_refs.update(carried_for_request.get(part['part_id'], ()))
             for rid in part['requirement_ids']:
                 retained_refs.update(prior_refs[rid])
             for check in decisions[part['part_id']].get('obligation_checks', []):
@@ -624,13 +660,6 @@ class PublicationService:
         outcomes = []
         public_gaps = []
         for rid,req in requirements.items():
-            if req.get('inherited_answer'):
-                inherited = req['inherited_answer']
-                outcomes.append(deepcopy(inherited['outcome']))
-                renderer.add(None, part_id='inherited:'+rid, kind='inherited_requirement', ref=rid,
-                    requirement_ids=[rid], reason='沿用同一原接受对象的未改变已完成义务。')
-                renderer.trace[-1]['inherited_answer'] = deepcopy(inherited)
-                continue
             if req.get('answer_style') and not req['withdrawn']:
                 continue  # Whole-answer fulfilment follows the source outcomes.
             if req.get("answer_constraint") and not req["withdrawn"]:
@@ -668,8 +697,12 @@ class PublicationService:
                 fulfilled = (any(claims[cid]["value"] is not None for cid in set(req["claim_ids"]) & own['claim'])
                              or bool(set(req["artifact_ids"]) & own['artifact'])
                              or bool(set(req.get("effect_ids",[])) & own['effect'])
-                             or bool(delivered_purposes[rid]) or own_text or own_context or own_hypothesis or bool(prior_refs[rid]))
+                             or bool(delivered_purposes[rid]) or own_text or own_context or own_hypothesis
+                             or bool(prior_refs[rid]) or rid in semantic_coverage and bool(
+                                 carried_for_request.get('request:' + req['source_turn'])))
                 gap = req["gap"]
+                if gap is None and req.get('pending_deliveries'):
+                    gap = {'status': 'not_computed', 'reason': '仍有未完成的必要交付。'}
                 if gap is None and reviewed_source_gaps[rid]:
                     gap={'status':'evidence_insufficient',
                          'reason':'原请求所需结果的当前来源证明不可核，不能以未核产品代替该结果。'}
@@ -693,17 +726,6 @@ class PublicationService:
                                         coverage_gaps[rid],reason))
             outcomes.append({"requirement_id":rid,"source_turn":req["source_turn"],"status":status,"reason":reason})
         by_id={o['requirement_id']:o for o in outcomes}
-        # Pure presentation reuses the exact accepted object. Its original
-        # incomplete analysis cannot become complete through another prose
-        # judgement; this is a projection of that object, not a new ledger.
-        for req in active.values():
-            baseline=req.get('answer_baseline')
-            if not req.get('answer_style') or not baseline:continue
-            source_ids=set(req['answer_style']['source_requirement_ids'])
-            for original in baseline.get('requirement_outcomes',[]):
-                current=by_id.get(original['requirement_id'])
-                if current and original['requirement_id'] in source_ids and current['status']=='answered' and original['status']!='answered':
-                    current.update(status=original['status'],reason=original['reason'])
         for rid,req in active.items():
             if not req.get('answer_style'):continue
             decision=decisions['style:'+rid]

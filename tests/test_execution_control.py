@@ -777,12 +777,11 @@ def test_legacy_route_proposals_do_not_create_implicit_question_stream(engine):
 
 
 def test_incomplete_hypothesis_audit_fails_once_in_sync_loop(engine,monkeypatch):
-    from tests.test_trusted_publication_runtime import AppClient,intent_for_app
+    from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     loop,_=engine
     content="检验 H1 并显示当前状态"
-    intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'hypothesis_ids': ['H1'], 'quantity': 'value'})
     from tests.support.publication_runtime import _NativeProductModel
     loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if False:
@@ -800,12 +799,11 @@ def test_incomplete_hypothesis_audit_fails_once_in_sync_loop(engine,monkeypatch)
 
 
 def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatch):
-    from tests.test_trusted_publication_runtime import AppClient,intent_for_app
+    from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
     from data_agent.agent.publication.runtime import read_answer
     loop,_=engine
     content="检验 H1 并显示当前状态"
-    intent_for_app(monkeypatch,"result",content,{'datasets': ['orders'], 'hypothesis_ids': ['H1'], 'quantity': 'value'})
     from tests.support.publication_runtime import _NativeProductModel
     loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if True:

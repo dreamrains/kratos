@@ -69,7 +69,9 @@ def test_error_event_cannot_end_as_completed(tmp_path, monkeypatch):
     runs = run_state.RunStates()
     runs.begin("one", "turn")
     saved = []
-    loop = NS(session_id="one", messages=[], _auto_save=lambda: saved.append(True))
+    finished = []
+    loop = NS(session_id="one", messages=[], _auto_save=lambda: saved.append(True),
+              _finish_execution=finished.append)
     eq = EventQueue()
     chat._feed_events(eq, loop, "turn", iter([{"type": "error", "message": "Provider failed"}]), runs)
     text = "".join(eq.iter())
@@ -79,6 +81,7 @@ def test_error_event_cannot_end_as_completed(tmp_path, monkeypatch):
     assert "Provider failed" not in loop.messages[-1]["content"]
     assert loop.messages[-2]["execution_error"]["messages"] == ["Provider failed"]
     assert saved
+    assert finished == ['failed']
 
 
 def test_cancelling_stays_busy_until_terminal_state(tmp_path, monkeypatch):
@@ -86,7 +89,7 @@ def test_cancelling_stays_busy_until_terminal_state(tmp_path, monkeypatch):
     monkeypatch.setattr(run_state, "_session_dir", lambda sid: tmp_path / sid)
     runs = run_state.RunStates()
     runs.begin("one", "turn1")
-    runs.cancelling("one")
+    runs.request_stop("one", None, lambda: None)
     with pytest.raises(run_state.SessionBusy):
         runs.begin("one", "turn2")
     runs.finish("one", "turn1", "cancelled")

@@ -4,7 +4,8 @@ from copy import deepcopy
 
 def live_verdict(request):
     from data_agent.agent.publication.live_review import PROTOCOL
-    return request.get('wire_protocol')==PROTOCOL
+    return (request.get('wire_protocol')==PROTOCOL
+            or request.get('protocol')==PROTOCOL)
 
 
 def segment_verdict(row):

@@ -50,10 +50,12 @@ class RunStates:
                 state = self._write(sid, {**state, "status": "unknown", "reason": "runtime_restarted"})
             return {key: value for key, value in state.items() if key != 'owned_step_ids'}
 
-    def begin(self, sid, turn_id):
+    def begin(self, sid, turn_id, *, prepare=None):
         with self._lock:
             if sid in self._active:
                 raise SessionBusy("该会话仍在执行或停止中，请等待执行结束。")
+            if prepare is not None:
+                prepare()
             state = self._write(sid, {"turn_id": turn_id, "status": "running", "owned_step_ids": []})
             self._active[sid] = state
             return state
@@ -68,12 +70,17 @@ class RunStates:
             if step_id not in ids:
                 self._active[sid] = self._write(sid, {**current, 'owned_step_ids': [*ids, step_id]})
 
-    def cancelling(self, sid):
+    def request_stop(self, sid, target_turn, interrupt):
+        """Select and interrupt one run under the begin/finish ownership lock."""
         with self._lock:
             state = self._active.get(sid)
+            if target_turn and (not state or state['turn_id'] != target_turn):
+                return {'status': 'stale', 'run_state': self.snapshot(sid)}
+            # Identity-free clients retain the existing session stop semantics.
             if state:
-                self._active[sid] = self._write(sid, {**state, "status": "cancelling"})
-            return self.snapshot(sid)
+                self._active[sid] = self._write(sid, {**state, 'status': 'cancelling'})
+            interrupt()
+            return {'status': 'cancelling', 'run_state': self.snapshot(sid)}
 
     def products_changed(self, sid, turn_id):
         with self._lock:

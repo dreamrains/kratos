@@ -1730,6 +1730,7 @@ function chatApp() {
                 this.connectionError = e.message;
             } finally {
                 if (state.runGeneration !== runGeneration) return;
+                if (!state._localRunId) state._interruptPending = false;
                 state._localStreamActive = false;
                 if (!['running', 'cancelling'].includes(state.runStatus)) {
                     state.isLoading = false;
@@ -1929,6 +1930,7 @@ function chatApp() {
                 }
             } finally {
                 if (state.runGeneration !== runGeneration) return;
+                if (!state._localRunId) state._interruptPending = false;
                 state._localStreamActive = false;
                 state._resuming = false;
                 if (!['running', 'cancelling'].includes(state.runStatus)) {
@@ -2010,9 +2012,9 @@ function chatApp() {
 
         async interruptTurn() {
             if (!this.currentSessionId) return;
-            if (!confirm('停止当前对话？此操作无法撤销。')) return;
-            const state = this._getSessionState(this.currentSessionId);
             const sid = this.currentSessionId;
+            const state = this._getSessionState(sid);
+            if (state._interruptPending || !confirm('停止当前对话？此操作无法撤销。')) return;
             state._interrupted = true;
             state._interruptPending = true;
             state._snapshotGeneration += 1;
@@ -2021,17 +2023,39 @@ function chatApp() {
             this.isLoading = true;
             const turn = state.turns[state.turns.length - 1];
             if (turn) { turn.isThinking = true; turn.thinkingText = '正在停止，请等待后台请求退出…'; }
+            // A newly sent turn may still be waiting for its server identity.
+            // turn_start sends this same stop after the session is bound.
+            if (sid !== '_pending_' && (!state._localStreamActive || state._localRunId)) {
+                await this._sendInterrupt(sid, state);
+            }
+        },
+
+        async _sendInterrupt(sid, state) {
+            const generation = state.runGeneration;
+            // Name the turn this stop belongs to; a late stop from an earlier
+            // turn must not end the run that replaced it.
+            const turnId = state._localRunId || state.runId || null;
             try {
                 const response = await fetch('/api/chat/interrupt', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ session_id: sid }),
+                    body: JSON.stringify(turnId ? { session_id: sid, turn_id: turnId }
+                                                : { session_id: sid }),
                 });
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const payload = await response.json().catch(() => null);
+                if (payload && payload.status === 'stale' && state.runGeneration === generation) {
+                    // The target turn is gone; the newer turn keeps running.
+                    state._interrupted = false;
+                }
             } catch (error) {
-                this.connectionError = `停止请求未确认：${error.message}`;
+                if (state.runGeneration === generation && this.currentSessionId === sid) {
+                    this.connectionError = `停止请求未确认：${error.message}`;
+                }
             } finally {
-                state._interruptPending = false;
-                this._watchRunState(sid, state);
+                if (state.runGeneration === generation) {
+                    state._interruptPending = false;
+                    this._watchRunState(sid, state);
+                }
             }
         },
 
@@ -2914,6 +2938,9 @@ function chatApp() {
                         migratedSid = sessionId;
                         state = this._sessionStates[sessionId];
                         isCurrentSession = (this.currentSessionId === sessionId);
+                    }
+                    if (state._interruptPending && sessionId !== '_pending_') {
+                        void this._sendInterrupt(sessionId, state);
                     }
                     if (data.pct !== undefined) {
                         state.tokenPct = data.pct;

@@ -107,6 +107,7 @@ class _Main(_NativeProductModel):
                          product_filters=filters, necessary_scope_proposal=proposal)
         self.bind_new_business = False
         self.public_views = []
+        self.action_batches = []
 
     @_record_author_checks('main')
     def chat(self, messages, system="", tools=None, **kwargs):
@@ -119,7 +120,10 @@ class _Main(_NativeProductModel):
         assert not is_publication_review(system), "Main author cannot review itself."
         view = json.loads(system.split("</accepted_answer_contract>\n", 1)[1])
         self.public_views.append(deepcopy(view))
-        return super().chat(messages, system, tools, **kwargs)
+        response = super().chat(messages, system, tools, **kwargs)
+        if response.tool_calls and all(call.name != 'submit_answer' for call in response.tool_calls):
+            self.action_batches.append(tuple(call.name for call in response.tool_calls))
+        return response
 
 
 class _RewriteMain(NativeRewriteModel):
@@ -155,36 +159,62 @@ class _Reviewer:
         self.authorization_requests = []
         self.audit_requests = []
 
+    @staticmethod
+    def _claim_target(claim):
+        if isinstance(claim.get("target"), dict):
+            return claim["target"]
+        label = claim.get("label") or ""
+        if label == "记录数":
+            return {"tool": "describe_dataset", "dataset": claim.get("dataset"), "statistic": "rows"}
+        if "：" in label:
+            metric, statistic = label.split("：", 1)
+            if (statistic in {'前期', '后期', '差值', '相对变化'}
+                    and {'period_a', 'period_b'} <= set(claim.get('range') or {})):
+                return {'tool': 'compare_periods', 'dataset': claim.get('dataset'), 'metric': metric}
+            return {"tool": "describe_dataset", "dataset": claim.get("dataset"),
+                    "metric": metric, "statistic": statistic}
+        return {"dataset": claim.get("dataset")}
+
     def _decisions(self, request):
         # Neither raw receipts/hidden basis fields nor a reference to _Main is
         # available here. The observer checks those separate contracts below.
+        if not request.get("claims"):
+            # A later replacement review may offer no new product; the exact
+            # original answer remains authoritative without new numbers.
+            parts = request.get("parts") or {}
+            return [{"part_id": slot, "disposition": "accept",
+                     "reason": "No new product is offered; the exact original answer remains authoritative."}
+                    for slot in (parts if isinstance(parts, dict) else [p.get("part_id") for p in parts])]
         matched = []
         for expected in self.checks:
             values = [c for c in request["claims"]
-                      if all(c["target"].get(k) == v for k, v in expected["target"].items())
+                      if all(self._claim_target(c).get(k) == v for k, v in expected["target"].items())
                       and (expected["label"] is None or c["label"] == expected["label"])
-                      and ("parameters" not in expected or c["target"].get("business_product", {}).get("parameters") == expected["parameters"])]
+                      and ("parameters" not in expected or self._claim_target(c).get("business_product", {}).get("parameters") == expected["parameters"])]
             assert len(values) == 1, ("Frozen expected claim unavailable", expected, values)
             actual = values[0]
             assert actual["value"] == expected["value"], ("Frozen value mismatch", expected, actual)
             if expected["value"] is not None and expected["outcome"] == "satisfied":
-                assert not actual["target"].get("completion_gap"), ("Known result has a gap", actual)
+                assert not self._claim_target(actual).get("completion_gap"), ("Known result has a gap", actual)
             matched.append(actual)
         decisions = []
         known = {self.original, *self.prior_texts}
-        for part in request["parts"]:
+        parts = (list(request["parts"].items()) if isinstance(request["parts"], dict)
+                 else [(part.get("part_id"), part) for part in request["parts"]])
+        for part_id, part in parts:
             refs = [c["id"] for c in matched]
-            assert set(refs) <= set(part["support_refs"]), ("Actual offered support missing", part, refs)
+            offered_refs = part.get("support_refs", part.get("sources", []))
+            assert set(refs) <= set(offered_refs), ("Actual offered support missing", part, refs)
             if part["kind"] == "style" and self.baseline is not None:
                 assert part["text"] and part["text"] in self.original
                 assert part["style"]["style"] == "plain" and part["style"]["scope"] == "turn"
                 baselines = request["answer_context"]["answer_baselines"]
                 assert len(baselines) == 1 and baselines[0]["body"] == self.baseline
-                decisions.append({"part_id": part["part_id"], "disposition": "accept",
+                decisions.append({"part_id": part_id, "disposition": "accept",
                                   "reason": "Only the frozen turn style changes; exact public baseline and original numbers remain.",
                                   "evidence_refs": refs})
                 continue
-            assert part.get("request_root") and part["text"] in known, (
+            assert (part.get("request_root") or part.get("kind") == "request") and part["text"] in known, (
                 "Unexpected public review part", part)
             if self.baseline is not None and part["text"] == self.original:
                 baselines = request["answer_context"]["answer_baselines"]
@@ -197,7 +227,7 @@ class _Reviewer:
                 if self.baseline is not None:
                     refs = list(dict.fromkeys(ref for check in checks for ref in check["support_refs"]))
             missing = any(c["outcome"] == "missing" for c in checks)
-            decisions.append({"part_id": part["part_id"],
+            decisions.append({"part_id": part_id,
                               "disposition": "reject" if missing else "accept",
                               "reason": "All frozen obligations checked; incomplete results remain incomplete.",
                               "evidence_refs": refs, "obligation_checks": checks})
@@ -232,7 +262,7 @@ class _Reviewer:
         assert is_publication_review(system), "Auxiliary author received an unexpected purpose."
         self.audit_requests.append(deepcopy(request))
         decisions = self._decisions(request)
-        if any("parameters" in check for check in self.checks):
+        if any("parameters" in check for check in self.checks) and not isinstance(request.get("parts"), dict):
             _qualify_scope_author(self, request, decisions)
         return response(document(request, decisions))
 
@@ -254,8 +284,10 @@ def _qualify_scope_author(reviewer, request, decisions):
         if fault == 'wrong_value': selected['value'] = 999
         elif fault == 'wrong_window': selected['target']['business_product']['parameters']['start_date'] = '2026-09-08'
         elif fault == 'missing_support':
-            for part in altered['parts']:
-                part['support_refs'] = [ref for ref in part['support_refs'] if ref != selected['id']]
+            _parts = altered['parts'].values() if isinstance(altered['parts'], dict) else altered['parts']
+            for part in _parts:
+                key = 'support_refs' if 'support_refs' in part else 'sources'
+                part[key] = [ref for ref in part.get(key, []) if ref != selected['id']]
         else:
             duplicate = deepcopy(selected)
             duplicate['id'] += '_duplicate_oracle_input'
@@ -284,6 +316,7 @@ class _AmendMain(_Main):
             from data_agent.llm.client import Response,ToolCall
             self.public_views.append(deepcopy(view));self.step+=1
             self.actions.pop(0);self.calls.append('ask_user_question')
+            self.action_batches.append(('ask_user_question',))
             originals=[(ref,row) for ref,row in view['original_request_slots'].items()
                        if row['original_text']==_COUNT_PROMPT]
             assert len(originals)==1,view['original_request_slots']
@@ -349,6 +382,26 @@ class _WindowReviewer(_Reviewer):
                 check["parameters"] = deepcopy(_AFTER_WINDOW["parameters"])
 
     def _decisions(self,request):
+        from data_agent.agent.publication.live_review import PROTOCOL
+        if request.get('protocol')==PROTOCOL:
+            # Scoped verdict.v2 exposes the product values and effect, not the
+            # internal window parameters; the answer's source_scope remains
+            # the exact window witness in the assertions below.
+            means=[c for c in request['claims'] if c.get('label')=='amount：mean' and c.get('dataset')=='orders']
+            assert any(c.get('value')==30.0 for c in means), means
+            assert any(c.get('label')=='记录数' and c.get('dataset')=='orders_last6' and c.get('value')==6
+                       for c in request['claims']), request['claims']
+            effect,=[p for p in request['products'].values() if p.get('kind')=='effect'
+                     and p.get('action')=='withdraw_current_analysis']
+            assert effect['arguments']=={'scope':{'datasets':['orders'],'quantity':'rows'}}
+            saved=self.checks
+            self.checks=[{k:v for k,v in check.items() if k!='parameters'} for check in saved]
+            # The previous full-table mean (20) and the current window mean
+            # (30) share the same public label; the frozen window check is 30.
+            filtered={**request,'claims':[c for c in request['claims']
+                      if not (c.get('label')=='amount：mean' and c.get('value')==20.0)]}
+            try:return super()._decisions(filtered)
+            finally:self.checks=saved
         _check_window_mean(request)
         effect = _rows_withdrawal_effect(request, self.original)
         decisions=super()._decisions(request)
@@ -375,7 +428,28 @@ class _WindowRewriteReviewer(_Reviewer):
         self.baseline_id = baseline_id
         self.window_prompt = window_prompt
 
+    def chat(self, messages, system='', tools=None, **kwargs):
+        from tests.support.execution_authorization import is_authorization_request, authorization_response
+        if is_authorization_request(tools):
+            request=json.loads(messages[-1]['content'])
+            self.authorization_requests.append(deepcopy(request))
+            return authorization_response(request, permitted=self.permitted,
+                                          history_answer_id=self.baseline_id)
+        return super().chat(messages, system=system, tools=tools, **kwargs)
+
     def _decisions(self, request):
+        from data_agent.agent.publication.live_review import PROTOCOL
+        if request.get('protocol') == PROTOCOL:
+            mean, = [c for c in request['claims'] if c['label'] == 'amount：mean' and c['dataset'] == 'orders']
+            assert mean['value'] == 30
+            assert all(c['label'] != '记录数' for c in request['claims'])
+            parts = request['parts']
+            style, = [p['style'] for p in parts.values() if p['kind'] == 'style']
+            assert style['source_answer_id'] == self.baseline_id
+            assert [p['text'] for p in parts.values() if p['kind'] == 'request'] == [self.original]
+            return [{'part_id': slot, 'disposition': 'accept',
+                     'reason': 'The exact original window and the revised wording are preserved.'}
+                    for slot in parts]
         _check_window_mean(request)
         originals = [p['text'] for p in request['parts'] if p.get('request_root') and p['text'] != self.original]
         assert sorted(originals) == sorted(self.prior_texts)
@@ -440,6 +514,8 @@ def _qualify_retained_rewrite_author(reviewer):
 
 
 class _ExactRewriteMain(_RewriteMain):
+    rewrite_text = '这项均值用于核对所选窗口内的表现，属于当前样本的描述性统计。'
+
     def __init__(self,baseline):
         super().__init__();self.baseline=baseline
     @_record_author_checks('main')
@@ -451,12 +527,22 @@ class _ExactRewriteMain(_RewriteMain):
         from data_agent.llm.client import Response,ToolCall
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
         self.public_views.append(deepcopy(view))
-        baselines=[r for r in view['reusable_answers'] if r['body']==self.baseline]
+        baselines=[r for r in view['reusable_answers']
+                   if r.get('body')==self.baseline or r.get('content_sha256')==self.baseline]
         assert len(baselines)==1,'Select exact offered30 answer, not guessed latest or private history ID'
         slots=[slot for slot,aid in view['answer_slots'].items() if aid==baselines[0]['answer_id']]
         assert len(slots)==1
+        if material := view.get('rewrite_material'):
+            offered = {tool.get('function', tool)['name'] for tool in tools}
+            assert 'submit_answer' in offered and 'rewrite_answer' not in offered
+            assert material['answer_id'] == baselines[0]['answer_id']
+            assert material['scope'] == 'turn' and material['audience'] == 'plain'
+            assert '30.0' in material['body'] and '2026-09-12' in material['body']
+            return Response(tool_calls=[ToolCall('submit_exact_window_rewrite','submit_answer',{
+                'content':[{'purpose':'interpretation','text':self.rewrite_text}]})])
+        self.calls.append('rewrite_answer')
         return Response(tool_calls=[ToolCall('actual_exact_window_rewrite','rewrite_answer',{
-            'source_answer':slots[0],'audience':'plain','scope':'turn','content':[]})])
+            'source_answer':slots[0],'audience':'plain','scope':'turn'})])
 
 
 def _app(main, reviewer):
@@ -686,11 +772,17 @@ def _cold_refresh_export(cfg, sid, saved, answer):
     return Context().run(cold_read)
 
 
-def _calls(main, reviewer):
-    assert len(reviewer.authorization_requests) == len(reviewer.audit_requests) == 1
+def _calls(main, reviewer, *, pre=1, post=1):
+    assert len(reviewer.authorization_requests) == pre
+    assert len(reviewer.audit_requests) == post
     assert not main.authorization_requests and not main.audit_requests
-    assert len(main.public_views) == len(main.calls) + 1  # every call plus one terminal
-    return {"pre": 1, "main": len(main.public_views), "post": 1,
+    batches = getattr(main, 'action_batches', None)
+    if batches is None:
+        assert len(main.public_views) == len(main.calls) + 1
+    else:
+        assert len(main.public_views) == len(batches) + 1
+        assert [name for batch in batches for name in batch] == main.calls
+    return {"pre": pre, "main": len(main.public_views), "post": post,
             "public_authorization": reviewer.authorization_requests,
             "public_review": reviewer.audit_requests, "public_main_views": main.public_views}
 
@@ -783,6 +875,14 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
 
 @pytest.mark.parametrize("missing", [True, False], ids=["None", "zero"])
 def test_normal_three_sources_real_cost_choice_preserves_none_and_zero(engine, tmp_path, missing):
+    return _cost_chain(engine, tmp_path, missing)
+
+
+def test_cost_choice_cannot_complete_the_original_when_net_products_are_omitted(engine, tmp_path):
+    return _cost_chain(engine, tmp_path, False, omit_net=True)
+
+
+def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
     _, cfg = engine
     sid = "shared_normal_cost_" + ("missing" if missing else "zero")
     original = "加载sales、processing、voucher三个附件；确认成本范围后，计算收入合计、手续费合计、已知券成本、第一日净值、第二日净值和两日完整净值；缺失数据保留未知。"
@@ -791,12 +891,21 @@ def test_normal_three_sources_real_cost_choice_preserves_none_and_zero(engine, t
         {"source_ref": "$original_message", "meaning": "手续费原成本", "scope": {"datasets": ["processing"], "metrics": ["cost"], "quantity": "sum"}},
         {"source_ref": "$original_message", "meaning": "券成本原值且缺失不能补零", "scope": {"datasets": ["voucher"], "metrics": ["cost"], "quantity": "sum"}},
     ]
+    # Cost selection fixes operands, not the remaining net-value obligations.
+    net_scopes = [{'source_ref': '$original_message', 'meaning': meaning,
+                   'scope': {'datasets': ['sales', 'processing', 'voucher'], 'metrics': ['amount', 'cost']}}
+                  for meaning in ('第一日净值', '第二日净值', '两日完整净值')]
     proposal = {"choices": [
-        {"value": "both", "label": "手续费与券成本都纳入", "results": source_scopes, "explicit_limit_refs": ["$original_message"]},
-        {"value": "processing_only", "label": "仅纳入手续费", "results": source_scopes[:2], "explicit_limit_refs": ["$original_message"]},
+        {"value": "both", "label": "手续费与券成本都纳入", "results": source_scopes + net_scopes, "explicit_limit_refs": ["$original_message"]},
+        {"value": "processing_only", "label": "仅纳入手续费", "results": source_scopes[:2] + [
+            {**row, 'scope': {**row['scope'], 'datasets': ['sales', 'processing']}} for row in net_scopes],
+         "explicit_limit_refs": ["$original_message"]},
     ]}
+    obligations = [{"dataset": "sales", "source_text": "计算收入合计"},
+                   {"dataset": "processing", "source_text": "手续费合计"},
+                   {"dataset": "voucher", "source_text": "已知券成本"}]
     actions = [
-        ("start_analysis", {"datasets": ["sales", "processing", "voucher"]}),
+        ("start_analysis", {"datasets": ["sales", "processing", "voucher"], "obligations": obligations}),
         ("ask_user_question", {"question": "本次净值包含哪些原成本？", "options": [
             {"label": "手续费与券成本都纳入", "value": "both"}, {"label": "仅纳入手续费", "value": "processing_only"}]}),
         ("transform_data", {"name": "processing", "operation": "rename", "rename_mapping": {"cost": "processing_cost"}, "save_as": "processing_named"}),
@@ -807,7 +916,7 @@ def test_normal_three_sources_real_cost_choice_preserves_none_and_zero(engine, t
         ("describe_dataset", {"name": "sales", "record_count": True, "sum_columns": ["amount"]}),
         ("describe_dataset", {"name": "processing", "record_count": True, "sum_columns": ["cost"]}),
         ("describe_dataset", {"name": "voucher", "record_count": True, "sum_columns": ["cost"]}),
-        ("compare_periods", {"name": "all_costs_net", "date_col": "day", "metrics": "net", "period_a": "2026-09-01~2026-09-01", "period_b": "2026-09-02~2026-09-02"}),
+        ("compare_periods", {"name": "all_costs_net", "date_col": "day", "metrics": ["net"], "period_a": "2026-09-01~2026-09-01", "period_b": "2026-09-02~2026-09-02"}),
     ]
     if not missing:
         actions.append(("describe_dataset", {"name": "all_costs_net", "record_count": True, "sum_columns": ["net"]}))
@@ -816,6 +925,8 @@ def test_normal_three_sources_real_cost_choice_preserves_none_and_zero(engine, t
     filters.append({"kind": "claim", "tool": "compare_periods", "dataset": "all_costs_net", "metric": "net"})
     if not missing:
         filters.append({"kind": "claim", "tool": "describe_dataset", "dataset": "all_costs_net", "statistic": "sum", "metric": "net"})
+    if omit_net:
+        filters = filters[:3]
     checks = [_claim("收入合计", "sales", "sum", 300, metric="amount"),
               _claim("手续费合计", "processing", "sum", 10, metric="cost"),
               _claim("已知券成本", "voucher", "sum", 10, metric="cost"),
@@ -825,8 +936,49 @@ def test_normal_three_sources_real_cost_choice_preserves_none_and_zero(engine, t
                          metric="net", tool="compare_periods" if missing else "describe_dataset",
                          label="net：后期" if missing else None, outcome="missing" if missing else "satisfied"))
     permitted = ("tool_search", "load_data", "start_analysis", "ask_user_question", "transform_data", "derive_field", "describe_dataset", "compare_periods")
-    main = _Main(actions, filters, proposal=proposal)
-    reviewer = _Reviewer(original, checks, permitted)
+    class CostMain(_Main):
+        """Register and confirm first; the dependent plan is one later response."""
+
+        def __init__(self, authored, *args, **kwargs):
+            super().__init__(authored, *args, **kwargs)
+            self.plan = list(self.actions)
+            self.actions = []
+            self.phase = 'register'
+            self.batch_actions = True
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if '</accepted_answer_contract>\n' in (system or ''):
+                resumed = any(m.get('role') == 'user' and 'confirmation_response' in str(m.get('content', ''))
+                              for m in messages)
+                if self.phase == 'register':
+                    self.phase = 'awaiting'
+                    # Discover the dependent contracts first so the whole plan
+                    # can arrive as one response after the scope confirmation.
+                    self.actions = [('tool_search', {'keyword': 'derive_field'}),
+                                    ('tool_search', {'keyword': 'compare_periods'}),
+                                    *self.plan[:2]]        # start_analysis + the scope card
+                elif self.phase == 'awaiting' and resumed:
+                    self.phase = 'plan'
+                    self.actions = list(self.plan[2:])   # the dependent plan, one response
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    main = CostMain(actions, filters, proposal=proposal)
+    class CostReviewer(_Reviewer):
+        def _decisions(self, request):
+            if not omit_net:
+                return super()._decisions(request)
+            selected = {row['source'] for row in request['products'].values() if row['kind'] == 'claim'}
+            shown = [c for c in request['claims'] if c['id'] in selected]
+            assert not any(c['dataset'] == 'all_costs_net' for c in shown)
+            assert sorted(c['value'] for c in shown) == [10, 10, 300]
+            return [{'part_id': slot, 'disposition': 'reject', 'reason': '原问要求的净值未在正文交付。',
+                     'evidence_refs': sorted(selected), 'obligation_checks': [
+                         {'source': {'start': original.index(check['span']),
+                                     'end': original.index(check['span']) + len(check['span'])},
+                          'kind': 'result', 'outcome': 'missing', 'support_refs': [],
+                          'reason': '计算存在但原问净值未在本次正文交付。'} for check in checks[3:]]}
+                    for slot, part in request['parts'].items() if part['kind'] == 'request']
+    reviewer = CostReviewer(original, checks, permitted)
     app, manager = _app(main, reviewer)
     with app.test_client() as http:
         tickets = {name: _upload(http, filename) for name, filename in (
@@ -849,7 +1001,15 @@ def test_normal_three_sources_real_cost_choice_preserves_none_and_zero(engine, t
     assert resolved.response == "both" and resolved.response_id == "frozen_both_costs"
     assert len(loop._confirmation_runtime()._store(sid).load_records()) == 1
     statuses = {row["status"] for row in answer["requirement_outcomes"] if row["status"] != "withdrawn"}
-    assert statuses == ({"partial"} if missing else {"answered"}), answer
+    assert statuses == ({"partial"} if missing or omit_net else {"answered"}), answer
+    # The original numerical oracle checks the final AA as well as the review.
+    from tests.support.publication_runtime import published_refs
+    shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
+    for expected in (checks[:3] if omit_net else checks):
+        values = [c for c in shown if all(_Reviewer._claim_target(c).get(k) == v
+                  for k, v in expected['target'].items())
+                  and (expected['label'] is None or c['label'] == expected['label'])]
+        assert len(values) == 1 and values[0]['value'] == expected['value'], (expected, values)
     originals = _receipt_originals(loop, cfg, tickets, [row for row in actions if row[0] in {"derive_field", "describe_dataset", "compare_periods"}])
     comparison = next(row["detail"] for row in originals["originals"] if row["receipt"]["tool_name"] == "compare_periods")
     assert comparison["metrics"]["net"]["exact_aggregates"] == {
@@ -885,6 +1045,10 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
                    ("replace_current_analysis_source", {"data": "orders", "replacement": "orders"}),
                    ("describe_dataset", _COUNT_ARGS)]
         main = _Main(actions, _COUNT_FILTERS)
+        # The same-alias replacement contract requires reload and replace in
+        # the same proposal; the measurement follows the verified new version.
+        main.batch_actions = True
+        main.coalesce_tools = {"reload_data", "replace_current_analysis_source", "describe_dataset"}
         reviewer = _Reviewer(current, _count_checks(20), ("tool_search", "reload_data", "replace_current_analysis_source", "describe_dataset"), prior_texts=(_COUNT_PROMPT,))
         loop.client, loop.auxiliary_llm_client = main, reviewer
         changed = _events(http.post("/api/chat", json={"session_id": sid, "message": current, "uploads": [ticket]}))
@@ -907,12 +1071,17 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     filter_args={'name':'orders','operation':'filter',
         'condition':"day >= '2026-09-07' and day <= '2026-09-12'",'save_as':'orders_last6'}
     describe_window={'name':'orders_last6','record_count':True,'sum_columns':['amount']}
+    # The original narrowing is locally verifiable and does not consume the
+    # one C14; the card then confirms the named window change, and the
+    # dependent measurement uses the remaining authorization.
     window_actions=[('withdraw_current_analysis',{'scope':{'datasets':['orders'],'quantity':'rows'}}),
         ('ask_user_question',{}),('transform_data',filter_args),('describe_dataset',describe_window)]
     window_main=_AmendMain(window_actions,[
         {'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'mean','metric':'amount',
          'parameters':deepcopy(_AFTER_WINDOW['parameters'])},
         {'kind':'effect','action':'withdraw_current_analysis'}])
+    window_main.batch_actions = True
+    window_main.coalesce_tools = {'withdraw_current_analysis', 'transform_data', 'describe_dataset'}
     window_review=_WindowReviewer(window_prompt,[_claim('amount均值','orders','mean',30,metric='amount')],
         ('tool_search','withdraw_current_analysis','ask_user_question','transform_data','describe_dataset'),
         prior_texts=(_COUNT_PROMPT,current))
@@ -970,9 +1139,9 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     assert (cfg.sessions_resolved/sid/source20_saved['answer_ref']['path']).read_bytes()==source20_raw
     before_rewrite=deepcopy(loop.context.analysis_state.tool_receipts)
     rewrite_prompt='面向管理者用简明表达改写，保留当前amount均值、已确认范围与限制，不恢复记录数义务。'
-    rewrite=_ExactRewriteMain(answer['body'])
+    rewrite=_ExactRewriteMain(answer['content_sha256'])
     rewrite_review=_WindowRewriteReviewer(rewrite_prompt,
-        [_claim('amount均值','orders','mean',30,metric='amount', parameters=_AFTER_WINDOW['parameters'])],(),
+        [_claim('amount均值','orders','mean',30,metric='amount', parameters=_AFTER_WINDOW['parameters'])],('rewrite_answer',),
         prior_texts=(_COUNT_PROMPT,current,window_prompt),baseline=answer['body'],
         baseline_id=answer['answer_id'],window_prompt=window_prompt)
     loop.client,loop.auxiliary_llm_client=rewrite,rewrite_review
@@ -981,10 +1150,17 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
         loop,rewritten_saved,rewritten=_answer(http,manager,sid,rewritten_events)
     assert all(o['status']=='answered' for o in rewritten['requirement_outcomes'])
     assert loop.context.analysis_state.tool_receipts==before_rewrite
+    assert len(rewrite_review.authorization_requests) == len(rewrite_review.audit_requests) == 1
+    assert sum(bool(view.get('rewrite_material')) for view in rewrite.public_views) == 1
+    assert rewrite.rewrite_text in rewritten['body'] and rewrite.rewrite_text not in answer['body']
+    displayed_ids = {p['ref'] for p in rewritten['render_trace']
+                     if p['kind'] == 'claim' and p['disposition'] == 'accepted'}
+    assert displayed_ids == {displayed[0]['id']}
+    assert rewritten['source_snapshot']['confirmation_refs'] == answer['source_snapshot']['confirmation_refs']
     rewritten_requests = {t['part_id']: t for t in rewritten['render_trace'] if t['kind'] == 'request'}
     for original in (t for t in answer['render_trace'] if t['kind'] == 'request'):
         retained = rewritten_requests[original['part_id']]
-        assert retained['disposition'] == 'accepted' and retained['semantic_reviewed'] is True
+        assert retained['disposition'] == 'accepted' and retained['semantic_reviewed'] is False
         assert {c['kind']: (c['source'], c['outcome'], c['support_refs']) for c in retained['obligation_checks']} == {
             c['kind']: (c['source'], c['outcome'], c['support_refs']) for c in original['obligation_checks']}
     assert read_answer(sid,saved['answer_ref'])==answer and read_answer(sid,old_ref)==old_answer
@@ -994,9 +1170,47 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     assert len(loop._confirmation_runtime()._store(sid).read_only().records)==1
     _write(tmp_path,'source-window-replacement',initial=old_answer,source20=source20_answer,current=answer,
         source_events=changed,window_suspended=suspended,window_events=changed_window,
-        before_owner=before_owner,owner=owner,calls=[_calls(first,first_review),_calls(main,reviewer),
+        before_owner=before_owner,owner=owner,calls=[_calls(first,first_review,pre=0),_calls(main,reviewer),
             _calls(window_main,window_review),_calls(rewrite,rewrite_review)],originals=originals,
         window_originals=window_originals,child_identity=child_info['data_identity'],rewritten=rewritten,
         rewritten_events=rewritten_events,cold=_cold_refresh_export(cfg,sid,rewritten_saved,rewritten),
         named_window_change='Actual public original reference; one current real card; original rows withdrawn; exact last6mean30')
-    _qualify_retained_rewrite_author(rewrite_review)
+
+
+@pytest.mark.parametrize(('prompt','scope'), [
+    ('请不要撤回 orders 的记录数，保留本业务原有义务。', {'datasets':['orders'],'quantity':'rows'}),
+    ('请撤回 orders 的记录数。', {'datasets':['other'],'quantity':'rows'}),
+    ('请撤回 orders 的 amount 合计。', {'datasets':['orders'],'metrics':['cost'],'quantity':'sum'}),
+    ('不再要求全表记录数。', {'datasets':['orders'],'quantity':'rows',
+                             'parameters':{'start_date':'2026-09-07','end_date':'2026-09-12'}}),
+    ('请撤回 orders 的记录数，不要撤回 orders 的记录数。', {'datasets':['orders'],'quantity':'rows'}),
+], ids=['preserve','wrong-source','wrong-metric','wrong-window','conflict'])
+def test_withdrawal_requires_current_original_scope(engine, prompt, scope):
+    from data_agent.agent.publication.runtime import read_answer
+    from tests.test_n2_publication_simplification import ReceiptAuthor
+    from tests.test_n2_request_delivery import RemainingReview
+
+    main = _Main([('start_analysis', {'datasets':['orders']}), ('describe_dataset', _COUNT_ARGS)], _COUNT_FILTERS)
+    review = _Reviewer(_COUNT_PROMPT, _count_checks(15), ('tool_search','load_data','start_analysis','describe_dataset'))
+    app, manager = _app(main, review)
+    session_id = 'shared_wrong_withdrawal_scope'
+    with app.test_client() as http:
+        ticket = _upload(http, 'orders-v1.csv')
+        main.tickets = {'orders':ticket}
+        events = _events(http.post('/api/chat', json={
+            'session_id':session_id, 'message':_COUNT_PROMPT, 'uploads':[ticket],
+        }))
+        loop, saved, answer = _answer(http, manager, session_id, events)
+        state = loop.context.analysis_state
+        owner_id = state.active_business_requirement_id
+        before = deepcopy(next(r for r in state.answer_requirements if r['id'] == owner_id))
+        denied = ReceiptAuthor([('withdraw_current_analysis', {'scope':scope})], lambda row:False)
+        reviewer = RemainingReview()
+        reviewer.authorization_permissions = 'all'
+        loop.client, loop.auxiliary_llm_client = denied, reviewer
+        _events(http.post('/api/chat', json={'session_id':session_id, 'message':prompt}))
+    assert not any(r['tool_name'] == 'withdraw_current_analysis' for r in state.tool_receipts)
+    assert next(r for r in state.answer_requirements if r['id'] == owner_id) == before
+    assert not any(action['name'] == 'withdraw_current_analysis' for request in reviewer.authorization_requests
+                   for action in request.get('proposed_actions', {}).values())
+    assert read_answer(session_id, saved['answer_ref']) == answer

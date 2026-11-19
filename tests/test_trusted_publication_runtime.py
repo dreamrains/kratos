@@ -9,7 +9,7 @@ from tests.test_trusted_publication_semantics import execute
 from types import SimpleNamespace
 import json
 import pytest
-from tests.support.publication_runtime import AppClient, _NativeProductModel, draft, intent_for_app, request
+from tests.support.publication_runtime import AppClient, _NativeProductModel, draft, request
 
 """Application publication contract against actual session/history facilities."""
 
@@ -102,7 +102,6 @@ def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine,mo
     loop,cfg=engine
     content="什么是回归分析？" if kind=="knowledge" else "计算当前记录数"
     scope=None if kind=="knowledge" else {"datasets":["orders"],"quantity":"rows"}
-    intent_for_app(monkeypatch,kind,content,scope)
     loop.client=AppClient(loop,None if kind=="knowledge" else "describe_dataset",{"name":"orders"},authorization_permissions="none" if kind=="knowledge" else "all")
     if streaming:
         events=list(loop.stream_turn(content))
@@ -457,7 +456,6 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
     from data_agent.session.history import load_session
     loop,_=engine
     content="Compute current row count"
-    intent_for_app(monkeypatch,"result",content,{"datasets":["orders"],"quantity":"rows"})
     class IntermediateClient(AppClient):
         def chat(self,*args,**kwargs):
             from tests.support.execution_authorization import is_authorization_request
@@ -503,12 +501,10 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
     from data_agent.session.history import load_session
     loop,_=engine
     first="Compute current row count"
-    intent_for_app(monkeypatch,"result",first,{"datasets":["orders"],"quantity":"rows"})
     loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
     original=loop.run_turn_structured(first).content
     first_ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
     current="Explain regression as general knowledge"
-    intent_for_app(monkeypatch,"knowledge",current)
     from copy import deepcopy
 
     class Capture(AppClient):
@@ -540,7 +536,6 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     from tests.test_native_business_contracts import PublicModel
     loop,_=engine
     first='Compute current row count'
-    intent_for_app(monkeypatch,'result',first,{'datasets':['orders'],'quantity':'rows'})
     loop.client=AppClient(loop,'describe_dataset',{'name':'orders'})
     loop.run_turn_structured(first)
     state=loop.context.analysis_state;rid=state.answer_requirements[0]['id']

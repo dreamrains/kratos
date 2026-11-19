@@ -858,6 +858,7 @@ def test_post_commit_export_rechecks_actual_contract_before_writing_and_preserve
     monkeypatch.setattr(history,'commit_accepted_answer',save_then_change_contract)
     monkeypatch.setattr(report,'export_assistant_reply',lambda *_a,**_k:written.append('unauthorized_export'))
     model,_=business_run(loop,'报告orders的amount原合计，并导出本次已保存报告；未执行效果不能先称已完成。',[
+        ('start_analysis',{'datasets':['orders'],'report_export_text':'并导出本次已保存报告'}),
         ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']}),
         ('export_conversation',{'title':'Original saved report','format':'markdown','include_charts':False,'reply_target':'current_answer'})],partial=True)
     assert not written and loop._post_commit_export_failed

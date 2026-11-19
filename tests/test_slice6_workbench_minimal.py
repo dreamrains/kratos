@@ -90,7 +90,8 @@ def _hypothesis_state(engine):
     originals=['当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量']
     class Model(PublicModel):
         def __init__(self,actions):
-            super().__init__(actions,root_kind='result')
+            super().__init__(actions, root_kind='result', batch_actions=True)
+            self.coalesce_tools = {'continue_analysis', 'analyze_time_series'}
             from data_agent.tools.registry import registry
             for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
             self.hypothesis_relations={'amount changes':'supported','orders cause amount changes':'unresolved'}

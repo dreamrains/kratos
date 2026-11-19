@@ -111,7 +111,11 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
 
         def chat(self,messages,system='',tools=None,**kw):
             if '<tool_catalogue>' in system:
-                catalogue=json.loads(system.split('<tool_catalogue>\n',1)[1].split('\n仅为',1)[0])
+                # Compact one-line-per-capability catalogue: name, origin, text.
+                catalogue=[{'name': line[2:].split(' [', 1)[0],
+                            'description': line.split(']: ', 1)[1]}
+                           for line in system.split('<tool_catalogue>\n',1)[1].split('\n仅为',1)[0].splitlines()
+                           if line.startswith('- ')]
                 if any(r['name']=='compare_periods' and 'ratio_of_sums' in r['description'] for r in catalogue):
                     self.permitted_catalogue_seen = True
             self.offered.append(deepcopy(tools))

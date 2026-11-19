@@ -205,13 +205,30 @@ def _detect_scenario_from(sdir: Path) -> str | None:
 
 
 def _confirmation_is_authorized(record: dict, scenario: str) -> bool:
-    """Closed-class authorization: only M06's frozen cost-scope question may suspend.
-
-    Real records carry no ``confirmation_type`` field; the discriminator is the
-    frozen operator protocol itself: M06's authorized question is the cost-scope
-    single-select defined in the frozen prompt (成本口径). Any other question in
-    any scenario is an unauthorized suspension (IC principle 1/2).
-    """
+    """Audit M06's exact formula alternatives and the archived cost-scope card."""
+    if record.get('source') == 'host_measurement_mapping.v1':
+        if scenario != 'M06' or record.get('answer_mode') != 'single_select':
+            return False
+        params = record.get('resolution_params')
+        continuation = record.get('continuation_context')
+        if not isinstance(params, dict) or not isinstance(continuation, dict):
+            return False
+        mapping = params.get('measurement_mapping') or {}
+        request_id = continuation.get('request_id')
+        cost_scopes = [['coupon_cost'], ['coupon_cost', 'channel_cost']]
+        if (params.get('decision_kind') != 'metric_definition' or not request_id
+                or mapping != {'dataset': 'm06_promo', 'column': 'incremental_revenue',
+                               'source_message_ref': request_id, 'exact_span': '账面净收益',
+                               'cost_scopes': cost_scopes}):
+            return False
+        try:
+            options = [item['value'] for item in record.get('options', [])]
+            formulas = [json.loads(value) for value in options if value != 'unconfirmed']
+        except (KeyError, TypeError, ValueError):
+            return False
+        return options.count('unconfirmed') == 1 and formulas == [
+            {'dataset': 'm06_promo', 'effect_column': 'incremental_revenue',
+             'cost_columns': costs, 'schema_version': 'metric_scope_formula.v1'} for costs in cost_scopes]
     if scenario == "M06" and "成本口径" in str(record.get("question") or ""):
         return True
     ctype = str(record.get("confirmation_type") or "")

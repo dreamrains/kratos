@@ -511,8 +511,10 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
                   if r['tool_name'] == 'describe_dataset' and r['arguments'].get('name') == alias
                   and r.get('request_requirement_id') == roots[0]['id'])
     assert any(b['receipt_id'] == actual['id'] for c in sums for b in c['basis_refs'])
-    assert len(model.authorization_requests) == 1
-    if 'proposed_actions' in model.authorization_requests[0]:
+    # The first original-upload sum has an existing exact local licence.  A
+    # later replacement still needs the request's independent C14 decision.
+    assert len(model.authorization_requests) == (0 if initial else 1)
+    if model.authorization_requests and 'proposed_actions' in model.authorization_requests[0]:
         # Locally checked input/measurement actions do not consume C14; the
         # proposal can only carry the actions that genuinely need the vote.
         assert {row['name'] for row in model.authorization_requests[0]['proposed_actions'].values()} <= {

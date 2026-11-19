@@ -508,11 +508,12 @@ def validate_analysis_plan_contract(
                         raise ValueError("Original requirement text changed")
                 except (ContractError, KeyError, TypeError, ValueError, OSError):
                     return _error("invalid_plan_requirement_origin", "The original user requirement cannot be verified in canonical history.", requirement_id=rid, fault_scope='turn', recoverability='stop')
-            # A model may split a goal into products, but cannot choose a
-            # smaller denominator than its explicit original source/metric set.
+            if active[rid].get("request_root"):
+                continue  # Canonical execution steps declare outputs; they do not redefine user obligations.
+            # A historical goal declaration cannot narrow its original source/metric set.
             factual = [d for d in deliveries if d["kind"] not in OPEN_KINDS | {"operation"}]
             business = active[rid].get("business_scope", {})
-            if factual and not active[rid].get("request_root"):
+            if factual:
                 declared = [d for d in deliveries if d["kind"] not in OPEN_KINDS]
                 missing_sources = set(business.get("datasets", [])) - {n for d in declared for n in d["scope"].get("datasets", [])}
                 missing_metrics = (set(business.get("metrics", [])) - {m for d in factual for m in d["scope"].get("metrics", [])}
@@ -524,8 +525,6 @@ def validate_analysis_plan_contract(
             signatures=[json.dumps({"kind":d["kind"],"scope":d["scope"]},sort_keys=True,ensure_ascii=False) for d in deliveries]
             if len(signatures)!=len(set(signatures)):
                 return _error("duplicate_business_delivery", "Distinct required products need distinct business scopes or types, not different prose labels.", requirement_id=rid)
-            if active[rid].get("request_root"):
-                continue  # Producer declarations remain solely in the execution plan.
             existing = active[rid].get("necessary_deliveries")
             if existing is not None and existing != deliveries:
                 old={d["id"]:d for d in existing}; new={d["id"]:d for d in deliveries}

@@ -3,7 +3,7 @@ import pytest
 from data_agent.agent.context import AgentContext,get_current_context,use_agent_context
 from data_agent.agent.loop import AgentLoop
 from data_agent.session.workspace import Workspace
-from tests.test_trusted_publication_runtime import AppClient,intent_for_app
+from tests.test_trusted_publication_runtime import AppClient
 
 
 @pytest.fixture
@@ -18,7 +18,6 @@ def stream_loop(tmp_path,monkeypatch):
     loop=AgentLoop(client=object(),session_id="stream-lifecycle")
     from data_agent.tools import task_tools
     assert task_tools.task_manager is module.task_manager
-    intent_for_app(monkeypatch,"knowledge","什么是回归分析？")
     class ControlledResponseClient(AppClient):
         def chat_once(self, messages, system='', response_format=None, **kwargs):
             if response_format == {'type': 'json_object'} and system.startswith('回答通用数据分析咨询或普通寒暄。只使用当前问题、通用知识'):

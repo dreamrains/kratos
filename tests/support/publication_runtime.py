@@ -284,12 +284,6 @@ class AppClient:
         yield StreamComplete(response)
 
 
-def intent_for_app(monkeypatch,kind,content,scope=None):
-    from data_agent.agent.intent import TurnIntent
-    mode="knowledge_qa" if kind=="knowledge" else "data_operation"
-    result=TurnIntent(mode,"clear","data_loaded","execute","answer_directly" if kind=="knowledge" else "execute_operation",execution_readiness="ready")
-    import data_agent.agent.intent as intent
-    monkeypatch.setattr(intent,"plan_turn_intent",lambda *a,**kw:result)
 
 
 class _NativeProductModel:

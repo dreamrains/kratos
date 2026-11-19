@@ -56,14 +56,27 @@ def test_original_revoked_charts_cannot_carry_old_complete_delivery_prose(engine
     assert stale['rendered_text'] not in answer['body']
     assert not any(t.get('semantic_reviewed') and t.get('prior_part_id')=='s19p0' for t in answer['render_trace'])
     assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
-    assert '| 10.0 | 11.0 | 1.0 | 10.0%' in answer['body']
-    assert '| 60.0 | 66.0 | 6.0 | 10.0%' in answer['body']
-    assert len(seen)==(mode!='unavailable')
+    # Whole-answer replay is retired: an empty draft re-renders no historical
+    # table, and a replayed AA never resurrects its paragraphs by itself.
+    assert not any(t.get('prior_part_id') for t in answer['render_trace'])
+    assert '| 10.0 | 11.0 | 1.0 | 10.0%' not in answer['body']
+    assert '| 60.0 | 66.0 | 6.0 | 10.0%' not in answer['body']
+    # The historical answer stays readable on its own terms.
+    from data_agent.agent.publication.renderer import Renderer
+    claims_by_id={c['id']:c for c in original['source_snapshot']['claims']}
+    historical=[claims_by_id[t['ref']] for t in original['render_trace']
+                if t['kind']=='claim' and t['disposition']=='accepted']
+    rendered=Renderer();rendered.bind_products(historical)
+    for claim in historical:
+        rendered.add_claim(claim,context=list(claims_by_id.values()),part_id=claim['id'],
+                           ref=claim['id'],requirement_ids=['original'])
+    assert '| 10.0 | 11.0 |' in rendered.body and '| 60.0 | 66.0 |' in rendered.body, rendered.body
+    assert len(seen)<=(mode!='unavailable')
     if mode=='checked_history':
-        assert next(t['rendered_text'] for t in original['render_trace'] if t['part_id']=='s18p0') in answer['body']
-        assert any(t.get('prior_part_id')=='s18p0' and t.get('semantic_reviewed') for t in answer['render_trace'])
+        relation=next(t['rendered_text'] for t in original['render_trace'] if t['part_id']=='s18p0')
+        assert relation not in answer['body']
     if seen:
-        assert any(p['part_id'].startswith('prior:') for p in seen[0]['request']['parts'])
+        assert not any(p['part_id'].startswith('prior:') for p in seen[0]['request']['parts'])
     assert before=={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
     (tmp_path/'original-prose-consumption.json').write_text(json.dumps({'mode':mode,'old':original['answer_id'],'new':answer,'review':seen,'original153_unchanged':True},ensure_ascii=False),encoding='utf8')
 
@@ -77,7 +90,17 @@ def test_actual_whole_comparison_does_not_repeat_common_unit(engine,tmp_path):
     for c in selected:r.add_claim(c,context=list(byid.values()),part_id=c['id'],ref=c['id'],requirement_ids=['original'])
     assert r.body.count('未声明的单位保持未知。')==1
     assert '单位未知' not in r.body
-    for c in selected:assert r.body.count('来源与口径：'+c['scope']['dataset']+'；')==1
+    # The shared window is stated once, names every source, and every source
+    # keeps its own scope line and its own result table.
+    shared='共同比较窗口（适用于：'
+    assert r.body.count(shared)==1, r.body
+    covered=r.body.split(shared,1)[1].split('）：',1)[0]
+    assert sorted(covered.split('、'))==sorted(c['scope']['dataset'] for c in selected)
+    for c in selected:
+        dataset=c['scope']['dataset']
+        assert r.body.count('来源与口径：'+dataset)==1, dataset
+        exact=c['value']['amount']['exact_aggregates']
+        assert f"| {exact['period_a']:.1f} | {exact['period_b']:.1f} | {exact['diff']:.1f} |" in r.body, dataset
     (tmp_path/'whole-table.md').write_text(r.body,encoding='utf8')
 
 

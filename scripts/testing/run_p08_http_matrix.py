@@ -269,7 +269,7 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
             "owned_file_digests":files,"canonical_message_count":canonical_count}
 
 
-def _check_turn_publication(result: dict, snapshot: dict) -> dict | None:
+def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str | None = None) -> dict | None:
     """Assess the owned current reply; SSE and publication turn IDs differ."""
     if result["terminal"] != "completed":
         return
@@ -294,8 +294,27 @@ def _check_turn_publication(result: dict, snapshot: dict) -> dict | None:
             r['id'] for r in answer['source_snapshot']['requirements']}:
         raise RuntimeError('current accepted answer lacks complete owned business outcomes')
     unfinished = [o['requirement_id'] for o in outcomes if o['status'] not in {'answered','withdrawn'}]
-    return {'status': 'failed' if unfinished or failed else 'passed', 'unfinished': unfinished,
-            'host_execution_failures': failed, 'answer_id': message['answer_id'], 'reply_id': reply_id}
+    assessment = {'status': 'failed' if unfinished or failed else 'passed', 'unfinished': unfinished,
+                  'host_execution_failures': failed, 'answer_id': message['answer_id'], 'reply_id': reply_id}
+    if missing_dataset is None:
+        return assessment
+    # The frozen missing-table question requests a disclosure and one action.
+    # The underlying analysis must remain partial even when its answer passes.
+    host = answer['source_snapshot']
+    active = [row for row in host['requirements'] if not row['withdrawn']]
+    body = answer['body'].replace('\\_', '_')
+    prescribed_gap = (
+        len(active) == 1 and active[0].get('request_root') and not failed
+        and [(row['requirement_id'], row['status']) for row in outcomes] == [(active[0]['id'], 'partial')]
+        and active[0].get('gap_context') == {
+            'code': 'dataset_missing', 'datasets': [missing_dataset], 'next_step': 'upload_dataset'}
+        and not any(host.get(key) for key in ('claims', 'artifacts', 'effects'))
+        and body.count('下一步：') == 1 and body.count('请上传') == 1
+        and f'请上传 {missing_dataset}' in body
+    )
+    assessment.update(status='passed' if prescribed_gap else 'failed',
+                      expected_gap='verified' if prescribed_gap else 'not_verified')
+    return assessment
 
 
 def _dependency_problem(dependencies, snapshot, observed):
@@ -634,15 +653,25 @@ def main() -> None:
         errors: list[str] = []
         observed = {}
         last_snapshot = {}
+        def record_turn_failure(turn, code, reason):
+            errors.append(f'turn {turn}: {reason}')
+            _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
+                'classification': 'turn_failure', 'code': code, 'reason': reason})
+
         def score_turn(turn, result, snapshot, confirmation_id=None):
-            score = _check_turn_publication(result, snapshot)
+            if scenario_id == 'M06' and turn == 1:
+                score = _check_turn_publication(result, snapshot, 'missing_orders')
+            else:
+                score = _check_turn_publication(result, snapshot)
             if score is not None:
                 observed[turn] = {**score, 'confirmation_id': confirmation_id}
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
                     'action': 'turn_publication_assessment',
                     'formal_delivery_ms': result.get('terminal_elapsed_ms') if score['status'] == 'passed' else None,
                     **score})
-                if score['status'] != 'passed':
+                if score.get('expected_gap') == 'not_verified':
+                    errors.append('turn ' + str(turn) + ': missing original dataset disclosure or unique next action')
+                elif score['status'] != 'passed':
                     errors.append('turn ' + str(turn) + ': unfinished original business outcomes: ' + ','.join(score['unfinished']))
         def action_allowed(action):
             dependencies = spec.get('action_dependencies', {}).get(action, [])
@@ -687,14 +716,18 @@ def main() -> None:
                                                for t in tickets], **result})
                 snapshot = _snapshot(base, run_dir, session_id)
                 _record(evidence, {"scenario": scenario_id, "turn": number, "action": "current_publication_snapshot", "session_id": session_id, **snapshot})
-                if result["terminal"] not in {"completed", "suspended"}:
-                    raise ScenarioFailure("session_execution_failure",f"turn {number}: {result['terminal']}")
-                score_turn(number, result, snapshot)
                 last_snapshot = snapshot
                 reconcile_turn(scenario_id, session_id, number)
+                if result['terminal'] == 'failed':
+                    record_turn_failure(number, 'session_execution_failure', '执行失败，已核实终态和调用闭合。')
+                    continue
+                if result['terminal'] == 'cancelled':
+                    raise ScenarioFailure('session_cancelled', f'turn {number}: cancelled')
+                score_turn(number, result, snapshot)
                 frozen_confirmation = spec.get("confirmations", {}).get(str(number))
                 if frozen_confirmation and result["terminal"] != "suspended":
-                    raise ScenarioFailure("missing_confirmation",f"turn {number}: required business confirmation absent")
+                    record_turn_failure(number, 'missing_confirmation', '未取得冻结的必要业务确认。')
+                    continue
                 if result["terminal"] == "suspended" and frozen_confirmation is None:
                     raise ScenarioFailure("unfrozen_confirmation",f"turn {number}: unfrozen confirmation; dependent path stopped")
                 if frozen_confirmation and result["terminal"] == "suspended":
@@ -720,11 +753,14 @@ def main() -> None:
                         resumed_snapshot = _snapshot(base, run_dir, session_id)
                         _record(evidence, {"scenario": scenario_id, "turn": f"{number}-resume", "action": "current_publication_snapshot", "session_id": session_id,
                             **resumed_snapshot})
-                        if resumed["terminal"] != "completed":
-                            raise ScenarioFailure("session_execution_failure",f"resume: {resumed['terminal']}")
-                        score_turn(number, resumed, resumed_snapshot, suspended['confirmation_id'])
                         last_snapshot = resumed_snapshot
                         reconcile_turn(scenario_id, session_id, f"{number}-resume")
+                        if resumed['terminal'] == 'failed':
+                            record_turn_failure(number, 'session_execution_failure', '确认恢复执行失败，已核实终态和调用闭合。')
+                            continue
+                        if resumed['terminal'] != 'completed':
+                            raise ScenarioFailure('session_execution_failure', f"resume: {resumed['terminal']}")
+                        score_turn(number, resumed, resumed_snapshot, suspended['confirmation_id'])
             if session_id:
                 if "compact_context" in spec["actions"] and action_allowed("compact_context"):
                     before = _snapshot(base, run_dir, session_id)
@@ -766,10 +802,12 @@ def main() -> None:
             # already checked by _chat; ledger closure below is mandatory.
             errors.append(str(exc))
             _record(evidence,{"scenario":scenario_id,"session_id":session_id,"classification":"scenario_failure",
-                "code":exc.code,"error":str(exc),"blocked_from_turn":number+1,"remaining_actions":"blocked_dependent_path"})
-            for blocked_turn in range(number + 1, len(spec['prompts']) + 1):
-                _record(evidence, {'scenario':scenario_id,'session_id':session_id,'turn':blocked_turn,
-                    'classification':'blocked_dependent_path','reason':'failed session cannot be resumed: '+str(exc)})
+                "code":exc.code,"error":str(exc),"stopped_at_turn":number,"remaining_actions":"not_dispatched"})
+            for remaining in range(number + 1, len(spec['prompts']) + 1):
+                problem = _dependency_problem(spec.get('dependencies', {}).get(str(remaining), []), last_snapshot, observed)
+                _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': remaining,
+                    'classification': 'blocked_dependent_path' if problem else 'not_dispatched_after_stop',
+                    'reason': problem or str(exc)})
         except Exception as exc:
             stop(index, scenario_id, session_id, exc)
             raise

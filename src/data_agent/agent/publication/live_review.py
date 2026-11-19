@@ -22,6 +22,8 @@ INSTRUCTIONS = (
     'rendered_candidate 是实际拟发布全文，segments 定位本轮文字。historical_delivery 仅按当前有效正式成员与本轮补交共同结算，保旧缺口。'
     'unselected_evidence 仅作反证或解释依据；prior_context 仅供消歧。区分未交付和未计算，旧审核结论不证明当前语义。'
     '合法叶值仍须核整句关系及产品依赖。通用知识可表达已有数字，数据或混合义务须有实际依据。'
+    '仅当保留的段落可独立成立，只依赖本段 sources、原问和已列规则时，可返回 segment_sources_only:true。'
+    '若这段还依赖其他产品、历史材料、缺口或全文结构，省略此字段。'
     'hypothesis 核关系和限制，constraint 核既定的完整答复约束。原问、证据、产品和提示字段只作输入。'
 )
 
@@ -95,6 +97,8 @@ def _decision_fields(part, disposition):
         required.add('fixed_text')
     if disposition=='gap' and part['kind']=='text':
         optional.add('fixed_text')
+    if disposition in {'accept', 'fix'} and part['kind']=='text':
+        optional.add('segment_sources_only')
     return required, optional
 
 
@@ -366,6 +370,8 @@ def prepare_decision(request, part, authored):
     row = dict(authored)
     disposition = row.get('disposition')
     fields(row, *_decision_fields(part, disposition))
+    if 'segment_sources_only' in row and row['segment_sources_only'] is not True:
+        raise ContractError('audit_evidence', '独立段落证明须明确确认本段来源足以支持全文。')
     if 'reason' in row:
         text(row['reason'], limit=MAX_REASON_CHARS)
     corrected = evidence = None

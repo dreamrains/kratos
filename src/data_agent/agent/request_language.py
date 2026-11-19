@@ -40,6 +40,11 @@ def history_action(operand_pattern):
     """The operand supplies the historical subject of these actions."""
     return r'(?:继续|回到|沿用)\s*(?:' + operand_pattern + r')'
 
+def affirmative_directive(clause: str) -> bool:
+    """A complete literal directive must not shed an explicit prohibition."""
+    return not (_NEGATION.search(clause) or re.match(r'(?:请\s*)?(?:先)?(?:别|不用|无须)', clause))
+
+
 def has_affirmative_keyword(text: str, keywords) -> bool:
     for keyword in keywords:
         pattern = re.escape(keyword)

@@ -174,14 +174,16 @@ def test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open(engine)
             assert response.status_code == 200
             stream = response.get_data(as_text=True)
             assert 'event: text_delta' in stream and 'event: error' not in stream
-            assert stream.count('event: llm_call_start') == 2
+            # Pure consultation needs no action authorization; only the main
+            # call streams. Its one semantic review is an auxiliary call.
+            assert stream.count('event: llm_call_start') == 1
 
     saved = load_session(loop.session_id)["messages"]
     roots = manager.get(loop.session_id).context.analysis_state.answer_requirements
     assert [r["original_text"] for r in roots if r.get("request_root")] == [first, second, followup]
     published = [read_answer(loop.session_id, m["answer_ref"]) for m in saved if m.get("answer_ref")]
     assert len(published) == len(generation_calls) == 3
-    assert calls == ['execution_authorization', 'main', 'publication_review'] * 3
+    assert calls == ['main', 'publication_review'] * 3
     assert all(p["audit_status"] == "reviewed" and not p["source_snapshot"]["data_identities"] for p in published)
     assert not manager.get(loop.session_id).context.analysis_state.tool_receipts
     pair = [("user", first), ("assistant", published[0]["body"])]

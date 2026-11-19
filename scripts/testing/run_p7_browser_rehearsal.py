@@ -1092,7 +1092,8 @@ class ScriptedClient:
                 else:
                     actions.append(('preview_data',{'name':data,'n':3}))
             elif scenario=='M06' and number==1:
-                actions=[('list_data',{}),('describe_dataset',{'name':'missing_orders','record_count':True})]
+                from tests.support.n2_browser_author import missing_orders_action
+                actions=[('list_data',{}), missing_orders_action()]
             elif scenario=='M06' and number in {3,5}:
                 actions=[('load_data' if number==3 else 'reload_data',{'source':'M06-promo.csv' if number==3 else 'M06-promo-v2.csv','name':'m06_promo'})]
                 if number==5:actions.append(('replace_current_analysis_source',{'data':'m06_promo','replacement':'m06_promo'}))
@@ -1112,6 +1113,9 @@ class ScriptedClient:
             if new_sources:
                 index=1 if actions and actions[0][0] in {'load_data','reload_data'} else 0
                 arguments = {'datasets':new_sources}
+                if scenario == 'M03' and number == 1:
+                    from tests.test_n2_publication_simplification import comparison_registration
+                    _, arguments = comparison_registration(new_sources, self._s2_inputs()['M03']['prompts'][0])
                 # Finite author choices from the original scenario, never a
                 # host keyword classifier or a proof/completion declaration.
                 projected = []

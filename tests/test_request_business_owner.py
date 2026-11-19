@@ -496,13 +496,13 @@ def test_reading_new_source_cannot_replace_or_create_the_existing_business(engin
 
 @pytest.mark.parametrize('fault',['save','cancel'])
 def test_business_registration_failure_preserves_original_owner(engine,monkeypatch,fault):
-    from data_agent.agent.publication.turns import ensure_request_root,RequestFrame,request_source_view,bind_turn_owner
+    from data_agent.agent.publication.turns import bind_turn_owner
     from data_agent.tools.analysis_flow import start_analysis
+    from tests.support.publication_runtime import kernel_request_frame
     loop,_=engine;seed(loop)
     loop.messages=[{'role':'user','content':'新业务登记。','request_id':'new'}]
-    loop._reset_turn_tracking();loop._auto_save();ensure_request_root(loop)
-    loop._publication_request_source=request_source_view(loop)
-    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    loop._reset_turn_tracking()
+    frame=kernel_request_frame(loop,['start_analysis'])
     state=loop.context.analysis_state;before=deepcopy(state.answer_requirements)
     if fault=='save':
         monkeypatch.setattr(type(state),'save',lambda *a,**kw:(_ for _ in ()).throw(OSError('fixed save failure')))

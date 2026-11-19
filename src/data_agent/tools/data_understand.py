@@ -388,7 +388,7 @@ def derive_field(name: str, field_name: str, expression: str) -> str | ToolResul
         new_col = df.eval(expression)
         new_df = df.copy()
         new_df[field_name] = new_col
-        target = f"{name}_{field_name}"
+        target = derived_field_output_name(name, field_name)
         summary = workspace.derive(name, target, new_df, expression)
         if summary.startswith("Error:"):
             return summary
@@ -407,6 +407,11 @@ def derive_field(name: str, field_name: str, expression: str) -> str | ToolResul
             "preserved_columns": [str(c) for c in df.columns if c != field_name]})
     except Exception as e:
         return f"Error deriving field: {e}"
+
+
+def derived_field_output_name(name, field_name):
+    """The producer's exact output name, also usable for proposal dependencies."""
+    return f'{name}_{field_name}'
 
 
 def _safe_val(val):

@@ -23,6 +23,20 @@ def document(request, decisions):
     from tests.support.review_contract_author import live_verdict,segment_verdict
     if not live_verdict(request):
         raise ValueError('Historical review requests are read-only; author a current scoped request.')
+    if isinstance(request.get('parts'), dict):
+        # Scoped verdict.v2: the part ids are the decision slots; only the
+        # return-contract fields for each slot are authored.
+        rows = {}
+        for row in decisions:
+            slot = row['part_id']
+            part = request['parts'].get(slot, {})
+            allowed = set()
+            for shape in part.get('return_contract', {}).values():
+                allowed |= set(shape.get('required', [])) | set(shape.get('optional', []))
+            verdict = segment_verdict(row)
+            verdict = {key: value for key, value in verdict.items() if key in allowed}
+            rows[slot] = verdict
+        return {'command':'submit_review','decisions':rows}
     parts={part['part_id']:slot for slot,part in decision_slots(request).items()}
     rows={}
     for row in decisions:
